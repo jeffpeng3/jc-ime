@@ -17,7 +17,8 @@ Windows 的 `--socket` 只取最後一段，掛到 `\\.\pipe\`；`--supervise` �
 
 每條連線由一個 worker thread 服務，同連線內的請求序列處理；不同連線可以
 並行。斷線後可重連，新連線會拿到新的 session id；需要保留組字狀態的外殼要
-自行重播或接受空白狀態。
+自行重播或接受空白狀態。同時連線預設上限 64，可用 `--max-connections` 調整；
+超過時引擎直接關閉新連線並寫 log，既有連線不受影響。
 
 ## 2. 訊框
 
@@ -29,9 +30,14 @@ Windows 的 `--socket` 只取最後一段，掛到 `\\.\pipe\`；`--supervise` �
 |---|---|
 | 長度前綴 | 4 bytes，小端，只算 payload |
 | payload 編碼 | UTF-8 JSON（serde） |
-| 長度上限 | 預設 1 MiB，可用 `--max-frame` 調整 |
+| 長度上限 | 預設 1 MiB，可用 `--max-frame` 調整，硬上限 8 MiB |
 | 0 長度 | 拒絕（`BadFrame`） |
 | 超長 | 拒絕（`FrameTooLarge`），讀完前不配置緩衝 |
+| 逾時 | socket 接收逾時只重新 poll，已讀的前綴／payload 進度保留 |
+
+讀取端用一個連線專屬的 `FrameReader`：4 bytes 前綴與 payload 分開累積。
+接收逾時（250ms）不是協定錯誤，下一次讀取會從中斷處接續，不會把 payload
+中間當成下一個訊框的長度前綴。
 
 ## 3. 版本
 
@@ -51,8 +57,10 @@ Windows 的 `--socket` 只取最後一段，掛到 `\\.\pipe\`；`--supervise` �
 或能力清單。訊框上限仍由雙方的 `--max-frame` 決定；部分能力旗標要另外送
 `health`，從 `HealthInfo.capabilities` 讀取，見 §4。
 
-沒有握手就送其他請求 → `Error { code: "internal", message: "尚未完成握手" }`。
-`Shutdown` 不檢查握手。
+沒有握手時只允許 `hello`、`ping`、`health`。其他請求（含 `apply_settings`、
+`drain`、`reset_personal`、`shutdown`）一律回
+`Error { code: "internal", message: "尚未完成握手" }`，引擎寫一行 log 記錄
+op 與原因。握手完成後同樣的 op 才生效。
 
 ## 4. 訊息
 

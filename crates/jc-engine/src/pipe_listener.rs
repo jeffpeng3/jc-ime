@@ -2,9 +2,8 @@
 //!
 //! `interprocess` 2.4.9 複製含 `G:` 的 SDDL 時會把 group SID 寫到 owner，
 //! `CreateNamedPipeW` 因此回 ERROR_INVALID_OWNER (1307)。這裡自己組
-//! `SECURITY_ATTRIBUTES`，SDDL 字串照 `0c` 的
-//! `cmd/0c-server/transport_windows.go`，含 AppContainer 的
-//! ALL APPLICATION PACKAGES 與 ALL RESTRICTED APPLICATION PACKAGES。
+//! `SECURITY_ATTRIBUTES`，DACL 只授權目前使用者，不再給 AppContainer 的
+//! ALL APPLICATION PACKAGES／ALL RESTRICTED APPLICATION PACKAGES 讀寫。
 //!
 //! T4 起每條連線一個 worker thread：accept 迴圈每次用
 //! `PIPE_UNLIMITED_INSTANCES` 建立一個新的 pipe instance，`ConnectNamedPipe`
@@ -70,10 +69,18 @@ fn pipe_name(path: &Path) -> io::Result<String> {
     Ok(format!("{PIPE_PREFIX}{name}"))
 }
 
-/// 《0c》逐字相同的 SDDL：本人完全存取，AppContainer 兩組 SID 可讀寫，
-/// 低完整性標籤讓受保護模式宿主也能開啟，其他使用者沒有任何 ACE。
+/// 只授權目前使用者的 SDDL。
+///
+/// 舊版照 `0c` 額外給 `S-1-15-2-1`／`S-1-15-2-2`（AppContainer）讀寫，並掛
+/// 低完整性標籤；這等於讓所有 AppContainer／低完整性行程都能連上引擎送
+/// `reset_personal` 或 `shutdown`。現在 DACL 只有本人，其他使用者與
+/// AppContainer 都沒有 ACE。
+///
+/// TODO(實機確認): Windows Terminal 若以 AppContainer 身分連線，收緊後會
+/// 拿到存取被拒。需要實機確認 Terminal／UWP 是否仍可連；若必須開放，只加
+/// 必要權限並在文件寫清楚，不要恢復成整組 GRGW。
 fn security_descriptor_sddl(sid: &str) -> String {
-    format!("D:P(A;;GA;;;{sid})(A;;GRGW;;;S-1-15-2-1)(A;;GRGW;;;S-1-15-2-2)S:(ML;;NW;;;LW)")
+    format!("D:P(A;;GA;;;{sid})")
 }
 
 /// 把 SDDL 轉成 `SECURITY_ATTRIBUTES`。
@@ -214,7 +221,7 @@ impl Write for &PipeStream {
 pub(super) fn serve(engine: &Engine, path: &Path, max_frame: usize) -> anyhow::Result<()> {
     let name = pipe_name(path)?;
     let sid = jc_windows::current_user_sid()
-        .ok_or_else(|| anyhow!("取不到目前使用者 SID，無法建立含 AppContainer 的 SDDL"))?;
+        .ok_or_else(|| anyhow!("取不到目前使用者 SID，無法建立 pipe 的 SDDL"))?;
     log::info!("jc-engine 監聽 named pipe {name}（多連線）");
 
     loop {
@@ -232,8 +239,13 @@ pub(super) fn serve(engine: &Engine, path: &Path, max_frame: usize) -> anyhow::R
             continue;
         }
         engine.clear_listener_disconnect();
+        let Some(connection) = engine.try_accept() else {
+            // 超過 --max-connections：丟掉這個已連上的 instance，下輪再建
+            // 新的監聽 instance；既有 worker 不受影響。
+            drop(pipe);
+            continue;
+        };
         log::debug!("接受 named pipe 連線");
-        let connection = engine.accept();
         let handle = pipe.handle.as_raw_handle() as isize;
         connection.set_disconnect(Arc::new(move || cancel_io(handle)));
         let spawned = thread::Builder::new()
@@ -347,11 +359,10 @@ mod tests {
     }
 
     #[test]
-    fn sddl_matches_0c() {
+    fn sddl_only_grants_current_user() {
         assert_eq!(
             security_descriptor_sddl("S-1-5-21-1-2-3-1001"),
-            "D:P(A;;GA;;;S-1-5-21-1-2-3-1001)(A;;GRGW;;;S-1-15-2-1)\
-             (A;;GRGW;;;S-1-15-2-2)S:(ML;;NW;;;LW)"
+            "D:P(A;;GA;;;S-1-5-21-1-2-3-1001)"
         );
     }
 

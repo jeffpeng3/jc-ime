@@ -1,9 +1,10 @@
 //! 訊框與訊息讀寫的行為測試：往返、分次到達、長度限制、EOF。
 
+use std::collections::VecDeque;
 use std::io::{self, Cursor, Read};
 
 use jc_proto::frame::{self, Decoded, FrameError, DEFAULT_MAX_FRAME, HEADER_LEN};
-use jc_proto::message::{read_message, write_message, ProtoError};
+use jc_proto::message::{read_message, write_message, FrameReader, ProtoError};
 use jc_proto::{CandidateDetail, CandidateSource, Key, Request, Response, SegmentInfo};
 
 /// 每次 `read` 最多回 1 byte，模擬資料一段一段到達。
@@ -23,6 +24,89 @@ impl<R: Read> Read for OneByteReader<R> {
             }
         }
     }
+}
+
+/// 依腳本提供資料；遇到 `Timeout` 回 `WouldBlock`，不消耗後面的資料。
+struct ScriptedReader {
+    steps: VecDeque<Step>,
+    current: Vec<u8>,
+    offset: usize,
+}
+
+enum Step {
+    Data(Vec<u8>),
+    Timeout,
+}
+
+impl ScriptedReader {
+    fn new(steps: Vec<Step>) -> Self {
+        Self {
+            steps: steps.into(),
+            current: Vec::new(),
+            offset: 0,
+        }
+    }
+}
+
+impl Read for ScriptedReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        while self.offset >= self.current.len() {
+            match self.steps.pop_front() {
+                None => return Ok(0),
+                Some(Step::Timeout) => {
+                    return Err(io::Error::new(io::ErrorKind::WouldBlock, "timeout"))
+                }
+                Some(Step::Data(data)) => {
+                    self.current = data;
+                    self.offset = 0;
+                }
+            }
+        }
+        let n = (self.current.len() - self.offset).min(buf.len());
+        buf[..n].copy_from_slice(&self.current[self.offset..self.offset + n]);
+        self.offset += n;
+        Ok(n)
+    }
+}
+
+#[test]
+fn frame_reader_keeps_progress_across_timeouts() {
+    let message = Request::Key {
+        key: Key::char('ㄚ', false),
+    };
+    let encoded = frame::encode(&serde_json::to_vec(&message).unwrap()).unwrap();
+    let prefix = encoded[..HEADER_LEN].to_vec();
+    let payload = &encoded[HEADER_LEN..];
+    let (first, rest) = payload.split_at(payload.len() / 2);
+    let mut reader = ScriptedReader::new(vec![
+        Step::Data(prefix),
+        Step::Timeout,
+        Step::Data(first.to_vec()),
+        Step::Timeout,
+        Step::Data(rest.to_vec()),
+    ]);
+    let mut frames = FrameReader::new(DEFAULT_MAX_FRAME);
+
+    // 前綴讀完才逾時；已讀的前綴必須留著。
+    let err = frames
+        .read_message::<_, Request>(&mut reader)
+        .expect_err("第一次應逾時");
+    assert!(err.is_timeout(), "{err:?}");
+
+    // payload 讀一半又逾時；進度同樣不能丟。
+    let err = frames
+        .read_message::<_, Request>(&mut reader)
+        .expect_err("第二次應逾時");
+    assert!(err.is_timeout(), "{err:?}");
+
+    let decoded: Request = frames
+        .read_message(&mut reader)
+        .expect("續讀應成功")
+        .expect("應該有訊息");
+    assert_eq!(decoded, message);
 }
 
 #[test]

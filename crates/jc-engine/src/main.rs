@@ -6,7 +6,7 @@
 //! ```text
 //! jc-engine --data <dir> [--settings <path>] [--mode <zh|ja|mixed|en>]
 //!           [--neural <on|off>] [--socket <path>] [--max-frame <bytes>]
-//!           [--personal-prefix <name>]
+//!           [--max-connections <n>] [--personal-prefix <name>]
 //! jc-engine --supervise [--socket <name>] [--supervisor-log <path>]
 //!           [--instance <name>]
 //! ```
@@ -56,8 +56,10 @@ use jc_core::Mode;
 use jc_engine::config;
 use jc_engine::loader::load_engine_data;
 use jc_engine::supervise::{self, SupervisorConfig, SUPERVISOR_MUTEX_NAME};
-use jc_engine::{engine_label, serve, Engine, SessionFactory, DEFAULT_PERSONAL_PREFIX};
-use jc_proto::{DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
+use jc_engine::{
+    engine_label, serve, Engine, SessionFactory, DEFAULT_MAX_CONNECTIONS, DEFAULT_PERSONAL_PREFIX,
+};
+use jc_proto::{DEFAULT_MAX_FRAME, MAX_FRAME_LIMIT, PROTOCOL_VERSION};
 
 /// 啟動方式。
 enum Transport {
@@ -70,6 +72,8 @@ enum Transport {
 struct Options {
     mode: Transport,
     max_frame: usize,
+    /// 同時連線數上限；預設 [`DEFAULT_MAX_CONNECTIONS`]。
+    max_connections: usize,
     data: Option<PathBuf>,
     /// `--settings` 指定的設定檔；沒給時用資料根目錄的 `settings.json`。
     settings: Option<PathBuf>,
@@ -294,6 +298,7 @@ fn run(options: Options) -> anyhow::Result<()> {
         log::info!("設定檔：{}", path.display());
     }
     let mut engine = Engine::with_factory(factory, personal_dir);
+    engine.set_max_connections(options.max_connections);
     engine.set_settings(effective, loaded.path.clone(), goos, overrides);
     engine.set_settings_stamp(loaded.stamp);
     engine.watch_settings();
@@ -477,6 +482,10 @@ fn child_args(options: &Options, socket: &Path) -> Vec<OsString> {
     }
     args.push("--max-frame".into());
     args.push(options.max_frame.to_string().into());
+    if options.max_connections != DEFAULT_MAX_CONNECTIONS {
+        args.push("--max-connections".into());
+        args.push(options.max_connections.to_string().into());
+    }
     args.push("--socket".into());
     args.push(socket.as_os_str().to_os_string());
     args
@@ -536,7 +545,7 @@ fn default_supervisor_log_for(instance: &str) -> PathBuf {
 
 /// Windows 在 `path` 對應的 named pipe 上監聽，直接呼叫 `CreateNamedPipeW`。
 ///
-/// SDDL 照 0c 逐字設定，含 AppContainer 的兩組 SID；不流經 `interprocess`，
+/// SDDL 只授權目前使用者 SID，不給 AppContainer 讀寫；不流經 `interprocess`，
 /// 因此避開它複製含 `G:` 的 SDDL 時回 ERROR_INVALID_OWNER (1307) 的 bug。
 /// T4 起每條連線一個 worker thread，共用同一份 engine registry。
 #[cfg(windows)]
@@ -564,31 +573,46 @@ fn serve_socket(engine: &Engine, path: &Path, max_frame: usize) -> anyhow::Resul
     loop {
         match listener.accept() {
             Ok(stream) => {
-                log::debug!("接受 local socket 連線");
-                let connection = engine.accept();
-                // interprocess 的 Stream 不暴露 raw fd，改用 receive timeout：
-                // worker 每 250ms 醒來一次檢查全域收線旗標，drain／Shutdown
-                // 因此能即時收掉所有連線，不必 async runtime。
-                stream
-                    .set_recv_timeout(Some(Duration::from_millis(250)))
-                    .context("設定 socket receive timeout 失敗")?;
-                let spawned =
-                    thread::Builder::new()
-                        .name("jc-engine-conn".into())
-                        .spawn(move || {
-                            let mut view = connection.into_engine();
-                            let mut input = BufReader::new(&stream);
-                            let mut output = BufWriter::new(&stream);
-                            if let Err(err) = serve(&mut view, &mut input, &mut output, max_frame) {
-                                log::warn!("連線結束：{err}");
-                            }
-                            if let Err(err) = output.flush() {
-                                log::warn!("寫出最後一個回應失敗：{err}");
-                            }
-                            view.finish_connection();
-                        });
-                if let Err(err) = spawned {
-                    log::warn!("衍生連線 worker 失敗：{err}");
+                // TODO(security): 這裡還沒有驗證 peer 身分。任何能連上 socket
+                // 的行程都能送 reset_personal／shutdown；目前唯一的防線是
+                // socket 目錄權限（0700）。使用者定案先不做，要做時在 accept
+                // 後用 SO_PEERCRED 比對 uid（macOS 用 LOCAL_PEERCRED／
+                // getpeereid），不符就關閉連線並寫 log。
+                match engine.try_accept() {
+                    None => {
+                        // 超過 --max-connections：直接關閉新連線，既有 worker
+                        // 與 session 不受影響。stream 在這裡 drop。
+                    }
+                    Some(connection) => {
+                        log::debug!("接受 local socket 連線");
+                        // interprocess 的 Stream 不暴露 raw fd，改用 receive
+                        // timeout：worker 每 250ms 醒來一次檢查全域收線旗標，
+                        // drain／Shutdown 因此能即時收掉所有連線，不必 async
+                        // runtime。
+                        stream
+                            .set_recv_timeout(Some(Duration::from_millis(250)))
+                            .context("設定 socket receive timeout 失敗")?;
+                        let spawned =
+                            thread::Builder::new()
+                                .name("jc-engine-conn".into())
+                                .spawn(move || {
+                                    let mut view = connection.into_engine();
+                                    let mut input = BufReader::new(&stream);
+                                    let mut output = BufWriter::new(&stream);
+                                    if let Err(err) =
+                                        serve(&mut view, &mut input, &mut output, max_frame)
+                                    {
+                                        log::warn!("連線結束：{err}");
+                                    }
+                                    if let Err(err) = output.flush() {
+                                        log::warn!("寫出最後一個回應失敗：{err}");
+                                    }
+                                    view.finish_connection();
+                                });
+                        if let Err(err) = spawned {
+                            log::warn!("衍生連線 worker 失敗：{err}");
+                        }
+                    }
                 }
             }
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
@@ -618,6 +642,7 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
     let mut mode = Transport::Stdio;
     let mut socket: Option<PathBuf> = None;
     let mut max_frame = DEFAULT_MAX_FRAME;
+    let mut max_connections = DEFAULT_MAX_CONNECTIONS;
     let mut data: Option<PathBuf> = None;
     let mut settings: Option<PathBuf> = None;
     let mut input: Option<Mode> = None;
@@ -696,10 +721,22 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
                 let parsed: usize = value
                     .parse()
                     .map_err(|_| format!("--max-frame 需要正整數，收到 {value}"))?;
-                if parsed == 0 || parsed > u32::MAX as usize {
-                    return Err(format!("--max-frame 必須介於 1 與 {} 之間", u32::MAX));
+                if parsed == 0 || parsed > MAX_FRAME_LIMIT {
+                    return Err(format!(
+                        "--max-frame 必須介於 1 與 {MAX_FRAME_LIMIT} 之間，收到 {parsed}"
+                    ));
                 }
                 max_frame = parsed;
+            }
+            "--max-connections" => {
+                let value = value_of(args, &mut index, "--max-connections")?;
+                let parsed: usize = value
+                    .parse()
+                    .map_err(|_| format!("--max-connections 需要正整數，收到 {value}"))?;
+                if parsed == 0 {
+                    return Err("--max-connections 必須大於 0".into());
+                }
+                max_connections = parsed;
             }
             other => return Err(format!("不認得的參數 {other}")),
         }
@@ -721,6 +758,7 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
     let options = Box::new(Options {
         mode,
         max_frame,
+        max_connections,
         data,
         settings,
         input,
@@ -794,7 +832,7 @@ fn print_usage() {
         "jc-engine {}（協定 {}）\n\n\
          用法：\n  jc-engine --data <dir> [--settings <path>] [--mode <zh|ja|mixed|en>]\n\
          \x20           [--neural <on|off>] [--socket <path>] [--max-frame <bytes>]\n\
-         \x20           [--personal-prefix <name>]\n\
+         \x20           [--max-connections <n>] [--personal-prefix <name>]\n\
 \x20 jc-engine --supervise [--socket <name>] [--supervisor-log <path>]\n\
 \x20           [--instance <name>]\n\
 \x20 jc-engine --stop [--instance <name>] [--socket <name>]\n\
@@ -814,7 +852,8 @@ fn print_usage() {
          \x20 --mode <mode>       輸入模式：zh、ja、mixed、en；預設由設定檔決定\n\
          \x20 --neural <on|off>   日文神經轉換；預設由設定檔的 selection 決定\n\
         {SOCKET_HELP}\
-         \x20 --max-frame <bytes> 單一訊框上限，預設 {DEFAULT_MAX_FRAME}\n\
+         \x20 --max-frame <bytes> 單一訊框上限，預設 {DEFAULT_MAX_FRAME}，最大 {MAX_FRAME_LIMIT}\n\
+         \x20 --max-connections <n> 同時連線上限，預設 {DEFAULT_MAX_CONNECTIONS}\n\
          \x20 -h, --help          顯示說明\n\
          \x20 -V, --version       顯示版本",
         env!("CARGO_PKG_VERSION"),
@@ -824,7 +863,7 @@ fn print_usage() {
 
 fn print_usage_to_stderr() {
     eprintln!(
-        "用法：jc-engine --data <dir> [--settings <path>] [--personal-dir <dir>] [--mode <zh|ja|mixed|en>] [--neural <on|off>] [--socket <path>] [--max-frame <bytes>] [--personal-prefix <name>]\n\
+        "用法：jc-engine --data <dir> [--settings <path>] [--personal-dir <dir>] [--mode <zh|ja|mixed|en>] [--neural <on|off>] [--socket <path>] [--max-frame <bytes>] [--max-connections <n>] [--personal-prefix <name>]\n\
          \x20     jc-engine --supervise [--socket <name>] [--supervisor-log <path>] [--instance <name>]\n\
          \x20     jc-engine --stop [--instance <name>]\n\
          \x20     jc-engine --verify-running [--instance <name>]"
@@ -1066,6 +1105,33 @@ mod tests {
             Transport::Socket(path) => assert_eq!(path, PathBuf::from("/tmp/x.sock")),
             Transport::Stdio => panic!("應該是 socket 模式"),
         }
+    }
+
+    #[test]
+    fn max_frame_over_hard_limit_is_rejected() {
+        let limit = MAX_FRAME_LIMIT.to_string();
+        assert!(
+            parse(&["--max-frame", limit.as_str()]).is_ok(),
+            "上限本身應可用"
+        );
+        let over = (MAX_FRAME_LIMIT + 1).to_string();
+        let Err(err) = parse(&["--max-frame", over.as_str()]) else {
+            panic!("超過 8 MiB 應拒絕啟動");
+        };
+        assert!(err.contains(&limit), "錯誤要寫出上限：{err}");
+    }
+
+    #[test]
+    fn max_connections_is_parsed_and_defaults_to_64() {
+        let Ok(Parsed::Run(options)) = parse(&[]) else {
+            panic!("應該解析成功");
+        };
+        assert_eq!(options.max_connections, DEFAULT_MAX_CONNECTIONS);
+        let Ok(Parsed::Run(options)) = parse(&["--max-connections", "3"]) else {
+            panic!("應該解析成功");
+        };
+        assert_eq!(options.max_connections, 3);
+        assert!(parse(&["--max-connections", "0"]).is_err());
     }
 
     #[test]

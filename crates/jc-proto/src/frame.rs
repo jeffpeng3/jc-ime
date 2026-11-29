@@ -5,6 +5,11 @@
 /// 預設單一訊框上限：1 MiB。
 pub const DEFAULT_MAX_FRAME: usize = 1 << 20;
 
+/// `--max-frame` 可設定的硬上限：8 MiB。
+///
+/// 再大的訊框沒有實際用途，只會讓惡意或壞掉的前綴一次要求過多記憶體。
+pub const MAX_FRAME_LIMIT: usize = 8 << 20;
+
 /// 長度前綴的位元組數。
 pub const HEADER_LEN: usize = 4;
 

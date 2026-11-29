@@ -99,7 +99,8 @@ runtime；沒有模型時 handle 是 `None`，轉換完全走統計，不報錯�
 
 ## 協定
 
-- 傳輸：4-byte 小端長度前綴 + JSON（serde）；預設訊框上限 1 MiB。
+- 傳輸：4-byte 小端長度前綴 + JSON（serde）；預設訊框上限 1 MiB，硬上限
+  8 MiB；同時連線預設上限 64。
 - 版本：`jc_proto::PROTOCOL_VERSION`（目前 `3`），握手不一致即回
   `VersionMismatch` 並收線。
 - 請求：`Hello`、`Key`、`Toggle`、`Snapshot`、`Commit`、`Shutdown`，另有

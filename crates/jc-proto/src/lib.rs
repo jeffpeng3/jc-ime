@@ -10,12 +10,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-pub use frame::{DEFAULT_MAX_FRAME, HEADER_LEN};
+pub use frame::{DEFAULT_MAX_FRAME, HEADER_LEN, MAX_FRAME_LIMIT};
 pub use jc_core::candidate;
 pub use jc_core::candidate::CandidateSource;
 pub use jc_core::candidate_layout;
 pub use jc_core::{Key, KeyCode, Lang, Mode, Snapshot};
-pub use message::{read_message, read_payload, write_message};
+pub use message::{read_message, read_payload, write_message, FrameReader};
 
 /// 協定版本。握手時兩邊的版本必須相同。
 ///

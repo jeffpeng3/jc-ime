@@ -167,10 +167,15 @@ Windows 的 `--socket` 一律取最後一段掛到 `\\.\pipe\`：
 | `/tmp/engine.sock` | `\\.\pipe\engine.sock` |
 | `\\otherhost\pipe\jc-engine` | `\\.\pipe\jc-engine`（不會連到遠端） |
 
-pipe 用 `PIPE_UNLIMITED_INSTANCES`，每條連線一個 instance；SDDL 只授權目前
-使用者與兩個 AppContainer SID。**目前沒有 `PIPE_REJECT_REMOTE_CLIENTS`**，
-文件不再宣稱有；這是待修的權限問題，見回報。Windows 分支的實際編譯與行為由
-CI 的 `windows (msvc)` job 驗證。
+pipe 用 `PIPE_UNLIMITED_INSTANCES`，每條連線一個 instance；SDDL 的 DACL 只
+授權目前使用者 SID（`D:P(A;;GA;;;<sid>)`），不再給 AppContainer 的
+`S-1-15-2-1`／`S-1-15-2-2` 讀寫，也不再掛低完整性標籤。**目前沒有
+`PIPE_REJECT_REMOTE_CLIENTS`**，文件不再宣稱有；這是待修的權限問題，見回報。
+Windows 分支的實際編譯與行為由 CI 的 `windows (msvc)` job 驗證。
+
+**需要實機確認**：收緊 DACL 後，若 Windows Terminal／UWP 以 AppContainer 身分
+連線，會被拒絕存取。請在 Windows 實機確認 Terminal 仍可連；若必須開放，只加
+必要權限並寫進文件，不要恢復整組 `GRGW`。
 
 `--supervise` 沒給 `--socket` 時，名稱由 `jc-windows::resolve_pipe_name` 決定，
 `jc-tsf`、監督者與子行程共用同一份規則。安裝器的 Run 值因此不帶
@@ -205,10 +210,15 @@ SID 只取最後一段（RID），名稱只含 `[A-Za-z0-9-]`。同一台機器�
 - 啟動時如果路徑已存在：能連上就拒絕啟動並回 `已經有引擎在 ... 監聽`；
   連不上就當殘留檔刪掉再 bind。
 - 正常結束會刪掉 socket 檔；被 SIGKILL 時會留下殘留檔，下次啟動自動清。
-- 沒有 chmod、沒有 peer credential 檢查。能連上 socket 的行程都能送
-  `Shutdown`，所以目錄權限是唯一防線。
+- **TODO（尚未實作）**：沒有 chmod、沒有 peer credential 檢查。使用者定案
+  「Linux 連線驗證先放著」，所以目前能連上 socket 的行程仍可送
+  `reset_personal`／`shutdown`，目錄權限是唯一防線。要做時在 accept 後用
+  `SO_PEERCRED` 比對 uid（macOS 用 `LOCAL_PEERCRED`／`getpeereid`），不符就
+  關閉連線並寫 log；不要以為現在已經安全。
 - 同一條連線內序列處理；多條連線可並行，每條各有 session。斷線後可重連；
   重連要重新握手，拿到新的 session。
+- 同時連線預設上限 64（`--max-connections`）；超過時新連線被關閉並寫 log，
+  既有連線與 session 不受影響。
 
 ### 2.4 訊框
 
@@ -220,13 +230,16 @@ SID 只取最後一段（RID），名稱只含 `[A-Za-z0-9-]`。同一台機器�
 |---|---|
 | 長度前綴 | 4 bytes，小端，只算 payload |
 | 長度單位 | bytes，不是字元 |
-| 上限 | 預設 1 MiB，可用 `--max-frame` 調整 |
+| 上限 | 預設 1 MiB，可用 `--max-frame` 調整，硬上限 8 MiB |
 | 0 長度 | 拒絕，回 `bad_frame` |
 | 超長 | 拒絕，回 `frame_too_large`；引擎讀完前不會配置緩衝 |
+| 配置失敗 | 回 `frame_too_large`，不 abort 行程 |
 | 寫出 | 每個回應立即 flush |
 
 讀取端要「讀滿 4 bytes，再讀滿 length」；TCP 或 pipe 的資料可能分次到達，
-不能假設一次 read 就是一個完整訊框。
+不能假設一次 read 就是一個完整訊框。socket 的接收逾時只表示「現在還沒到」，
+引擎會保留已讀的前綴／payload 進度並重新 poll，不會把 payload 中間當成下一個
+長度前綴。
 
 `--max-frame` 同時套用在讀與寫。送出的訊框超過對端上限就會被拒絕。
 沒有能力協商，也沒有在握手裡通告上限；`Ready` 沒有 `max_frame`，保持預設值
@@ -264,8 +277,8 @@ wrapper                                   engine
 - 不同版本回 `{"op":"error","code":"version_mismatch",...}` 然後關線。
 - `Ready.session` 是這條連線的 session id；第一條連線是 1，舊引擎沒有這個
   欄位時預設 1。`close` 要帶自己的 id。
-- 沒握手就送 `Key`／`Snapshot`／`Commit` 會回 `internal`，訊息是
-  `尚未完成握手`。`Shutdown` 不檢查握手，見 §8.4。
+- 沒握手時只允許 `hello`、`ping`、`health`；送 `Key`／`Snapshot`／`Commit`／
+  `Shutdown` 等一律回 `internal`，訊息是 `尚未完成握手`。見 §8.4。
 - `client` 是自由字串，建議 `<產品>/<版本>`，方便看日誌。
 - `Ready.engine` 只供顯示與診斷，不要解析它來判斷能力。`Ready` 沒有
   `max_frame` 或 `features`；需要能力旗標時另外送 `health`。
@@ -764,10 +777,11 @@ Jinen 有內部 180 ms 逾時，會自動回退統計結果；注音選字的 OR
 - `Shutdown` 會設全行程結束旗標，回完最後一個回應就結束，退出碼 0。
 - 實作在關線前回一個 `State`；`docs/proto.md` 已同步成這個行為。wrapper 可以
   讀完再關線，也可以送完直接關線並等子行程結束。
-- `Shutdown` 不檢查握手。任何能連上 socket／pipe 的行程都能關掉引擎。
-- socket 沒有認證，也沒有 ACL；pipe 用自訂 SDDL，只授權目前使用者與兩個
-  AppContainer SID，但沒有 `PIPE_REJECT_REMOTE_CLIENTS`。請把 socket 放在只有
-  本人能進入的目錄。
+- 未完成 `hello` 的連線只能送 `hello`、`ping`、`health`；`shutdown`、
+  `drain`、`reset_personal`、`apply_settings` 一律回「尚未完成握手」並寫 log。
+- socket 沒有認證，也沒有 ACL；**Linux peer 驗證仍未實作**（見 §2.3 的 TODO）。
+  pipe 的自訂 SDDL 只授權目前使用者，沒有 `PIPE_REJECT_REMOTE_CLIENTS`。請把
+  socket 放在只有本人能進入的目錄。
 
 ### 8.5 日誌
 
@@ -919,7 +933,7 @@ unix domain socket。`jc-linux`／`jc-mac` 的佔位 crate 沒有 `todo!()`，�
 | 1 | 選字後回 `State` 而不是 `Committed` | 必須補送 `Commit`，否則掉字 | Space／數字選字直接回 `Committed`，或加 `pending: true` |
 | 2 | 沒有候選窗開關旗標 | 數字鍵與 Space 的語意無法預測 | 加 `candidate_window: bool` |
 | 3 | 沒有「這個鍵被吃掉」的回應 | pass-through 只能靠 `preedit` 猜 | 加 `handled: bool` 或 `consumed` |
-| 4 | `Shutdown` 不檢查握手 | 任何本機行程都能關引擎 | 要求先 `Hello`，或加權限檢查 |
+| 4 | ~~`Shutdown` 不檢查握手~~ | 已修：未 hello 只允許 `hello`／`ping`／`health` | 仍需 Linux peer 驗證，見 §2.3 |
 | 5 | 沒有學習次數與來源權重 | 候選窗無法顯示「常用」或信心 | v4 加欄位，保持舊 wrapper 可解析 |
 | 6 | `Ready` 沒有通告 `max_frame` 與完整能力 | wrapper 只能猜；能力要另外送 `health` | 加 `max_frame`，`features` 可先沿用 `HealthInfo.capabilities` |
 | 7 | ~~`Toggle` 只能在目前語言與 En 間切換~~ | 已移除 `Toggle`；中英模式由外殼保存 | 不需要再加 `set_mode` |

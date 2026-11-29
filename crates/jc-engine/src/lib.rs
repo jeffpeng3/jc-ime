@@ -27,9 +27,10 @@ mod config_watch;
 pub mod loader;
 mod personal_merge;
 pub mod supervise;
-use jc_proto::message::{read_message, ProtoError};
+use jc_proto::message::ProtoError;
 use jc_proto::{
-    write_message, ErrorCode, HealthInfo, Request, Response, MAX_LITERAL_BYTES, PROTOCOL_VERSION,
+    write_message, ErrorCode, FrameReader, HealthInfo, Request, Response, MAX_LITERAL_BYTES,
+    PROTOCOL_VERSION,
 };
 
 /// 回報給 wrapper 的引擎識別字串。
@@ -45,6 +46,12 @@ pub const DEFAULT_CONN: ConnId = 0;
 
 /// 個人學習資料的預設檔名前綴；已發行的舊引擎用這個值。
 pub const DEFAULT_PERSONAL_PREFIX: &str = "personal";
+
+/// 同時連線數的預設上限。
+///
+/// 每條連線會佔一個 worker thread；沒有上限時本機行程可以靠大量連線耗盡
+/// 執行緒與記憶體。超過上限的新連線直接關閉，既有連線不受影響。
+pub const DEFAULT_MAX_CONNECTIONS: usize = 64;
 
 /// 活動中週期寫回的間隔。避免打字途中崩潰遺失尚未 Close 的學習。
 const PERSONAL_FLUSH_INTERVAL: Duration = Duration::from_secs(30);
@@ -94,6 +101,8 @@ pub struct Registry {
     current: HashMap<ConnId, u64>,
     /// 每條連線自己持有的 session id set；歸屬檢查用。
     owned: HashMap<ConnId, HashSet<u64>>,
+    /// 同時連線數上限；`--max-connections` 設定。
+    max_connections: usize,
     disconnects: HashMap<ConnId, DisconnectFn>,
     /// accept 迴圈手上空閒 pipe instance 的中斷回呼（Windows 用）。
     listener_disconnect: Option<DisconnectFn>,
@@ -149,6 +158,7 @@ impl Registry {
             meta: HashMap::new(),
             current: HashMap::new(),
             owned: HashMap::new(),
+            max_connections: DEFAULT_MAX_CONNECTIONS,
             disconnects: HashMap::new(),
             listener_disconnect: None,
             draining: false,
@@ -219,32 +229,50 @@ pub struct Connection {
     personal_dir: Option<PathBuf>,
     /// 個人資料檔名前綴，跟著連線進 worker。
     personal_prefix: String,
+    /// 尚未交給 worker；drop 時要清掉 registry 裡的佔位。
+    registered: bool,
 }
 
 impl Connection {
     /// 在 worker thread 內建立這條連線的引擎視圖。
-    pub fn into_engine(self) -> Engine {
+    pub fn into_engine(mut self) -> Engine {
         let epoch = lock(&self.shared).personal_epoch;
-        Engine {
+        let engine = Engine {
             local: LocalState {
                 sessions: HashMap::new(),
                 personal_baseline: HashMap::new(),
                 epoch,
                 settings_revision: 0,
             },
-            shared: self.shared,
+            shared: Arc::clone(&self.shared),
             conn: self.conn,
             hello: false,
             close_connection: false,
-            personal_dir: self.personal_dir,
-            personal_prefix: self.personal_prefix,
+            personal_dir: self.personal_dir.clone(),
+            personal_prefix: self.personal_prefix.clone(),
             last_personal_flush: Instant::now(),
-        }
+        };
+        // 交棒成功；之後由 Engine::finish_connection 負責清理。
+        self.registered = false;
+        engine
     }
 
     /// 註冊這條連線的中斷回呼；drain／shutdown 時呼叫。
     pub fn set_disconnect(&self, disconnect: DisconnectFn) {
         lock(&self.shared).disconnects.insert(self.conn, disconnect);
+    }
+}
+
+impl Drop for Connection {
+    /// worker 來不及接手就 drop（例如 thread spawn 失敗）時，釋放連線名額
+    /// 與中斷回呼，避免 --max-connections 被殭屍連線永久佔用。
+    fn drop(&mut self) {
+        if !self.registered {
+            return;
+        }
+        let mut registry = lock(&self.shared);
+        registry.owned.remove(&self.conn);
+        registry.disconnects.remove(&self.conn);
     }
 }
 
@@ -399,20 +427,39 @@ impl Engine {
     }
 
     /// 為一條新 accept 的連線建立憑證，共享同一份 registry。
-    pub fn accept(&self) -> Connection {
+    ///
+    /// 連線數已達上限時回 `None`，呼叫端應直接關閉新連線。`conn 0` 是
+    /// stdio／測試用的內建連線，不計入上限。
+    pub fn try_accept(&self) -> Option<Connection> {
         let conn = {
             let mut registry = lock(&self.shared);
+            let active = registry.owned.len().saturating_sub(1);
+            if active >= registry.max_connections {
+                log::warn!("連線數已達上限 {}，關閉新連線", registry.max_connections);
+                return None;
+            }
             let conn = registry.next_conn;
             registry.next_conn += 1;
             registry.owned.insert(conn, HashSet::new());
             conn
         };
-        Connection {
+        Some(Connection {
             shared: Arc::clone(&self.shared),
             conn,
             personal_dir: self.personal_dir.clone(),
             personal_prefix: self.personal_prefix.clone(),
-        }
+            registered: true,
+        })
+    }
+
+    /// [`Self::try_accept`] 的測試用版本；達上限時 panic。
+    pub fn accept(&self) -> Connection {
+        self.try_accept().expect("連線數超過測試預期")
+    }
+
+    /// 設定同時連線數上限；必須大於 0。
+    pub fn set_max_connections(&mut self, max: usize) {
+        lock(&self.shared).max_connections = max.max(1);
     }
 
     /// 註冊 accept 迴圈空閒 pipe instance 的中斷回呼（Windows 用）。
@@ -620,6 +667,17 @@ impl Engine {
             self.last_personal_flush = Instant::now();
             self.flush_all();
         }
+        // 未握手只能做 hello／ping／health。其他 op（含會清學習資料與關引擎的
+        // 破壞性操作）一律在同一個地方擋掉，不要在各分支重複一套規則。
+        let op = request_op(&request);
+        if !self.hello
+            && !matches!(
+                &request,
+                Request::Hello { .. } | Request::Ping | Request::Health | Request::Unknown
+            )
+        {
+            return not_handshaked(op);
+        }
         match request {
             Request::Hello { protocol, client } => {
                 if protocol != PROTOCOL_VERSION {
@@ -648,9 +706,6 @@ impl Engine {
                 }
             }
             Request::Key { key } => {
-                if !self.hello {
-                    return not_handshaked();
-                }
                 // 快捷鍵先查 keymap：命中就由引擎執行 action，外殼只負責轉發。
                 if key.ctrl || key.alt || key.shift {
                     let action = config_watch::chord_of_key(&key)
@@ -716,9 +771,6 @@ impl Engine {
                 })
             }
             Request::Literal { text, session: _ } => {
-                if !self.hello {
-                    return not_handshaked();
-                }
                 if text.len() > MAX_LITERAL_BYTES {
                     return Response::error(
                         ErrorCode::BadFrame,
@@ -735,32 +787,18 @@ impl Engine {
                 )
             }
             Request::Idle { session } => {
-                if !self.hello {
-                    return not_handshaked();
-                }
                 // 外殼的停頓計時器：沒有日文組字時 ja_live_idle 只回目前快照。
                 self.with_current(Some(Request::Idle { session }), |session| {
                     state(session.ja_live_idle())
                 })
             }
-            Request::Snapshot => {
-                if !self.hello {
-                    return not_handshaked();
-                }
-                self.with_current(None, |session| state(session.snapshot()))
-            }
+            Request::Snapshot => self.with_current(None, |session| state(session.snapshot())),
             Request::Commit => {
-                if !self.hello {
-                    return not_handshaked();
-                }
                 self.with_current(Some(Request::Commit), |session| Response::Committed {
                     text: session.commit(),
                 })
             }
             Request::Select { index } => {
-                if !self.hello {
-                    return not_handshaked();
-                }
                 self.with_current(Some(Request::Select { index }), |session| {
                     match session.choose_candidate(index) {
                         Some(snapshot) => state(snapshot),
@@ -771,9 +809,6 @@ impl Engine {
                 })
             }
             Request::OutputSimplified { on } => {
-                if !self.hello {
-                    return not_handshaked();
-                }
                 self.with_current(Some(Request::OutputSimplified { on }), |session| {
                     session.set_output_simplified(on);
                     state(session.snapshot())
@@ -905,7 +940,7 @@ impl Engine {
     {
         let id = match lock(&self.shared).current.get(&self.conn).copied() {
             Some(id) => id,
-            None => return not_handshaked(),
+            None => return not_handshaked("current"),
         };
         self.apply_to_session(id, request, f)
     }
@@ -1234,7 +1269,9 @@ impl Engine {
     }
 }
 
-fn not_handshaked() -> Response {
+/// 未握手請求的統一錯誤；`op` 只寫進 log，回應格式與其他錯誤相同。
+fn not_handshaked(op: &str) -> Response {
+    log::warn!("拒絕未握手請求 op={op}：尚未完成握手");
     Response::error(ErrorCode::Internal, "尚未完成握手")
 }
 
@@ -1293,8 +1330,11 @@ pub fn serve<R: Read, W: Write>(
     output: &mut W,
     max_frame: usize,
 ) -> Result<(), ServeError> {
+    // 這條 reader 必須活過整個連線：socket 的接收逾時會讓 read 回
+    // WouldBlock，已讀的前綴與 payload 進度要留在這裡，下一輪才能接續。
+    let mut frames = FrameReader::new(max_frame);
     loop {
-        match read_message::<_, Request>(input, max_frame) {
+        match frames.read_message::<_, Request>(input) {
             Ok(None) => return Ok(()),
             Ok(Some(request)) => {
                 let op = request_op(&request);
@@ -1311,13 +1351,9 @@ pub fn serve<R: Read, W: Write>(
                 }
             }
             // socket 模式設了 receive timeout，用來取代跨 thread shutdown：
-            // 逾時時先看全域收線旗標，還沒收線就繼續等下一個訊框。
-            Err(ProtoError::Io(err))
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
+            // 逾時時先看全域收線旗標，還沒收線就繼續等下一個訊框。`frames`
+            // 保留已讀進度，所以殘缺的訊框不會被當成下一個訊框的前綴。
+            Err(err) if err.is_timeout() => {
                 if engine.is_closing() {
                     return Ok(());
                 }
@@ -1345,6 +1381,7 @@ pub enum ServeError {
 mod tests {
     use super::*;
     use jc_core::Key;
+    use jc_proto::message::read_message;
     use std::io::Cursor;
 
     fn hello(engine: &mut Engine) {
@@ -1713,6 +1750,87 @@ mod tests {
             Response::error(ErrorCode::Internal, "尚未完成握手")
         );
         assert_eq!(engine.composition(), "");
+    }
+
+    #[test]
+    fn reset_personal_before_hello_keeps_learning() {
+        let dir = temp_data_dir("prehello-reset");
+        make_store("保留詞")
+            .save(&dir.join("personal.json"))
+            .unwrap();
+        let mut engine = Engine::with_factory(
+            Arc::new(|| Session::new(SessionConfig::default())),
+            Some(dir),
+        );
+        engine.load_personal();
+        assert!(engine.personal_store().is_learned("保留詞"));
+
+        assert_eq!(
+            engine.handle(Request::ResetPersonal),
+            Response::error(ErrorCode::Internal, "尚未完成握手")
+        );
+        assert!(
+            engine.personal_store().is_learned("保留詞"),
+            "未握手的 reset_personal 不得清學習資料"
+        );
+        assert!(!engine.is_closing());
+
+        hello(&mut engine);
+        assert_eq!(
+            engine.handle(Request::ResetPersonal),
+            Response::Acknowledged { session: 0 }
+        );
+        assert!(!engine.personal_store().is_learned("保留詞"));
+    }
+
+    #[test]
+    fn shutdown_before_hello_is_rejected() {
+        let mut engine = Engine::new();
+        assert_eq!(
+            engine.handle(Request::Shutdown),
+            Response::error(ErrorCode::Internal, "尚未完成握手")
+        );
+        assert!(!engine.is_shutdown(), "未握手不得關引擎");
+        assert!(!engine.is_closing());
+
+        hello(&mut engine);
+        engine.handle(Request::Shutdown);
+        assert!(engine.is_shutdown(), "握手後才允許關引擎");
+    }
+
+    #[test]
+    fn drain_and_apply_settings_before_hello_are_rejected() {
+        let mut engine = Engine::new();
+        assert_eq!(
+            engine.handle(Request::Drain),
+            Response::error(ErrorCode::Internal, "尚未完成握手")
+        );
+        assert_eq!(
+            engine.handle(Request::ApplySettings {
+                settings: BTreeMap::new(),
+            }),
+            Response::error(ErrorCode::Internal, "尚未完成握手")
+        );
+        assert!(!engine.is_drain_done());
+        assert!(!engine.is_shutdown());
+    }
+
+    #[test]
+    fn connection_limit_rejects_new_connections() {
+        let mut engine = Engine::new();
+        engine.set_max_connections(1);
+        let first = engine.try_accept().expect("第一條連線應被接受");
+        assert!(engine.try_accept().is_none(), "超過上限要拒絕");
+        // 尚未交給 worker 就 drop（thread spawn 失敗）也要釋放名額。
+        drop(first);
+        assert!(engine.try_accept().is_some(), "drop 後要能再接受");
+
+        let mut first = engine
+            .try_accept()
+            .expect("第二條連線應被接受")
+            .into_engine();
+        first.finish_connection();
+        assert!(engine.try_accept().is_some(), "既有連線結束後要能再接受");
     }
 
     #[test]
