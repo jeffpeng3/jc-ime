@@ -16,10 +16,9 @@ use windows::Win32::UI::TextServices::{
     TF_ES_READWRITE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, GetGUIThreadInfo,
-    GetWindowLongPtrW, GetWindowThreadProcessId, KillTimer, RegisterClassW, SetTimer,
-    SetWindowLongPtrW, UnregisterClassW, GUITHREADINFO, GWLP_USERDATA, HWND_MESSAGE,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_TIMER,
+    CreateWindowExW, DefWindowProcW, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongPtrW,
+    GetWindowThreadProcessId, KillTimer, RegisterClassW, SetTimer, SetWindowLongPtrW,
+    GUITHREADINFO, GWLP_USERDATA, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_TIMER,
 };
 use windows_core::{implement, w, ComObject, IUnknownImpl};
 
@@ -141,18 +140,16 @@ impl CandidateWindow {
 
 impl Drop for CandidateWindow {
     fn drop(&mut self) {
-        unsafe {
-            set_window_userdata(self.hwnd, std::ptr::null());
-            let _ = DestroyWindow(self.hwnd);
-            // 同一行程還有多個 service 時會失敗，留給最後一個離開才移除。
-            let _ = UnregisterClassW(CLASS, Some(self.instance));
-        }
+        // 視窗與類別要在建立它的執行緒上銷毀；最後一個參考可能在別的執行緒放掉。
+        crate::window_destroy::destroy_on_owner(self.hwnd, CLASS, self.instance, "候選回呼視窗");
         log::object_destroyed();
     }
 }
 
 unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if msg == WM_SELECT_CANDIDATE {
+    if msg == crate::window_destroy::WM_DESTROY_OWNER_WINDOW {
+        crate::window_destroy::handle(hwnd, lp)
+    } else if msg == WM_SELECT_CANDIDATE {
         let _ = crate::guarded("CandidateClick", || {
             if let Some(service) = service_at(hwnd) {
                 service.select_candidate(wp.0 as u32, lp.0 as i64);

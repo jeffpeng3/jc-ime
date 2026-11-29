@@ -1049,6 +1049,32 @@ fn stale_async_result_is_discarded_after_generation_changes() {
 }
 
 #[test]
+fn selection_change_invalidates_the_field_cache() {
+    let _serial = crate::host_test_lock::serial();
+    invalidate();
+    init();
+    let view = window(w!("UnrealWindow"), 0);
+    let (ctx, control) = host_ctrl(
+        view,
+        view,
+        Scope::Scopes(vec![IS_DEFAULT]),
+        TS_SS_NOHIDDENTEXT,
+        0,
+    );
+    assert_eq!(field(Some(&ctx), 1, false), Field::Open);
+    // 同一個 context 把游標移到密碼欄：選取還沒有變更通知前仍可命中快取。
+    *control.borrow_mut() = Scope::Scopes(vec![IS_PASSWORD]);
+    assert_eq!(field(Some(&ctx), 1, false), Field::Open);
+    // 宿主結束 edit session 且回報選取變更（ITfTextEditSink::OnEndEdit）：
+    // 快取必須作廢，下一次按鍵重查就會看到密碼欄。
+    selection_changed(&ctx);
+    assert_eq!(field(Some(&ctx), 1, false), Field::Blocked);
+    unsafe {
+        let _ = DestroyWindow(view);
+    }
+}
+
+#[test]
 fn cached_secret_field_still_blocks_the_hotkey() {
     let _serial = crate::host_test_lock::serial();
     invalidate();

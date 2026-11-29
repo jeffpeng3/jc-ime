@@ -42,6 +42,9 @@ pub mod pipe;
 /// 候選窗的純版面（Linux 也編、也測）。
 pub mod candidate_layout;
 
+/// 候選窗呈現失敗的重試上限與軟體繪製退回（Linux 也編、也測）。
+pub mod render_fallback;
+
 /// 診斷紀錄、COM 邊界 `guarded`、物件計數。T7a 的過渡實作在 T6 改接這裡。
 pub mod log;
 
@@ -82,6 +85,8 @@ pub mod ui;
 pub mod ui_message;
 #[cfg(windows)]
 pub mod ui_window;
+#[cfg(windows)]
+pub mod window_destroy;
 
 pub use session::{
     response_to_reply, state_to_snapshot_value, to_jc_request, Client, Mode, Segment, Session,

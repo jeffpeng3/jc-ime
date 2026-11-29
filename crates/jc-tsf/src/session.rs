@@ -1712,6 +1712,24 @@ impl Session {
         self.id = 0;
     }
 
+    /// 是否還有引擎端的候選窗／選單狀態（含 `keep_candidates`）。
+    ///
+    /// 候選窗開著時 `navigating` 為 true；選字後即使組字片段已套用，
+    /// `navigating` 仍留著，直到 Escape 或游標離開（核心的 `keepCandidates`）。
+    pub fn candidates_open(&self) -> bool {
+        self.english_state.navigating || self.english_state.menu.is_some()
+    }
+
+    /// 失焦時丟掉引擎端的候選／選單狀態：送 Escape，與使用者按 Esc 同一條路。
+    ///
+    /// 沒有開著的候選或選單就不送，焦點變化不該為此啟動引擎。
+    pub fn clear_candidates(&mut self) -> Snapshot {
+        if !self.candidates_open() {
+            return Snapshot::default();
+        }
+        self.handle(json!({"type": "cancel"}))
+    }
+
     /// 送一個按鍵。
     pub fn key(&mut self, key: &str) -> Snapshot {
         self.key_with_flags(key, false, false)
@@ -3465,6 +3483,46 @@ mod tests {
         assert!(snap.reconnected);
         assert_eq!(snap.text(), "你ㄏ");
         let _ = s.handle(json!({"type": "cancel"}));
+    }
+
+    #[test]
+    fn clear_candidates_sends_escape_only_when_candidates_are_open() {
+        let (client, st) = mock_client(|request, _st| match request["op"].as_str() {
+            Some("hello") => Some(json!({"ok": true, "session": 1, "info": {}})),
+            Some("key") => Some(json!({"ok": true, "snapshot": {
+                "handled": true,
+                "preedit": [],
+                "candidates": {"items": []},
+                "navigating": false,
+                "menu": null,
+            }})),
+            _ => Some(json!({"ok": true})),
+        });
+        let mut s = Session::with_client(client);
+        // 選字後核心留著 keepCandidates：快照的 navigating 為 true，候選窗還開著。
+        s.english_state.navigating = true;
+        let snapshot = s.clear_candidates();
+        assert!(snapshot.ok, "失焦要收到引擎的回覆");
+        assert!(!s.candidates_open(), "Escape 之後不再有候選狀態");
+        let requests = st.lock().unwrap().requests.clone();
+        let key = requests
+            .iter()
+            .rev()
+            .find(|request| request["op"] == "key")
+            .expect("要送 Escape");
+        let parsed: jc_proto::Key =
+            serde_json::from_value(key["key"].clone()).expect("Escape 要是結構化 Key");
+        assert_eq!(parsed.code, jc_proto::KeyCode::Escape);
+
+        // 沒有候選／選單時不送：焦點變化不該為此啟動引擎。
+        let before = st.lock().unwrap().requests.len();
+        let snapshot = s.clear_candidates();
+        assert!(!snapshot.ok);
+        assert_eq!(
+            st.lock().unwrap().requests.len(),
+            before,
+            "沒有候選就不送 Escape"
+        );
     }
 
     #[test]

@@ -13,13 +13,13 @@
 //!   重導向點陣圖，把合成器畫的內容蓋掉。
 //! - TSF 的按鍵路徑是同步的、訊息迴圈沒在跑，所以更新後要 `InvalidateRect` 再
 //!   `UpdateWindow`，`WM_PAINT` 才會真的發生、畫面才會合成。
-//! - 初始化失敗只記一行日誌並收起，不在輸入路徑重試；下一次 Activate 再說。
+//! - 連續 3 次繪製失敗就退回 GDI 軟體繪製並記一次日誌；成功一次就重置計數。
 
 use std::ffi::c_void;
 
 use windows::Win32::Foundation::{
-    GetLastError, SetLastError, ERROR_SUCCESS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
-    WPARAM,
+    GetLastError, SetLastError, COLORREF, ERROR_SUCCESS, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
+    RECT, WPARAM,
 };
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F,
@@ -53,20 +53,22 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, UpdateWindow,
-    MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
+    BeginPaint, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect, GetMonitorInfoW,
+    GetStockObject, InvalidateRect, MonitorFromPoint, SelectObject, SetBkMode, SetTextColor,
+    UpdateWindow, DEFAULT_GUI_FONT, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, HGDIOBJ,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowRect, IsWindowVisible, LoadCursorW, PostMessageW, RegisterClassW,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, UnregisterClassW, CS_DROPSHADOW, CS_HREDRAW,
-    CS_VREDRAW, GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE,
-    SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_SHOWWINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_MOUSEACTIVATE,
-    WM_NCDESTROY, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_DROPSHADOW, CS_HREDRAW, CS_VREDRAW,
+    GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE, SM_CXSCREEN,
+    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
+    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCDESTROY,
+    WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows_core::{w, Interface, PCWSTR};
 
@@ -74,6 +76,7 @@ use crate::candidate_layout::{
     self, px_from_dip, Content, DipRect, Layout, Rect, TextStyle, BASE_DPI, CORNER_RADIUS,
 };
 use crate::log::{zlog, zlog_always};
+use crate::render_fallback::RenderRetry;
 use crate::ui::{UiMessage, WM_SELECT_CANDIDATE};
 
 const CLASS_NAME: PCWSTR = w!("jcCandidateUiWindow");
@@ -115,6 +118,34 @@ struct Palette {
 
 fn color(r: f32, g: f32, b: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r, g, b, a: 1.0 }
+}
+
+/// D2D 顏色轉 GDI 的 `COLORREF`（0x00BBGGRR）；軟體繪製用。
+fn gdi_color(color: D2D1_COLOR_F) -> COLORREF {
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
+    COLORREF(channel(color.r) | (channel(color.g) << 8) | (channel(color.b) << 16))
+}
+
+/// 版面的 DIP 矩形轉像素矩形。
+fn gdi_rect(rect: DipRect, scale: f32) -> RECT {
+    RECT {
+        left: (rect.left * scale).round() as i32,
+        top: (rect.top * scale).round() as i32,
+        right: (rect.right() * scale).round() as i32,
+        bottom: (rect.bottom() * scale).round() as i32,
+    }
+}
+
+/// 軟體繪製一行文字；單行、不處理 `&` 前置字元。
+unsafe fn gdi_text(hdc: HDC, text: &str, mut rect: RECT, color: COLORREF) {
+    let mut utf16: Vec<u16> = text.encode_utf16().collect();
+    SetTextColor(hdc, color);
+    DrawTextW(
+        hdc,
+        &mut utf16,
+        &mut rect,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
 }
 
 fn palette(dark: bool) -> Palette {
@@ -762,6 +793,10 @@ pub struct LocalWindow {
     dpi: u32,
     /// 初始化失敗：本次 Activate 內不再嘗試，避免每個鍵都撞一次 GPU。
     failed: bool,
+    /// 連續失敗後的呈現路徑；退回軟體繪製後不再重建 GPU 資源。
+    render: RenderRetry,
+    /// 目前的視窗是不是沒有轉向表面的軟體繪製視窗。
+    software: bool,
     paint: Paint,
     /// `SetWindowPos` 可能同步送來 `WM_DPICHANGED`；重入時直接忽略，避免遞迴。
     updating: bool,
@@ -780,21 +815,7 @@ impl LocalWindow {
                 lpszClassName: CLASS_NAME,
                 ..Default::default()
             });
-            let hwnd = CreateWindowExW(
-                // 沒有轉向表面：畫面全部由 DirectComposition 提供，避免先閃一格空白。
-                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
-                CLASS_NAME,
-                w!(""),
-                WS_POPUP,
-                0,
-                0,
-                1,
-                1,
-                None,
-                None,
-                Some(instance),
-                None,
-            )?;
+            let hwnd = Self::create_window(instance, false)?;
             let mut window = Box::new(LocalWindow {
                 hwnd,
                 instance,
@@ -806,12 +827,64 @@ impl LocalWindow {
                 dark: false,
                 dpi: BASE_DPI,
                 failed: false,
+                render: RenderRetry::default(),
+                software: false,
                 paint: Paint::None,
                 updating: false,
             });
             // Box 的內容不會再搬動，USERDATA 指向穩定的位址。
             set_userdata(hwnd, &mut *window as *mut LocalWindow as isize);
             Ok(window)
+        }
+    }
+
+    /// 建立候選窗；GPU 模式沒有轉向表面，畫面全部由 DirectComposition 提供，
+    /// 避免先閃一格空白。退回軟體繪製時要一般的視窗，系統才會有可畫的轉向表面。
+    unsafe fn create_window(instance: HINSTANCE, software: bool) -> windows_core::Result<HWND> {
+        let mut ex = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        if !software {
+            ex |= WS_EX_NOREDIRECTIONBITMAP;
+        }
+        CreateWindowExW(
+            ex,
+            CLASS_NAME,
+            w!(""),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            Some(instance),
+            None,
+        )
+    }
+
+    /// 連續失敗達上限：改成軟體繪製，重建一個有轉向表面的視窗。
+    ///
+    /// `WS_EX_NOREDIRECTIONBITMAP` 只能在建立時指定，所以不能只把 `graphics`
+    /// 丟掉；舊視窗換成一般視窗，之後的 `WM_PAINT` 走 GDI。
+    fn fallback_to_software(&mut self, hr: u32, failures: u32) {
+        zlog_always!("ui: 候選窗連續 {failures} 次繪製失敗（hr={hr:#010x}），退回軟體繪製");
+        self.graphics = None;
+        self.layout = None;
+        self.software = true;
+        let old = self.hwnd;
+        set_userdata(old, 0);
+        match unsafe { Self::create_window(self.instance, true) } {
+            Ok(hwnd) => {
+                self.hwnd = hwnd;
+                self.visible = false;
+                unsafe {
+                    set_userdata(hwnd, &mut *self as *mut LocalWindow as isize);
+                    let _ = DestroyWindow(old);
+                }
+            }
+            Err(error) => {
+                self.failed = true;
+                zlog_always!("ui: 候選窗建立軟體繪製視窗失敗，改為不顯示（{error}）");
+            }
         }
     }
 
@@ -911,16 +984,25 @@ impl LocalWindow {
         // 呈現資源用最終像素尺寸建立；surface 尺寸固定，先建小尺寸沒有意義。
         let width = size.0.max(1) as u32;
         let height = size.1.max(1) as u32;
-        if self.graphics.is_none() {
+        if self.graphics.is_none() && !self.software {
             match Graphics::new(self.hwnd, self.dark, width, height, dpi) {
                 Ok(graphics) => self.graphics = Some(graphics),
                 Err(error) => {
-                    self.failed = true;
+                    let hr = error.code().0 as u32;
+                    let fallback = self.render.failed();
                     zlog_always!(
-                        "ui: 候選窗 Direct2D 初始化失敗，改為不顯示（hr={:#010x} {error}）",
-                        error.code().0 as u32
+                        "ui: 候選窗 Direct2D 初始化失敗 hr={hr:#010x} {error} 連續第 {} 次",
+                        self.render.consecutive()
                     );
-                    self.hide();
+                    if fallback {
+                        self.fallback_to_software(hr, self.render.consecutive());
+                        if !self.failed {
+                            // 軟體視窗已建好，重跑一次這次的呈現。
+                            return self.present_inner(message);
+                        }
+                    } else {
+                        self.hide();
+                    }
                     return Ok(());
                 }
             }
@@ -951,7 +1033,14 @@ impl LocalWindow {
             let _ = UpdateWindow(self.hwnd);
         }
         if let Paint::Failed(hr) = self.paint {
-            zlog_always!("ui: 候選窗繪製失敗 hr={:#010x}，改為不顯示", hr);
+            if !self.software && self.render.failed() {
+                self.fallback_to_software(hr, self.render.consecutive());
+                if !self.failed {
+                    return self.present_inner(message);
+                }
+            } else {
+                zlog_always!("ui: 候選窗繪製失敗 hr={hr:#010x}，改為不顯示");
+            }
             self.hide();
             return Ok(());
         }
@@ -1097,10 +1186,15 @@ impl LocalWindow {
                 self.paint = Paint::Failed(error.0);
                 return;
             }
-            let result = self.paint_inner();
+            let result = if self.software {
+                self.paint_software(hdc)
+            } else {
+                self.paint_inner()
+            };
             let _ = EndPaint(self.hwnd, &ps);
             match result {
                 Ok(()) => {
+                    self.render.succeeded();
                     let (present_hr, commit_hr) = self
                         .graphics
                         .as_ref()
@@ -1122,6 +1216,87 @@ impl LocalWindow {
                 }
             }
         }
+    }
+
+    /// 軟體繪製：沒有 D2D 時用 GDI 把候選清單畫成純文字。
+    ///
+    /// 版面仍由 DirectWrite 量（只是量測，不需 GPU）；這裡只把算好的
+    /// `Layout` 用系統字型畫到視窗的轉向表面上。
+    unsafe fn paint_software(&mut self, hdc: HDC) -> windows_core::Result<()> {
+        let palette = palette(self.dark);
+        let mut rc = RECT::default();
+        GetClientRect(self.hwnd, &mut rc)?;
+        let background = CreateSolidBrush(gdi_color(palette.background));
+        FillRect(hdc, &rc, background);
+        let _ = DeleteObject(HGDIOBJ(background.0));
+        SetBkMode(hdc, TRANSPARENT);
+        let Some(layout) = self.layout.as_ref() else {
+            return Ok(());
+        };
+        let scale = self.dpi as f32 / BASE_DPI as f32;
+        if let Some(index) = layout.highlighted {
+            if let Some(rect) = layout.row_highlight(index) {
+                let brush = CreateSolidBrush(gdi_color(palette.highlight));
+                let highlight = gdi_rect(rect, scale);
+                FillRect(hdc, &highlight, brush);
+                let _ = DeleteObject(HGDIOBJ(brush.0));
+            }
+        }
+        let font = GetStockObject(DEFAULT_GUI_FONT);
+        let old = SelectObject(hdc, font);
+        if let Some(title) = layout.title.as_ref() {
+            gdi_text(
+                hdc,
+                &title.text,
+                gdi_rect(title.rect, scale),
+                gdi_color(palette.dim),
+            );
+        }
+        for tab in &layout.tabs {
+            let color = if tab.selected {
+                palette.text
+            } else {
+                palette.dim
+            };
+            gdi_text(hdc, &tab.text, gdi_rect(tab.rect, scale), gdi_color(color));
+        }
+        for line in &layout.header {
+            gdi_text(
+                hdc,
+                &line.text,
+                gdi_rect(line.rect, scale),
+                gdi_color(palette.dim),
+            );
+        }
+        for (index, row) in layout.rows.iter().enumerate() {
+            let highlighted = layout.highlighted == Some(index);
+            let color = if highlighted {
+                palette.highlight_text
+            } else {
+                palette.text
+            };
+            let mut text = String::new();
+            if let Some(key) = row.key.as_ref() {
+                text.push_str(&key.text);
+                text.push(' ');
+            }
+            text.push_str(&row.text);
+            if !row.note.is_empty() {
+                text.push_str("  ");
+                text.push_str(&row.note);
+            }
+            gdi_text(hdc, &text, gdi_rect(row.rect, scale), gdi_color(color));
+        }
+        if let Some(pager) = layout.pager.as_ref() {
+            gdi_text(
+                hdc,
+                &pager.text,
+                gdi_rect(pager.rect, scale),
+                gdi_color(palette.dim),
+            );
+        }
+        SelectObject(hdc, old);
+        Ok(())
     }
 
     fn paint_inner(&mut self) -> windows_core::Result<()> {
@@ -1198,11 +1373,8 @@ impl Drop for LocalWindow {
         // 先放掉呈現資源（它持有這個 hwnd 的合成目標），再銷毀視窗。
         self.graphics = None;
         set_userdata(self.hwnd, 0);
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
-            // 同一行程還有多個 service 時會失敗，留給最後一個離開才移除。
-            let _ = UnregisterClassW(CLASS_NAME, Some(self.instance));
-        }
+        // 視窗與類別在建立它的執行緒銷毀；最後一個參考可能在別的執行緒放掉。
+        crate::window_destroy::destroy_on_owner(self.hwnd, CLASS_NAME, self.instance, "候選窗");
     }
 }
 
@@ -1228,6 +1400,9 @@ unsafe fn window_proc_inner(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
         pointer.as_mut()
     };
     match message {
+        crate::window_destroy::WM_DESTROY_OWNER_WINDOW => unsafe {
+            crate::window_destroy::handle(hwnd, lparam)
+        },
         // 點候選窗不啟動、不搶焦點；TSF 的焦點文件因此不會被換掉。
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONDOWN => {

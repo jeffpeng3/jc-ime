@@ -32,13 +32,14 @@ use windows::Win32::System::Variant::{VariantClear, VARIANT, VT_I4};
 use windows::Win32::UI::TextServices::{
     ITfCompartment, ITfCompartmentEventSink, ITfCompartmentEventSink_Impl, ITfCompartmentMgr,
     ITfComposition, ITfCompositionSink, ITfCompositionSink_Impl, ITfContext, ITfContextView,
-    ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfDocumentMgr, ITfKeyEventSink,
-    ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfLangBarItem, ITfLangBarItemButton, ITfLangBarItemMgr,
-    ITfSource, ITfTextInputProcessor, ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl,
-    ITfTextInputProcessor_Impl, ITfTextLayoutSink, ITfTextLayoutSink_Impl, ITfThreadMgr,
-    ITfThreadMgrEventSink, ITfThreadMgrEventSink_Impl, ITfUIElementMgr, TfLayoutCode,
-    GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, TF_INVALID_COOKIE, TF_LC_DESTROY, TF_TMAE_COMLESS,
-    TF_TMAE_CONSOLE, TF_TMAE_SECUREMODE, TF_TMAE_UIELEMENTENABLEDONLY, TF_TMF_IMMERSIVEMODE,
+    ITfDisplayAttributeProvider, ITfDisplayAttributeProvider_Impl, ITfDocumentMgr, ITfEditRecord,
+    ITfKeyEventSink, ITfKeyEventSink_Impl, ITfKeystrokeMgr, ITfLangBarItem, ITfLangBarItemButton,
+    ITfLangBarItemMgr, ITfSource, ITfTextEditSink, ITfTextEditSink_Impl, ITfTextInputProcessor,
+    ITfTextInputProcessorEx, ITfTextInputProcessorEx_Impl, ITfTextInputProcessor_Impl,
+    ITfTextLayoutSink, ITfTextLayoutSink_Impl, ITfThreadMgr, ITfThreadMgrEventSink,
+    ITfThreadMgrEventSink_Impl, ITfUIElementMgr, TfLayoutCode, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
+    TF_INVALID_COOKIE, TF_LC_DESTROY, TF_TMAE_COMLESS, TF_TMAE_CONSOLE, TF_TMAE_SECUREMODE,
+    TF_TMAE_UIELEMENTENABLEDONLY, TF_TMF_IMMERSIVEMODE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowThreadProcessId, IsChild, MB_OK,
@@ -275,6 +276,7 @@ fn bell() {
     ITfThreadMgrEventSink,
     ITfDisplayAttributeProvider,
     ITfTextLayoutSink,
+    ITfTextEditSink,
     ITfCompartmentEventSink
 )]
 pub struct TextService {
@@ -333,6 +335,8 @@ struct State {
     anchor: Option<RECT>,
     recent: Option<(HWND, RECT)>,
     layout_sink: Option<(ITfContext, u32)>,
+    /// 焦點 context 的 `ITfTextEditSink`：選取變更時作廢隱私快取（不靠 TTL）。
+    focus_sink: Option<(ITfContext, u32)>,
     notes: caret::Notes,
     openclose: Option<(ITfCompartment, u32)>,
     openclose_value: i32,
@@ -459,6 +463,7 @@ impl TextService {
                 anchor: None,
                 recent: None,
                 layout_sink: None,
+                focus_sink: None,
                 notes: caret::Notes::default(),
                 openclose: None,
                 openclose_value: 0,
@@ -544,7 +549,7 @@ impl TextService_Impl {
         }
         // 引擎端取消組字：未送出的 commit 丟掉，組字區與底線一併收掉。
         // 沒有 context 或引擎沒回應時只剩下面幾行的外殼狀態重設。
-        self.finish(ctx, "cancel");
+        let _ = self.finish(ctx, "cancel");
         // 候選窗與版面通知（edit session 參照）。
         self.forget_candidates();
         let Ok(mut st) = self.state.try_borrow_mut() else {
@@ -1045,6 +1050,42 @@ impl TextService_Impl {
                 .once(&format!("advise {:#x}", e.code().0), || {
                     Some(format!("無法註冊 OnLayoutChange：{}", e.code()))
                 }),
+        }
+    }
+
+    /// 追蹤焦點 context 的 edit session 結束：選取真的變了才作廢隱私快取。
+    ///
+    /// `ITfTextEditSink::OnEndEdit` 帶的 edit record 有「選取是否變更」的旗標，
+    /// 不必自己比對範圍。訂閱失敗時這個 context 不快取（每鍵重查），
+    /// 正確性不依賴時間。
+    fn watch_focus_edits(&self, ctx: Option<&ITfContext>) {
+        let current = self.state.borrow_mut().focus_sink.take();
+        if let Some((watched, cookie)) = current {
+            if Some(&watched) == ctx {
+                self.state.borrow_mut().focus_sink = Some((watched, cookie));
+                return;
+            }
+            if let Ok(source) = watched.cast::<ITfSource>() {
+                let _ = unsafe { source.UnadviseSink(cookie) };
+            }
+        }
+        let Some(ctx) = ctx else { return };
+        let sink: ITfTextEditSink = self.to_interface();
+        match ctx
+            .cast::<ITfSource>()
+            .and_then(|source| unsafe { source.AdviseSink(&ITfTextEditSink::IID, &sink) })
+        {
+            Ok(cookie) => {
+                privacy::set_cacheable(ctx, true);
+                self.state.borrow_mut().focus_sink = Some((ctx.clone(), cookie));
+            }
+            Err(error) => {
+                privacy::set_cacheable(ctx, false);
+                zlog_always!(
+                    "隱私快取：無法訂閱選取變更（{:#010x} {error}），這個 context 不快取、每鍵重查",
+                    error.code().0 as u32
+                );
+            }
         }
     }
 
@@ -1602,7 +1643,9 @@ impl TextService_Impl {
     }
 
     /// 結束目前組字：commit（失焦、停用）或 cancel（應用程式自行終止組字）。
-    fn finish(&self, ctx: Option<&ITfContext>, kind: &str) {
+    ///
+    /// 回傳送出的文字；沒有組字或正在請相容層完成時回 `None`。
+    fn finish(&self, ctx: Option<&ITfContext>, kind: &str) -> Option<String> {
         // 組字收尾後不再補送ライブ変換。
         self.cancel_ja_live_idle();
         let (composing, completing) = {
@@ -1610,19 +1653,21 @@ impl TextService_Impl {
             (st.composing, st.completing.is_some())
         };
         if !composing {
-            return;
+            return None;
         }
         if completing {
             // 正在請相容層完成組字（#66）：焦點變化不能在這時送出或改文件，組字由 complete_via_cuas 收尾。
             zdebug!("相容層完成組字中，略過 {}", kind);
-            return;
+            return None;
         }
         let snapshot = self
             .state
             .borrow_mut()
             .session
             .handle(json!({"type": kind}));
+        let committed = (!snapshot.commit.is_empty()).then(|| snapshot.commit.clone());
         self.present(ctx, &snapshot);
+        committed
     }
 
     /// IMM32 程式裡把組字經系統相容層送出（#66）：引擎 commit（學習在這裡）→ 組字區換成送出文字、
@@ -1906,7 +1951,7 @@ impl TextService_Impl {
                 }
                 return self.complete_and_repost(ctx, vk, lparam);
             }
-            self.finish(ctx, "commit");
+            let _ = self.finish(ctx, "commit");
         }
         false
     }
@@ -2140,8 +2185,81 @@ impl TextService_Impl {
         }
     }
 
+    /// 失焦／停用：先把組字送出，再把與這個焦點綁定的狀態清乾淨。
+    ///
+    /// 使用者定案：不管候選窗開著與否，一律送出組字區。`eaten`（用 vk 當 key）
+    /// 若不清，回到同一個視窗時同一個鍵會被誤判成「這一鍵已被吃掉」。
+    fn leave_focus(&self, reason: &str) -> Option<String> {
+        // 先取得組字／焦點所在的 context：清掉 thread focus 之後就查不到。
+        let ctx = self
+            .composition_context()
+            .or_else(|| self.focused_context());
+        let committed = self.finish(ctx.as_ref(), "commit");
+        if let Some(ctx) = ctx.as_ref() {
+            privacy::forget_context(ctx);
+        }
+        // 引擎端的候選／選單狀態（含核心的 keepCandidates）用 Escape 清掉，
+        // 與使用者按 Esc 同一條路。
+        let (open, menu, navigating, completing) = {
+            let st = self.state.borrow();
+            (
+                st.navigating || st.menu_open || st.session.candidates_open(),
+                st.session.english_state.menu.is_some() || st.menu_open,
+                st.navigating,
+                st.completing.is_some(),
+            )
+        };
+        if open && !completing {
+            let snapshot = self.state.borrow_mut().session.clear_candidates();
+            zlog_always!(
+                "失焦({reason})：清除引擎候選狀態 ok={} menu={} navigating={}",
+                snapshot.ok,
+                snapshot.menu.is_some(),
+                snapshot.navigating
+            );
+        }
+        self.forget_candidates();
+        self.watch_focus_edits(None);
+        let eaten = {
+            let mut st = self.state.borrow_mut();
+            let eaten = st.eaten.len();
+            st.eaten.clear();
+            st.focused_doc = None;
+            st.right_shift = keys::ShiftTap::default();
+            st.left_shift = keys::ShiftTap::default();
+            st.selection = None;
+            st.navigating = false;
+            st.menu_open = false;
+            st.left_from = None;
+            // 讓還在飛的非同步重查作廢。
+            st.revision = st.revision.wrapping_add(1).max(1);
+            eaten
+        };
+        // 清掉 thread focus：熱鍵與下一次按鍵都拿不到舊文件，
+        // 不會對已離開的文件開選單。
+        let thread_mgr = self.state.borrow().thread_mgr.clone();
+        if let Some(thread_mgr) = thread_mgr {
+            if let Err(error) = unsafe { thread_mgr.SetFocus(None::<&ITfDocumentMgr>) } {
+                zlog_always!(
+                    "失焦({reason})：清除 thread focus 失敗：{error}（HRESULT {:#010x}）",
+                    error.code().0 as u32
+                );
+            }
+        }
+        zlog_always!(
+            "失焦({reason})：送出組字 {} 字，清 eaten={} navigating={} menu={} 候選窗／focus 快取／thread focus",
+            committed.as_deref().map(|text| text.chars().count()).unwrap_or(0),
+            eaten,
+            navigating,
+            menu
+        );
+        // 一般 log 不含文字；要對照實際送出內容時開 tsf-debug。
+        zdebug!("失焦({reason})：commit 內容={:?}", committed);
+        committed
+    }
+
     fn leave_document(&self, previous: Option<&ITfContext>, focused: bool) {
-        self.finish(previous, "commit");
+        let _ = self.finish(previous, "commit");
         self.forget_candidates();
         let changed = {
             let mut st = self.state.borrow_mut();
@@ -2376,10 +2494,8 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             self.activated.set(false);
             // 讓還在飛的非同步 probe 結果作廢，避免 callback 回來更新已離開的欄位。
             privacy::invalidate();
-            let ctx = self.focused_context();
-            self.finish(ctx.as_ref(), "commit");
-            self.cancel_ja_live_idle();
-            self.forget_candidates();
+            // 與失焦同一條路：送出組字、關候選窗、清 navigating／選單／eaten／快取／thread focus。
+            let _ = self.leave_focus("Deactivate");
             // 只清 UI／composition／callback，**不清 session，也不拆它的 IPC client**。
             // 這樣第二次 Activate 不會從零重建 worker，也不會踩到 TF_E_NOLOCK 後把 worker 拆掉。
             let (tm, tid, cookie) = {
@@ -2474,31 +2590,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 let _ = self.state.borrow_mut().session.refresh_bindings();
             } else {
                 self.release_hotkeys();
-                // 先記住舊文件：清掉 thread focus 之後 focused_context 就回 None。
-                let previous = self.focused_context();
-                if let Some(ctx) = previous.as_ref() {
-                    privacy::forget_context(ctx);
-                }
-                {
-                    let mut st = self.state.borrow_mut();
-                    st.focused_doc = None;
-                    st.right_shift = keys::ShiftTap::default();
-                    st.left_shift = keys::ShiftTap::default();
-                    st.selection = None;
-                    st.navigating = false;
-                }
-                // 失焦時清掉 thread focus：熱鍵與下一次按鍵都拿不到舊文件，
-                // 不會對已離開的文件開選單。
-                let thread_mgr = self.state.borrow().thread_mgr.clone();
-                if let Some(thread_mgr) = thread_mgr {
-                    if let Err(error) = unsafe { thread_mgr.SetFocus(None::<&ITfDocumentMgr>) } {
-                        zdebug!(
-                            "失焦：清除 thread focus 失敗：{error}（HRESULT {:#010x}）",
-                            error.code().0 as u32
-                        );
-                    }
-                }
-                self.forget_candidates();
+                // 失焦：送出組字，清掉候選窗、navigating、選單、eaten、focus 快取
+                // 與 thread focus。回到視窗時同一個鍵才不會被當成已吃。
+                let _ = self.leave_focus("OnSetFocus(false)");
             }
             Ok(())
         })
@@ -2974,6 +3068,9 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
             if focus.as_ref().is_some() {
                 let _ = self.state.borrow_mut().session.refresh_bindings();
             }
+            // 焦點 context 的選取變更通知：隱私快取靠它失效，不靠 TTL。
+            let focused = focus.as_ref().and_then(|d| unsafe { d.GetTop().ok() });
+            self.watch_focus_edits(focused.as_ref());
             let owner = self.composition_document();
             let can_wait = self.state.borrow().callback.is_some();
             let step = focus_step(focus.as_ref(), owner.as_ref(), previous, can_wait);
@@ -2986,6 +3083,36 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
     }
     fn OnPopContext(&self, _pic: Ref<ITfContext>) -> windows_core::Result<()> {
         crate::guarded("OnPopContext", || Ok(()))
+    }
+}
+
+impl ITfTextEditSink_Impl for TextService_Impl {
+    /// 宿主（或我們自己）結束一次 edit session：選取真的變了才作廢隱私快取。
+    ///
+    /// 我們自己套用組字時（`applying > 0`）不動快取：那段期間的選取變化是
+    /// 組字造成的，下一鍵在同一個欄位，不該每鍵重查。edit record 讀不到時
+    /// 往保守方向走（當成有變更），寧可重查也不要沿用舊欄位的結果。
+    fn OnEndEdit(
+        &self,
+        pic: Ref<ITfContext>,
+        _ec: u32,
+        record: Ref<ITfEditRecord>,
+    ) -> windows_core::Result<()> {
+        crate::guarded("OnEndEdit", || {
+            if self.applying.get() > 0 {
+                return Ok(());
+            }
+            let changed = record
+                .as_ref()
+                .and_then(|record| unsafe { record.GetSelectionStatus() }.ok())
+                .is_none_or(|changed| changed.as_bool());
+            if changed {
+                if let Some(ctx) = pic.as_ref() {
+                    privacy::selection_changed(ctx);
+                }
+            }
+            Ok(())
+        })
     }
 }
 

@@ -86,7 +86,7 @@ impl ITfContext_Impl for Ctx_Impl {
         no()
     }
     fn GetStatus(&self) -> R<TS_STATUS> {
-        no()
+        Ok(TS_STATUS::default())
     }
     fn GetProperty(&self, _: *const GUID) -> R<ITfProperty> {
         no()
@@ -403,6 +403,43 @@ fn settling_with_a_dead_range_commits_to_the_original() {
     service.settle_focus();
     assert!(edits_a.get() > 0, "組字要送到 A");
     assert_eq!(edits_b.get(), 0);
+    service.state.borrow_mut().callback = None;
+}
+
+#[test]
+fn focus_loss_commits_and_clears_eaten_candidates_and_menu() {
+    let _serial = crate::host_test_lock::serial();
+    // 組字中切走視窗：組字要送出，eaten／navigating／選單要清掉。
+    // eaten 不清的話，回到同一個視窗時同一個鍵會被誤判成「已被吃掉」。
+    let Some((service, _doc_a, edits_a, doc_b, _)) = composing_in_a() else {
+        return;
+    };
+    {
+        let mut st = service.state.borrow_mut();
+        st.navigating = true;
+        st.menu_open = true;
+        st.eaten.insert(0x41);
+        st.selection = None;
+        st.focused_doc = Some(doc_b.clone());
+    }
+    let committed = service.leave_focus("test");
+    assert_eq!(committed.as_deref(), Some("ㄋ"), "失焦要送出組字內容");
+    assert!(edits_a.get() > 0, "組字要送到組字所在的 context");
+    let st = service.state.borrow();
+    assert!(!st.composing, "送出後不再組字");
+    assert!(st.eaten.is_empty(), "eaten 要清空");
+    assert!(!st.navigating, "navigating 要清掉");
+    assert!(!st.menu_open, "選單狀態要清掉");
+    assert!(st.focused_doc.is_none(), "focus 快取要清掉");
+    assert!(st.shown.is_none(), "候選窗狀態要清掉");
+    assert!(st.left_from.is_none());
+    drop(st);
+    // 走一次公開的失焦入口；狀態已清，不會再送出任何內容。
+    let keys: ITfKeyEventSink = service.to_interface();
+    unsafe { keys.OnSetFocus(false) }.unwrap();
+    // 回到視窗後同一個鍵：OnTestKeyUp 不能回「這一鍵已吃」。
+    let eaten = unsafe { keys.OnTestKeyUp(None::<&ITfContext>, WPARAM(0x41), LPARAM(0)) }.unwrap();
+    assert!(!eaten.as_bool(), "失焦後同一個鍵不能被當成已吃");
     service.state.borrow_mut().callback = None;
 }
 

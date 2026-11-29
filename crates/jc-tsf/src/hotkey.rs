@@ -1069,9 +1069,14 @@ mod win {
                     if !pointer.is_null() {
                         drop(Box::from_raw(pointer));
                     }
-                    let _ = DestroyWindow(self.target);
-                    let _ = UnregisterClassW(TARGET_CLASS, Some(self.instance));
                 }
+                // 轉送視窗由 UI 執行緒建立；Drop 可能在別的執行緒上跑。
+                crate::window_destroy::destroy_on_owner(
+                    self.target,
+                    TARGET_CLASS,
+                    self.instance,
+                    "熱鍵轉送視窗",
+                );
                 self.target = HWND::default();
             }
         }
@@ -1084,6 +1089,9 @@ mod win {
         lparam: LPARAM,
     ) -> LRESULT {
         match message {
+            crate::window_destroy::WM_DESTROY_OWNER_WINDOW => {
+                crate::window_destroy::handle(hwnd, lparam)
+            }
             WM_FORWARD_HOTKEY => {
                 let _ = crate::guarded("HotkeyForward", || {
                     let pointer = userdata(hwnd) as *const TargetCtx;

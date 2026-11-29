@@ -6,10 +6,9 @@
 //! 提供過渡實作；T6 接到 TSF 生命週期時改指向真正的 `crate::*`。
 
 use std::cell::Cell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{E_FAIL, E_NOTIMPL, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::CoTaskMemFree;
 
@@ -58,20 +57,23 @@ pub struct ProbeContext {
 /// 所以同一個 session 裡的帳號欄與密碼欄各自分開，不會互相污染。
 /// 放在 privacy module-level 而不是 `service::State`：非同步 edit session callback 可能在
 /// state 借用期間或不同堆疊回來，用全域 Mutex 避免 RefCell 重入，也不必讓 callback 持有
-/// TextService 參考。Deactivate／focus 離開時用 [`invalidate`]／[`forget_context`] 作廢。
+/// TextService 參考。Deactivate／focus 離開時用 [`invalidate`]／[`forget_context`] 作廢；
+/// 同一 context 內的選取變更用 [`selection_changed`] 作廢（沒有固定 TTL）。
 static FIELD_CACHE: OnceLock<Mutex<FieldCache>> = OnceLock::new();
-/// 每次 focus 離開或 Deactivate 就 +1。非同步 callback 帶著 probe 開始時的 generation 回來，
-/// 比對不上就丟掉結果，避免舊欄位的結果蓋到新欄位。
+/// 每次 focus 離開、選取變更或 Deactivate 就 +1。非同步 callback 帶著 probe 開始時的
+/// generation 回來，比對不上就丟掉結果，避免舊欄位的結果蓋到新欄位。
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 
+/// 無法收到選取變更通知（`ITfTextEditSink` 訂閱失敗）的 context：不快取，每鍵重查。
+/// 快取的正確性靠「選取變更就作廢」，收不到通知時只能用重查換正確。
+static NO_CACHE: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+
 const CACHE_LIMIT: usize = 32;
-const CACHE_TTL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug)]
 struct CachedField {
     field: Field,
     generation: u64,
-    expires: Instant,
 }
 
 #[derive(Debug)]
@@ -104,14 +106,15 @@ fn context_key(ctx: &ITfContext) -> usize {
     ctx.as_raw() as usize
 }
 
-/// 命中回傳該 context 上一次 probe 的欄位；過期、generation 落後或沒有資料回 None。
+/// 命中回傳該 context 上一次 probe 的欄位；generation 落後或沒有資料回 None。
+///
+/// 正確性靠事件：焦點離開、選取變更（`ITfTextEditSink::OnEndEdit`）都會讓 epoch +1，
+/// 舊結果自然失效。不再用固定 TTL 當正確性依據。
 fn cached_field(key: usize) -> Option<Field> {
     let current = epoch();
     let mut cache = field_cache();
     let stale = match cache.entries.get(&key) {
-        Some(entry) if entry.generation == current && entry.expires > Instant::now() => {
-            return Some(entry.field)
-        }
+        Some(entry) if entry.generation == current => return Some(entry.field),
         _ => true,
     };
     if stale {
@@ -121,20 +124,38 @@ fn cached_field(key: usize) -> Option<Field> {
     None
 }
 
+/// 這個 context 能不能用快取：收不到選取變更通知時一律重查。
+fn cache_allowed(key: usize) -> bool {
+    !NO_CACHE
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&key)
+}
+
+/// 標記某個 context 有沒有可用的選取變更通知（`ITfTextEditSink`）。
+///
+/// 訂閱成功才信任快取；失敗時不快取，下一次按鍵直接重查。
+pub(crate) fn set_cacheable(ctx: &ITfContext, allowed: bool) {
+    let key = context_key(ctx);
+    let mut disabled = NO_CACHE
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if allowed {
+        disabled.remove(&key);
+    } else {
+        disabled.insert(key);
+    }
+}
+
 /// probe 明確得到結果時寫入 cache；非同步 callback 回來時 generation 已變就丟掉。
 fn cache_field(key: usize, field: Field, generation: u64) {
-    if generation != epoch() {
+    if generation != epoch() || !cache_allowed(key) {
         return;
     }
     let mut cache = field_cache();
-    cache.entries.insert(
-        key,
-        CachedField {
-            field,
-            generation,
-            expires: Instant::now() + CACHE_TTL,
-        },
-    );
+    cache.entries.insert(key, CachedField { field, generation });
     cache.order.retain(|k| *k != key);
     cache.order.push_back(key);
     while cache.entries.len() > CACHE_LIMIT {
@@ -156,12 +177,34 @@ pub(crate) fn forget_context(ctx: &ITfContext) {
     cache.order.retain(|k| *k != key);
 }
 
+/// 選取範圍變更（宿主回報的 edit session 結束且選取有動）：作廢這個 context 的欄位結果。
+///
+/// 同一份文件把游標從一般欄位移到密碼欄時，context 不變、選取變了；不快取失效
+/// 就會在時限內繼續回 Open。
+pub(crate) fn selection_changed(ctx: &ITfContext) {
+    EPOCH.fetch_add(1, Ordering::Relaxed);
+    let key = context_key(ctx);
+    let mut cache = field_cache();
+    let stale = cache.entries.remove(&key).is_some();
+    cache.order.retain(|k| *k != key);
+    zdebug!(
+        "隱私快取：選取變更，作廢 ctx={:#x} 的欄位結果 cached={}",
+        key,
+        stale
+    );
+}
+
 /// 全部作廢（Deactivate）：epoch +1 讓所有還在飛的非同步結果失效，並清空 cache。
 pub(crate) fn invalidate() {
     EPOCH.fetch_add(1, Ordering::Relaxed);
     let mut cache = field_cache();
     cache.entries.clear();
     cache.order.clear();
+    NO_CACHE
+        .get_or_init(|| Mutex::new(HashSet::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
 }
 
 /// `ui_less`：本執行緒以 TF_TMAE_UIELEMENTENABLEDONLY 啟用（自行繪製候選的宿主，例如遊戲，#86）。
@@ -170,7 +213,7 @@ pub fn field(ctx: Option<&ITfContext>, client: u32, ui_less: bool) -> Field {
 }
 
 /// 停用或唯讀的 context 明確 Blocked，不受 cache 影響；順手把結果寫入 cache。
-fn disabled_field(ctx: &ITfContext, key: usize) -> Option<Field> {
+fn disabled_field(ctx: &ITfContext, key: usize, cache: bool) -> Option<Field> {
     let reason = disabled_reason(ctx)?;
     // 程式自己停用了輸入法（例如 ImmAssociateContext(NULL)、唯讀文件）：同其他輸入法不組字。每個行程每種原因記一次（#257）。
     log::once(&format!(
@@ -178,7 +221,9 @@ fn disabled_field(ctx: &ITfContext, key: usize) -> Option<Field> {
         reason,
         log::exe_name()
     ));
-    cache_field(key, Field::Blocked, epoch());
+    if cache {
+        cache_field(key, Field::Blocked, epoch());
+    }
     Some(Field::Blocked)
 }
 
@@ -211,7 +256,8 @@ pub fn field_at(
     let field = match ctx {
         Some(ctx) => {
             let key = context_key(ctx);
-            if let Some(field) = disabled_field(ctx, key) {
+            let cache = cache_allowed(key);
+            if let Some(field) = disabled_field(ctx, key, cache) {
                 zlog!(
                     "field_at callback={} vk={} source=disabled field={:?} ctx={:#x}",
                     context.callback,
@@ -220,7 +266,7 @@ pub fn field_at(
                     key
                 );
                 field
-            } else if let Some(field) = cached_field(key) {
+            } else if let Some(field) = cache.then(|| cached_field(key)).flatten() {
                 zlog!(
                     "field_at callback={} vk={} source=cache field={:?} ctx={:#x}",
                     context.callback,
@@ -230,7 +276,16 @@ pub fn field_at(
                 );
                 field
             } else {
-                let field = probe(ctx, client, ui_less, context, key);
+                // 快取沒有資料（第一次、選取剛變更或收不到變更通知）：重查；
+                // 查不到一律回 Open（保守）。
+                zdebug!(
+                    "field_at callback={} vk={} source=probe cache={} field=重查 ctx={:#x}",
+                    context.callback,
+                    vk_label(),
+                    cache,
+                    key
+                );
+                let field = probe(ctx, client, ui_less, context, key, cache);
                 zlog!(
                     "field_at callback={} vk={} source=probe field={:?} ctx={:#x}",
                     context.callback,
@@ -281,6 +336,7 @@ fn probe(
     ui_less: bool,
     context: &ProbeContext,
     key: usize,
+    cache: bool,
 ) -> Field {
     unsafe {
         object_created();
@@ -291,6 +347,7 @@ fn probe(
             ui_less,
             key,
             generation,
+            cache,
         });
         let edit: ITfEditSession = probe.to_interface();
         match ctx.RequestEditSession(client, &edit, TF_ES_ASYNCDONTCARE | TF_ES_READ) {
@@ -378,12 +435,14 @@ pub fn blocked_in_edit(ctx: &ITfContext, ec: u32, ui_less: bool) -> bool {
         return true;
     }
     object_created();
+    let key = context_key(ctx);
     let probe = ComObject::new(ScopeProbe {
         ctx: ctx.clone(),
         field: Cell::new(Field::Blocked),
         ui_less,
-        key: context_key(ctx),
+        key,
         generation: epoch(),
+        cache: cache_allowed(key),
     });
     let edit: ITfEditSession = probe.to_interface();
     unsafe { edit.DoEditSession(ec).is_err() || probe.field.get() == Field::Blocked }
@@ -716,8 +775,10 @@ struct ScopeProbe {
     ui_less: bool,
     /// 這個 context 在 FIELD_CACHE 的 key；非同步 callback 回來時更新它的結果。
     key: usize,
-    /// probe 開始時的 epoch；callback 回來時若已變（focus 換掉／Deactivate）就丟掉結果。
+    /// probe 開始時的 epoch；callback 回來時若已變（focus 換掉／選取變更／Deactivate）就丟掉結果。
     generation: u64,
+    /// 這個 context 是否能信任快取（收得到選取變更通知）；不能時不寫 cache。
+    cache: bool,
 }
 impl Drop for ScopeProbe {
     fn drop(&mut self) {
@@ -820,9 +881,11 @@ impl ITfEditSession_Impl for ScopeProbe_Impl {
             result
         });
         let field = result?;
-        // 同步或非同步都在這裡更新 cache；generation 不符代表 focus 已換或已 Deactivate，丟掉。
+        // 同步或非同步都在這裡更新 cache；generation 不符代表 focus 已換、選取已變或已 Deactivate，丟掉。
         self.field.set(field);
-        cache_field(self.key, field, self.generation);
+        if self.cache {
+            cache_field(self.key, field, self.generation);
+        }
         zlog!(
             "field probe 更新 cache field={:?} ctx={:#x} generation={} current={} applied={}",
             field,
