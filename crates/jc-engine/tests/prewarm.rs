@@ -27,7 +27,7 @@ fn type_keys(session: &mut Session, keys: &str) -> (String, f64) {
 #[test]
 fn prewarm_warms_first_key_and_keeps_select_model() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let data = load_engine_data(&root).expect("載入資料");

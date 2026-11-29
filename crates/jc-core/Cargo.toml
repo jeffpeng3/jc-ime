@@ -19,3 +19,13 @@ jc-model = { path = "../jc-model" }
 
 [dev-dependencies]
 jc-testdata = { path = "../jc-testdata" }
+
+# tone7 的延遲測試量執行緒 CPU time，不用 wall-clock。
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+] }

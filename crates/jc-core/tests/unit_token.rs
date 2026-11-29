@@ -94,7 +94,7 @@ fn yoon_is_one_unit_and_candidates_use_its_keys() {
 #[test]
 fn dictionary_word_is_one_unit() {
     let Some(mut s) = ja_session() else {
-        eprintln!("缺少 ja pack，跳過");
+        jc_testdata::report_missing("缺少 ja pack，跳過");
         return;
     };
     type_keys(&mut s, "kyou");

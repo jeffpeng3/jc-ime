@@ -207,7 +207,7 @@ fn test_zh_window_last_display_matches_commit() {
 #[test]
 fn test_ja_clause_display_matches_commit() {
     let Some(mut s) = ja_session() else {
-        eprintln!("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+        jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
         return;
     };
     press_chars(&mut s, "watashi");
@@ -247,7 +247,7 @@ fn test_ja_clause_display_matches_commit() {
 #[test]
 fn test_ja_long_clause_preview_only_replaces_target() {
     let Some(mut s) = ja_session() else {
-        eprintln!("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+        jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
         return;
     };
     press_chars(&mut s, "watashihanihongowotukatteimasu");

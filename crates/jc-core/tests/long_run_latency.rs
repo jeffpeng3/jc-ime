@@ -88,7 +88,7 @@ fn measure_typing(n: usize) -> Option<(Duration, Duration)> {
 
 fn assert_typing_budget(n: usize) {
     let Some((last, p50)) = measure_typing(n) else {
-        eprintln!("缺少 build-zh-bigram，跳過長串延遲測試");
+        jc_testdata::report_missing("缺少 build-zh-bigram，跳過長串延遲測試");
         return;
     };
     let budget = key_budget();
@@ -108,7 +108,7 @@ fn two_hundred_z_keys_stay_within_budget() {
     #[cfg(debug_assertions)]
     {
         let Some(mut session) = real_session(Mode::Mixed) else {
-            eprintln!("缺少 build-zh-bigram，跳過長串顯示測試");
+            jc_testdata::report_missing("缺少 build-zh-bigram，跳過長串顯示測試");
             return;
         };
         let preedit = press(&mut session, &"z".repeat(200));
@@ -127,7 +127,7 @@ fn sixteen_hundred_z_keys_stay_within_budget() {
 #[test]
 fn sixteen_hundred_z_preedit_is_complete() {
     let Some(mut session) = real_session(Mode::Mixed) else {
-        eprintln!("缺少 build-zh-bigram，跳過長串顯示測試");
+        jc_testdata::report_missing("缺少 build-zh-bigram，跳過長串顯示測試");
         return;
     };
     let preedit = press(&mut session, &"z".repeat(1600));
@@ -138,7 +138,7 @@ fn sixteen_hundred_z_preedit_is_complete() {
 #[test]
 fn long_literal_run_does_not_offer_english_completion() {
     let Some(mut session) = real_session(Mode::Mixed) else {
-        eprintln!("缺少 build-zh-bigram，跳過英文補全測試");
+        jc_testdata::report_missing("缺少 build-zh-bigram，跳過英文補全測試");
         return;
     };
     press(&mut session, &"z".repeat(200));
@@ -165,7 +165,7 @@ fn long_literal_run_does_not_offer_english_completion() {
 #[test]
 fn long_run_followed_by_zhuyin_still_splits() {
     let Some(mut session) = real_session(Mode::Mixed) else {
-        eprintln!("缺少 build-zh-bigram，跳過長 run 注音切分測試");
+        jc_testdata::report_missing("缺少 build-zh-bigram，跳過長 run 注音切分測試");
         return;
     };
     let preedit = press(&mut session, &format!("{}su3", "z".repeat(200)));
@@ -181,7 +181,7 @@ fn long_run_followed_by_zhuyin_still_splits() {
 fn existing_mixed_sequences_stay_unchanged() {
     fn assert_sequence(keys: &str, expected: &str) {
         let Some(mut session) = real_session(Mode::Mixed) else {
-            eprintln!("缺少 build-zh-bigram，跳過既有序列測試");
+            jc_testdata::report_missing("缺少 build-zh-bigram，跳過既有序列測試");
             return;
         };
         assert_eq!(press(&mut session, keys), expected, "序列 {keys:?}");

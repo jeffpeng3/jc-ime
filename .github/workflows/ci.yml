@@ -329,7 +329,14 @@ jobs:
         # 自己就自足。少了測試會讀的檔案（例如
         # build-zh-bigram/manifest.json、ja-src/lexicon/words.tsv）在這裡紅，
         # 不會等測試 skip 完才發現。
+        # CI 一定有資料包；缺資料要直接紅，不能像本機一樣靜默跳過。
+        env:
+          JC_REQUIRE_DATA: "1"
         run: bash scripts/verify-data-bundle-tests.sh "${JC_IMEDATA}"
+      # 注音 golden 是產品驗收門檻：passed 必須等於案例數，案例數也必須是 45。
+      # 目前 golden 內容已 45/45，這步應維持綠；內容或載具改壞就讓 CI 紅。
+      - name: 注音 golden gate
+        run: cargo run -q -p jc-cli -- eval zh-golden
       # nextest 不跑 doctest，另一行補齊。兩步都失敗即紅。
       - name: Doctest
         run: cargo test --workspace --doc
@@ -428,6 +435,8 @@ jobs:
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
       - name: nextest 與 cargo test 比對
+        env:
+          JC_REQUIRE_DATA: "1"
         run: bash scripts/check-nextest-compat.sh
 
   windows:

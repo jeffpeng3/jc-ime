@@ -133,7 +133,7 @@ fn generate(decoder: &JaDecoder) -> Golden {
 #[test]
 fn test_ja_conversion_matches_golden() {
     let Some(pack) = jc_testdata::path(PACK) else {
-        eprintln!("缺少測試資料：{PACK}");
+        jc_testdata::report_missing(&format!("缺少測試資料：{PACK}"));
         return;
     };
     let decoder = JaDecoder::open_with_context(&pack)

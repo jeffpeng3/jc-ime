@@ -148,7 +148,7 @@ fn long_english_word_stays_literal() {
         format!("{}{word}", "z".repeat(64)),
     ] {
         let Some(preedit) = type_keys(&keys) else {
-            eprintln!("缺少 build-zh-bigram，跳過長英文詞測試");
+            jc_testdata::report_missing("缺少 build-zh-bigram，跳過長英文詞測試");
             return;
         };
         assert_eq!(preedit, keys, "長英文詞要原樣字面");
@@ -181,7 +181,7 @@ fn long_run_zh_chain_matches_expected() {
         ),
     ] {
         let Some(preedit) = type_keys(&keys) else {
-            eprintln!("缺少 build-zh-bigram，跳過注音鏈測試");
+            jc_testdata::report_missing("缺少 build-zh-bigram，跳過注音鏈測試");
             return;
         };
         assert_eq!(preedit, want, "{keys:?}");
@@ -218,7 +218,7 @@ fn long_run_scenarios_stay_within_budget() {
         (format!("{word}su3"), "你"),
     ] {
         let Some((last, preedit)) = measure_keys(&keys) else {
-            eprintln!("缺少 build-zh-bigram，跳過 256 字延遲測試");
+            jc_testdata::report_missing("缺少 build-zh-bigram，跳過 256 字延遲測試");
             return;
         };
         assert!(
@@ -244,7 +244,7 @@ fn long_run_latency_table() {
     for shape in [Shape::Lower, Shape::Mixed] {
         for n in [20, 32, 64, 128, 256, 512, 1024] {
             let Some(typing) = measure_shape(shape, n) else {
-                eprintln!("缺少 build-zh-bigram，跳過長串延遲表");
+                jc_testdata::report_missing("缺少 build-zh-bigram，跳過長串延遲表");
                 return;
             };
             eprintln!(
@@ -263,7 +263,7 @@ fn mixed_punctuation_long_run_stays_literal() {
     let _guard = perf_guard();
     for n in [32, 64, 128, 256] {
         let Some(typing) = measure_shape(Shape::Mixed, n) else {
-            eprintln!("缺少 build-zh-bigram，跳過混合長串字面測試");
+            jc_testdata::report_missing("缺少 build-zh-bigram，跳過混合長串字面測試");
             return;
         };
         assert!(
@@ -287,11 +287,11 @@ fn mixed_punctuation_long_run_stays_literal() {
 fn mixed_punctuation_long_run_cost_stays_flat() {
     let _guard = perf_guard();
     let Some(small) = measure_shape(Shape::Mixed, 64) else {
-        eprintln!("缺少 build-zh-bigram，跳過混合長串延遲測試");
+        jc_testdata::report_missing("缺少 build-zh-bigram，跳過混合長串延遲測試");
         return;
     };
     let Some(large) = measure_shape(Shape::Mixed, 256) else {
-        eprintln!("缺少 build-zh-bigram，跳過混合長串延遲測試");
+        jc_testdata::report_missing("缺少 build-zh-bigram，跳過混合長串延遲測試");
         return;
     };
     #[cfg(not(debug_assertions))]
@@ -317,7 +317,7 @@ fn short_and_very_long_compositions_stay_flat() {
     for shape in [Shape::Lower, Shape::Mixed] {
         for n in [20, 512, 1024] {
             let Some(typing) = measure_shape(shape, n) else {
-                eprintln!("缺少 build-zh-bigram，跳過短／超長字串測試");
+                jc_testdata::report_missing("缺少 build-zh-bigram，跳過短／超長字串測試");
                 return;
             };
             assert_eq!(
@@ -345,11 +345,11 @@ fn short_and_very_long_compositions_stay_flat() {
 fn pure_lowercase_long_run_stays_fast_and_literal() {
     let _guard = perf_guard();
     let Some(small) = measure_shape(Shape::Lower, 64) else {
-        eprintln!("缺少 build-zh-bigram，跳過純小寫長串測試");
+        jc_testdata::report_missing("缺少 build-zh-bigram，跳過純小寫長串測試");
         return;
     };
     let Some(large) = measure_shape(Shape::Lower, 256) else {
-        eprintln!("缺少 build-zh-bigram，跳過純小寫長串測試");
+        jc_testdata::report_missing("缺少 build-zh-bigram，跳過純小寫長串測試");
         return;
     };
     assert_eq!(large.preedit, "z".repeat(256));

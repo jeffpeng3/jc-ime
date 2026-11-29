@@ -56,7 +56,7 @@ fn surfaces(snapshot: &jc_core::output::Snapshot) -> Vec<String> {
 #[test]
 fn real_ja_decoder_keeps_unit_keys() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let data = jc_engine::loader::load_engine_data(&root).unwrap();
@@ -81,7 +81,7 @@ fn real_ja_decoder_keeps_unit_keys() {
 #[test]
 fn real_ja_decoder_deletes_private_and_shi_units() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let data = jc_engine::loader::load_engine_data(&root).unwrap();
@@ -113,7 +113,7 @@ fn real_ja_decoder_deletes_private_and_shi_units() {
 #[test]
 fn real_ja_decoder_down_targets_one_display_unit() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let data = jc_engine::loader::load_engine_data(&root).unwrap();

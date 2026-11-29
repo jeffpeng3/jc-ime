@@ -167,6 +167,7 @@ pub fn zh_golden(options: GoldenOptions, out: &mut dyn Write) -> Result<(), CliE
     }
 
     let n = items.len();
+    let gate = golden_gate(passed, n);
     let metrics = CorpusMetrics {
         n,
         top1_rate: ratio(passed, n),
@@ -197,7 +198,7 @@ pub fn zh_golden(options: GoldenOptions, out: &mut dyn Write) -> Result<(), CliE
             run.to_json_pretty()
                 .map_err(|err| CliError::eval(format!("輸出 JSON 失敗：{err}")))?
         )?;
-        return Ok(());
+        return gate.map_or(Ok(()), |message| Err(CliError::eval(message)));
     }
     write!(out, "{}", run.to_table())?;
     writeln!(out, "通過 {passed}/{n}")?;
@@ -215,7 +216,19 @@ pub fn zh_golden(options: GoldenOptions, out: &mut dyn Write) -> Result<(), CliE
     if select_model {
         write_select_stats(out)?;
     }
-    Ok(())
+    gate.map_or(Ok(()), |message| Err(CliError::eval(message)))
+}
+
+/// golden 驗收門檻：案例數必須是 45，且每一題都要通過。
+fn golden_gate(passed: usize, n: usize) -> Option<String> {
+    const EXPECTED_CASES: usize = 45;
+    if n != EXPECTED_CASES {
+        Some(format!("注音 golden 案例數應為 {EXPECTED_CASES}，實際 {n}"))
+    } else if passed != n {
+        Some(format!("注音 golden 只通過 {passed}/{n}，未達全數通過"))
+    } else {
+        None
+    }
 }
 
 /// 印出選字模型的推論延遲。
@@ -1444,6 +1457,15 @@ mod tests {
             text.lines().any(|line| line == "通過 45/45"),
             "45 個案例都要通過：\n{text}"
         );
+    }
+
+    #[test]
+    fn zh_golden_gate_requires_all_cases() {
+        assert!(golden_gate(45, 45).is_none());
+        let short = golden_gate(44, 45).expect("少一題要失敗");
+        assert!(short.contains("44/45"), "{short}");
+        let wrong_count = golden_gate(44, 44).expect("案例數不是 45 要失敗");
+        assert!(wrong_count.contains("45"), "{wrong_count}");
     }
 
     #[test]

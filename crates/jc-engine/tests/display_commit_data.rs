@@ -128,7 +128,7 @@ fn shutdown(mut child: Child) {
 #[test]
 fn long_real_input_display_matches_commit() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let root = root.into_os_string();
@@ -156,7 +156,7 @@ fn long_real_input_display_matches_commit() {
 #[test]
 fn long_japanese_clause_preview_only_replaces_target() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let root = root.into_os_string();

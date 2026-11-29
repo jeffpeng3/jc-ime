@@ -95,6 +95,7 @@ fn assert_order(session: &mut Session, want: &str, want_keys: &[&str], label: &s
 #[test]
 fn literal_between_two_zh_segments_keeps_order() {
     let Some(mut s) = real_zh_session() else {
+        jc_testdata::report_missing("缺少 lexicon/words.tsv，跳過字面順序測試");
         return;
     };
     type_keys(&mut s, "su3cl3");
@@ -113,6 +114,7 @@ fn literal_between_two_zh_segments_keeps_order() {
 #[test]
 fn single_literal_between_two_zh_segments_keeps_order() {
     let Some(mut s) = real_zh_session() else {
+        jc_testdata::report_missing("缺少 lexicon/words.tsv，跳過字面順序測試");
         return;
     };
     type_keys(&mut s, "su3cl3");
@@ -129,6 +131,7 @@ fn single_literal_between_two_zh_segments_keeps_order() {
 #[test]
 fn literal_before_zh_segment_keeps_order() {
     let Some(mut s) = real_zh_session() else {
+        jc_testdata::report_missing("缺少 lexicon/words.tsv，跳過字面順序測試");
         return;
     };
     literal(&mut s, "aa");
@@ -139,6 +142,7 @@ fn literal_before_zh_segment_keeps_order() {
 #[test]
 fn trailing_literal_stays_after_zh_segment() {
     let Some(mut s) = real_zh_session() else {
+        jc_testdata::report_missing("缺少 lexicon/words.tsv，跳過字面順序測試");
         return;
     };
     type_keys(&mut s, "su3cl3");
@@ -193,6 +197,7 @@ fn symbol_prefix_after_zh_lane_keeps_converted_text() {
 #[test]
 fn ja_path_keeps_literal_order() {
     let Some(mut s) = real_ja_session() else {
+        jc_testdata::report_missing("缺少 packs/ja-lexicon-mozc-v2.pack，跳過字面順序測試");
         return;
     };
     type_keys(&mut s, "watashi");

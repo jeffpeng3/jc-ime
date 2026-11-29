@@ -56,10 +56,10 @@ fn fixture() -> Option<&'static Fixture> {
         .as_ref()
 }
 
-fn nbest(reading: &str, n: usize) -> Vec<String> {
+fn nbest(reading: &str, n: usize) -> Option<Vec<String>> {
     let Some(fixture) = fixture() else {
-        eprintln!("缺少 build-zh-bigram，跳過非主要讀音測試");
-        return Vec::new();
+        jc_testdata::report_missing("缺少 build-zh-bigram，跳過非主要讀音測試");
+        return None;
     };
     let units: Vec<String> = parse_reading(reading)
         .iter()
@@ -70,18 +70,20 @@ fn nbest(reading: &str, n: usize) -> Vec<String> {
     let mut decoder = Decoder::new(&fixture.lexicon, &fixture.ctx).with_scorer(&scorer);
     decoder.beam = DEFAULT_BEAM;
     let (hypotheses, _) = decoder.nbest(&lattice, &Locks::new(), false, n);
-    hypotheses
-        .into_iter()
-        .map(|hypothesis| hypothesis.text)
-        .collect()
+    Some(
+        hypotheses
+            .into_iter()
+            .map(|hypothesis| hypothesis.text)
+            .collect(),
+    )
 }
 
 #[test]
 fn mi4_ranks_common_readings_first_but_keeps_ri_in_first_page() {
-    let candidates = nbest("ㄇㄧˋ", 18);
-    if candidates.is_empty() {
+    let Some(candidates) = nbest("ㄇㄧˋ", 18) else {
         return;
-    }
+    };
+    assert!(!candidates.is_empty(), "有資料時候選不應為空");
     assert_eq!(candidates[0], "密", "候選：{candidates:?}");
     let mut first_three = candidates[..3].to_vec();
     first_three.sort();
@@ -97,10 +99,10 @@ fn mi4_ranks_common_readings_first_but_keeps_ri_in_first_page() {
 
 #[test]
 fn ri4_keeps_ri_first() {
-    let candidates = nbest("ㄖˋ", 6);
-    if candidates.is_empty() {
+    let Some(candidates) = nbest("ㄖˋ", 6) else {
         return;
-    }
+    };
+    assert!(!candidates.is_empty(), "有資料時候選不應為空");
     assert_eq!(
         candidates[0], "日",
         "最低成本的讀音不應被懲罰：{candidates:?}"
@@ -109,19 +111,19 @@ fn ri4_keeps_ri_first() {
 
 #[test]
 fn de5_keeps_de_first() {
-    let candidates = nbest("ㄉㄜ˙", 6);
-    if candidates.is_empty() {
+    let Some(candidates) = nbest("ㄉㄜ˙", 6) else {
         return;
-    }
+    };
+    assert!(!candidates.is_empty(), "有資料時候選不應為空");
     assert_eq!(candidates[0], "的", "候選：{candidates:?}");
 }
 
 #[test]
 fn di2_keeps_di_and_de_candidates() {
-    let candidates = nbest("ㄉㄧˊ", 18);
-    if candidates.is_empty() {
+    let Some(candidates) = nbest("ㄉㄧˊ", 18) else {
         return;
-    }
+    };
+    assert!(!candidates.is_empty(), "有資料時候選不應為空");
     assert!(
         candidates[..5].iter().any(|surface| surface == "迪"),
         "候選：{candidates:?}"
@@ -138,13 +140,13 @@ fn di2_keeps_di_and_de_candidates() {
 
 #[test]
 fn multi_character_words_are_not_penalized() {
-    let purpose = nbest("ㄇㄨˋ ㄉㄧˋ", 6);
-    if purpose.is_empty() {
+    let Some(purpose) = nbest("ㄇㄨˋ ㄉㄧˋ", 6) else {
         return;
-    }
+    };
+    assert!(!purpose.is_empty(), "有資料時候選不應為空");
     assert_eq!(purpose[0], "目的", "候選：{purpose:?}");
 
-    let secret = nbest("ㄇㄧˋ ㄇㄧˋ", 6);
+    let secret = nbest("ㄇㄧˋ ㄇㄧˋ", 6).expect("資料已載入");
     assert_eq!(secret[0], "秘密", "候選：{secret:?}");
     assert_eq!(secret[1], "祕密", "候選：{secret:?}");
 }

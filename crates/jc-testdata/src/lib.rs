@@ -1,14 +1,42 @@
 //! 測試資料定位工具。
 //!
 //! 測試資料放在 repo 之外（預設 `/mnt/work/jc/jc-ime-data`），可以用
-//! `JC_TESTDATA` 覆寫。資料不存在時測試應該跳過而不是失敗，因此提供
+//! `JC_TESTDATA` 覆寫。資料不存在時測試預設跳過而不是失敗，因此提供
 //! [`path`]、[`have`] 與 [`require_data!`]。
+//!
+//! CI 會設 `JC_REQUIRE_DATA=1`；走 [`report_missing`] 的測試缺資料時改成
+//! 立刻 panic，避免在沒有資料的環境靜默通過。本機未設定時維持跳過，但
+//! 輸出固定前綴 `SKIP：`，可用 `cargo nextest run --success-output immediate`
+//! 辨識。
 
 use std::env;
 use std::path::{Path, PathBuf};
 
 /// 測試資料的預設根目錄。
 pub const DEFAULT_ROOT: &str = "/mnt/work/jc/jc-ime-data";
+
+/// `JC_REQUIRE_DATA` 是否要求資料必須存在。
+///
+/// 空字串、`0`、`false`（不分大小寫）都視同未設定；其他值都算開啟。
+pub fn require_data() -> bool {
+    match env::var("JC_REQUIRE_DATA") {
+        Ok(value) => {
+            let value = value.trim();
+            !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
+        }
+        Err(_) => false,
+    }
+}
+
+/// 回報缺資料：`JC_REQUIRE_DATA` 開啟時 panic，否則印出可辨識的訊息。
+///
+/// 這個函式只負責回報；呼叫端仍要自己 `return`，才能保留原本的函式回傳型別。
+pub fn report_missing(message: &str) {
+    if require_data() {
+        panic!("JC_REQUIRE_DATA=1，但缺少測試資料：{message}");
+    }
+    eprintln!("SKIP：{message}（設定 JC_REQUIRE_DATA=1 可讓缺資料直接失敗）");
+}
 
 /// 回傳測試資料根目錄。
 ///
@@ -41,6 +69,9 @@ pub fn have(rel: &str) -> bool {
 
 /// 取得測試資料路徑；資料不存在時印出訊息並從測試 `return`。
 ///
+/// 這個巨集維持「缺資料就跳過」；需要 `JC_REQUIRE_DATA` 嚴格模式的手寫
+/// 測試改用 [`report_missing`]。
+///
 /// ```ignore
 /// #[test]
 /// fn lexicon_loads() {
@@ -55,13 +86,25 @@ macro_rules! require_data {
             Some(p) => p,
             None => {
                 eprintln!(
-                    "缺少測試資料：{}（JC_TESTDATA 未設定或路徑不存在）",
+                    "SKIP：缺少測試資料：{}（JC_TESTDATA 未設定或路徑不存在）",
                     $rel
                 );
                 return;
             }
         }
     };
+}
+
+/// 回報缺資料並從目前函式 `return`。
+///
+/// 給手寫的 `let Some(...) = ... else` 使用；`require_data!` 之外的地方也要
+/// 走同一套 `JC_REQUIRE_DATA` 判定。
+#[macro_export]
+macro_rules! skip_missing {
+    ($($arg:tt)*) => {{
+        $crate::report_missing(&format!($($arg)*));
+        return;
+    }};
 }
 
 #[cfg(test)]
@@ -163,10 +206,48 @@ mod tests {
     fn require_data_skips_without_panicking_when_missing() {
         let missing = env::temp_dir().join("jc-testdata-missing-9c2e");
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old_testdata = env::var_os("JC_TESTDATA");
+        let old_require = env::var_os("JC_REQUIRE_DATA");
         env::set_var("JC_TESTDATA", &missing);
+        env::remove_var("JC_REQUIRE_DATA");
 
-        // 這裡真的會提早 return；後面的斷言不應該被執行。
-        let p = require_data!("anything");
-        panic!("缺資料時 require_data! 應該已經 return，卻得到 {p:?}");
+        // 這裡真的會提早 return；用 closure 讓 `return` 只離開 closure，
+        // 才能斷言它真的跳過，而不是執行到後面的程式。
+        let mut reached_after_macro = false;
+        (|| {
+            let _p = require_data!("anything");
+            reached_after_macro = true;
+        })();
+
+        match old_testdata {
+            Some(v) => env::set_var("JC_TESTDATA", v),
+            None => env::remove_var("JC_TESTDATA"),
+        }
+        match old_require {
+            Some(v) => env::set_var("JC_REQUIRE_DATA", v),
+            None => env::remove_var("JC_REQUIRE_DATA"),
+        }
+        assert!(
+            !reached_after_macro,
+            "缺資料且未設 JC_REQUIRE_DATA 時應跳過，不能 panic"
+        );
+    }
+
+    #[test]
+    fn report_missing_panics_when_required() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old_require = env::var_os("JC_REQUIRE_DATA");
+        env::set_var("JC_REQUIRE_DATA", "1");
+
+        let result = std::panic::catch_unwind(|| report_missing("anything"));
+
+        match old_require {
+            Some(v) => env::set_var("JC_REQUIRE_DATA", v),
+            None => env::remove_var("JC_REQUIRE_DATA"),
+        }
+        assert!(
+            result.is_err(),
+            "JC_REQUIRE_DATA=1 時缺資料要 panic，不能靜默 return"
+        );
     }
 }

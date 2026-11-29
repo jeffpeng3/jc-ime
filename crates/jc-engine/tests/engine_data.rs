@@ -114,7 +114,7 @@ fn shutdown(mut child: Child) {
 #[test]
 fn engine_converts_zhuyin_with_data() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let root = root.into_os_string();
@@ -164,7 +164,7 @@ fn engine_converts_zhuyin_with_data() {
 #[test]
 fn caps_lock_zhuyin_runs_stay_zhuyin_with_real_engine() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let root = root.into_os_string();
@@ -224,7 +224,7 @@ fn caps_lock_zhuyin_runs_stay_zhuyin_with_real_engine() {
 #[test]
 fn caps_lock_english_run_and_shift_case_with_real_engine() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let root = root.into_os_string();
@@ -266,7 +266,7 @@ fn caps_lock_english_run_and_shift_case_with_real_engine() {
 #[test]
 fn engine_converts_japanese_with_data() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let root = root.into_os_string();
@@ -300,7 +300,7 @@ fn engine_converts_japanese_with_data() {
 #[test]
 fn japanese_live_preview_advances_on_every_key() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let settings_dir =
@@ -369,7 +369,7 @@ fn japanese_live_preview_advances_on_every_key() {
 #[test]
 fn japanese_tab_enter_does_not_duplicate_prefix() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let settings_dir =
@@ -457,7 +457,7 @@ fn japanese_tab_enter_does_not_duplicate_prefix() {
 #[test]
 fn cursor_arrows_and_backspace_on_real_data() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let root = root.into_os_string();
@@ -571,7 +571,7 @@ fn cursor_arrows_and_backspace_on_real_data() {
 #[test]
 fn backspace_at_end_then_delete_stays() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let root = root.into_os_string();

@@ -61,10 +61,11 @@ fn candidates(session: &Session) -> Vec<String> {
 fn sokuon_units_and_candidates_match_across_lanes() {
     for (input, want_surface) in [("kka", "っか"), ("tta", "った"), ("sshi", "っし")] {
         let Some(mut ja) = ja_session(true) else {
-            eprintln!("缺少 ja pack，跳過");
+            jc_testdata::report_missing("缺少 ja pack，跳過");
             return;
         };
         let Some(mut mixed) = ja_session(false) else {
+            jc_testdata::report_missing("缺少 ja pack，跳過");
             return;
         };
         type_keys(&mut ja, input);
@@ -89,9 +90,11 @@ fn sokuon_units_and_candidates_match_across_lanes() {
 #[test]
 fn kyou_units_match_across_lanes() {
     let Some(mut ja) = ja_session(true) else {
+        jc_testdata::report_missing("缺少 ja pack，跳過");
         return;
     };
     let Some(mut mixed) = ja_session(false) else {
+        jc_testdata::report_missing("缺少 ja pack，跳過");
         return;
     };
     for session in [&mut ja, &mut mixed] {
@@ -108,6 +111,7 @@ fn kyou_units_match_across_lanes() {
 #[test]
 fn multi_han_down_targets_one_token_unit() {
     let Some(mut s) = ja_session(true) else {
+        jc_testdata::report_missing("缺少 ja pack，跳過");
         return;
     };
     type_keys(&mut s, "kyouha");
@@ -140,6 +144,7 @@ fn long_vowel_keys_are_stable() {
     assert_eq!(keys(&mixed), ["ko", "-"]);
 
     let Some(mut ja) = ja_session(true) else {
+        jc_testdata::report_missing("缺少 ja pack，跳過");
         return;
     };
     type_keys(&mut ja, "ko-");

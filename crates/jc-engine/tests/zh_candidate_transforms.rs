@@ -121,7 +121,7 @@ fn assert_reopened(
 #[test]
 fn candidate_lists_survive_every_transform() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let data = jc_engine::loader::load_engine_data(&root).unwrap();
@@ -453,7 +453,7 @@ fn candidate_lists_survive_every_transform() {
 #[test]
 fn zh_tab_completion_keeps_full_candidate_list() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let data = jc_engine::loader::load_engine_data(&root).unwrap();
