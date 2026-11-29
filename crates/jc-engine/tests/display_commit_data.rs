@@ -125,6 +125,9 @@ fn shutdown(mut child: Child) {
 }
 
 /// 三條長串：注音、混打英數字面、日文羅馬字。畫面與送出必須逐字相同。
+///
+/// 三個 engine 子行程互不相依，用 `thread::scope` 同時跑；斷言各自留在
+/// 自己的執行緒裡，失敗會由 scope 往外傳。
 #[test]
 fn long_real_input_display_matches_commit() {
     let Some(root) = jc_testdata::root() else {
@@ -132,23 +135,28 @@ fn long_real_input_display_matches_commit() {
         return;
     };
     let root = root.into_os_string();
-    for (mode, keys) in [
-        ("zh", "ji394su3ji394su3su3cl3"),
-        ("mixed", "helloworldthisislongliteral"),
-        ("ja", "watashihanihongowotukatteimasu"),
-    ] {
-        let mut child = spawn(mode, &root);
-        let mut output = hello(&mut child);
-        type_keys(&mut child, &mut output, keys);
-        let shown = snapshot(&mut child, &mut output);
-        assert!(!shown.is_empty(), "{mode} {keys:?} 的畫面不該是空的");
-        let committed = commit(&mut child, &mut output);
-        assert_eq!(
-            committed, shown,
-            "{mode} {keys:?}：畫面與送出不一致；commit={committed:?}"
-        );
-        shutdown(child);
-    }
+    std::thread::scope(|scope| {
+        for (mode, keys) in [
+            ("zh", "ji394su3ji394su3su3cl3"),
+            ("mixed", "helloworldthisislongliteral"),
+            ("ja", "watashihanihongowotukatteimasu"),
+        ] {
+            let root = &root;
+            scope.spawn(move || {
+                let mut child = spawn(mode, root);
+                let mut output = hello(&mut child);
+                type_keys(&mut child, &mut output, keys);
+                let shown = snapshot(&mut child, &mut output);
+                assert!(!shown.is_empty(), "{mode} {keys:?} 的畫面不該是空的");
+                let committed = commit(&mut child, &mut output);
+                assert_eq!(
+                    committed, shown,
+                    "{mode} {keys:?}：畫面與送出不一致；commit={committed:?}"
+                );
+                shutdown(child);
+            });
+        }
+    });
 }
 
 /// 真實資料的長串預覽：游標停在目標文節，移動候選時只有那一段變，

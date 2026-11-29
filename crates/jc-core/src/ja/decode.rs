@@ -2127,7 +2127,6 @@ fn latin_surface(surface: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::OnceLock;
     use std::time::Instant;
 
     /// 測試用詞條，可附加 context ID。
@@ -2784,8 +2783,10 @@ mod tests {
 
     #[test]
     fn test_real_v2_pack_exposes_context_matrix() {
-        let path = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
-        let conn = crate::ja::lexicon::JaConnectionCost::open(&path).unwrap();
+        let _path = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
+        let conn = crate::test_support::ja_lexicon()
+            .expect("開啟真實 pack")
+            .connection_cost();
         assert_eq!(conn.context_count(), 2_672);
         assert!(conn.has_matrix());
         assert!(conn.cost(0, 0).is_some());
@@ -2799,8 +2800,8 @@ mod tests {
         // 這一題的成本由 Mozc 的 context 連接矩陣決定：私(1902) 接 羽(1949)
         // 的連接成本 966，接 わ(431) 是 5556。詞成本差距 4346 抵不過連接成本
         // 差距 4590，所以 私羽 勝出 244。
-        let path = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
-        let dec = JaDecoder::open_with_context(&path).unwrap();
+        let _path = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
+        let dec = crate::test_support::ja_decoder_copy().expect("開啟真實 pack");
         let results = dec.results(&units("わたしわ"), &JaContext::default(), 2);
         assert_eq!(results[0].surface(), "私羽");
         assert_eq!(results[0].conversion().cost, 9_068);
@@ -2810,9 +2811,9 @@ mod tests {
 
     #[test]
     fn test_particle_rewrite_reading_alternation() {
-        let path = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
-        let plain = JaDecoder::open_with_context(&path).unwrap();
-        let rewritten = JaDecoder::open_with_context(&path)
+        let _path = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
+        let plain = crate::test_support::ja_decoder_copy().unwrap();
+        let rewritten = crate::test_support::ja_decoder_copy()
             .unwrap()
             .with_particle_rewrite(true);
 
@@ -2846,9 +2847,9 @@ mod tests {
 
     #[test]
     fn test_particle_rewrite_keeps_existing_wa_words() {
-        let path = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
-        let plain = JaDecoder::open_with_context(&path).unwrap();
-        let rewritten = JaDecoder::open_with_context(&path)
+        let _path = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
+        let plain = crate::test_support::ja_decoder_copy().unwrap();
+        let rewritten = crate::test_support::ja_decoder_copy()
             .unwrap()
             .with_particle_rewrite(true);
 
@@ -3113,11 +3114,7 @@ mod tests {
     // 只用出貨的 mozc pack：public-core 不在資料包內，測試不能依賴它。
     // 走生產路徑的 context matrix，不用 ja-src 的單欄成本表。
     fn real_decoder() -> Option<JaDecoder> {
-        static CACHE: OnceLock<Option<JaDecoder>> = OnceLock::new();
-        let path = jc_testdata::path("packs/ja-lexicon-mozc-v2.pack")?;
-        CACHE
-            .get_or_init(|| JaDecoder::open_with_context(&path).ok())
-            .clone()
+        crate::test_support::ja_decoder_copy()
     }
 
     #[test]

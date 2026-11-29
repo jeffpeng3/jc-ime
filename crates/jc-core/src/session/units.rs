@@ -1534,10 +1534,7 @@ mod tests {
     }
 
     fn real_ja_session() -> Option<Session> {
-        let path = jc_testdata::path("packs/ja-lexicon-mozc-v2.pack")?;
-        let decoder = crate::ja::decode::JaDecoder::open_with_context(&path)
-            .expect("載入日文 pack")
-            .with_particle_rewrite(true);
+        let decoder = crate::test_support::ja_decoder_copy()?.with_particle_rewrite(true);
         let mut config = SessionConfig::new(Mode::Mixed);
         config.ja = Some(Arc::new(decoder));
         config.ja_only = true;

@@ -11,6 +11,8 @@ use jc_core::ja::decode::{JaContext, JaDecoder};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod support;
+
 const PACK: &str = "packs/ja-lexicon-mozc-v2.pack";
 
 /// 快照檔的版號；格式改變時遞增。
@@ -132,11 +134,11 @@ fn generate(decoder: &JaDecoder) -> Golden {
 
 #[test]
 fn test_ja_conversion_matches_golden() {
-    let Some(pack) = jc_testdata::path(PACK) else {
+    let Some(_pack) = jc_testdata::path(PACK) else {
         jc_testdata::report_missing(&format!("缺少測試資料：{PACK}"));
         return;
     };
-    let decoder = JaDecoder::open_with_context(&pack)
+    let decoder = support::ja_decoder_copy()
         .expect("開啟日文 pack")
         .with_particle_rewrite(true);
     let actual = generate(&decoder);

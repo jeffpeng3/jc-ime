@@ -9,11 +9,12 @@
 
 use std::sync::Arc;
 
-use jc_core::ja::decode::JaDecoder;
 use jc_core::lattice::{InMemoryLexicon, LexEntry};
 use jc_core::mixed::{Dictionary, English, Word};
 use jc_core::session::{Session, SessionConfig};
 use jc_core::{Key, KeyCode, Mode, Snapshot};
+
+mod support;
 
 fn press(session: &mut Session, key: Key) -> Snapshot {
     session.press(key)
@@ -85,8 +86,7 @@ fn zh_session() -> Session {
 
 /// 日文文節候選；資料不存在時跳過。
 fn ja_session() -> Option<Session> {
-    let path = jc_testdata::path("packs/ja-lexicon-mozc-v2.pack")?;
-    let decoder = JaDecoder::open_with_context(&path).expect("載入 ja pack");
+    let decoder = support::ja_decoder_copy()?;
     let mut config = SessionConfig::new(Mode::Mixed);
     config.ja = Some(Arc::new(decoder));
     config.ja_only = true;

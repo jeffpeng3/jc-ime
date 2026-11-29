@@ -1111,8 +1111,8 @@ mod tests {
     #[test]
     fn test_real_pack_lookup_prefix_and_pos() {
         // 只用出貨的 mozc pack：public-core 不在資料包內。
-        let path = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
-        let lex = JaLexicon::open(&path).unwrap();
+        let _path = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
+        let lex = crate::test_support::ja_lexicon().expect("開啟真實 pack");
         assert_eq!(lex.len(), 1_220_427);
         assert_eq!(lex.pack().entry_count(), 1_220_427);
 

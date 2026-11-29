@@ -10,6 +10,8 @@ use jc_core::mixed::{Dictionary, English, Word};
 use jc_core::session::{Session, SessionConfig};
 use jc_core::{KeyCode, Mode};
 
+mod support;
+
 fn key(code: KeyCode) -> Key {
     Key::new(code, None, false)
 }
@@ -21,10 +23,7 @@ fn type_keys(session: &mut Session, keys: &str) {
 }
 
 fn ja_session(ja_only: bool) -> Option<Session> {
-    let path = jc_testdata::path("packs/ja-lexicon-mozc-v2.pack")?;
-    let decoder = jc_core::ja::decode::JaDecoder::open_with_context(&path)
-        .ok()?
-        .with_particle_rewrite(true);
+    let decoder = support::ja_decoder_copy()?.with_particle_rewrite(true);
     let mut config = SessionConfig::new(Mode::Mixed);
     config.ja = Some(Arc::new(decoder));
     config.ja_only = ja_only;

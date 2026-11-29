@@ -31,6 +31,8 @@ pub mod segment;
 pub mod session;
 pub mod suggest;
 pub mod symbols;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod vocab;
 pub mod zh;
 pub mod zhconv;

@@ -5,13 +5,12 @@
 //! 預算在 release 是每鍵 5ms；debug 建置的常數與最佳化都慢一個量級，
 //! 放寬到 50ms，實際驗收數字以 release 為準。
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use jc_core::lattice::{InMemoryLexicon, LexEntry};
-use jc_core::score::{probability_cost, BigramLm, ScoreContext, ZhLm};
-use jc_core::session::{Session, SessionConfig};
+use jc_core::session::Session;
 use jc_core::{Key, Mode};
+
+mod support;
 
 fn key_budget() -> Duration {
     if cfg!(debug_assertions) {
@@ -22,34 +21,7 @@ fn key_budget() -> Duration {
 }
 
 fn real_session(mode: Mode) -> Option<Session> {
-    let root = jc_testdata::root()?;
-    // 出貨版面：詞典在 build-zh/、bigram 在 build-zh-bigram/。
-    if !root.join("build-zh-bigram/manifest.json").is_file() {
-        return None;
-    }
-    let bundle =
-        jc_data::zh::Bundle::open_split(root.join("build-zh"), root.join("build-zh-bigram"))
-            .expect("shipped 注音資料包要能載入");
-    let lm = ZhLm::from_lm(bundle.lm);
-    let mut lexicon = InMemoryLexicon::new();
-    for view in bundle.lexicon.entries() {
-        let unigram = lm.uni(view.surface);
-        let cost = probability_cost(view.prw as f64).saturating_add(probability_cost(unigram));
-        lexicon.push(LexEntry::new(
-            view.surface,
-            bundle.lexicon.reading(view.index),
-            cost,
-            0,
-        ));
-    }
-    let mut config = SessionConfig::new(mode);
-    config.zh_lexicon = Some(Arc::new(lexicon));
-    config.zh_ctx = Some(ScoreContext {
-        unknown_cost: 30_000,
-        ..ScoreContext::default()
-    });
-    config.zh_lm = Some(Arc::new(lm));
-    Some(Session::new(config))
+    support::zh_session(mode, true)
 }
 
 fn press(session: &mut Session, keys: &str) -> String {

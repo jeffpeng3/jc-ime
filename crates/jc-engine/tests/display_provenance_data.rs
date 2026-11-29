@@ -9,6 +9,8 @@ use jc_core::session::Session;
 use jc_core::KeyCode;
 use jc_core::Mode;
 
+mod support;
+
 fn session(data: &jc_engine::loader::EngineData) -> Session {
     Session::new(data.session_config(Mode::Mixed))
 }
@@ -55,14 +57,13 @@ fn surfaces(snapshot: &jc_core::output::Snapshot) -> Vec<String> {
 
 #[test]
 fn real_ja_decoder_keeps_unit_keys() {
-    let Some(root) = jc_testdata::root() else {
+    let Some(data) = support::data() else {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let data = jc_engine::loader::load_engine_data(&root).unwrap();
 
     // 私 由 わたし 三個讀音單位轉成一個顯示字元；keys 必須是整段 watashi。
-    let mut s = session(&data);
+    let mut s = session(data);
     type_keys(&mut s, "watashi");
     s.ja_live_idle();
     assert_eq!(s.preedit(), "私");
@@ -70,7 +71,7 @@ fn real_ja_decoder_keeps_unit_keys() {
 
     // kyo 走真實 decoder：拗音是一個 unit，keys 是整段 kyo；Backspace
     // 刪掉整個音節。
-    let mut s = session(&data);
+    let mut s = session(data);
     type_keys(&mut s, "kyo");
     assert_eq!(s.preedit(), "きょ");
     assert_eq!(keys(&s), [("きょ".to_string(), "kyo".to_string())]);
@@ -80,14 +81,13 @@ fn real_ja_decoder_keeps_unit_keys() {
 
 #[test]
 fn real_ja_decoder_deletes_private_and_shi_units() {
-    let Some(root) = jc_testdata::root() else {
+    let Some(data) = support::data() else {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let data = jc_engine::loader::load_engine_data(&root).unwrap();
 
     // 私し：兩個顯示字元，各自有自己的 unit span。
-    let mut s = session(&data);
+    let mut s = session(data);
     type_keys(&mut s, "watashi");
     s.ja_live_idle();
     type_keys(&mut s, "shi");
@@ -112,13 +112,12 @@ fn real_ja_decoder_deletes_private_and_shi_units() {
 /// decoder／live 日文 lane 的 ↓ 也以游標右側的顯示字元為 target。
 #[test]
 fn real_ja_decoder_down_targets_one_display_unit() {
-    let Some(root) = jc_testdata::root() else {
+    let Some(data) = support::data() else {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let data = jc_engine::loader::load_engine_data(&root).unwrap();
 
-    let mut s = session(&data);
+    let mut s = session(data);
     type_keys(&mut s, "watashi");
     s.ja_live_idle();
     assert_eq!(s.preedit(), "私");

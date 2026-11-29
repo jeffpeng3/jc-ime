@@ -51,15 +51,38 @@ fn test_ja_eval_and_cli_eval_ja_agree_on_same_pack() {
     let testdata = testdata_dir(&ja_dir);
     let subset = write_subset(&corpus_path);
 
-    let bin = Command::new(env!("CARGO_BIN_EXE_ja-eval"))
-        .arg("--pack")
-        .arg(&pack)
-        .arg("--corpus")
-        .arg(&subset)
-        .arg("--top")
-        .arg("5")
-        .output()
-        .expect("執行 ja-eval 失敗");
+    // 兩個入口各起一個子行程，互不相依；同時跑縮短 wall time，斷言不變。
+    let (bin, cli) = std::thread::scope(|scope| {
+        let bin = scope.spawn(|| {
+            Command::new(env!("CARGO_BIN_EXE_ja-eval"))
+                .arg("--pack")
+                .arg(&pack)
+                .arg("--corpus")
+                .arg(&subset)
+                .arg("--top")
+                .arg("5")
+                .output()
+                .expect("執行 ja-eval 失敗")
+        });
+        let cli = scope.spawn(|| {
+            Command::new(env!("CARGO_BIN_EXE_jc-cli"))
+                .arg("eval")
+                .arg("ja")
+                .arg("--testdata")
+                .arg(&testdata)
+                .arg("--corpus")
+                .arg(&subset)
+                .arg("--pack")
+                .arg(&pack)
+                .arg("--json")
+                .output()
+                .expect("執行 jc-cli 失敗")
+        });
+        (
+            bin.join().expect("ja-eval 執行緒"),
+            cli.join().expect("jc-cli 執行緒"),
+        )
+    });
     assert!(
         bin.status.success(),
         "ja-eval 失敗：{}",
@@ -67,18 +90,6 @@ fn test_ja_eval_and_cli_eval_ja_agree_on_same_pack() {
     );
     let (bin_n, bin_top1, bin_top5) = parse_table_percent(&String::from_utf8_lossy(&bin.stdout));
 
-    let cli = Command::new(env!("CARGO_BIN_EXE_jc-cli"))
-        .arg("eval")
-        .arg("ja")
-        .arg("--testdata")
-        .arg(&testdata)
-        .arg("--corpus")
-        .arg(&subset)
-        .arg("--pack")
-        .arg(&pack)
-        .arg("--json")
-        .output()
-        .expect("執行 jc-cli 失敗");
     assert!(
         cli.status.success(),
         "jc-cli 失敗：{}",

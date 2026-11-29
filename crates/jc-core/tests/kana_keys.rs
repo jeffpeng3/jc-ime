@@ -10,6 +10,8 @@ use jc_core::lattice::{InMemoryLexicon, LexEntry};
 use jc_core::session::{Session, SessionConfig};
 use jc_core::{KeyCode, Mode};
 
+mod support;
+
 fn key(code: KeyCode) -> Key {
     Key::new(code, None, false)
 }
@@ -62,10 +64,7 @@ fn zh_session() -> Session {
 }
 
 fn ja_config(particle: bool) -> Option<SessionConfig> {
-    let path = jc_testdata::path("packs/ja-lexicon-mozc-v2.pack")?;
-    let decoder = jc_core::ja::decode::JaDecoder::open_with_context(&path)
-        .ok()?
-        .with_particle_rewrite(particle);
+    let decoder = support::ja_decoder_copy()?.with_particle_rewrite(particle);
     let mut config = SessionConfig::new(Mode::Mixed);
     config.ja = Some(Arc::new(decoder));
     config.ja_only = true;

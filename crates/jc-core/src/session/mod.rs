@@ -4338,10 +4338,7 @@ mod tests {
 
     /// 真實 ja pack 的ライブ変換 session：停頓後轉換，助詞讀音交替開啟。
     fn real_ja_live_session() -> Option<Session> {
-        let path = jc_testdata::path("packs/ja-lexicon-mozc-v2.pack")?;
-        let decoder = crate::ja::decode::JaDecoder::open_with_context(&path)
-            .expect("載入 ja pack")
-            .with_particle_rewrite(true);
+        let decoder = crate::test_support::ja_decoder_copy()?.with_particle_rewrite(true);
         let mut config = SessionConfig::new(Mode::Mixed);
         config.ja = Some(std::sync::Arc::new(decoder));
         config.ja_only = true;
@@ -4401,15 +4398,11 @@ mod tests {
     /// 逐鍵轉換成本：10／20／40 音節都要落在互動預算內。
     #[test]
     fn test_ja_live_per_key_cost_budget() {
-        let Some(path) = jc_testdata::path("packs/ja-lexicon-mozc-v2.pack") else {
+        let Some(decoder) = crate::test_support::ja_decoder() else {
             jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
             return;
         };
-        let decoder = Arc::new(
-            crate::ja::decode::JaDecoder::open_with_context(&path)
-                .expect("載入 ja pack")
-                .with_particle_rewrite(true),
-        );
+        let decoder = Arc::new((*decoder).clone().with_particle_rewrite(true));
         let mut table = Vec::new();
         for (label, repeat) in [("10", 2usize), ("20", 4), ("40", 8)] {
             let mut config = SessionConfig::new(Mode::Mixed);

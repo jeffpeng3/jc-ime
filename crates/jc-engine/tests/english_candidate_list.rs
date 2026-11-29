@@ -8,6 +8,8 @@ use jc_core::key::Key;
 use jc_core::session::Session;
 use jc_core::{KeyCode, Mode};
 
+mod support;
+
 fn key(code: KeyCode) -> Key {
     Key::new(code, None, false)
 }
@@ -37,11 +39,10 @@ fn english_session(mut config: jc_core::session::SessionConfig, autocomplete: bo
 
 #[test]
 fn english_tab_candidates_match_real_data() {
-    let Some(root) = jc_testdata::root() else {
+    let Some(data) = support::data() else {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let data = jc_engine::loader::load_engine_data(&root).unwrap();
 
     // Tab 開窗：清單、初始高亮與兩段式 Enter。
     let mut s = english_session(data.session_config(Mode::Mixed), true);

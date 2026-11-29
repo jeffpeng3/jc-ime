@@ -10,6 +10,8 @@ use jc_core::KeyCode;
 use jc_core::Mode;
 use jc_core::Snapshot;
 
+mod support;
+
 fn key(code: KeyCode) -> Key {
     Key::new(code, None, false)
 }
@@ -120,11 +122,10 @@ fn assert_reopened(
 
 #[test]
 fn candidate_lists_survive_every_transform() {
-    let Some(root) = jc_testdata::root() else {
+    let Some(data) = support::data() else {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let data = jc_engine::loader::load_engine_data(&root).unwrap();
 
     // (名稱, 建構到「變換完成、還沒重新開窗」的按鍵／選字, [0], [1], 最少項數)
     let mut cases: Vec<Case> = Vec::new();
@@ -427,12 +428,12 @@ fn candidate_lists_survive_every_transform() {
     );
 
     for (name, build, first, second, min) in cases {
-        let mut session = build(&data);
+        let mut session = build(data);
         assert_reopened(&mut session, name, first, second, min);
     }
 
     // 候選窗開著時走到尾端再回頭，清單不能被換掉。
-    let mut s = base(&data);
+    let mut s = base(data);
     press_all(&mut s, &chars("ji3"));
     let opened = s.press(down());
     let first = surfaces(&opened);
@@ -452,12 +453,11 @@ fn candidate_lists_survive_every_transform() {
 /// zh Tab 補全：接受整詞補全後，開著的候選清單仍要有目前值、原始輸入與推薦。
 #[test]
 fn zh_tab_completion_keeps_full_candidate_list() {
-    let Some(root) = jc_testdata::root() else {
+    let Some(data) = support::data() else {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let data = jc_engine::loader::load_engine_data(&root).unwrap();
-    let mut s = base(&data);
+    let mut s = base(data);
     press_all(&mut s, &chars("ji3"));
     let snap = s.press(key(KeyCode::Tab));
     assert_eq!(snap.preedit, "我們", "Tab 接受整詞補全");
