@@ -35,8 +35,9 @@ use std::marker::PhantomData;
 use std::time::Duration;
 
 pub use pipe_name::{
-    choose_pipe_name, current_user_sid, name_from_sid, resolve_pipe_name, ResolvedPipeName,
-    BASE_PIPE_NAME, PIPE_ENV,
+    choose_pipe_name, current_user_sid, full_pipe_path, name_from_sid, resolve_pipe_name,
+    resolve_pipe_name_from, PipeNameInputs, RegistryOverride, ResolvedPipeName, BASE_PIPE_NAME,
+    PIPE_ENV,
 };
 pub use transport::{ns_name, socket_name, LocalSocket};
 

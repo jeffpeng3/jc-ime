@@ -35,6 +35,61 @@ const REGISTRY_KEY: &str = r"Software\jc-ime";
 #[cfg(windows)]
 const REGISTRY_VALUE: &str = "EnginePipe";
 
+/// 註冊機碼覆寫的讀取結果。
+///
+/// 正式路徑由 [`PipeNameInputs::from_os`] 填；測試可以注入「有值」、
+/// 「未設定」與「讀取失敗」三種狀態，不必真的改使用者的機碼。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum RegistryOverride {
+    /// 沒有設定，或值為空字串。
+    #[default]
+    Unset,
+    /// 有設定且可用的名稱。
+    Value(String),
+    /// 讀取失敗；字串是給 log 的原因。
+    Failed(String),
+}
+
+/// 解析 pipe 名稱所需的輸入。
+///
+/// 三個來源的優先順序仍由 [`resolve_pipe_name_from`] 決定：
+/// `env_override` > `registry_override` > `sid` > [`BASE_PIPE_NAME`]。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PipeNameInputs {
+    /// `JC_IME_PIPE`；空字串或只有空白視同未設定。
+    pub env_override: Option<String>,
+    /// `HKCU\Software\jc-ime\EnginePipe` 的讀取結果。
+    pub registry_override: RegistryOverride,
+    /// 目前使用者的 SID；非 Windows 或取不到時為 `None`。
+    pub sid: Option<String>,
+    /// 取不到 SID 時是否要記警告。
+    ///
+    /// 非 Windows 的正式路徑沒有 SID，也不使用 named pipe，設為 `false` 避免
+    /// 每次解析都產生無意義的警告；測試與 Windows 正式路徑設為 `true`。
+    pub warn_missing_sid: bool,
+}
+
+impl PipeNameInputs {
+    /// 從目前行程的環境變數、註冊機碼與 SID 取得輸入。
+    ///
+    /// 環境變數有值時不讀機碼，與原本的 `env_override().or_else(...)`
+    /// 語意相同，也避免無謂的機碼讀取失敗警告。
+    pub fn from_os() -> Self {
+        let env_override = env_override();
+        let registry_override = if env_override.is_some() {
+            RegistryOverride::Unset
+        } else {
+            registry_override()
+        };
+        Self {
+            env_override,
+            registry_override,
+            sid: current_user_sid(),
+            warn_missing_sid: cfg!(windows),
+        }
+    }
+}
+
 /// pipe 名稱的解析結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedPipeName {
@@ -104,25 +159,59 @@ pub fn choose_pipe_name(override_name: Option<&str>, sid: Option<&str>) -> Resol
 /// 行程只記一次。非 Windows 平台沒有 SID，回傳固定名稱或 [`PIPE_ENV`] 的覆寫
 /// 值，且不帶警告。
 pub fn resolve_pipe_name() -> ResolvedPipeName {
-    let (override_name, registry_warning) = match env_override() {
-        Some(name) => (Some(name), None),
-        None => registry_override(),
+    resolve_pipe_name_from(&PipeNameInputs::from_os())
+}
+
+/// 用注入的輸入解析 pipe 名稱。
+///
+/// 正式路徑是 [`resolve_pipe_name`]（作業系統輸入）；測試用這個函式餵假的
+/// 機碼結果，鎖住 TIP 與引擎在「有值／未設定／讀取失敗」下都得到同一個名稱。
+pub fn resolve_pipe_name_from(inputs: &PipeNameInputs) -> ResolvedPipeName {
+    let env_name = inputs
+        .env_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+
+    let (override_name, registry_warning) = match env_name {
+        Some(name) => (Some(name.to_string()), None),
+        None => match &inputs.registry_override {
+            RegistryOverride::Value(name) => {
+                let name = name.trim();
+                if name.is_empty() {
+                    (None, None)
+                } else {
+                    (Some(name.to_string()), None)
+                }
+            }
+            RegistryOverride::Unset => (None, None),
+            RegistryOverride::Failed(warning) => (None, Some(warning.clone())),
+        },
     };
 
-    #[cfg(windows)]
-    let mut resolved = choose_pipe_name(override_name.as_deref(), current_user_sid().as_deref());
+    let mut resolved = choose_pipe_name(override_name.as_deref(), inputs.sid.as_deref());
 
-    #[cfg(not(windows))]
-    let mut resolved = ResolvedPipeName {
-        name: override_name.unwrap_or_else(|| BASE_PIPE_NAME.to_string()),
-        warning: None,
-    };
+    // 非 Windows 的正式路徑沒有 SID，也不使用 named pipe；不要為此產生警告。
+    if !inputs.warn_missing_sid && inputs.sid.is_none() {
+        resolved.warning = None;
+    }
 
-    // 取不到 SID 的警告優先：那個情況會退回共用名稱，影響比機碼讀取失敗大。
-    if resolved.warning.is_none() {
-        resolved.warning = registry_warning;
+    // 兩種失敗原因都保留：SID 缺失會退回共用名稱，機碼壞掉則說明為何沒吃到
+    // 覆寫；只記其中一條會讓實機排查少一半資訊。
+    if let Some(registry_warning) = registry_warning {
+        resolved.warning = Some(match resolved.warning.take() {
+            Some(sid_warning) => format!("{registry_warning}；{sid_warning}"),
+            None => registry_warning,
+        });
     }
     resolved
+}
+
+/// 完整 Win32 named pipe 路徑：`\\.\pipe\<name>`。
+///
+/// TIP 與引擎都加同一個前綴；放在這裡是為了讓「名稱＋前綴」也只有一份。
+pub fn full_pipe_path(name: &str) -> String {
+    format!(r"\\.\pipe\{name}")
 }
 
 /// 目前使用者的 SID 字串（`S-1-5-21-…-1001`）；取不到回 `None`。
@@ -211,12 +300,12 @@ fn env_override() -> Option<String> {
     }
 }
 
-/// 讀 `HKCU\Software\jc-ime\EnginePipe`；沒有設定回 `(None, None)`。
+/// 讀 `HKCU\Software\jc-ime\EnginePipe`。
 ///
-/// 沒有權限、型別不對或其他讀取錯誤回 `(None, Some(警告))`；呼叫端照常退回
-/// SID 推導，但把原因寫進 log。
+/// 沒有設定回 [`RegistryOverride::Unset`]；沒有權限、型別不對或其他讀取錯誤
+/// 回 [`RegistryOverride::Failed`]，呼叫端照常退回 SID 推導，但把原因寫進 log。
 #[cfg(windows)]
-fn registry_override() -> (Option<String>, Option<String>) {
+fn registry_override() -> RegistryOverride {
     use std::ffi::c_void;
 
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
@@ -242,33 +331,30 @@ fn registry_override() -> (Option<String>, Option<String>) {
     if status != ERROR_SUCCESS {
         // 沒設值是最常見的情況，不當成錯誤；其他錯誤要留下原因。
         if status == ERROR_FILE_NOT_FOUND {
-            return (None, None);
+            return RegistryOverride::Unset;
         }
-        return (
-            None,
-            Some(format!(
-                "讀取 HKCU\\{REGISTRY_KEY}\\{REGISTRY_VALUE} 失敗（Win32 錯誤 {status}），改用 SID 推導的 pipe 名稱"
-            )),
-        );
+        return RegistryOverride::Failed(format!(
+            "讀取 HKCU\\{REGISTRY_KEY}\\{REGISTRY_VALUE} 失敗（Win32 錯誤 {status}），改用 SID 推導的 pipe 名稱"
+        ));
     }
     if size < 2 {
-        return (None, None);
+        return RegistryOverride::Unset;
     }
 
     let units = (size as usize / 2).saturating_sub(1).min(buffer.len());
     let text = String::from_utf16_lossy(&buffer[..units]);
     let text = text.trim_matches('\0').trim();
     if text.is_empty() {
-        (None, None)
+        RegistryOverride::Unset
     } else {
-        (Some(text.to_string()), None)
+        RegistryOverride::Value(text.to_string())
     }
 }
 
 /// 非 Windows 平台沒有註冊機碼覆寫。
 #[cfg(not(windows))]
-fn registry_override() -> (Option<String>, Option<String>) {
-    (None, None)
+fn registry_override() -> RegistryOverride {
+    RegistryOverride::Unset
 }
 
 /// 把字串轉成 NUL 結尾的 UTF-16。

@@ -330,9 +330,9 @@ fn run_supervisor(options: &Options) -> anyhow::Result<()> {
     if options.print_settings {
         bail!("--supervise 不能與 --print-settings 併用");
     }
-    let socket = match &options.mode {
-        Transport::Socket(path) => path.clone(),
-        Transport::Stdio => default_supervisor_socket(),
+    let (socket, pipe_warning) = match &options.mode {
+        Transport::Socket(path) => (path.clone(), None),
+        Transport::Stdio => supervisor_socket_with_warning(),
     };
     let instance = options.instance.clone();
     let log_path = options
@@ -341,6 +341,8 @@ fn run_supervisor(options: &Options) -> anyhow::Result<()> {
         .unwrap_or_else(|| default_supervisor_log_for(&instance));
     let program = std::env::current_exe().context("取得目前的執行檔路徑失敗")?;
     let mut config = SupervisorConfig::new(program, child_args(options, &socket), socket, log_path);
+    // 解析發生在 supervisor log 開檔之前，先帶進 config 讓 run_with() 補寫。
+    config.pipe_warning = pipe_warning;
     // 平行建置：新舊引擎的監督者不能搶同一把鎖，否則第二個永遠回 AlreadyRunning。
     config.lock_name = supervisor_lock_name(&instance);
 
@@ -494,14 +496,24 @@ fn child_args(options: &Options, socket: &Path) -> Vec<OsString> {
 /// 監督模式的預設 socket。Windows 用與 TSF 共用的 pipe 名稱規則。
 ///
 /// 名稱由 `jc-windows` 解析：`JC_IME_PIPE` > `HKCU\Software\jc-ime\EnginePipe` >
-/// `jc-ime-<SID 尾段>`；取不到 SID 時退回 `jc-ime` 並記一次警告。
+/// `jc-ime-<SID 尾段>`；取不到 SID 時退回 `jc-ime`，警告由 supervisor log
+/// 開檔後補寫。
 #[cfg(windows)]
 fn default_supervisor_socket() -> PathBuf {
-    let resolved = jc_windows::resolve_pipe_name();
-    if let Some(warning) = &resolved.warning {
-        log::warn!("{warning}");
-    }
-    PathBuf::from(resolved.name)
+    supervisor_socket_with_warning().0
+}
+
+/// Windows 監督模式的預設 pipe；警告暫存給 supervisor log 補寫。
+#[cfg(windows)]
+fn supervisor_socket_with_warning() -> (PathBuf, Option<String>) {
+    let resolved = jc_engine::supervisor_pipe_name();
+    (PathBuf::from(resolved.name), resolved.warning)
+}
+
+/// 非 Windows 平台沒有 pipe 名稱解析警告。
+#[cfg(not(windows))]
+fn supervisor_socket_with_warning() -> (PathBuf, Option<String>) {
+    (default_supervisor_socket(), None)
 }
 
 /// 監督模式的預設 socket；優先放 `XDG_RUNTIME_DIR`。

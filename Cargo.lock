@@ -4337,6 +4337,7 @@ dependencies = [
  "jc-proto",
  "jc-settings",
  "jc-testdata",
+ "jc-tsf",
  "jc-windows",
  "libc",
  "log",

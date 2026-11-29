@@ -112,6 +112,11 @@ pub struct SupervisorConfig {
     /// `None` 時由 [`stop_request_path`] 依 `lock_name` 推導；測試指定固定路徑，
     /// 才不會碰到真正的使用者狀態目錄。
     pub stop_path: Option<PathBuf>,
+    /// pipe 名稱解析的警告（SID 缺失或註冊機碼讀取失敗）。
+    ///
+    /// 解析發生在 supervisor log 開檔之前，先暫存在這裡；`run_with()` 開檔後
+    /// 補寫，才不會只留在 TIP 看不到的 stderr。
+    pub pipe_warning: Option<String>,
 }
 
 impl SupervisorConfig {
@@ -137,6 +142,7 @@ impl SupervisorConfig {
             poll_interval: Duration::from_millis(100),
             shutdown_grace: Duration::from_secs(5),
             stop_path: None,
+            pipe_warning: None,
         }
     }
 }
@@ -734,6 +740,9 @@ fn run_with(config: &SupervisorConfig, stop: &dyn Fn() -> bool) -> Result<(), Er
         &config.log_path,
         config.log_limit,
     )?));
+    if let Some(warning) = &config.pipe_warning {
+        log_line(&log, warning.clone());
+    }
     log_line(
         &log,
         format!(
@@ -1868,6 +1877,26 @@ mod tests {
         let text = read_log(&log_path);
         assert!(text.contains("子行程結束"), "應記錄子行程結束");
         assert!(text.contains("第 1 次失敗"), "應記錄退避");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// pipe 解析警告在 supervisor log 開檔後補寫，不能只留在 stderr。
+    #[cfg(unix)]
+    #[test]
+    fn pipe_warning_is_written_to_supervisor_log() {
+        let dir = temp_dir("pipe-warning");
+        let log_path = dir.join("supervisor.log");
+        let mut config =
+            SupervisorConfig::new("/bin/true", Vec::new(), dir.join("engine.sock"), &log_path);
+        config.pipe_warning = Some("測試 pipe 解析警告".into());
+
+        run_with(&config, &|| true).expect("監督迴圈應正常結束");
+
+        let text = read_log(&log_path);
+        assert!(
+            text.contains("測試 pipe 解析警告"),
+            "warning 應進 supervisor log"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

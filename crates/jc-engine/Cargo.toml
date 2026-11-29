@@ -23,6 +23,8 @@ sha2 = "0.10"
 
 [dev-dependencies]
 jc-testdata = { path = "../jc-testdata" }
+# F-05 跨 crate 測試：比對 TIP 與引擎的正式 pipe 名稱入口。
+jc-tsf = { path = "../jc-tsf" }
 # 測試要產生最小的 unigram-only `lm.bin` 驗證舊格式會被拒絕。
 jc-data = { path = "../jc-data", features = ["testutil"] }
 
@@ -44,6 +46,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_Pipes",
+    "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",

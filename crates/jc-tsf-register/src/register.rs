@@ -141,6 +141,9 @@ impl Default for Registration {
 
 impl Registration {
     /// 依 SID 尾段推出這組身分對應的引擎 pipe 名稱，不含 `\\.\pipe\`。
+    ///
+    /// 正式解析已統一在 `jc-windows`；這個方法只留給尚未改用的外部工具，
+    /// 不參與 TIP 或引擎的連線。
     #[allow(dead_code)]
     pub fn engine_pipe_name(&self, rid: &str) -> String {
         format!("{}-{rid}", self.pipe_prefix)

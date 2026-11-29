@@ -3,8 +3,9 @@
 //! 與 0c 的差異（T1b／T2 範圍）：
 //!
 //! - **不經過 `interprocess`**：_client_ 自己用 Win32 `CreateFileW` 開啟管道，
-//!   讀寫走 `ReadFile`／`WriteFile` + `OVERLAPPED` + 1 秒逾時。監聽端 SDDL
-//!   也不流經 `interprocess::SecurityDescriptor::deserialize`（see [`PIPE_SDDL_TEMPLATE`]）。
+//!   讀寫走 `ReadFile`／`WriteFile` + `OVERLAPPED` + 1 秒逾時。監聽端的
+//!   SDDL 由引擎的 `pipe_listener` 自己組，不流經
+//!   `interprocess::SecurityDescriptor::deserialize`。
 //! - **spawn 保留 jc 做法**：用 [`std::process::Command::args()`] 而不是 0c 的字串
 //!   組法，用 `CREATE_NO_WINDOW` 而不是 `DETACHED_PROCESS`（see [`spawn_engine`]）。
 //! - **pipe 名稱用現行前綴** `jc-ime-<RID>`，由 [`crate::pipe::server_pipe`] 交給
@@ -18,28 +19,24 @@
 //! 先確認另一端是否還活著；對方還活著就繼續等，整體預算用完才放棄並讓外殼
 //! 放行按鍵，不得卡住宿主。
 
-use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, LocalFree, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_PIPE_BUSY,
-    HANDLE, HLOCAL, WAIT_OBJECT_0,
+    CloseHandle, GetLastError, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_PIPE_BUSY, HANDLE,
+    WAIT_OBJECT_0,
 };
-use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
     FILE_SHARE_MODE, OPEN_EXISTING,
 };
 use windows::Win32::System::Pipes::{PeekNamedPipe, WaitNamedPipeW};
 use windows::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, OpenProcessToken, WaitForSingleObject,
-    CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
+    CreateEventW, WaitForSingleObject, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
@@ -69,20 +66,6 @@ pub const LEGACY_PIPE_PREFIX: &str = "jc-ime";
 /// 引擎與 TIP 共用的 pipe 覆寫變數。
 pub const PIPE_ENV: &str = jc_windows::PIPE_ENV;
 
-/// 與 0c `transport_windows.go:76` 逐字相同的 SDDL；`{SID}` 由目前使用者的 SID 代入。
-///
-/// `D:P` 不繼承；本人完全存取；ALL APPLICATION PACKAGES（`S-1-15-2-1`）與
-/// ALL RESTRICTED APPLICATION PACKAGES（`S-1-15-2-2`）可讀寫；`S:(ML;;NW;;;LW)`
-/// 讓低完整性等級的宿主也能開啟。`interprocess` 在複製含 `G:` 的 SDDL 時有
-/// os error 1307，所以監聽端必須直接使用這個字串，不經 interprocess。
-pub const PIPE_SDDL_TEMPLATE: &str =
-    "D:P(A;;GA;;;{SID})(A;;GRGW;;;S-1-15-2-1)(A;;GRGW;;;S-1-15-2-2)S:(ML;;NW;;;LW)";
-
-/// 帶入目前使用者 SID 的 SDDL（大寫，與 0c `zuin_win_common::pipe_sddl` 一致）。
-pub fn pipe_sddl() -> Option<String> {
-    Some(PIPE_SDDL_TEMPLATE.replace("{SID}", &user_sid()?.to_uppercase()))
-}
-
 /// 以 NUL 結尾的 UTF-16。
 pub fn wide(s: &str) -> Vec<u16> {
     let mut v: Vec<u16> = s.encode_utf16().collect();
@@ -100,32 +83,6 @@ fn pipe_name(pipe: &[u16]) -> String {
 pub fn frame(v: &Value) -> Option<Vec<u8>> {
     let body = serde_json::to_vec(v).ok()?;
     jc_proto::frame::encode(&body).ok()
-}
-
-/// 目前使用者的 SID 字串（小寫），與 0c `user_sid` 相同做法。
-pub fn user_sid() -> Option<String> {
-    unsafe {
-        let mut token = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
-        let mut len = 0u32;
-        let _ = GetTokenInformation(token, TokenUser, None, 0, &mut len);
-        let mut buf = vec![0u8; len as usize];
-        let r = GetTokenInformation(
-            token,
-            TokenUser,
-            Some(buf.as_mut_ptr() as *mut c_void),
-            len,
-            &mut len,
-        );
-        let _ = CloseHandle(token);
-        r.ok()?;
-        let tu = &*(buf.as_ptr() as *const TOKEN_USER);
-        let mut s = PWSTR::null();
-        ConvertSidToStringSidW(tu.User.Sid, &mut s).ok()?;
-        let out = s.to_string().ok();
-        let _ = LocalFree(Some(HLOCAL(s.0 as *mut c_void)));
-        out.map(|x| x.to_lowercase())
-    }
 }
 
 /// 已移除舊版的管道名稱，只供對照與歷史文件使用。

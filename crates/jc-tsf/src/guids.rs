@@ -1,8 +1,6 @@
 //! Zuin 的 COM 識別碼。改了 CLSID 等於換一個輸入法，安裝程式與註冊都要一起改。
 use windows_core::GUID;
 
-use crate::log::zlog;
-
 /// text service 的 CLSID（InprocServer32）。
 pub const CLSID_ZUIN: GUID = GUID::from_u128(0x138c35d0_7f08_4cef_ba90_c34c16301528);
 /// 唯一的語言 profile：zh-TW 底下的 Mixed。沿用注音版的 GUID，升級不必重新加入輸入法；
@@ -64,13 +62,6 @@ pub const PERSONAL_FILE_PREFIX: &str = "personal";
 /// 引擎 pipe 的環境覆寫變數；與引擎共用 `jc-windows` 的常數。
 pub const PIPE_ENV: &str = jc_windows::PIPE_ENV;
 
-/// 依 SID 尾段推出引擎的 pipe 名稱，不含 `\\.\pipe\`。
-pub fn engine_pipe(rid: &str) -> String {
-    let name = format!("{PIPE_PREFIX}-{rid}");
-    zlog!("engine_pipe: rid={rid} name={name}");
-    name
-}
-
 #[cfg(test)]
 mod identity_tests {
     use super::*;
@@ -83,6 +74,5 @@ mod identity_tests {
         assert_eq!(PROFILE_DESCRIPTION, "jc 注音");
         assert_eq!(PIPE_PREFIX, "jc-ime");
         assert_eq!(PERSONAL_FILE_PREFIX, "personal");
-        assert_eq!(engine_pipe("1001"), "jc-ime-1001");
     }
 }
