@@ -1888,6 +1888,7 @@ mod tests {
     fn suppress_learn_blocks_english_correction_learning() {
         let mut blocked = english_session();
         type_keys(&mut blocked, "recieve");
+        blocked.press(Key::new(KeyCode::Tab, None, false));
         let index = candidate_index(&blocked, "receive").expect("receive 候選");
         blocked.select(index);
         let before = blocked.personal().clone();
@@ -1902,6 +1903,7 @@ mod tests {
 
         let mut learned = english_session();
         type_keys(&mut learned, "recieve");
+        learned.press(Key::new(KeyCode::Tab, None, false));
         let index = candidate_index(&learned, "receive").expect("receive 候選");
         learned.select(index);
         let before = learned.personal().clone();
@@ -2694,17 +2696,22 @@ mod tests {
         config.english_autocomplete = true;
         let mut s = Session::new(config);
         type_keys(&mut s, "hellp");
-        assert_eq!(s.snapshot().suggestion.as_deref(), Some("hello"));
+        assert_eq!(s.snapshot().suggestion, None, "按鍵路徑不算拼字修正");
         let surfaces: Vec<String> = s
             .candidates()
             .iter()
             .map(|candidate| candidate.surface.clone())
             .collect();
-        assert_eq!(surfaces.first().map(String::as_str), Some("hellp"));
-        assert!(surfaces.iter().any(|text| text == "hello"), "{surfaces:?}");
+        assert!(!surfaces.iter().any(|text| text == "hello"), "{surfaces:?}");
         let tab = s.press(Key::new(KeyCode::Tab, None, false));
         assert_eq!(tab.preedit, "hellp", "Tab 開窗但不套用");
         assert!(tab.navigating && !tab.candidates.is_empty(), "{tab:?}");
+        let surfaces: Vec<String> = s
+            .candidates()
+            .iter()
+            .map(|candidate| candidate.surface.clone())
+            .collect();
+        assert!(surfaces.iter().any(|text| text == "hello"), "{surfaces:?}");
         type_keys(&mut s, "2");
         assert_eq!(s.snapshot().preedit, "hello");
         // 完整英文詞沒有補全，Tab 交還應用程式。
@@ -2757,6 +2764,29 @@ mod tests {
             .iter()
             .map(|candidate| candidate.surface.clone())
             .collect()
+    }
+
+    /// 一般英文按鍵不掃拼字修正；Tab 開窗才掃一次。
+    #[test]
+    fn test_english_press_defers_spelling_corrections() {
+        let mut s = english_completion_session(true);
+        crate::mixed::reset_correction_calls();
+        type_keys(&mut s, "zzzzqqqqxxxx");
+        assert_eq!(
+            crate::mixed::correction_calls(),
+            0,
+            "按鍵路徑不得呼叫拼字修正"
+        );
+        let mut s = english_completion_session(true);
+        crate::mixed::reset_correction_calls();
+        type_keys(&mut s, "hellp");
+        assert_eq!(crate::mixed::correction_calls(), 0, "hellp 同樣延後");
+        s.press(Key::new(KeyCode::Tab, None, false));
+        assert_eq!(
+            crate::mixed::correction_calls(),
+            1,
+            "Tab 開窗只算一次拼字修正"
+        );
     }
 
     /// `hellp` 的清單固定是字面、補全、兩個更正；不含單字元或全形拆解。
@@ -2884,7 +2914,6 @@ mod tests {
         let mut s = Session::new(config);
         type_keys(&mut s, "ji3hellp");
         assert_eq!(s.snapshot().preedit, "我hellp");
-        assert_eq!(s.snapshot().suggestion.as_deref(), Some("hello"));
         let tab = s.press(Key::new(KeyCode::Tab, None, false));
         assert_eq!(tab.preedit, "我hellp", "Tab 只開窗");
         assert!(tab.navigating);
@@ -3710,6 +3739,7 @@ mod tests {
         for ch in "recieve".chars() {
             s.press(Key::char(ch, false));
         }
+        s.press(Key::new(KeyCode::Tab, None, false));
         let surfaces: Vec<&str> = s
             .candidates()
             .iter()
@@ -3759,10 +3789,11 @@ mod tests {
     }
 
     fn accept_english(session: &mut Session, surface: &str) -> String {
+        // 拼字修正在按鍵路徑延後，選之前先按 Tab 開窗；開窗後直接指定
+        // 高亮再按數字鍵，不能再按 Down 把高亮多移一格。
+        session.press(Key::new(KeyCode::Tab, None, false));
         let index = candidate_index(session, surface).expect("候選要有指定的字面");
         session.select(index);
-        // Mixed 的英文候選要先進入選取模式，數字鍵才會套用游標那一項。
-        session.press(Key::new(KeyCode::Down, None, false));
         let digit = char::from_digit((index % crate::session::PAGE_SIZE) as u32 + 1, 10)
             .expect("候選在頁內");
         session.press(Key::char(digit, false));
@@ -3794,6 +3825,7 @@ mod tests {
         }
 
         type_keys(&mut s, "recieve");
+        s.press(Key::new(KeyCode::Tab, None, false));
         assert_eq!(s.candidates()[0].surface, "recieve", "字面永遠第一");
         assert!(
             s.personal().skip_count("recieve") >= crate::personal::SKIP_LIMIT,
@@ -3816,6 +3848,7 @@ mod tests {
             assert_eq!(accept_english(&mut s, "recieve"), "recieve");
         }
         type_keys(&mut s, "recieve");
+        s.press(Key::new(KeyCode::Tab, None, false));
         assert_eq!(
             s.candidates()[0].surface,
             "recieve",
@@ -3825,6 +3858,7 @@ mod tests {
 
         assert_eq!(accept_english(&mut s, "receive"), "receive");
         type_keys(&mut s, "recieve");
+        s.press(Key::new(KeyCode::Tab, None, false));
         assert_eq!(s.candidates()[0].surface, "recieve");
         assert_eq!(candidate_index(&s, "receive"), Some(1), "學過的修正排第二");
     }
@@ -3842,6 +3876,7 @@ mod tests {
         );
 
         type_keys(&mut s, "hellp");
+        s.press(Key::new(KeyCode::Tab, None, false));
         assert_eq!(s.candidates()[0].surface, "hellp");
         assert!(
             candidate_index(&s, "hello").is_some(),
@@ -3854,6 +3889,7 @@ mod tests {
     fn test_english_without_learning_keeps_existing_order() {
         let mut s = english_session();
         type_keys(&mut s, "recieve");
+        s.press(Key::new(KeyCode::Tab, None, false));
         assert_eq!(s.candidates()[0].surface, "recieve");
         assert!(candidate_index(&s, "receive").is_some());
 
@@ -3899,6 +3935,16 @@ mod tests {
             .iter()
             .map(|candidate| candidate.surface.clone())
             .collect();
+        assert!(
+            !surfaces.iter().any(|text| text == "receive"),
+            "按鍵路徑不得先算拼字建議：{surfaces:?}"
+        );
+        s.press(Key::new(KeyCode::Tab, None, false));
+        let surfaces: Vec<String> = s
+            .candidates()
+            .iter()
+            .map(|candidate| candidate.surface.clone())
+            .collect();
         assert_eq!(surfaces.first().map(String::as_str), Some("recieve"));
         let at = surfaces
             .iter()
@@ -3906,7 +3952,6 @@ mod tests {
             .expect("要有 receive 的拼字建議");
         assert!(at > 0, "拼字建議要排在原字後面：{surfaces:?}");
 
-        s.press(Key::new(KeyCode::Tab, None, false));
         let at = candidate_index(&s, "receive").expect("要有 receive 的拼字建議");
         s.select(at);
         let digit =

@@ -799,7 +799,9 @@ impl AsciiInput {
         }
     }
 
-    /// 英文自動補字建議：前綴補完優先，其次差一鍵的修正。
+    /// 英文自動補字建議：只做前綴補完。
+    ///
+    /// 拼字修正延到 Tab 開候選窗才計算，按鍵與快照路徑不得掃詞表。
     pub fn suggestion(&self) -> Option<String> {
         let raw = &self.pending;
         // 長字面 run 的英文補全沒有意義，前綴查詢只會隨按鍵數變慢。
@@ -812,11 +814,12 @@ impl AsciiInput {
         }
         let dict = english.dictionary();
         for suggestion in dict.prefix(raw, 5) {
-            if suggestion.text.chars().count() >= raw.chars().count() + 2 {
+            // 只補一個字母也是有效的行內提示；拼字修正不再走這條路。
+            if suggestion.text.chars().count() > raw.chars().count() {
                 return Some(suggestion.text);
             }
         }
-        dict.corrections(raw, 1).into_iter().next().map(|c| c.text)
+        None
     }
 
     /// 找統一管線判定的英→中切點：回傳（前段字元數, 尾巴的注音音節）。
@@ -1397,6 +1400,24 @@ impl Session {
     /// 作用範圍是游標所在的整段英文待定詞，即使前面已經有注音轉換
     /// （`ji3hellp` 的 `hellp`），也不只換最後一個字元。
     pub(super) fn open_mixed_english_completion(&mut self) -> bool {
+        // 按鍵路徑只準備前綴補完；Tab 真的開窗前才用同一份候選 builder
+        // 把拼字修正補進清單，不改組字或重新切分。
+        let raw = self.ascii.pending().to_string();
+        if raw.is_empty() {
+            return false;
+        }
+        let limit = self.max_candidates();
+        self.candidates = self.mixed_raw_candidates(&raw, limit, true);
+        // 沒有真正的英文補全或修正時 Tab 要交還應用程式，不能落進 ↓ 的
+        // 逐字母 target 路徑。注音字面與全形變體不算英文候選。
+        let has_english = self
+            .candidates
+            .iter()
+            .skip(1)
+            .any(|candidate| candidate.surface.chars().all(|ch| ch.is_ascii_alphabetic()));
+        if !has_english {
+            return false;
+        }
         self.open_mixed_candidates(true)
     }
 
@@ -2398,6 +2419,34 @@ impl Session {
     }
 
     pub(super) fn rebuild_mixed(&mut self) {
+        // 已經開著的英文補全窗要保留拼字修正，否則 UI 指定高亮時重建會把
+        // 清單縮回只有前綴補完，數字鍵就選不到原本看到的項目。
+        let include_corrections = self.english_completion_window_open();
+        self.rebuild_mixed_with(include_corrections);
+    }
+
+    /// 目前開著的候選窗是否是英文 run 的補全／修正清單。
+    fn english_completion_window_open(&self) -> bool {
+        if !self.candidate_window {
+            return false;
+        }
+        let Some(target) = self.mixed_target.as_ref() else {
+            return false;
+        };
+        target.raw.len() >= 3
+            && target.raw.chars().all(|ch| ch.is_ascii_alphabetic())
+            && self
+                .candidates
+                .first()
+                .is_some_and(|candidate| candidate.surface == target.raw)
+    }
+
+    /// 重建混合畫面；`include_corrections` 只在 Tab 真的開英文候選窗時為真。
+    ///
+    /// 一般按鍵路徑不掃拼字修正：`hellp` 這種不在詞表的 run 每打一鍵都跑
+    /// 全詞表只為了準備一個還沒開啟的候選窗。補完仍照常算，拼字修正延到
+    /// [`Session::open_mixed_english_completion`]。
+    fn rebuild_mixed_with(&mut self, include_corrections: bool) {
         if self.ascii.is_empty() {
             self.composition.clear();
             return;
@@ -2413,6 +2462,7 @@ impl Session {
             split
                 .as_ref()
                 .map(|(plans, text)| (plans.as_slice(), text.as_str())),
+            include_corrections,
         );
     }
 
@@ -2451,7 +2501,11 @@ impl Session {
     }
 
     /// 混合模式的候選：原按鍵、注音本身與英文前綴補完。
-    fn rebuild_mixed_candidates(&mut self, split: Option<(&[crate::mixed::Plan], &str)>) {
+    fn rebuild_mixed_candidates(
+        &mut self,
+        split: Option<(&[crate::mixed::Plan], &str)>,
+        include_corrections: bool,
+    ) {
         // 待定按鍵是英文詞時，候選先放原按鍵，再放注音顯示與英文前綴補完。
         // 同一個拼法有學過的修正時，修正直接排第一，原按鍵留在第二項。
         let raw = self.ascii.pending().to_string();
@@ -2480,22 +2534,35 @@ impl Session {
             }
         }
         let limit = self.max_candidates();
+        self.candidates = self.mixed_raw_candidates(&raw, limit, include_corrections);
+    }
+
+    /// 待定英數字的候選：字面、學過的修正、前綴補完、拼字修正、全形與注音。
+    ///
+    /// 只讀目前狀態，不改組字或切分；Tab 開窗可以直接用同一份 builder
+    /// 補進拼字修正，不必重跑整條規劃。
+    fn mixed_raw_candidates(
+        &self,
+        raw: &str,
+        limit: usize,
+        include_corrections: bool,
+    ) -> Vec<Candidate> {
         // 混打的英文字面去重不分大小寫；字面一律排第一，Tab 開窗時
         // `[0]` 就是使用者目前打的字，補全與修正接在後面。
         let mut set = CandidateSet::new(String::new(), limit, SurfaceMatch::AsciiLower);
         set.push(Candidate::new(
-            raw.clone(),
-            raw.clone(),
+            raw.to_string(),
+            raw.to_string(),
             0,
             CandidateSource::Literal,
         ));
         // 長小寫 run 是字面英文，學過的英文修正與注音候選都不會改變它。
-        let long_literal = long_literal_keys(&raw);
+        let long_literal = long_literal_keys(raw);
         if self.config.english_autocomplete && !long_literal {
-            if let Some(learned) = self.personal.english_correction(&raw) {
+            if let Some(learned) = self.personal.english_correction(raw) {
                 set.push_unique(Candidate::new(
                     learned.to_string(),
-                    raw.clone(),
+                    raw.to_string(),
                     0,
                     CandidateSource::Personal,
                 ));
@@ -2507,7 +2574,13 @@ impl Session {
         // 維持原本的英文補全流程。
         let is_zhuyin_prefix = !long_literal && self.ascii.display_pending(&self.lexicon) != raw;
         if self.config.english_autocomplete && !is_zhuyin_prefix && !long_literal {
-            for candidate in english_candidates(&self.personal, self.english(), &raw, limit) {
+            for candidate in english_candidates(
+                &self.personal,
+                self.english(),
+                raw,
+                limit,
+                include_corrections,
+            ) {
                 set.push_unique(candidate);
             }
         }
@@ -2515,11 +2588,11 @@ impl Session {
         // 英文待定詞的候選只放字面與補全，全形變體會變成逐字拆解的外觀
         // （`ｈｅｌｌｐ`），不能進清單。
         if !raw.chars().all(|ch| ch.is_ascii_alphabetic()) {
-            if let Some(full) = crate::symbols::width_variant(&raw) {
+            if let Some(full) = crate::symbols::width_variant(raw) {
                 if full != raw {
                     set.push(Candidate::new(
                         full,
-                        raw.clone(),
+                        raw.to_string(),
                         1,
                         CandidateSource::Literal,
                     ));
@@ -2528,20 +2601,19 @@ impl Session {
         }
         // 整串可以組成注音時，原按鍵之外另列注音本身（`co6` 的 ㄏㄟˊ）。
         if !long_literal {
-            if let Some(text) = self.ascii.reading_candidate(&raw, &self.lexicon) {
+            if let Some(text) = self.ascii.reading_candidate(raw, &self.lexicon) {
                 set.push_unique(Candidate::new(
                     text,
-                    raw.clone(),
+                    raw.to_string(),
                     1,
                     CandidateSource::Literal,
                 ));
             }
         }
-        self.candidates = set
-            .assemble(AssemblyOptions {
-                display_first: false,
-            })
-            .into_candidates();
+        set.assemble(AssemblyOptions {
+            display_first: false,
+        })
+        .into_candidates()
     }
 
     /// 游標所在注音音節的候選。
@@ -3182,21 +3254,25 @@ pub(super) fn english_candidates(
     english: &English,
     raw: &str,
     limit: usize,
+    include_corrections: bool,
 ) -> Vec<Candidate> {
     if limit == 0 || raw.chars().count() < 2 || !raw.chars().all(|c| c.is_ascii_alphabetic()) {
         return Vec::new();
     }
     let mut seen = vec![raw.to_lowercase()];
     let mut corrections: Vec<Candidate> = Vec::new();
-    for candidate in english.spelling_candidates(raw, limit.saturating_add(3)) {
-        let key = candidate.surface.to_lowercase();
-        if seen.contains(&key) {
-            continue;
-        }
-        seen.push(key);
-        corrections.push(candidate);
-        if corrections.len() == 3 {
-            break;
+    // 拼字修正會掃詞表分桶，只在 Tab 開窗時算；一般按鍵只準備前綴補完。
+    if include_corrections {
+        for candidate in english.spelling_candidates(raw, limit.saturating_add(3)) {
+            let key = candidate.surface.to_lowercase();
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            corrections.push(candidate);
+            if corrections.len() == 3 {
+                break;
+            }
         }
     }
     let prefix_limit = limit.saturating_sub(corrections.len());
@@ -4379,11 +4455,12 @@ mod tests {
         assert_eq!(hello.reading_candidate("hello", &lex), None);
     }
 
-    /// 對照 `english_autocomplete.go`：完整英文詞沒有補全，打錯一鍵有更正。
+    /// 補字建議只做前綴補完；拼字修正延到 Tab 開窗。
     /// 詞表查詢有長度上限，但輸入本身不能因為上限丟掉按鍵。
     #[test]
     fn test_english_autocomplete_limits() {
-        assert_eq!(typed("hellp").suggestion().as_deref(), Some("hello"));
+        assert_eq!(typed("hel").suggestion().as_deref(), Some("hello"));
+        assert_eq!(typed("hellp").suggestion(), None, "拼字修正不在按鍵路徑算");
         assert_eq!(typed("hello").suggestion(), None);
         let long = "a".repeat(crate::mixed::MAX_WORD_BYTES + 8);
         let input = typed(&long);
@@ -5703,6 +5780,7 @@ mod tests {
         config.english_autocomplete = true;
         let mut s = Session::new(config);
         mixed_type(&mut s, "hellp");
+        s.press(Key::new(KeyCode::Tab, None, false));
         let index = s
             .candidates()
             .iter()

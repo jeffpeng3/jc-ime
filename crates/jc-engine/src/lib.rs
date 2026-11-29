@@ -2463,6 +2463,10 @@ mod tests {
                 key: Key::char(ch, false),
             });
         }
+        // 拼字修正在 Tab 開候選窗時才算；一般按鍵路徑沒有 receive。
+        conn.handle(Request::Key {
+            key: Key::new(KeyCode::Tab, None, false),
+        });
         let Response::State { candidates, .. } = conn.handle(Request::Snapshot) else {
             panic!("快照應是 State");
         };

@@ -216,6 +216,13 @@ fn type_sentence_with_selection(
 }
 
 fn main() {
+    if std::env::var("JC_BENCH_ENGLISH_ONLY")
+        .map(|value| value != "0")
+        .unwrap_or(false)
+    {
+        measure_english_spelling_latency();
+        return;
+    }
     let ja_only = std::env::var("JC_BENCH_JA_ONLY")
         .map(|value| value != "0")
         .unwrap_or(false);
@@ -223,6 +230,109 @@ fn main() {
         measure_full_sentence_latency();
     }
     measure_ja_prefix_latency();
+}
+
+/// 英文拼字量測：按鍵、Tab 開窗、一般英文詞與注音。
+///
+/// A／C／D 的 `corrections` 是整組按鍵累計；B 是 Tab 那一鍵的次數。
+fn measure_english_spelling_latency() {
+    use jc_core::mixed::{correction_calls, reset_correction_calls};
+
+    let Some(root) = jc_testdata::root() else {
+        eprintln!("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let data = jc_engine::loader::load_engine_data(&root).expect("載入引擎資料");
+    let repeats = repeats("JC_BENCH_EN_REPEATS", 25);
+
+    let mut typed_key = Samples::default();
+    let mut typed_calls = 0u64;
+    for _ in 0..repeats {
+        let mut s = session(&data);
+        reset_correction_calls();
+        for ch in "zzzzqqqqxxxx".chars() {
+            let started = Instant::now();
+            s.press(Key::char(ch, false));
+            typed_key.push(started.elapsed());
+        }
+        typed_calls += correction_calls();
+    }
+    println!("[en A 按鍵 zzzzqqqqxxxx] n={repeats} corrections={typed_calls}");
+    print_summary("  每鍵 press", &typed_key.summary());
+
+    let mut open_hellp = Samples::default();
+    let mut open_hellp_calls = 0u64;
+    let mut open_zzzz = Samples::default();
+    let mut open_zzzz_calls = 0u64;
+    let mut hellp_candidates = 0usize;
+    let mut zzzz_candidates = 0usize;
+    for _ in 0..repeats {
+        for (keys, samples, calls, count) in [
+            (
+                "hellp",
+                &mut open_hellp,
+                &mut open_hellp_calls,
+                &mut hellp_candidates,
+            ),
+            (
+                "zzzzqqqqxxxx",
+                &mut open_zzzz,
+                &mut open_zzzz_calls,
+                &mut zzzz_candidates,
+            ),
+        ] {
+            let mut s = session(&data);
+            for ch in keys.chars() {
+                s.press(Key::char(ch, false));
+            }
+            reset_correction_calls();
+            let started = Instant::now();
+            let snap = s.press(Key::new(KeyCode::Tab, None, false));
+            samples.push(started.elapsed());
+            *calls += correction_calls();
+            *count = snap.candidates.len();
+        }
+    }
+    println!(
+        "[en B Tab hellp] n={repeats} corrections={open_hellp_calls} candidates={hellp_candidates}"
+    );
+    print_summary("  Tab 開窗", &open_hellp.summary());
+    println!(
+        "[en B Tab zzzzqqqqxxxx] n={repeats} corrections={open_zzzz_calls} candidates={zzzz_candidates}"
+    );
+    print_summary("  Tab 開窗", &open_zzzz.summary());
+
+    let mut hello_key = Samples::default();
+    let mut hello_calls = 0u64;
+    for _ in 0..repeats {
+        let mut s = session(&data);
+        reset_correction_calls();
+        for ch in "hello".chars() {
+            let started = Instant::now();
+            s.press(Key::char(ch, false));
+            hello_key.push(started.elapsed());
+        }
+        hello_calls += correction_calls();
+    }
+    println!("[en C hello 按鍵] n={repeats} corrections={hello_calls}");
+    print_summary("  每鍵 press", &hello_key.summary());
+
+    let mut zh_key = Samples::default();
+    let mut zh_calls = 0u64;
+    let mut zh_preedit = String::new();
+    for _ in 0..repeats {
+        let mut s = session(&data);
+        reset_correction_calls();
+        for ch in "su3cl3".chars() {
+            let started = Instant::now();
+            let snap = s.press(Key::char(ch, false));
+            zh_key.push(started.elapsed());
+            zh_preedit = snap.preedit;
+        }
+        zh_calls += correction_calls();
+    }
+    println!("[en D 注音 su3cl3] n={repeats} corrections={zh_calls} preedit={zh_preedit:?}");
+    print_summary("  每鍵 press", &zh_key.summary());
 }
 
 fn measure_full_sentence_latency() {

@@ -2232,6 +2232,7 @@ impl Session {
         self.keep_candidates = false;
         self.romaji.reset();
         self.ascii.reset();
+        self.literal_spans.clear();
         self.literal.clear();
         self.literal_anchor = 0;
         self.literal_offset = 0;

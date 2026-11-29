@@ -57,6 +57,26 @@ const LEARNED_WEIGHT: f64 = 1_000_000.0;
 /// 拼字建議每一鍵編輯距離加上的成本，讓建議排在完整前綴補完之後。
 const CORRECTION_PENALTY: i32 = 1_000;
 
+// 拼字修正查詢次數；只給測試與 bench 計數，生產路徑不讀也不印。
+//
+// 用 thread-local 而不是全域原子，測試平行跑時才不會互相污染。
+thread_local! {
+    static CORRECTION_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// 目前執行緒進入拼字修正的次數。
+///
+/// 按鍵路徑必須是 0；只有 Tab 開候選窗或直接呼叫
+/// [`Dictionary::corrections`] 才會增加。
+pub fn correction_calls() -> u64 {
+    CORRECTION_CALLS.with(std::cell::Cell::get)
+}
+
+/// 把目前執行緒的拼字修正計數歸零。
+pub fn reset_correction_calls() {
+    CORRECTION_CALLS.with(|calls| calls.set(0));
+}
+
 /// `words.bin` 的標頭；後面接小端序 `u32` 詞數。
 const PACK_MAGIC: &[u8] = b"0cEN\x00\x01";
 
@@ -873,6 +893,11 @@ pub struct Correction {
 pub struct Dictionary {
     words: Vec<Word>,
     no_suggest: Vec<bool>,
+    /// 依詞長分桶的詞索引；`by_len[n]` 是長度 n 的詞在 `words` 的位置。
+    ///
+    /// 拼字修正只掃 `len-max_edits ..= len+max_edits` 這幾桶，不必逐筆檢查
+    /// 82k 詞。索引只在建表時建立一次，查詢不會重建。
+    by_len: Vec<Vec<u32>>,
 }
 
 impl Dictionary {
@@ -922,7 +947,12 @@ impl Dictionary {
                 no_suggest[i] = true;
             }
         }
-        Self { words, no_suggest }
+        let by_len = index_by_len(&words);
+        Self {
+            words,
+            no_suggest,
+            by_len,
+        }
     }
 
     /// 讀取 `0cEN` v1 格式的詞表檔。
@@ -982,7 +1012,12 @@ impl Dictionary {
         if !body.is_empty() {
             return Err(MixedError::Format("有多餘內容"));
         }
-        Ok(Self { words, no_suggest })
+        let by_len = index_by_len(&words);
+        Ok(Self {
+            words,
+            no_suggest,
+            by_len,
+        })
     }
 
     /// 編成 `0cEN` v1 詞表位元組。
@@ -1066,6 +1101,7 @@ impl Dictionary {
         limit: usize,
         minimum_prior: f64,
     ) -> Vec<Correction> {
+        CORRECTION_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
         if limit == 0
             || typed.len() > MAX_WORD_BYTES
             || !typed.chars().all(|c| c.is_ascii_alphabetic())
@@ -1084,28 +1120,36 @@ impl Dictionary {
             .all(|c| !c.is_ascii_alphabetic() || c.is_ascii_uppercase());
         let title = typed.as_bytes().first().is_some_and(u8::is_ascii_uppercase);
         let mut out: Vec<Correction> = Vec::new();
-        for (i, word) in self.words.iter().enumerate() {
-            if self.no_suggest[i] || word.weight < minimum_prior {
-                continue;
-            }
-            if word.text.len().abs_diff(lower.len()) > max_edits {
-                continue;
-            }
-            let Some(distance) = osa_within(&lower, &word.text, max_edits) else {
+        let first_len = lower.len().saturating_sub(max_edits);
+        let last_len = (lower.len() + max_edits).min(MAX_WORD_BYTES);
+        for len in first_len..=last_len {
+            let Some(bucket) = self.by_len.get(len) else {
                 continue;
             };
-            let text = if all_caps {
-                word.text.to_uppercase()
-            } else if title {
-                capitalize(&word.text)
-            } else {
-                word.text.clone()
-            };
-            out.push(Correction {
-                text,
-                distance,
-                weight: word.weight,
-            });
+            for &index in bucket {
+                let i = index as usize;
+                let Some(word) = self.words.get(i) else {
+                    continue;
+                };
+                if self.no_suggest.get(i).copied().unwrap_or(true) || word.weight < minimum_prior {
+                    continue;
+                }
+                let Some(distance) = osa_within(&lower, &word.text, max_edits) else {
+                    continue;
+                };
+                let text = if all_caps {
+                    word.text.to_uppercase()
+                } else if title {
+                    capitalize(&word.text)
+                } else {
+                    word.text.clone()
+                };
+                out.push(Correction {
+                    text,
+                    distance,
+                    weight: word.weight,
+                });
+            }
         }
         out.sort_by(|a, b| {
             a.distance
@@ -1240,6 +1284,17 @@ uninstall package path url https http foo small large long short name value bar"
                 .map(|(i, w)| Word::new(w, (n - i) as f64)),
         )
     })
+}
+
+/// 依詞長建立索引；`by_len[n]` 收集所有長度為 n 的詞在 `words` 的位置。
+fn index_by_len(words: &[Word]) -> Vec<Vec<u32>> {
+    let mut by_len: Vec<Vec<u32>> = vec![Vec::new(); MAX_WORD_BYTES + 1];
+    for (i, word) in words.iter().enumerate() {
+        if let Some(bucket) = by_len.get_mut(word.text.len()) {
+            bucket.push(i as u32);
+        }
+    }
+    by_len
 }
 
 fn is_lower_ascii_word(s: &str) -> bool {
@@ -3752,6 +3807,108 @@ mod tests {
         for text in ["from", "the", "api_v2", "https://example.com"] {
             assert!(d.corrections(text, 3).is_empty(), "不該修正 {text}");
         }
+    }
+
+    /// 長度分桶的結果必須與逐筆掃全表完全相同。
+    #[test]
+    fn test_length_buckets_match_full_scan() {
+        fn full_scan(dict: &Dictionary, typed: &str, limit: usize) -> Vec<Correction> {
+            if limit == 0
+                || typed.len() > MAX_WORD_BYTES
+                || !typed.chars().all(|c| c.is_ascii_alphabetic())
+                || dict.has(typed)
+            {
+                return Vec::new();
+            }
+            let lower = typed.to_lowercase();
+            if !is_lower_ascii_word(&lower) || lower.len() < 3 {
+                return Vec::new();
+            }
+            let max_edits = if lower.len() >= 6 { 2 } else { 1 };
+            let limit = limit.min(MAX_SUGGESTIONS);
+            let all_caps = typed
+                .chars()
+                .all(|c| !c.is_ascii_alphabetic() || c.is_ascii_uppercase());
+            let title = typed.as_bytes().first().is_some_and(u8::is_ascii_uppercase);
+            let mut out = Vec::new();
+            for (i, word) in dict.words.iter().enumerate() {
+                if dict.no_suggest[i] {
+                    continue;
+                }
+                if word.text.len().abs_diff(lower.len()) > max_edits {
+                    continue;
+                }
+                let Some(distance) = osa_within(&lower, &word.text, max_edits) else {
+                    continue;
+                };
+                let text = if all_caps {
+                    word.text.to_uppercase()
+                } else if title {
+                    capitalize(&word.text)
+                } else {
+                    word.text.clone()
+                };
+                out.push(Correction {
+                    text,
+                    distance,
+                    weight: word.weight,
+                });
+            }
+            out.sort_by(|a, b| {
+                a.distance
+                    .cmp(&b.distance)
+                    .then_with(|| b.weight.total_cmp(&a.weight))
+                    .then_with(|| a.text.cmp(&b.text))
+            });
+            out.truncate(limit);
+            out
+        }
+
+        // 固定種子的 LCG，測試重跑一定得到同一組詞。
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            seed
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut words = Vec::new();
+        while words.len() < 3_000 {
+            let len = 3 + (next() % 10) as usize;
+            let text: String = (0..len)
+                .map(|_| char::from(b'a' + (next() % 26) as u8))
+                .collect();
+            if seen.insert(text.clone()) {
+                let weight = 1.0 + (next() % 100_000) as f64 / 10.0;
+                words.push(Word::new(text, weight));
+            }
+        }
+        let dict = Dictionary::new(words);
+        let mut checked = 0;
+        for word in dict.words().iter().take(250) {
+            let base: Vec<char> = word.text.chars().collect();
+            let mut variants: Vec<String> = vec![word.text.to_uppercase()];
+            for at in [0, base.len() / 2, base.len() - 1] {
+                let mut deleted = base.clone();
+                deleted.remove(at);
+                variants.push(deleted.into_iter().collect());
+                let mut replaced = base.clone();
+                replaced[at] = if replaced[at] == 'z' { 'a' } else { 'z' };
+                variants.push(replaced.into_iter().collect());
+                let mut inserted = base.clone();
+                inserted.insert(at, 'q');
+                variants.push(inserted.into_iter().collect());
+            }
+            variants.push(format!("{}x", word.text));
+            for typed in variants {
+                let want = full_scan(&dict, &typed, 8);
+                let got = dict.corrections(&typed, 8);
+                assert_eq!(got, want, "分桶與全表掃描不一致：{typed:?}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 1_000, "要比對足夠的查詢：{checked}");
     }
 
     #[test]

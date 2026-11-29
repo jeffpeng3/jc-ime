@@ -188,10 +188,9 @@ impl Session {
             let english_run =
                 !pending.is_empty() && pending.chars().all(|ch| ch.is_ascii_alphabetic());
             if english_run {
-                if !self.config.english_autocomplete
-                    || self.ascii.suggestion().is_none()
-                    || !self.open_mixed_english_completion()
-                {
+                // 英文 run 沒有前綴補全時仍可能有拼字修正；清單只在這裡
+                // 真的開窗時才建，開不出東西才交還應用程式。
+                if !self.config.english_autocomplete || !self.open_mixed_english_completion() {
                     return KeyOutcome::Unchanged;
                 }
                 return KeyOutcome::Changed;
