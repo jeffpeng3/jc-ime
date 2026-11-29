@@ -42,7 +42,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{implement, w, AsImpl, Interface, Ref, BSTR, GUID, PCWSTR};
 
 use crate::guids::{CLSID_ZUIN, DESCRIPTION};
-use crate::log::{self, guarded, object_created, object_destroyed, zlog};
+use crate::log::{self, guarded, object_created, object_destroyed, zlog_always};
 
 const SINK_COOKIE: u32 = 0x0c0c;
 
@@ -262,8 +262,8 @@ fn spawn(path: &std::path::Path) {
         .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()
     {
-        Ok(_) => zlog!("langbar: 已啟動 jc-settings-ui"),
-        Err(e) => zlog!("langbar: 啟動 jc-settings-ui 失敗：{}", e),
+        Ok(_) => zlog_always!("langbar: 已啟動 jc-settings-ui"),
+        Err(e) => zlog_always!("langbar: 啟動 jc-settings-ui 失敗：{}", e),
     }
 }
 

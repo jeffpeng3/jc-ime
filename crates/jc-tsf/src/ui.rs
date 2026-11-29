@@ -13,7 +13,7 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::TextServices::ITfDocumentMgr;
 
-use crate::log::zlog;
+use crate::log::{zlog, zlog_always};
 use crate::ui_window::LocalWindow;
 use crate::uielement::Candidates;
 
@@ -104,7 +104,7 @@ impl UiClient {
                 Ok(window) => self.window = Some(window),
                 Err(error) => {
                     self.failed = true;
-                    zlog!("ui: 候選窗建立失敗，改為不顯示（{error}）");
+                    zlog_always!("ui: 候選窗建立失敗，改為不顯示（{error}）");
                     return;
                 }
             }
@@ -116,7 +116,7 @@ impl UiClient {
         if let Err(error) = window.present(message) {
             self.failed = true;
             self.window = None;
-            zlog!("ui: 候選窗初始化失敗，改為不顯示（{error}）");
+            zlog_always!("ui: 候選窗初始化失敗，改為不顯示（{error}）");
         }
     }
 

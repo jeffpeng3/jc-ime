@@ -1,6 +1,6 @@
 //! 0c `platforms/windows/tsf/src/session.rs`（main 8f443af）的移植。
 //!
-//! 狀態機、generation、log 重播、3 次重試加 20ms 等待
+//! 狀態機、generation、log 重播、單次嘗試（失敗由下一次按鍵或 timer 重試）
 //! 與快照結構照抄。Adapter 只改兩處：`open_request` 改送 jc `hello`，
 //! `parse()` 前先將 jc `Response::State` 轉成 0c snapshot 的 JSON 形狀。
 //!
@@ -28,7 +28,7 @@ use self::keys::from_protocol as protocol_key;
 use crate::keys::from_protocol as protocol_key;
 
 /// debug-keypath：0c 的 `zlog` 改接 crate 層，讓按鍵路徑的 log 寫進 tsf.log。
-use crate::log::zlog;
+use crate::log::{zlog, zlog_always};
 
 /// jc 協定版本（0c 的 open 原本帶 0，這裡改帶 hello 的 3）。
 pub const PROTOCOL_VERSION: u32 = JC_PROTOCOL_VERSION;
@@ -41,6 +41,9 @@ const CLIENT_NAME: &str = "jc-tsf";
 /// 這個欄位只在本行程的 `Session` → `PipeTransport` 之間使用，`ipc::Client`
 /// 送訊框前會拿掉，不會出現在引擎收到的 JSON。
 pub(crate) const TEARDOWN_HINT: &str = "_jc_teardown";
+/// 按鍵路徑的內部標記：讓 IPC 用 [`crate::ipc_budget::KEY_TIMEOUT_MS`] 而不是
+/// 啟動／診斷的長預算。送訊框前會拿掉，不進協定。
+pub(crate) const KEY_HINT: &str = "_jc_key";
 
 /// 引擎重啟時等待新引擎的期限（0c `ipc::RESTART_WAIT`）。
 pub const RESTART_WAIT: Duration = Duration::from_secs(5);
@@ -840,6 +843,13 @@ impl Client {
         self.transport.close();
     }
 
+    /// 按鍵路徑的請求：加上內部標記，讓 IPC 整體預算壓到
+    /// [`crate::ipc_budget::KEY_TIMEOUT_MS`]。
+    fn call_key(&mut self, mut envelope: Value) -> Option<Value> {
+        envelope[KEY_HINT] = Value::Bool(true);
+        self.call(&envelope)
+    }
+
     /// 送出請求並讀回 0c 形狀的 reply；翻譯與轉換都在 `parse()` 之前。
     pub fn call(&mut self, envelope: &Value) -> Option<Value> {
         if !self.connect() {
@@ -851,8 +861,12 @@ impl Client {
             return None;
         }
         let mut request = to_jc_request(envelope);
-        // 0c 的 display 在協定上就是 snapshot；加上內部標記，讓 IPC 用 1 秒收尾
-        // 預算，而不是互動 snapshot 的 10 秒。
+        // `to_jc_request` 對 key 會重建請求物件，內部預算標記要重新補上。
+        if envelope[KEY_HINT].as_bool() == Some(true) {
+            request[KEY_HINT] = Value::Bool(true);
+        }
+        // 0c 的 display 在協定上就是 snapshot；加上內部標記，讓 IPC 用收尾預算，
+        // 不與互動 snapshot 混在一起。按鍵路徑另帶 KEY_HINT，仍以 150 ms 為上限。
         if envelope["op"].as_str() == Some("handle")
             && envelope["req"]["type"].as_str() == Some("display")
         {
@@ -1218,7 +1232,7 @@ impl Session {
         if !self.client.connected() {
             return false;
         }
-        let Some(reply) = self.client.call(&json!({"op": "health"})) else {
+        let Some(reply) = self.client.call_key(json!({"op": "health"})) else {
             return false;
         };
         if reply["ok"] != true {
@@ -1270,7 +1284,7 @@ impl Session {
         if probe && !self.client.connect_existing() {
             return false;
         }
-        let reply = self.client.call(&json!({"op": "health"}));
+        let reply = self.client.call_key(json!({"op": "health"}));
         if probe && self.id == 0 {
             self.client.release();
         }
@@ -1314,7 +1328,13 @@ impl Session {
             zlog!("learn_mode 放棄：connect_existing 失敗");
             return false;
         }
-        let reply = self.client.call(&json!({"op": "health"}));
+        // `spawn` 為真代表從按鍵路徑查模式；`false` 是 Activate 的啟動探測，
+        // 可以等引擎載入久一點。
+        let reply = if spawn {
+            self.client.call_key(json!({"op": "health"}))
+        } else {
+            self.client.call(&json!({"op": "health"}))
+        };
         zlog!(
             "health op 回應 ok={} connected={} probe={}",
             reply.as_ref().is_some_and(|r| r["ok"] == true),
@@ -1389,7 +1409,7 @@ impl Session {
     pub fn simplified_hotkey(&mut self) -> bool {
         let Some(reply) = self
             .client
-            .call(&json!({"op": "health"}))
+            .call_key(json!({"op": "health"}))
             .filter(|r| r["ok"] == true)
         else {
             return false;
@@ -1401,7 +1421,7 @@ impl Session {
     /// 引擎是否認得 Ctrl＋標點的鍵名而且設定開著。
     pub fn ctrl_punctuation(&mut self, key: &str) -> bool {
         self.client
-            .call(&json!({"op": "health"}))
+            .call_key(json!({"op": "health"}))
             .is_some_and(|reply| {
                 reply["ok"] == true
                     && reply["info"]["ctrl_punctuation"] == "true"
@@ -1444,7 +1464,7 @@ impl Session {
         if !fresh {
             match self
                 .client
-                .call(&json!({"op": "health"}))
+                .call_key(json!({"op": "health"}))
                 .filter(|r| r["ok"] == true)
             {
                 Some(reply) => {
@@ -1485,13 +1505,13 @@ impl Session {
         if self.id != 0 && self.generation == self.client.generation() {
             return true;
         }
-        let reply = self.client.call(&open_request());
+        let reply = self.client.call_key(open_request());
         let Some(reply) = reply else {
             self.id = 0;
             return false;
         };
         if !reply["ok"].as_bool().unwrap_or(false) {
-            zlog!("open: {}", reply["error"].as_str().unwrap_or("?"));
+            zlog_always!("open: {}", reply["error"].as_str().unwrap_or("?"));
             self.id = 0;
             return false;
         }
@@ -1511,7 +1531,7 @@ impl Session {
             self.english = true;
         }
         if let Some(info) = reply["info"].as_object() {
-            zlog!(
+            zlog_always!(
                 "open: session={} server={} data={}",
                 self.id,
                 info.get("executable_sha256")
@@ -1528,7 +1548,7 @@ impl Session {
         for req in &log {
             let r = self
                 .client
-                .call(&json!({"op": "handle", "session": self.id, "req": req}));
+                .call_key(json!({"op": "handle", "session": self.id, "req": req}));
             if r.is_none() {
                 self.id = 0;
                 return false;
@@ -1539,7 +1559,7 @@ impl Session {
             // 只問目前組字，讓外殼狀態與引擎一致；對不上時下一鍵的 snapshot 會收掉組字。
             let reply = self
                 .client
-                .call(&json!({"op": "handle", "session": self.id, "req": {"type": "display"}}));
+                .call_key(json!({"op": "handle", "session": self.id, "req": {"type": "display"}}));
             let Some(reply) = reply else {
                 self.id = 0;
                 return false;
@@ -1566,7 +1586,7 @@ impl Session {
             return false;
         }
         if !self.log.is_empty() {
-            zlog!(
+            zlog_always!(
                 "傳輸失敗：丟棄 {} 筆重播紀錄，改用 snapshot 對齊",
                 self.log.len()
             );
@@ -1581,10 +1601,11 @@ impl Session {
         self.handle_retrying(request, true)
     }
 
-    /// 送出一個請求；`retry` 為 `false` 時失敗只放棄這一次。
+    /// 送出一個請求；`retry` 為 `false` 時只連已在執行的引擎。
     ///
-    /// 停頓計時器走不重試的路徑：計時器在 UI 執行緒上跑，不能因為引擎沒回應
-    /// 就連續重試或等重啟期限。下一次按鍵仍會走一般路徑重連。
+    /// 只嘗試一次：這個函式在 TSF 的 UI 執行緒上跑，不能為了等引擎重啟而
+    /// sleep 或反覆重連。失敗就放行這一次，保留重播紀錄，下一次按鍵或 timer
+    /// 再重連、重開 session 並重播。
     fn handle_retrying(&mut self, mut request: Value, retry: bool) -> Snapshot {
         if self.private {
             request["private"] = Value::Bool(true);
@@ -1595,106 +1616,84 @@ impl Session {
         // 模式得自己記住，成功後補回快照。
         #[cfg(test)]
         self.sent.push(kind.clone());
-        let mut attempts = 0;
-        let mut wait_until: Option<Instant> = None;
-        loop {
-            attempts += 1;
-            if attempts > 3 {
-                if !retry {
-                    break;
-                }
-                wait_until = wait_until.or(self.client.restart_deadline());
-                if !wait_until.is_some_and(|until| Instant::now() < until) {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            let connected = if retry {
-                self.client.connect()
-            } else {
-                // 計時器不主動啟動引擎，也不等重啟。
-                self.client.connect_existing()
-            };
-            if !connected || !self.ensure_open() {
-                // 引擎還活著只是這次沒回：不要在同一個按鍵上重試到整體期限，
-                // 直接放行，下一次按鍵重連後用 snapshot 對齊。
-                if self.note_transport_failure() || !retry {
-                    break;
-                }
-                continue;
-            }
-            // 重開 session 可能剛學到新的能力，按鍵請求要用重連後的模式，
-            // 而不是進迴圈前的快照。
-            let want_english = self.english;
-            if !self.vocab_keys {
-                downgrade_vocab_key(&mut request);
-            }
-            zlog!(
-                "handle 送引擎 op={} session={} req={}",
-                kind,
-                self.id,
-                request
-            );
-            let reply = self
-                .client
-                .call(&json!({"op": "handle", "session": self.id, "req": request}));
-            let Some(reply) = reply else {
-                zlog!("handle op={} 引擎沒有回應 attempt={}", kind, attempts);
-                if self.note_transport_failure() || !retry {
-                    break;
-                }
-                continue;
-            };
-            if !reply["ok"].as_bool().unwrap_or(false) {
-                zlog!(
-                    "handle op={} 引擎回 ok=false error={}",
-                    kind,
-                    reply["error"].as_str().unwrap_or("?")
-                );
-                self.id = 0;
-                if !retry {
-                    break;
-                }
-                continue;
-            }
-            let mut s = parse(&reply);
-            s.reconnected = generation_before != self.client.generation();
-            // 引擎的片段模式只描述組字語言，不是外殼的中英模式。外殼模式
-            // 一律由自己保存；片段語言留在 `preedit` 樣式與 suggestion 來源。
-            s.english = want_english;
-            s.output_simplified = self.simplified;
-            if kind == "output_simplified" {
-                s.handled = true;
-            }
-            if !s.commit.is_empty() || kind == "cancel" || !s.composing() {
-                self.log.clear();
-            } else if kind != "output_simplified" {
-                self.log.push(request);
-            }
-            self.english = s.english;
-            if self.simplified_live {
-                self.simplified = s.output_simplified;
-                self.simplified_at = Some(Instant::now());
-            }
-            self.mode_known = true;
-            self.english_state = s.clone();
-            self.down = false;
-            zlog!(
-                "handle 引擎回 op={} ok={} handled={} composing={} cursor_rune={} preedit={} commit={}",
-                kind,
-                s.ok,
-                s.handled,
-                s.composing(),
-                s.cursor_rune,
-                s.text(),
-                s.commit
-            );
-            return s;
+        let connected = if retry {
+            self.client.connect()
+        } else {
+            // 計時器不主動啟動引擎，也不等重啟。
+            self.client.connect_existing()
+        };
+        if !connected || !self.ensure_open() {
+            // 引擎還活著只是這次沒回：不要在同一個按鍵上重試到整體期限，
+            // 直接放行，下一次按鍵重連後用 snapshot 對齊。
+            self.note_transport_failure();
+            zlog_always!("handle op={kind} 引擎忙碌或不可用：放行這一鍵");
+            self.down = true;
+            return Snapshot::default();
         }
-        zlog!("handle op={} 結束：server 不可用，放行按鍵", kind);
-        self.client.abandon_restart();
-        self.down = true;
-        Snapshot::default()
+        // 重開 session 可能剛學到新的能力，按鍵請求要用重連後的模式，
+        // 而不是進迴圈前的快照。
+        let want_english = self.english;
+        if !self.vocab_keys {
+            downgrade_vocab_key(&mut request);
+        }
+        zlog!(
+            "handle 送引擎 op={} session={} req={}",
+            kind,
+            self.id,
+            request
+        );
+        let reply = self
+            .client
+            .call_key(json!({"op": "handle", "session": self.id, "req": request}));
+        let Some(reply) = reply else {
+            self.note_transport_failure();
+            zlog_always!("handle op={kind} 引擎沒有回應（忙碌或重啟中）：放行這一鍵");
+            self.down = true;
+            return Snapshot::default();
+        };
+        if !reply["ok"].as_bool().unwrap_or(false) {
+            zlog_always!(
+                "handle op={} 引擎回 ok=false error={}",
+                kind,
+                reply["error"].as_str().unwrap_or("?")
+            );
+            self.id = 0;
+            self.down = true;
+            return Snapshot::default();
+        }
+        let mut s = parse(&reply);
+        s.reconnected = generation_before != self.client.generation();
+        // 引擎的片段模式只描述組字語言，不是外殼的中英模式。外殼模式
+        // 一律由自己保存；片段語言留在 `preedit` 樣式與 suggestion 來源。
+        s.english = want_english;
+        s.output_simplified = self.simplified;
+        if kind == "output_simplified" {
+            s.handled = true;
+        }
+        if !s.commit.is_empty() || kind == "cancel" || !s.composing() {
+            self.log.clear();
+        } else if kind != "output_simplified" {
+            self.log.push(request);
+        }
+        self.english = s.english;
+        if self.simplified_live {
+            self.simplified = s.output_simplified;
+            self.simplified_at = Some(Instant::now());
+        }
+        self.mode_known = true;
+        self.english_state = s.clone();
+        self.down = false;
+        zlog!(
+            "handle 引擎回 op={} ok={} handled={} composing={} cursor_rune={} preedit={} commit={}",
+            kind,
+            s.ok,
+            s.handled,
+            s.composing(),
+            s.cursor_rune,
+            s.text(),
+            s.commit
+        );
+        s
     }
 
     /// 清除重播紀錄。
@@ -2497,13 +2496,14 @@ mod tests {
             .rev()
             .find(|request| request["op"] == "snapshot")
             .expect("display 要送 snapshot");
-        assert_eq!(snapshot[TEARDOWN_HINT], true, "display 用收尾預算");
+        assert_eq!(snapshot[TEARDOWN_HINT], true, "display 要帶收尾標記");
         let key = requests
             .iter()
             .rev()
             .find(|request| request["op"] == "key")
             .expect("key 要送 key");
-        assert!(key.get(TEARDOWN_HINT).is_none(), "互動按鍵維持 10 秒預算");
+        assert!(key.get(TEARDOWN_HINT).is_none(), "按鍵不是收尾請求");
+        assert_eq!(key[KEY_HINT], true, "按鍵路徑要用 150 ms 預算");
     }
 
     #[test]
@@ -3468,18 +3468,23 @@ mod tests {
     }
 
     #[test]
-    fn closing_writer_waits_for_replacement_and_commits_once() {
+    fn closing_writer_releases_the_key_and_commits_on_the_next_key() {
         let (mut s, st) = toy_session();
         st.lock().unwrap().reject_left = 1;
         st.lock().unwrap().handoff_commit = Some("你好".into());
-        let snap = s.key("Enter");
-        assert!(snap.ok && snap.handled, "handoff must retain the key");
-        assert_eq!(snap.commit, "你好", "mock 的 Enter 提交目前組字");
-        assert_eq!(
-            st.lock().unwrap().keys,
-            Vec::<String>::new(),
-            "拒絕的請求沒執行；下一輪重播才收到"
+        let first = s.key("Enter");
+        assert!(
+            !first.ok && first.commit.is_empty(),
+            "交接中先放行，不在呼叫端等新引擎"
         );
+        assert!(
+            st.lock().unwrap().keys.is_empty(),
+            "拒絕的請求沒執行，下一次按鍵才重播"
+        );
+        let snap = s.key("Enter");
+        assert!(snap.ok && snap.handled);
+        assert_eq!(snap.commit, "你好", "mock 的 Enter 提交目前組字");
+        assert_eq!(st.lock().unwrap().keys, Vec::<String>::new());
     }
 
     #[test]
@@ -3609,7 +3614,7 @@ mod tests {
     }
 
     #[test]
-    fn engine_that_never_returns_releases_within_the_deadline() {
+    fn engine_that_never_returns_does_not_block_the_key() {
         let (mut s, st) = toy_session();
         assert!(s.key("a").handled);
         {
@@ -3623,15 +3628,19 @@ mod tests {
         assert!(!s.key("g").ok);
         let waited = start.elapsed();
         assert!(
-            waited >= Duration::from_millis(10) && waited < Duration::from_millis(500),
-            "等到期限為止：{waited:?}"
+            waited < Duration::from_millis(100),
+            "單次嘗試，不在 UI 執行緒等重啟：{waited:?}"
+        );
+        assert!(
+            s.client.restart_pending(),
+            "重啟期限留給下一次按鍵，不在這裡耗完"
         );
         let start = Instant::now();
         assert!(!s.key("4").ok);
         assert!(!s.available());
         assert!(
-            start.elapsed() < Duration::from_millis(300),
-            "之後不再等：{:?}",
+            start.elapsed() < Duration::from_millis(100),
+            "之後也不再等：{:?}",
             start.elapsed()
         );
         assert_eq!(st.lock().unwrap().keys, vec!["a".to_string()]);
@@ -3663,8 +3672,14 @@ mod tests {
             state.fail_left = 1;
             state.timeout = true;
         }
+        let writes_before = crate::log::test_write_count();
         let failed = s.key("c");
         assert!(!failed.ok, "這次請求要失敗");
+        assert!(
+            crate::log::test_write_count() > writes_before,
+            "逾時要被 zlog_always 記進 tsf.log"
+        );
+        assert!(!failed.handled, "引擎忙時按鍵要放給宿主");
         assert!(
             failed.commit.is_empty() && failed.text().is_empty(),
             "傳輸失敗不得提交或保留組字：{failed:?}"
@@ -3707,6 +3722,9 @@ mod tests {
             state.fail_left = 1;
             state.timeout = false;
         }
+        let first = s.key("c");
+        assert!(!first.ok, "關線的這一鍵先放行");
+        assert_eq!(s.log.len(), 3, "重播紀錄保留給下一次按鍵");
         let snap = s.key("c");
         assert!(snap.ok && snap.reconnected, "{snap:?}");
         assert_eq!(snap.text(), "你ㄏ", "引擎重啟才重播組字");

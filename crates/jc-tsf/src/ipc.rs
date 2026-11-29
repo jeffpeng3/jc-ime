@@ -44,14 +44,14 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
-use crate::ipc_budget::{self, request_budget_ms};
+use crate::ipc_budget::{self, request_budget_ms, KEY_TIMEOUT_MS};
 use crate::ipc_retry::{self, Step};
-use crate::log::zlog;
+use crate::log::{zlog, zlog_always};
 
 /// 單次 I/O 的逾時：只代表「這一小段時間沒有進展」，不代表對方死了。
 pub const IO_TIMEOUT_MS: u32 = 1000;
 /// 收尾／探測請求的整體預算；分類見 [`crate::ipc_budget::request_budget_ms`]。
-pub use crate::ipc_budget::{HANDLE_TIMEOUT_MS, TEARDOWN_TIMEOUT_MS};
+pub use crate::ipc_budget::{STARTUP_TIMEOUT_MS, TEARDOWN_TIMEOUT_MS};
 /// 啟動 server 後等待管道出現的時間。
 pub const SPAWN_WAIT_MS: u32 = 5000;
 /// 兩次啟動之間至少隔這麼久：server 反覆死掉時不會每鍵都啟動一次、也不會每鍵都等 5 秒。
@@ -154,7 +154,7 @@ pub fn server_pipe() -> String {
         .unwrap_or_else(|| PIPE_PREFIX.to_string());
     let full = format!(r"\\.\pipe\{name}");
 
-    zlog!(
+    zlog_always!(
         "server_pipe: sid={} rid={} has_override={} override={} name={name} full={full}",
         sid.as_deref().unwrap_or("<none>"),
         rid.as_deref().unwrap_or("<none>"),
@@ -315,8 +315,8 @@ impl Client {
     fn give_up(&mut self, op: &str, started: Instant, what: &str) {
         let closed = self.peer_closed();
         self.failure_peer_closed = closed;
-        zlog!(
-            "call: {what}失敗 op={op} 已等待={}ms peer_closed={closed}，放棄",
+        zlog_always!(
+            "call: {what}失敗 op={op} 已等待={}ms peer_closed={closed}，當引擎忙放行",
             started.elapsed().as_millis()
         );
         if closed {
@@ -416,7 +416,7 @@ impl Client {
                 }
                 Err(_) => {
                     let code = GetLastError().0;
-                    zlog!("connect_to: CreateFileW 失敗 pipe={name} GetLastError={code}");
+                    zlog_always!("connect_to: CreateFileW 失敗 pipe={name} GetLastError={code}");
                     Err(code)
                 }
             }
@@ -447,16 +447,16 @@ impl Client {
             return false;
         }
         let Some(command) = self.engine.clone() else {
-            zlog!("spawn: 未設定 EngineCommand，只連已在執行的引擎");
+            zlog_always!("spawn: 未設定 EngineCommand，只連已在執行的引擎");
             return false;
         };
         match Self::spawn_engine(&command) {
             Some(pid) => {
-                zlog!("spawn: pid={pid}");
+                zlog_always!("spawn: pid={pid}");
                 true
             }
             None => {
-                zlog!("spawn: 失敗");
+                zlog_always!("spawn: 失敗");
                 false
             }
         }
@@ -477,7 +477,7 @@ impl Client {
                         return true;
                     }
                     if !self.closing_writer && self.spawn_server() {
-                        zlog!("connect: 引擎重啟中，管道還不在，已啟動引擎");
+                        zlog_always!("connect: 引擎重啟中，管道還不在，已啟動引擎");
                     }
                     false
                 }
@@ -492,7 +492,9 @@ impl Client {
                 Ok(()) => return true,
                 Err(code) if code == ERROR_PIPE_BUSY.0 => {
                     unsafe {
-                        let _ = WaitNamedPipeW(PCWSTR::from_raw(self.pipe.as_ptr()), IO_TIMEOUT_MS);
+                        // 等管道空出來也用按鍵預算：這個 connect 可能在 OnKeyDown 的堆疊上。
+                        let _ =
+                            WaitNamedPipeW(PCWSTR::from_raw(self.pipe.as_ptr()), KEY_TIMEOUT_MS);
                     }
                     if self.connect_once().is_ok() {
                         return true;
@@ -510,14 +512,14 @@ impl Client {
                     // 窗口內各試一次，引擎載入完成就先連上，連上前的按鍵照常放行。
                     let deadline = Instant::now() + Duration::from_millis(SPAWN_WAIT_MS as u64);
                     self.restart_until = Some(deadline);
-                    zlog!(
+                    zlog_always!(
                         "connect: 已啟動引擎，等它在 {} ms 內建好管道",
                         SPAWN_WAIT_MS
                     );
                     return false;
                 }
                 Err(code) => {
-                    zlog!("connect: 失敗 code={code}");
+                    zlog_always!("connect: 失敗 code={code}");
                     return false;
                 }
             }
@@ -530,10 +532,10 @@ impl Client {
         if !self.connect() {
             return None;
         }
-        // 收尾／探測用 1 秒，互動請求維持 10 秒；display 的內部標記只在本行程
-        // 使用，送訊框前拿掉。
+        // 按鍵／互動請求最多等 150 ms，收尾用 1 秒，未帶按鍵標記的啟動／診斷才有
+        // 10 秒；內部標記只在本行程使用，送訊框前拿掉。
         let budget = request_budget_ms(envelope);
-        let payload = ipc_budget::strip_teardown_hint(envelope);
+        let payload = ipc_budget::strip_hints(envelope);
         let Some(bytes) = frame(&payload) else {
             // 本機編碼失敗，不是對方關線；讓 session 走「傳輸失敗」而不是重啟。
             self.failure_peer_closed = false;

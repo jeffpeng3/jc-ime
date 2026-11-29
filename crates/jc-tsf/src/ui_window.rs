@@ -73,7 +73,7 @@ use windows_core::{w, Interface, PCWSTR};
 use crate::candidate_layout::{
     self, px_from_dip, Content, DipRect, Layout, Rect, TextStyle, BASE_DPI, CORNER_RADIUS,
 };
-use crate::log::zlog;
+use crate::log::{zlog, zlog_always};
 use crate::ui::{UiMessage, WM_SELECT_CANDIDATE};
 
 const CLASS_NAME: PCWSTR = w!("jcCandidateUiWindow");
@@ -194,7 +194,7 @@ fn stage<T>(step: &str, result: windows_core::Result<T>) -> windows_core::Result
     match result {
         Ok(value) => Ok(value),
         Err(error) => {
-            zlog!(
+            zlog_always!(
                 "ui: 候選窗 {step} 失敗 hr={:#010x} {error}",
                 error.code().0 as u32
             );
@@ -847,7 +847,7 @@ impl LocalWindow {
                 Ok(text) => self.text = Some(text),
                 Err(error) => {
                     self.failed = true;
-                    zlog!(
+                    zlog_always!(
                         "ui: 候選窗 DirectWrite 初始化失敗，改為不顯示（hr={:#010x} {error}）",
                         error.code().0 as u32
                     );
@@ -892,7 +892,7 @@ impl LocalWindow {
                 Ok(graphics) => self.graphics = Some(graphics),
                 Err(error) => {
                     self.failed = true;
-                    zlog!(
+                    zlog_always!(
                         "ui: 候選窗 Direct2D 初始化失敗，改為不顯示（hr={:#010x} {error}）",
                         error.code().0 as u32
                     );
@@ -908,7 +908,7 @@ impl LocalWindow {
             let previously_visible = unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
             let last_error = unsafe { GetLastError() };
             if last_error.0 != 0 {
-                zlog!(
+                zlog_always!(
                     "ui: 候選窗 ShowWindow 失敗 hwnd={:#x} prev_visible={} GetLastError={:#010x}",
                     self.hwnd.0 as usize,
                     previously_visible.as_bool(),
@@ -927,7 +927,7 @@ impl LocalWindow {
             let _ = UpdateWindow(self.hwnd);
         }
         if let Paint::Failed(hr) = self.paint {
-            zlog!("ui: 候選窗繪製失敗 hr={:#010x}，改為不顯示", hr);
+            zlog_always!("ui: 候選窗繪製失敗 hr={:#010x}，改為不顯示", hr);
             self.hide();
             return Ok(());
         }
@@ -1005,7 +1005,7 @@ impl LocalWindow {
             Ok(()) => true,
             Err(error) => {
                 let last_error = unsafe { GetLastError() };
-                zlog!(
+                zlog_always!(
                     "ui: 候選窗 SetWindowPos 失敗 at=({}, {}) size={}x{} hr={:#010x} GetLastError={:#010x}",
                     position.0,
                     position.1,
@@ -1060,7 +1060,7 @@ impl LocalWindow {
             let hdc = BeginPaint(self.hwnd, &mut ps);
             if hdc.is_invalid() {
                 let error = GetLastError();
-                zlog!("ui: 候選窗 BeginPaint 失敗 GetLastError={:#010x}", error.0);
+                zlog_always!("ui: 候選窗 BeginPaint 失敗 GetLastError={:#010x}", error.0);
                 self.paint = Paint::Failed(error.0);
                 return;
             }
@@ -1079,7 +1079,7 @@ impl LocalWindow {
                     };
                 }
                 Err(error) => {
-                    zlog!(
+                    zlog_always!(
                         "ui: 候選窗繪製失敗 hr={:#010x} {error}，丟掉呈現資源下次重建",
                         error.code().0 as u32
                     );
@@ -1155,7 +1155,7 @@ impl LocalWindow {
             return;
         }
         if let Err(error) = self.present(&message) {
-            zlog!("ui: 候選窗重排失敗（{error}）");
+            zlog_always!("ui: 候選窗重排失敗（{error}）");
         }
     }
 }

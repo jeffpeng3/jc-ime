@@ -30,7 +30,7 @@ use crate::session::Snapshot;
 
 // T6：diagnostic log、物件計數與 COM 邊界的 guarded 已提升到 crate 層，
 // 與 service.rs／langbar.rs／privacy.rs 共用同一份 LIVE_OBJECTS 與 tsf.log。
-use crate::log::{guarded, object_created, object_destroyed, zdebug, zlog};
+use crate::log::{guarded, object_created, object_destroyed, zdebug, zlog_always};
 
 // T7b：顯示屬性的完整定義（Kind／KINDS／StyledRange／style_ranges、GUID 註冊、
 // GetGUID／GetDescription／GetAttributeInfo 與 IEnumTfDisplayAttributeInfo）已抽出到
@@ -303,11 +303,11 @@ pub fn apply(
     let ok = match requested {
         Ok(hr) if hr.is_ok() => true,
         Ok(hr) => {
-            zlog!("edit session 回傳 {:?}（步驟 {}）", hr, obj.step.get());
+            zlog_always!("edit session 回傳 {:?}（步驟 {}）", hr, obj.step.get());
             false
         }
         Err(e) => {
-            zlog!(
+            zlog_always!(
                 "RequestEditSession 失敗：{}（步驟 {}）",
                 e.code(),
                 obj.step.get()
@@ -326,7 +326,7 @@ pub fn apply(
     if obj.committed.get() {
         // 提交文字已寫進文件後才失敗（游標、結束組字或接著的新組字）：寧可少做後續，也不能重排
         // 再插入一次（0c #88）。剩下的組字物件照實回報，下一鍵再同步。
-        zlog!(
+        zlog_always!(
             "提交後 edit session 失敗（步驟 {}），不再重寫提交文字",
             obj.step.get()
         );
@@ -346,9 +346,9 @@ pub fn apply(
     // 提交不能丟：改排非同步 edit session（Apply 物件自己帶著組字與文字）。走到這裡表示
     // 提交文字還沒寫過：同步要求被拒（TF_E_SYNCHRONOUS）、在寫入前就失敗，或 SetText 失敗且讀回確認沒寫入。
     match unsafe { ctx.RequestEditSession(client_id, &es, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE) } {
-        Ok(hr) if hr.is_ok() => zlog!("提交改排非同步 edit session"),
-        Ok(hr) => zlog!("非同步 edit session 回傳 {:?}，提交文字可能遺失", hr),
-        Err(e) => zlog!("非同步 RequestEditSession 失敗：{}，提交文字可能遺失", e),
+        Ok(hr) if hr.is_ok() => zlog_always!("提交改排非同步 edit session"),
+        Ok(hr) => zlog_always!("非同步 edit session 回傳 {:?}，提交文字可能遺失", hr),
+        Err(e) => zlog_always!("非同步 RequestEditSession 失敗：{}，提交文字可能遺失", e),
     }
     Applied {
         composition: None,
@@ -446,7 +446,7 @@ impl ITfEditSession_Impl for Apply_Impl {
             let result = unsafe { self.run(ec) };
             match &result {
                 Ok(()) => self.done.set(true),
-                Err(e) => zlog!("edit session 失敗：步驟 {} {}", self.step.get(), e.code()),
+                Err(e) => zlog_always!("edit session 失敗：步驟 {} {}", self.step.get(), e.code()),
             }
             result
         })
@@ -466,13 +466,13 @@ impl Apply {
                 // 已寫入（不能插兩次）；讀不回或不相符就照失敗處理，讓 apply 改排非同步重寫，
                 // 提交文字不能遺失（0c #88）。
                 match self.holds_commit(ec, &range) {
-                    Ok(true) => zlog!("提交 SetText 回報失敗：{}，讀回確認已寫入", e.code()),
+                    Ok(true) => zlog_always!("提交 SetText 回報失敗：{}，讀回確認已寫入", e.code()),
                     Ok(false) => {
-                        zlog!("提交 SetText 失敗：{}，讀回內容不符，未寫入", e.code());
+                        zlog_always!("提交 SetText 失敗：{}，讀回內容不符，未寫入", e.code());
                         return Err(e);
                     }
                     Err(read) => {
-                        zlog!(
+                        zlog_always!(
                             "提交 SetText 失敗：{}，讀回失敗：{}，當作未寫入",
                             e.code(),
                             read.code()
@@ -489,11 +489,11 @@ impl Apply {
                 self.select(ec, &caret)
             });
             if let Err(e) = placed {
-                zlog!("提交後放置游標失敗：{}", e.code());
+                zlog_always!("提交後放置游標失敗：{}", e.code());
             }
             self.step.set("commit.end");
             if let Err(e) = self.end(ec, &comp) {
-                zlog!("提交後結束組字失敗：{}", e.code());
+                zlog_always!("提交後結束組字失敗：{}", e.code());
             }
         }
         self.step.set("preedit");
@@ -521,7 +521,7 @@ impl Apply {
                         continue;
                     }
                     if let Err(e) = prop.SetValue(ec, &part, &variant_i4(atom as i32)) {
-                        zlog!("顯示屬性設定失敗：{}", e);
+                        zlog_always!("顯示屬性設定失敗：{}", e);
                     }
                 }
             }

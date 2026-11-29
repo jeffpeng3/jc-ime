@@ -54,7 +54,7 @@ use crate::edit;
 use crate::hotkey_focus;
 use crate::keys;
 use crate::langbar;
-use crate::log::{self, zdebug, zlog};
+use crate::log::{self, zdebug, zlog, zlog_always};
 use crate::privacy;
 use crate::route::{english_route, EnglishRoute};
 use crate::session::{Session, Snapshot};
@@ -590,14 +590,14 @@ impl TextService_Impl {
         tm: &ITfThreadMgr,
     ) -> Option<(ITfDocumentMgr, ITfContext)> {
         let Some(window) = candidate::foreground_focus_window() else {
-            zlog!("hotkey 列舉文件：讀不到前景焦點視窗");
+            zlog_always!("hotkey 列舉文件：讀不到前景焦點視窗");
             return None;
         };
         unsafe {
             let docs = match tm.EnumDocumentMgrs() {
                 Ok(docs) => docs,
                 Err(error) => {
-                    zlog!("hotkey 列舉文件：EnumDocumentMgrs 失敗：{error}");
+                    zlog_always!("hotkey 列舉文件：EnumDocumentMgrs 失敗：{error}");
                     return None;
                 }
             };
@@ -666,7 +666,7 @@ impl TextService_Impl {
         let ctx = self.focused_context();
         let (snapshot, live, available) = {
             let Ok(mut st) = self.state.try_borrow_mut() else {
-                zlog!("langbar: 輸出簡體 → {on} 失敗：state 被借用");
+                zlog_always!("langbar: 輸出簡體 → {on} 失敗：state 被借用");
                 return false;
             };
             let available = st.session.available();
@@ -838,7 +838,7 @@ impl TextService_Impl {
             }
             None => {
                 if !snapshot.commit.is_empty() {
-                    zlog!("沒有 context 可提交，提交文字遺失");
+                    zlog_always!("沒有 context 可提交，提交文字遺失");
                 }
                 edit::Applied {
                     composition: None,
@@ -1522,7 +1522,7 @@ impl TextService_Impl {
             } else {
                 "引擎沒有回應"
             };
-            zlog!(
+            zlog_always!(
                 "handle_literal 失敗：literal={:?} reason={} -> 吃掉這一鍵，不回落 handle_key",
                 text,
                 reason
@@ -2212,13 +2212,13 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             // 提前回錯也不可以把 activated 留在 true，否則下一次 Activate 會被
             // idempotent guard 當成「已啟用」而假成功。
             if ptim.is_null() {
-                zlog!(
+                zlog_always!(
                     "Activate 參數不合法：ptim=null（ITfTextInputProcessor::Activate 的 pti 必須是有效的 ITfThreadMgr）"
                 );
                 return Err(E_INVALIDARG.into());
             }
             if tid == 0 {
-                zlog!(
+                zlog_always!(
                     "Activate 參數不合法：client_id=0（ITfTextInputProcessor::Activate 的 tid 必須是 msctf 給的 TIP client id）"
                 );
                 return Err(E_INVALIDARG.into());
@@ -2226,7 +2226,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             let tm = match ptim.ok() {
                 Ok(tm) => tm.clone(),
                 Err(error) => {
-                    zlog!(
+                    zlog_always!(
                         "Activate 參數不合法：ptim 無法使用 code={:#010x}",
                         error.code().0 as u32
                     );
@@ -2234,7 +2234,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 }
             };
             self.activated.set(true);
-            zlog!(
+            zlog_always!(
                 "activate 開始 exe={} client_id={} thread={}",
                 log::exe_name(),
                 tid,
@@ -2248,7 +2248,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                     Ok(keystrokes) => keystrokes,
                     Err(error) => {
                         self.activated.set(false);
-                        zlog!(
+                        zlog_always!(
                             "Activate 失敗：ITfThreadMgr 沒有 ITfKeystrokeMgr code={:#010x}",
                             error.code().0 as u32
                         );
@@ -2258,7 +2258,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 let key_sink: ITfKeyEventSink = self.to_interface();
                 if let Err(error) = keystrokes.AdviseKeyEventSink(tid, &key_sink, true) {
                     self.activated.set(false);
-                    zlog!(
+                    zlog_always!(
                         "AdviseKeyEventSink 失敗 client_id={} thread={} code={:#010x}：{}",
                         tid,
                         GetCurrentThreadId(),
@@ -2267,12 +2267,12 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                     );
                     return Err(error);
                 }
-                zlog!("advise key sink 完成 client_id={}", tid);
+                zlog_always!("advise key sink 完成 client_id={}", tid);
                 let source: ITfSource = match tm.cast() {
                     Ok(source) => source,
                     Err(error) => {
                         self.activated.set(false);
-                        zlog!(
+                        zlog_always!(
                             "Activate 失敗：ITfThreadMgr 沒有 ITfSource code={:#010x}",
                             error.code().0 as u32
                         );
@@ -2359,7 +2359,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                     }
                 }
             }
-            zlog!("activate 完成 exe={} client_id={}", log::exe_name(), tid);
+            zlog_always!("activate 完成 exe={} client_id={}", log::exe_name(), tid);
             Ok(())
         })
     }
@@ -2432,7 +2432,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                     }
                 }
             }
-            zlog!("deactivate");
+            zlog_always!("deactivate");
             Ok(())
         })
     }
@@ -2452,7 +2452,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 st.ui_less = flags & TF_TMAE_UIELEMENTENABLEDONLY != 0;
                 st.activate_flags = flags;
             }
-            zlog!(
+            zlog_always!(
                 "activate flags={:#x} comless={} console={} immersive={}",
                 flags,
                 flags & TF_TMAE_COMLESS != 0,

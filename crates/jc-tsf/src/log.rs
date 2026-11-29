@@ -16,6 +16,33 @@ use windows_core::{BOOL, HRESULT};
 const MAX_BYTES: u64 = 4 << 20;
 const ONCE_LIMIT: usize = 32;
 
+// 測試用：這一條執行緒實際送進 [`log`] 的次數。
+//
+// 用 thread-local 是為了不讓平行測試互相干擾；正式版不存在。
+#[cfg(test)]
+thread_local! {
+    static TEST_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// 測試用：`0` 未設定、`1` 強制關閉、`2` 強制開啟。
+#[cfg(test)]
+static DEBUG_OVERRIDE: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(test)]
+fn test_debug_override() -> Option<bool> {
+    match DEBUG_OVERRIDE.load(Ordering::Relaxed) {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
+/// 測試用：目前執行緒的實際寫入次數。
+#[cfg(test)]
+pub(crate) fn test_write_count() -> usize {
+    TEST_WRITES.with(std::cell::Cell::get)
+}
+
 /// 目前仍然活著的 COM 物件數量，供 DLL 的 `DllCanUnloadNow` 判斷能否卸載。
 /// LangBar 的背景工作與 edit session 也會計入，避免執行緒還在跑就被卸載。
 pub static LIVE_OBJECTS: AtomicUsize = AtomicUsize::new(0);
@@ -46,6 +73,10 @@ fn path() -> Option<PathBuf> {
 /// 除錯紀錄是否開啟：只有 `%LOCALAPPDATA%\jc-ime\tsf-debug` 這個檔案存在時才寫
 /// （會記按鍵的虛擬鍵碼，等於記下輸入內容，日常不可開啟）。
 pub fn debug_enabled() -> bool {
+    #[cfg(test)]
+    if let Some(on) = test_debug_override() {
+        return on;
+    }
     use std::sync::OnceLock;
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
@@ -57,6 +88,8 @@ pub fn debug_enabled() -> bool {
 
 /// 寫一行事件紀錄（不含文字）。
 pub fn log(msg: &str) {
+    #[cfg(test)]
+    TEST_WRITES.with(|count| count.set(count.get() + 1));
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -225,6 +258,15 @@ fn maybe_panic(_what: &str) {}
 
 #[allow(unused_macros)]
 macro_rules! zlog {
+    ($($arg:tt)*) => {
+        if $crate::log::debug_enabled() {
+            $crate::log::log(&format!($($arg)*))
+        }
+    };
+}
+/// 錯誤與狀態轉換用：不受 debug 旗標限制，一定要留下紀錄。
+#[allow(unused_macros)]
+macro_rules! zlog_always {
     ($($arg:tt)*) => { $crate::log::log(&format!($($arg)*)) };
 }
 #[allow(unused_macros)]
@@ -239,6 +281,8 @@ macro_rules! zdebug {
 pub(crate) use zdebug;
 #[allow(unused_imports)]
 pub(crate) use zlog;
+#[allow(unused_imports)]
+pub(crate) use zlog_always;
 
 /// 把 Rust 字串轉成以 NUL 結尾的 UTF-16（給 Win32 的 PCWSTR 用）。
 #[cfg(windows)]
@@ -252,6 +296,58 @@ pub(crate) fn wide(s: &str) -> Vec<u16> {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    /// 一般事件的閘門測試會改全域旗標；同一時間只能有一個。
+    static GATE_LOCK: Mutex<()> = Mutex::new(());
+
+    struct GateOverride(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    impl GateOverride {
+        fn set(on: Option<bool>) -> Self {
+            let guard = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            DEBUG_OVERRIDE.store(
+                match on {
+                    Some(false) => 1,
+                    Some(true) => 2,
+                    None => 0,
+                },
+                Ordering::Relaxed,
+            );
+            Self(guard)
+        }
+    }
+
+    impl Drop for GateOverride {
+        fn drop(&mut self) {
+            DEBUG_OVERRIDE.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// 一般 `zlog!` 沒開 debug 時連 `log()` 都不呼叫，所以不會開檔。
+    #[test]
+    fn zlog_does_not_write_without_the_debug_flag() {
+        let _gate = GateOverride::set(Some(false));
+        let before = test_write_count();
+        zlog!("一般事件：沒有 debug 旗標");
+        assert_eq!(test_write_count(), before, "一般事件不得開檔或寫入");
+    }
+
+    #[test]
+    fn zlog_writes_when_the_debug_flag_is_on() {
+        let _gate = GateOverride::set(Some(true));
+        let before = test_write_count();
+        zlog!("一般事件：開了 debug");
+        assert_eq!(test_write_count(), before + 1);
+    }
+
+    /// 錯誤與狀態轉換不受 debug 旗標影響：這是連線失敗唯一會留下的線索。
+    #[test]
+    fn zlog_always_writes_even_without_the_debug_flag() {
+        let _gate = GateOverride::set(Some(false));
+        let before = test_write_count();
+        zlog_always!("連線失敗：測試");
+        assert_eq!(test_write_count(), before + 1);
+    }
 
     /// 按鍵邊界 panic 要降級成「沒處理」，不是 E_FAIL：那一鍵原樣送進文件。
     #[test]
