@@ -235,7 +235,8 @@ scripts/build-data-bundle.sh /mnt/work/jc/jc-ime-data \
 腳本會依 `jc-data` catalog 的 `shipped: true` 產生根 `manifest.json`（路徑、
 大小、SHA-256、角色、授權），把檔案放進暫存目錄後用 `tar --zstd` 打包，並
 輸出 `<檔名>.sha256`。同一份資料與 `SOURCE_DATE_EPOCH` 會得到相同的
-manifest 時間與 tar mtime。
+manifest 時間與 tar mtime。資料包另外帶測試資料 `0c-testdata/`（原路徑，
+不列進根 manifest）；CI 解開後直接把資料根目錄設成 `JC_TESTDATA`。
 
 必要檔案：
 

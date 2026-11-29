@@ -251,6 +251,9 @@ jobs:
           data_version=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("version","unknown"))' \
             "${data_root}/manifest.json")
           echo "JC_IMEDATA=${data_root}" >> "${GITHUB_ENV}"
+          # 測試資料 0c-testdata/ 跟資料包一起解開；測試只讀 JC_TESTDATA，
+          # 沒設就會把 golden／fuzzy／engine 資料測試全部跳過。
+          echo "JC_TESTDATA=${data_root}" >> "${GITHUB_ENV}"
           echo "資料根目錄：${data_root}"
           echo "資料版本：${data_version}"
       # 快取命中時上面的下載步驟整個跳過，環境變數改由這裡設定。
@@ -276,6 +279,8 @@ jobs:
             exit 1
           fi
           echo "JC_IMEDATA=${data_root}" >> "${GITHUB_ENV}"
+          # 快取命中時也要設；測試只讀 JC_TESTDATA。
+          echo "JC_TESTDATA=${data_root}" >> "${GITHUB_ENV}"
           echo "資料根目錄：${data_root}"
       # 下載後、建置前先驗內容。缺 bigram／english 或混進退役的 build-zh/lm.bin
       # 要在這裡就紅，不要等 install-smoke 跑很久才發現。
@@ -408,6 +413,8 @@ jobs:
             exit 1
           fi
           echo "JC_IMEDATA=${data_root}" >> "${GITHUB_ENV}"
+          # 快取命中時也要設；測試只讀 JC_TESTDATA。
+          echo "JC_TESTDATA=${data_root}" >> "${GITHUB_ENV}"
           echo "資料根目錄：${data_root}"
       - name: 檢查資料包內容
         shell: bash
@@ -546,6 +553,8 @@ jobs:
           $dataVersion = $manifest.version
           if ([string]::IsNullOrWhiteSpace($dataVersion)) { $dataVersion = 'unknown' }
           "JC_IMEDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # 測試資料 0c-testdata/ 跟資料包一起解開；測試只讀 JC_TESTDATA。
+          "JC_TESTDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "資料根目錄：$dataRoot"
           Write-Host "資料版本：$dataVersion"
       # 快取命中時上面的下載步驟整個跳過，環境變數改由這裡設定。
@@ -566,6 +575,8 @@ jobs:
             throw "資料包裡找不到 manifest.json（位置：$root）"
           }
           "JC_IMEDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # 快取命中時也要設；測試只讀 JC_TESTDATA。
+          "JC_TESTDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "資料根目錄：$dataRoot"
       # 與 linux 相同：建置／測試前先確認資料包內容。SHA-256 已在上面的下載
       # 步驟比對過，這裡只驗檔案清單與 manifest 一致性。

@@ -16,6 +16,8 @@
 #   - english/words.bin、english/manifest.json、english/NOTICE.txt 存在
 #   - 根 manifest.json 的每個 shipped: true 檔案都存在、size 相符
 #   - 必要檔案都有列進根 manifest 的 shipped 清單
+#   - 測試資料 0c-testdata/ 存在，golden/zh/cases.json 可讀且有 45 個 case
+#     （測試資料不在根 manifest 內；缺它 CI 的資料測試會靜默跳過）
 #
 # 失敗時以 ::error:: 印出缺少的檔案、預期路徑與重建指令，最後 exit 1。
 set -euo pipefail
@@ -23,7 +25,7 @@ set -euo pipefail
 export LC_ALL=C
 
 usage() {
-    sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 if [[ ${1:-} == -h || ${1:-} == --help ]]; then
@@ -114,7 +116,8 @@ for relative in \
     build-zh-bigram/lm.bin \
     english/words.bin \
     english/manifest.json \
-    english/NOTICE.txt
+    english/NOTICE.txt \
+    "0c-testdata/golden/zh/cases.json"
 do
     require_file "${relative}"
 done
@@ -218,6 +221,36 @@ PY
     fi
     if [[ ${manifest_status} -ne 0 && -z ${manifest_errors} ]]; then
         fail "驗證根 manifest 失敗：${manifest}（python3 exit ${manifest_status}）"
+    fi
+fi
+
+# 測試資料不在根 manifest 內，另外驗。45 是 golden/zh 的固定案例數：數量
+# 不對代表拿到舊的或截斷的 testdata，CI 會少跑案例。
+testdata_cases="${root}/0c-testdata/golden/zh/cases.json"
+if [[ -f ${testdata_cases} ]]; then
+    if ! testdata_error=$(python3 - "${testdata_cases}" <<'PY'
+import json
+import sys
+
+expected = 45
+path = sys.argv[1]
+try:
+    data = json.loads(open(path, encoding="utf-8").read())
+except (OSError, ValueError) as error:
+    print(f"讀取測試資料失敗：{path}：{error}")
+    raise SystemExit(1)
+
+if not isinstance(data, dict) or not isinstance(data.get("cases"), list):
+    print(f"測試資料格式不符（需要含 cases 陣列）：{path}")
+    raise SystemExit(1)
+
+count = len(data["cases"])
+if count != expected:
+    print(f"測試資料案例數不符：{path} 有 {count} 個 case，預期 {expected} 個")
+    raise SystemExit(1)
+PY
+    ); then
+        fail "${testdata_error}"
     fi
 fi
 

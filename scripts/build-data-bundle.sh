@@ -10,6 +10,14 @@
 #   build-zh-bigram/lm.bin         bigram 語言模型（不再收 build-zh/lm.bin）
 # 另外收 english/、models/、packs/ 的 shipped 檔案。
 #
+# 另外把測試資料 0c-testdata/ 原路徑放進 bundle（golden／fuzzy／eval／ja
+# fixtures，約 1.4 MB）。CI 的 jc-testdata 從資料根目錄讀 0c-testdata/，
+# 少了它所有 require_data! 都會靜默跳過，golden／fuzzy／engine 資料測試
+# 等於沒跑。測試資料不是產品資料：root manifest.json 仍只描述 shipped
+# 檔案，0c-testdata/ 只出現在 tar 裡，不列進 manifest、也不帶 role／授權。
+# 保留原路徑（而不是另開 testdata/）是為了讓解開後的資料根目錄直接能當
+# JC_TESTDATA 用，不必再搬一層。
+#
 # 為什麼 bigram 不用同目錄 manifest.json：引擎用 `ZhLm::open` 直接讀
 # build-zh-bigram/lm.bin，驗證檔內 magic、版本、CRC32 與索引版面；這個檔案
 # 沒有與 lexicon 共用的 manifest 驗證。root manifest.json 由本腳本產生，
@@ -30,7 +38,7 @@ export LC_ALL=C
 export TZ=UTC
 
 usage() {
-    sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 if [[ ${1:-} == -h || ${1:-} == --help ]]; then
@@ -168,11 +176,38 @@ if any(row[0] == "build-zh/lm.bin" for row in rows):
 if not any(row[0] == "build-zh-bigram/lm.bin" for row in rows):
     raise SystemExit("資料包缺少 build-zh-bigram/lm.bin")
 
-paths = ["manifest.json"] + [row[0] for row in rows]
+# 測試資料跟著 bundle 走，但不算 shipped 產品資料：不寫進根 manifest。
+# 逐檔建立符號連結，不列目錄，讓 tar 只套用 0644 到檔案；目錄若也套 0644
+# 會少了 x 位，解開後無法進入。
+testdata = root / "0c-testdata"
+if not testdata.is_dir():
+    raise SystemExit(
+        f"缺少測試資料目錄：{testdata}；資料包必須包含 0c-testdata/，"
+        "否則 CI 的 golden／fuzzy／engine 資料測試會全部跳過"
+    )
+cases = testdata / "golden" / "zh" / "cases.json"
+if not cases.is_file():
+    raise SystemExit(
+        f"缺少測試資料案例：{cases}；0c-testdata/golden/zh/cases.json 必須存在"
+    )
+
+testdata_rows = []
+for source in sorted(p for p in testdata.rglob("*") if p.is_file()):
+    relative = PurePosixPath("0c-testdata") / PurePosixPath(
+        source.relative_to(testdata).as_posix()
+    )
+    target = stage / Path(*relative.parts)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(source.resolve(), target)
+    testdata_rows.append((str(relative), source.stat().st_size))
+
+paths = ["manifest.json"] + [row[0] for row in rows] + [row[0] for row in testdata_rows]
 list_path.write_text("\n".join(paths) + "\n", encoding="utf-8")
 
-print(f"隨附檔案：{len(rows)} 個，另加 manifest.json")
+print(f"隨附檔案：{len(rows)} 個，另加 manifest.json 與 {len(testdata_rows)} 個測試資料檔")
 for path, size in rows:
+    print(f"  {path}\t{size:,} bytes")
+for path, size in testdata_rows:
     print(f"  {path}\t{size:,} bytes")
 PY
 
