@@ -1110,40 +1110,41 @@ mod tests {
 
     #[test]
     fn test_real_pack_lookup_prefix_and_pos() {
-        let path = jc_testdata::require_data!("packs/ja-lexicon-public-core.pack");
+        // 只用出貨的 mozc pack：public-core 不在資料包內。
+        let path = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
         let lex = JaLexicon::open(&path).unwrap();
-        assert_eq!(lex.len(), 1_147_021);
-        assert_eq!(lex.pack().entry_count(), 1_147_021);
+        assert_eq!(lex.len(), 1_220_427);
+        assert_eq!(lex.pack().entry_count(), 1_220_427);
 
         let watashi = lex.lookup("私");
-        assert_eq!(watashi.len(), 4);
+        assert_eq!(watashi.len(), 5);
         let found = watashi
             .iter()
             .find(|e| e.reading.as_ref() == "わたし")
             .expect("私 わたし");
-        assert_eq!(found.cost, 7_159);
-        assert_eq!(found.pos.as_ref(), "代名詞,*,*,*");
+        assert_eq!(found.cost, 263);
+        assert_eq!(found.pos.as_ref(), "名詞,代名詞,一般,*");
         assert_eq!(found.pos_class(), JaPosClass::Noun);
         assert_eq!(found.split, Split::C);
 
         let hon = lex.lookup("本");
-        assert_eq!(hon.len(), 7);
+        assert_eq!(hon.len(), 12);
         let found = hon
             .iter()
-            .find(|e| e.pos.as_ref() == "名詞,普通名詞,一般,*")
+            .find(|e| e.pos.as_ref() == "名詞,一般,*,*")
             .expect("本 名詞");
         assert_eq!(found.reading.as_ref(), "ほん");
-        assert_eq!(found.cost, 8_974);
+        assert_eq!(found.cost, 303);
 
         let yomu = lex.lookup("読む");
-        assert_eq!(yomu.len(), 2);
+        assert_eq!(yomu.len(), 1);
         let found = yomu
             .iter()
-            .find(|e| e.conj_form.as_ref() == "終止形-一般")
-            .expect("読む 終止形");
+            .find(|e| e.conj_form.as_ref() == "基本形")
+            .expect("読む 基本形");
         assert_eq!(found.reading.as_ref(), "よむ");
-        assert_eq!(found.cost, 12_306);
-        assert_eq!(found.conj_type.as_ref(), "五段-マ行");
+        assert_eq!(found.cost, 2_126);
+        assert_eq!(found.conj_type.as_ref(), "五段動詞");
         assert_eq!(found.pos_class(), JaPosClass::Verb);
 
         let nihongo = lex.prefix("日本");
@@ -1153,11 +1154,11 @@ mod tests {
             .iter()
             .find(|e| e.surface.as_ref() == "日本語" && e.reading.as_ref() == "にほんご")
             .expect("日本語 にほんご");
-        assert_eq!(found.cost, 276);
+        assert_eq!(found.cost, 3_793);
         assert!(!nihongo.iter().any(|e| e.surface.as_ref() == "日"));
 
-        let negative = lex.lookup("これから");
-        assert_eq!(negative.len(), 1);
-        assert_eq!(negative[0].cost, -490);
+        let korekara = lex.lookup("これから");
+        assert_eq!(korekara.len(), 3);
+        assert_eq!(korekara[0].cost, 1_731);
     }
 }

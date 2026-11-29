@@ -1491,39 +1491,43 @@ fn test_load_manifest_records_file_hash() {
 
 // ---------------------------------------------------------------------------
 // 真實 pack（來源：internal/jadic/real_pack_test.go）。
+//
+// 只用出貨的 mozc pack：public-core 不在資料包內，測試不能依賴它。
 // ---------------------------------------------------------------------------
 
 #[test]
 fn test_reference_pack() {
-    let path = require_data!("packs/ja-lexicon-public-core.pack");
+    let path = require_data!("packs/ja-lexicon-mozc-v2.pack");
     let pack = Pack::open(&path).expect("開啟參考 pack");
 
-    assert_eq!(pack.entry_count(), 1_147_021);
-    assert_eq!(pack.surface_count(), 870_298);
+    assert_eq!(pack.entry_count(), 1_220_427);
+    assert_eq!(pack.surface_count(), 983_412);
     assert_eq!(
         pack.file_sha256(),
-        "8e57a18deb64d0fdc8147b53b5e234ecda412fa49feb0e8096addc4349582840"
+        "15926f48dca7a6917f067a41f8ec49e2474c11d0cdebce5486a81f51fd0c84c6"
     );
     assert_eq!(
         pack.payload_sha256(),
-        "b52ec1fe4224e1ca68d91e6fb82e699d7a12e8a1a610e4e3e6611a7da15ef946"
+        "9818042a52e71f85b402bfa46a939ce61026cd5138d9fa4e6e5ecf8e81e2ea0e"
     );
 
     let header = pack.header();
-    assert_eq!(header.format_version, 1);
-    assert_eq!(header.pos_count, 71);
-    assert_eq!(header.conj_type_count, 140);
-    assert_eq!(header.conj_form_count, 62);
+    assert_eq!(header.format_version, FORMAT_VERSION_V2);
+    assert_eq!(header.pos_count, 81);
+    assert_eq!(header.conj_type_count, 46);
+    assert_eq!(header.conj_form_count, 30);
+    assert_eq!(header.context_count, 2_672);
 
     let caps = pack.capabilities();
-    assert!(!caps.context_ids);
-    assert!(!caps.connection_matrix);
+    assert!(caps.context_ids);
+    assert!(caps.connection_matrix);
 
     let stats = pack.stats();
-    assert_eq!(stats.cost_min, -8313);
-    assert_eq!(stats.cost_max, 23263);
-    assert_eq!(stats.negative_costs, 114);
-    assert!(stats.max_reading_unit <= 64);
+    assert_eq!(stats.cost_min, 0);
+    assert_eq!(stats.cost_max, 18_318);
+    assert_eq!(stats.negative_costs, 0);
+    assert_eq!(stats.max_readings, 27);
+    assert_eq!(stats.max_reading_unit, 33);
 
     pack.verify().expect("參考 pack 重新驗證");
 
@@ -1551,28 +1555,34 @@ fn test_reference_pack() {
         );
     }
 
-    let manifest_path = require_data!("packs/ja-lexicon-public-core.manifest.json");
-    let manifest = Manifest::load(&manifest_path).expect("載入參考 manifest");
-    manifest.verify(&pack).expect("manifest 與 pack 配對");
-    manifest
-        .verify_file(&manifest_path)
-        .expect("manifest 檔案雜湊");
+    // pack manifest 不隨 bundle 出貨；有資料根目錄時再驗配對。
+    if let Some(manifest_path) = jc_testdata::path("packs/ja-lexicon-mozc-v2.manifest.json") {
+        let manifest = Manifest::load(&manifest_path).expect("載入參考 manifest");
+        manifest.verify(&pack).expect("manifest 與 pack 配對");
+        manifest
+            .verify_file(&manifest_path)
+            .expect("manifest 檔案雜湊");
+    }
 }
 
 #[test]
-fn test_reference_pack_v1_has_no_context_data() {
-    let path = require_data!("packs/ja-lexicon-public-core.pack");
-    let pack = Pack::open(&path).expect("開啟 v1 參考 pack");
+fn test_reference_pack_has_complete_context_data() {
+    let path = require_data!("packs/ja-lexicon-mozc-v2.pack");
+    let pack = Pack::open(&path).expect("開啟 v2 參考 pack");
 
-    assert_eq!(pack.format_version(), FORMAT_VERSION);
-    assert_eq!(pack.entry_size(), ENTRY_SIZE);
-    assert_eq!(pack.context_count(), 0);
-    assert_eq!(pack.connection(0, 0), None);
+    assert_eq!(pack.format_version(), FORMAT_VERSION_V2);
+    assert_eq!(pack.entry_size(), ENTRY_SIZE_V2);
+    assert_eq!(pack.context_count(), 2_672);
+    assert!(pack.connection(0, 0).is_some(), "connection(0,0) 必須有值");
+    assert!(pack.connection(2_671, 2_671).is_some());
+    assert_eq!(pack.connection(2_672, 0), None);
     for entry in pack.entries().iter().take(64) {
-        assert_eq!(entry.left_id(), None);
-        assert_eq!(entry.right_id(), None);
+        let left = entry.left_id().expect("v2 詞條必須有 left_id");
+        let right = entry.right_id().expect("v2 詞條必須有 right_id");
+        assert!(u32::from(left) < 2_672, "left_id {left} 越界");
+        assert!(u32::from(right) < 2_672, "right_id {right} 越界");
     }
-    pack.verify().expect("v1 參考 pack 重新驗證");
+    pack.verify().expect("v2 參考 pack 重新驗證");
 }
 
 #[test]

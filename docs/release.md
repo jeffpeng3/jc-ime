@@ -115,8 +115,13 @@ bundle 自足；這一步設 `JC_REQUIRE_DATA=1`，缺資料直接失敗，不�
 也可在本機直接驗壓縮檔或已解開的目錄：
 
 ```sh
-scripts/verify-data-bundle-tests.sh /tmp/opencode/jc-ime-data-0125.tar.zst
+JC_REQUIRE_DATA=1 scripts/verify-data-bundle-tests.sh /tmp/opencode/jc-ime-data-0125.tar.zst
 ```
+
+bundle 可以帶 test-only 資料（`0c-testdata/`、`ja-src/`、`build-zh-bigram/manifest.json`），
+但這些不會列進根 manifest 的 `shipped: true`。`installer/build.ps1` 只複製 shipped
+清單的 13 個檔案，payload 的 `data/` 不會出現 test-only 資料；`check-data-bundle.sh`
+會比對 manifest 與 `installer/jc.iss` 的 `data/` 條目，避免兩邊走鐘。
 
 `linux` job 另外跑一次 `cargo run -q -p jc-cli -- eval zh-golden` 當注音
 golden gate：案例數必須是 45 且全部通過，否則 `jc-cli` 以非零 exit 結束，
@@ -535,9 +540,18 @@ Release 已存在時會更新標題與說明，並用 `--clobber` 覆蓋 assets�
 1. 更新 `docs/CHANGELOG.md`，確認有 `## <version>` 段落。
 2. 改 `Cargo.toml` 的 `[workspace.package] version`；必要時讓 `Cargo.lock` 跟著更新。
    RC 就寫 `0.1.0-rc.1`，`VersionInfoVersion` 會自動推出 `0.1.0.1`。
-3. 跑 `cargo check --workspace --all-targets`，commit 到 `main` 並 push。等 main 的
+3. 用即將發佈的 bundle 跑嚴格模式全量，push/tag 前必須全綠：
+
+   ```sh
+   JC_REQUIRE_DATA=1 scripts/verify-data-bundle-tests.sh <bundle.tar.zst>
+   ```
+
+   這一步會解開 bundle、把 `JC_TESTDATA` 指到解開後的目錄，再跑
+   `cargo nextest run --workspace --no-fail-fast`。缺資料或測試依賴未出貨的檔案
+   會直接失敗，不會靜默 skip。
+4. 跑 `cargo check --workspace --all-targets`，commit 到 `main` 並 push。等 main 的
    CI 測試通過；`publish` 的 needs 含測試，測試沒過就不會發版。
-4. 在剛 push 的 commit 上建立 annotated 標籤，連同 commit 一起推上 main：
+5. 在剛 push 的 commit 上建立 annotated 標籤，連同 commit 一起推上 main：
 
    ```sh
    git tag -a v0.1.0 -m release
@@ -547,10 +561,10 @@ Release 已存在時會更新標題與說明，並用 `--clobber` 覆蓋 assets�
    `--follow-tags` 只推 annotated tag，所以必須用 `-a`。RC 版本帶 pre-release
    後綴，例如 `v0.1.0-rc.1`；`VersionInfoVersion` 是 `0.1.0.1`。
 
-5. 到 Actions → CI 看 `check-tag`、三個測試、`build-windows`／`build-linux`、
+6. 到 Actions → CI 看 `check-tag`、三個測試、`build-windows`／`build-linux`、
    `install-smoke` 與 `publish`。build 與測試同時起步，`install-smoke` 等 setup.exe，
    `publish` 等全部成功。
-6. 檢查 Release assets、說明與 checksum。`install-smoke` 已在乾淨 runner 跑過
+7. 檢查 Release assets、說明與 checksum。`install-smoke` 已在乾淨 runner 跑過
    安裝與反安裝；Windows 實機仍建議再跑一次升級與反安裝。
 
 手動試跑：Actions → CI → Run workflow。版本取自 `Cargo.toml`，只產 artifact
@@ -566,6 +580,10 @@ release workflow 只能證明「建置與打包成功」，下面這些要在第
       與 `ja-src/`，CI 靠它們跑資料測試）。
 - [ ] `JC_DATA_BUNDLE_SHA256` 已設成公開 repo variable，值與 `scripts/build-data-bundle.sh`
       印出的 SHA-256 相同；手動觸發時 log 沒有「跳過資料包雜湊檢查」警告。
+- [ ] push/tag 前用即將發佈的 bundle 跑 `JC_REQUIRE_DATA=1
+      scripts/verify-data-bundle-tests.sh <bundle>`，全量測試必須全綠。
+- [ ] `scripts/check-data-bundle.sh` 通過：bundle 不含 public-core，且 payload 的
+      `data/` 只會是 manifest 的 13 個 `shipped: true` 檔案加 `data/manifest.json`。
 - [ ] 資料包 `manifest.json` 包含 Jinen tokenizer
       （`models/quant/jinen-v2-xsmall/tokenizer.json`）。依 `docs/models.md`，這筆
       出貨前要補進 `jc-data` 的 catalog／manifest；沒列就不會進 setup.exe。

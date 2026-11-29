@@ -30,6 +30,10 @@
 # 不是引擎啟動時驗證的路徑（ZhLm::open 驗檔內 magic／CRC32），所以不需要
 # 把整個 build-zh-bigram/ 收進來。
 #
+# 測試只用生產環境的 shipped 資料：packs/ja-lexicon-public-core.pack 與
+# opencc/ 都不放進 bundle。日文測試改用 shipped 的 packs/ja-lexicon-mozc-v2.pack；
+# 繁體轉簡體用編進 jc-core 的 tw2s 字典，不讀資料根目錄的 opencc/。
+#
 # 為什麼 bigram 不用同目錄 manifest.json：引擎用 `ZhLm::open` 直接讀
 # build-zh-bigram/lm.bin，驗證檔內 magic、版本、CRC32 與索引版面；這個檔案
 # 沒有與 lexicon 共用的 manifest 驗證。root manifest.json 由本腳本產生，

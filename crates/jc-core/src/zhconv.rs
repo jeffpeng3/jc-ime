@@ -544,22 +544,14 @@ mod tests {
     }
 
     #[test]
-    fn test_real_catalog_converts_taiwan_forms() {
-        let Some(root) = jc_testdata::root() else {
-            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-            return;
-        };
-        let dir = root.join("opencc");
-        if !dir.is_dir() {
-            jc_testdata::report_missing("缺少測試資料：opencc/");
-            return;
-        }
-        let c = tw2s_from_dir(&dir).expect("讀取 OpenCC 字典");
+    fn test_embedded_catalog_converts_taiwan_forms() {
+        // 引擎生產路徑就是內建字典；不依賴資料根目錄的 opencc/。
+        let c = tw2s_embedded().expect("內建 tw2s 字典");
         assert_eq!(c.convert("龍風學國"), "龙风学国");
         assert_eq!(c.convert("臺灣"), "台湾");
         assert_eq!(c.convert("裡面"), "里面");
         assert_eq!(c.convert("軟體"), "软体");
-        // 只有一本字典的詞條數可檢查真的讀到檔案（TSPhrases 約 480 條）。
+        // 只有一本字典的詞條數可檢查真的讀到內建資料（TSPhrases 約 480 條）。
         assert!(c.segment.len() > 400);
     }
 }

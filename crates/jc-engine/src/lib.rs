@@ -2041,14 +2041,14 @@ mod tests {
     fn output_simplified_switches_commit_and_health() {
         use jc_core::lattice::{InMemoryLexicon, LexEntry};
 
-        let path = jc_testdata::require_data!("opencc");
-        let converter = jc_core::zhconv::tw2s_from_dir(&path).expect("讀取 OpenCC 字典");
+        // 引擎生產路徑用編進 jc-core 的 tw2s，不讀資料根目錄的 opencc/。
+        let converter = jc_core::zhconv::tw2s_embedded().expect("內建 tw2s 字典");
         let mut lexicon = InMemoryLexicon::new();
         lexicon.push(LexEntry::new("台", "ㄊㄞˊ", 0, 0));
         lexicon.push(LexEntry::new("灣", "ㄨㄢ", 0, 0));
         let config = SessionConfig {
             zh_lexicon: Some(std::sync::Arc::new(lexicon)),
-            simplified: Some(std::sync::Arc::new(converter)),
+            simplified: Some(converter),
             ..Default::default()
         };
         let mut engine = Engine::with_session(Session::new(config));

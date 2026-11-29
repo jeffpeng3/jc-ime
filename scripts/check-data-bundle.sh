@@ -14,6 +14,9 @@
 #   - build-zh-bigram/lm.bin 存在（bigram 語言模型）
 #   - build-zh-bigram/manifest.json 存在（測試用 jc_data::zh::Manifest 驗 lexicon）
 #   - ja-src/lexicon/words.tsv、ja-src/connection.tsv 存在（日文策展詞典測試）
+#   - 不含 packs/ja-lexicon-public-core.pack（測試只用出貨的 mozc pack）
+#   - 根 manifest 的 shipped 清單正好 13 筆，且與 installer/jc.iss 的 data/ 條目一致
+#     （bundle 可含 0c-testdata/、ja-src/ 等 test-only 資料，安裝檔只取 shipped）
 #   - build-zh/lm.bin 不存在（unigram 已退役）
 #   - english/words.bin、english/manifest.json、english/NOTICE.txt 存在
 #   - 根 manifest.json 的每個 shipped: true 檔案都存在、size 相符
@@ -53,6 +56,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 root=$(cd "${root}" && pwd -P)
+repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 fail() {
     echo "::error::$*" >&2
@@ -131,18 +135,37 @@ if [[ -e "${root}/build-zh/lm.bin" ]]; then
     fail "資料包不應包含 build-zh/lm.bin（unigram 已退役，注音只帶 build-zh-bigram/lm.bin）；請重新產生根 manifest 與資料包。"
 fi
 
+# 測試只用出貨資料：public-core 曾被測試依賴，但它不在 shipped 清單，不能混進 bundle。
+if [[ -e "${root}/packs/ja-lexicon-public-core.pack" ]]; then
+    fail "資料包不應包含 packs/ja-lexicon-public-core.pack（測試應改用出貨的 packs/ja-lexicon-mozc-v2.pack）。"
+fi
+if [[ -e "${root}/packs/ja-lexicon-public-core.manifest.json" ]]; then
+    fail "資料包不應包含 packs/ja-lexicon-public-core.manifest.json（public-core 未出貨）。"
+fi
+
 manifest="${root}/manifest.json"
 if [[ ! -f ${manifest} ]]; then
     fail "資料包缺少根 manifest：manifest.json（預期路徑：${manifest}）"
 else
     set +e
-    manifest_errors=$(python3 - "${manifest}" "${root}" <<'PY'
+    manifest_errors=$(python3 - "${manifest}" "${root}" "${repo_root}/installer/jc.iss" <<'PY'
 import json
+import re
 import sys
 from pathlib import Path, PurePosixPath
 
 manifest_path = Path(sys.argv[1])
 root = Path(sys.argv[2])
+iss_path = Path(sys.argv[3])
+expected_shipped_count = 13
+test_only = (
+    "0c-testdata/",
+    "ja-src/",
+    "build-zh-bigram/manifest.json",
+    "opencc/",
+    "packs/ja-lexicon-public-core.pack",
+    "packs/ja-lexicon-public-core.manifest.json",
+)
 required = [
     "build-zh/lexicon.bin",
     "build-zh/manifest.json",
@@ -214,6 +237,48 @@ for relative in required:
             f"（預期路徑：{root / relative}）"
         )
         errors += 1
+
+if len(shipped) != expected_shipped_count:
+    print(
+        f"::error::根 manifest 的 shipped 清單應為 {expected_shipped_count} 筆，"
+        f"實際 {len(shipped)} 筆"
+    )
+    errors += 1
+
+for relative in sorted(shipped):
+    if any(relative == item or relative.startswith(item) for item in test_only):
+        print(
+            f"::error::test-only 資料不得列成 shipped: true：{relative}"
+        )
+        errors += 1
+
+# 安裝檔只複製 shipped 清單。bundle 可以帶 test-only 資料，但 payload 的
+# data/ 必須正好是 shipped 清單加 data/manifest.json。
+if not iss_path.is_file():
+    print(f"::error::找不到 installer/jc.iss：{iss_path}")
+    errors += 1
+else:
+    text = iss_path.read_text(encoding="utf-8-sig")
+    pattern = re.compile(r'Source:\s*"\{#PayloadDir\}[\\/]+data[\\/]+([^"]+)"')
+    actual = {
+        "data/" + match.group(1).replace("\\", "/")
+        for match in pattern.finditer(text)
+    }
+    expected = {"data/" + relative for relative in shipped}
+    missing = sorted(expected - actual)
+    extra = sorted(actual - expected - {"data/manifest.json"})
+    for relative in missing:
+        print(f"::error::manifest 隨附但 jc.iss 沒引用：{relative}")
+        errors += 1
+    for relative in extra:
+        print(f"::error::jc.iss 引用但 manifest 沒有隨附：{relative}")
+        errors += 1
+    if not missing and not extra:
+        print(
+            f"payload 只會取 manifest 的 {len(shipped)} 個 shipped 檔案"
+            "（另加 data/manifest.json）",
+            file=sys.stderr,
+        )
 
 raise SystemExit(1 if errors else 0)
 PY

@@ -3110,25 +3110,19 @@ mod tests {
         assert_eq!(convert_surface(&with_context, "あ"), "B");
     }
 
+    // 只用出貨的 mozc pack：public-core 不在資料包內，測試不能依賴它。
+    // 走生產路徑的 context matrix，不用 ja-src 的單欄成本表。
     fn real_decoder() -> Option<JaDecoder> {
-        static CACHE: OnceLock<Option<Arc<JaDictionary>>> = OnceLock::new();
-        let path = jc_testdata::path("packs/ja-lexicon-public-core.pack")?;
-        let dict = CACHE
-            .get_or_init(|| JaDictionary::open(&path).ok().map(Arc::new))
-            .as_ref()?
-            .clone();
-        let mut dec = JaDecoder::new(dict).with_prefer_hiragana(true);
-        if let Some(conn) = jc_testdata::path("ja-src/connection.tsv") {
-            if let Ok(cost) = SingleColumnCost::load(conn) {
-                dec = dec.with_connection(Arc::new(cost));
-            }
-        }
-        Some(dec)
+        static CACHE: OnceLock<Option<JaDecoder>> = OnceLock::new();
+        let path = jc_testdata::path("packs/ja-lexicon-mozc-v2.pack")?;
+        CACHE
+            .get_or_init(|| JaDecoder::open_with_context(&path).ok())
+            .clone()
     }
 
     #[test]
     fn test_real_pack_converts_common_sentences() {
-        let _path = jc_testdata::require_data!("packs/ja-lexicon-public-core.pack");
+        let _path = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
         let dec = real_decoder().expect("開啟真實 pack");
         assert_eq!(convert_surface(&dec, "きょう"), "今日");
         assert_eq!(convert_surface(&dec, "がっこう"), "学校");
@@ -3137,25 +3131,25 @@ mod tests {
 
     #[test]
     fn test_real_pack_candidates_carry_pos() {
-        let _path = jc_testdata::require_data!("packs/ja-lexicon-public-core.pack");
+        let _path = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
         let dec = real_decoder().expect("開啟真實 pack");
         let results = dec.results(&units("きょう"), &JaContext::default(), 1);
         let id = results[0].pos_id().expect("今日 要有 POS id");
-        assert_eq!(id, 41, "public-core pack 的 今日 pos id");
+        assert_eq!(id, 34, "mozc pack 的 今日 pos id");
         assert_eq!(
             dec.pos_name(id),
-            Some("名詞,普通名詞,副詞可能,*"),
+            Some("名詞,副詞可能,*,*"),
             "POS id 要能查回 pack 的名稱"
         );
 
         let results = dec.results(&units("たべる"), &JaContext::default(), 1);
         let id = results[0].pos_id().expect("食べる 要有 POS id");
-        assert_eq!(dec.pos_name(id), Some("動詞,一般,*,*"));
+        assert_eq!(dec.pos_name(id), Some("動詞,自立,*,*"));
     }
 
     #[test]
     fn test_real_pack_modern_500_first_20() {
-        let _pack = jc_testdata::require_data!("packs/ja-lexicon-public-core.pack");
+        let _pack = jc_testdata::require_data!("packs/ja-lexicon-mozc-v2.pack");
         let corpus_path = jc_testdata::require_data!("0c-testdata/ja/modern_500.json");
         let dec = real_decoder().expect("開啟真實 pack");
         let raw = std::fs::read_to_string(&corpus_path).expect("讀取題庫");

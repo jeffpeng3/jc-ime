@@ -23,30 +23,17 @@ fn literal(session: &mut Session, text: &str) {
     }
 }
 
-/// 從完整詞庫載入；沒有資料時跳過。
+/// 用最小的注音詞庫建立 session。
 ///
 /// 一定要有雙音節詞條：單字詞庫不會把 `你好` 收成同一個片段，
 /// 字面插入點落在片段邊界時才看得到排序錯誤。
-fn real_zh_session() -> Option<Session> {
-    let path = jc_testdata::path("lexicon/words.tsv")?;
-    let text = std::fs::read_to_string(path).expect("讀取注音詞庫");
+fn real_zh_session() -> Session {
     let mut lex = InMemoryLexicon::new();
-    for line in text.lines() {
-        if line.trim().is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut fields = line.split('\t');
-        let Some(surface) = fields.next() else {
-            continue;
-        };
-        let Some(reading) = fields.next() else {
-            continue;
-        };
-        lex.push(LexEntry::new(surface, reading, 0, 0));
-    }
+    lex.push(LexEntry::new("你好", "ㄋㄧˇ ㄏㄠˇ", 0, 0));
+    lex.push(LexEntry::new("一個月", "ㄧ ㄍㄜ˙ ㄩㄝˋ", 0, 0));
     let mut config = SessionConfig::new(Mode::Mixed);
     config.zh_lexicon = Some(Arc::new(lex));
-    Some(Session::new(config))
+    Session::new(config)
 }
 
 fn real_ja_session() -> Option<Session> {
@@ -94,10 +81,7 @@ fn assert_order(session: &mut Session, want: &str, want_keys: &[&str], label: &s
 
 #[test]
 fn literal_between_two_zh_segments_keeps_order() {
-    let Some(mut s) = real_zh_session() else {
-        jc_testdata::report_missing("缺少 lexicon/words.tsv，跳過字面順序測試");
-        return;
-    };
+    let mut s = real_zh_session();
     type_keys(&mut s, "su3cl3");
     assert_eq!(s.preedit(), "你好", "前置注音");
     literal(&mut s, "aa");
@@ -113,10 +97,7 @@ fn literal_between_two_zh_segments_keeps_order() {
 
 #[test]
 fn single_literal_between_two_zh_segments_keeps_order() {
-    let Some(mut s) = real_zh_session() else {
-        jc_testdata::report_missing("缺少 lexicon/words.tsv，跳過字面順序測試");
-        return;
-    };
+    let mut s = real_zh_session();
     type_keys(&mut s, "su3cl3");
     literal(&mut s, "a");
     type_keys(&mut s, "su3cl3");
@@ -130,10 +111,7 @@ fn single_literal_between_two_zh_segments_keeps_order() {
 
 #[test]
 fn literal_before_zh_segment_keeps_order() {
-    let Some(mut s) = real_zh_session() else {
-        jc_testdata::report_missing("缺少 lexicon/words.tsv，跳過字面順序測試");
-        return;
-    };
+    let mut s = real_zh_session();
     literal(&mut s, "aa");
     type_keys(&mut s, "su3cl3");
     assert_order(&mut s, "aa你好", &["a", "a", "su3", "cl3"], "前導字面");
@@ -141,10 +119,7 @@ fn literal_before_zh_segment_keeps_order() {
 
 #[test]
 fn trailing_literal_stays_after_zh_segment() {
-    let Some(mut s) = real_zh_session() else {
-        jc_testdata::report_missing("缺少 lexicon/words.tsv，跳過字面順序測試");
-        return;
-    };
+    let mut s = real_zh_session();
     type_keys(&mut s, "su3cl3");
     literal(&mut s, "aa");
     assert_order(&mut s, "你好aa", &["su3", "cl3", "a", "a"], "尾端字面");
@@ -156,10 +131,7 @@ fn trailing_literal_stays_after_zh_segment() {
 /// 前導路徑也要保留已轉換的文字。
 #[test]
 fn symbol_prefix_after_zh_lane_keeps_converted_text() {
-    let Some(mut s) = real_zh_session() else {
-        jc_testdata::report_missing("缺少 lexicon/words.tsv，跳過字面順序測試");
-        return;
-    };
+    let mut s = real_zh_session();
     type_keys(&mut s, "u ek7m,4");
     assert_eq!(s.preedit(), "一個月", "注音組字");
     type_keys(&mut s, "'");
@@ -174,7 +146,7 @@ fn symbol_prefix_after_zh_lane_keeps_converted_text() {
 
     // 反引號路徑：注音 lane 裡的空白要先由 flush 記進 literal_spans，
     // 下一個前導鍵重整畫面才不會把整段退成原始按鍵。
-    let mut backtick = real_zh_session().expect("詞庫");
+    let mut backtick = real_zh_session();
     type_keys(&mut backtick, "u ek7m,4");
     type_keys(&mut backtick, " ");
     assert_eq!(backtick.preedit(), "一個月 ", "注音 lane 的字面空白");

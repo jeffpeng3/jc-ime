@@ -2915,8 +2915,8 @@ mod tests {
 
     #[test]
     fn test_simplified_output_converts_commit_only() {
-        let path = jc_testdata::require_data!("opencc");
-        let converter = crate::zhconv::tw2s_from_dir(&path).expect("讀取 OpenCC 字典");
+        // 引擎生產路徑用編進 jc-core 的 tw2s，不讀資料根目錄的 opencc/。
+        let converter = crate::zhconv::tw2s_embedded().expect("內建 tw2s 字典");
         let mut config = SessionConfig::new(Mode::Mixed);
         let mut lex = lexicon();
         lex.push(LexEntry::new("台", "ㄊㄞˊ", 0, 0));
@@ -2924,7 +2924,7 @@ mod tests {
         lex.push(LexEntry::new("設", "ㄕㄜˋ", 0, 0));
         lex.push(LexEntry::new("定", "ㄉㄧㄥˋ", 0, 0));
         config.zh_lexicon = Some(std::sync::Arc::new(lex));
-        config.simplified = Some(Arc::new(converter));
+        config.simplified = Some(converter);
         let mut s = Session::new(config);
         assert!(!s.output_simplified(), "預設不轉簡體");
 
