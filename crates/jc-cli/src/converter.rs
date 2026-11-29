@@ -942,7 +942,7 @@ mod tests {
     #[test]
     fn real_zh_lexicon_converts_wo_ai() {
         let Some(resources) = real_zh_resources() else {
-            eprintln!("缺少測試資料：JC_TESTDATA 或 shipped 注音二進位資料");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA 或 shipped 注音二進位資料");
             return;
         };
         let converter = ZhConverter::new(resources);
@@ -953,7 +953,7 @@ mod tests {
     #[test]
     fn bigram_pack_boosts_common_word_pair() {
         let Some(resources) = real_zh_resources() else {
-            eprintln!("缺少測試資料：JC_TESTDATA 或 shipped 注音二進位資料");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA 或 shipped 注音二進位資料");
             return;
         };
         let mut plain_resources = resources.clone();
@@ -987,7 +987,7 @@ mod tests {
     #[test]
     fn bigram_pack_reranks_homophones() {
         let Some(resources) = real_zh_resources() else {
-            eprintln!("缺少測試資料：JC_TESTDATA 或 shipped 注音二進位資料");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA 或 shipped 注音二進位資料");
             return;
         };
         let mut plain_resources = resources.clone();
@@ -1006,7 +1006,7 @@ mod tests {
     #[test]
     fn zero_mu_matches_unigram_costs() {
         let Some(resources) = real_zh_resources() else {
-            eprintln!("缺少測試資料：JC_TESTDATA 或 shipped 注音二進位資料");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA 或 shipped 注音二進位資料");
             return;
         };
         let mut plain_resources = resources.clone();

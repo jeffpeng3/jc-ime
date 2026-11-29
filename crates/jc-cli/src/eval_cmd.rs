@@ -1435,7 +1435,7 @@ mod tests {
     #[test]
     fn zh_golden_runs_all_forty_five_cases() {
         let Some(dir) = jc_testdata::path("0c-testdata") else {
-            eprintln!("缺少測試資料：0c-testdata");
+            jc_testdata::report_missing("缺少測試資料：0c-testdata");
             return;
         };
         let mut out = Vec::new();
@@ -1540,7 +1540,7 @@ mod tests {
     fn mixed_golden_compares_surfaces_and_boundaries() {
         let dir = jc_testdata::require_data!("0c-testdata");
         if !dir.join("../build-zh-bigram/manifest.json").is_file() {
-            eprintln!("缺少注音 bigram 二進位資料包，跳過");
+            jc_testdata::report_missing("缺少注音 bigram 二進位資料包，跳過");
             return;
         }
         let mut out = Vec::new();

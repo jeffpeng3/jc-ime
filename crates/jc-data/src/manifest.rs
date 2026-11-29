@@ -1048,7 +1048,7 @@ mod tests {
     #[test]
     fn real_data_root_verifies() {
         let Some(root) = jc_testdata::root() else {
-            eprintln!("缺少測試資料：JC_TESTDATA");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
             return;
         };
         let manifest = DataManifest::generate_now(&root).unwrap();

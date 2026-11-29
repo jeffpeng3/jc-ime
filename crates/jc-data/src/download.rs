@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn real_root_has_no_download_items() {
         let Some(root) = jc_testdata::root() else {
-            eprintln!("缺少測試資料：JC_TESTDATA");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
             return;
         };
         // 用現行 catalog 重新產生，避免讀到舊 manifest 裡已移除的角色。

@@ -1563,6 +1563,7 @@ mod tests {
     #[test]
     fn pending_keys_follow_each_displayed_symbol_real_data() {
         let Some(mut s) = real_zh_session() else {
+            jc_testdata::report_missing("缺少測試資料：build-zh-bigram");
             return;
         };
         typed(&mut s, "ky");
@@ -1583,6 +1584,7 @@ mod tests {
     #[test]
     fn han_unit_keeps_typed_key_order_real_data() {
         let Some(mut s) = real_zh_session() else {
+            jc_testdata::report_missing("缺少測試資料：build-zh-bigram");
             return;
         };
         typed(&mut s, "ij3");
@@ -1627,6 +1629,7 @@ mod tests {
     #[test]
     fn zhuyin_literal_units_use_symbol_own_key_real_data() {
         let Some(mut s) = real_zh_session() else {
+            jc_testdata::report_missing("缺少測試資料：build-zh-bigram");
             return;
         };
         typed(&mut s, "ij3");
@@ -1671,6 +1674,7 @@ mod tests {
     #[test]
     fn japanese_sokuon_units_keep_real_keys_real_data() {
         let Some(mut s) = real_ja_session() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
             return;
         };
         typed(&mut s, "kka");
@@ -1706,6 +1710,7 @@ mod tests {
     #[test]
     fn japanese_multi_han_word_is_one_unit_real_data() {
         let Some(mut s) = real_ja_session() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
             return;
         };
         typed(&mut s, "kyou");

@@ -1111,7 +1111,7 @@ mod tests {
     #[test]
     fn unigram_only_bin_pack_is_rejected() {
         let Some(plain) = jc_testdata::path(ZH_DIR) else {
-            eprintln!("缺少測試資料：{ZH_DIR}");
+            jc_testdata::report_missing(&format!("缺少測試資料：{ZH_DIR}"));
             return;
         };
         let lm = unigram_only_lm();
@@ -1130,7 +1130,7 @@ mod tests {
     #[test]
     fn default_pack_converts_a_sentence() {
         let Some(root) = jc_testdata::root() else {
-            eprintln!("缺少測試資料：JC_TESTDATA");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
             return;
         };
         let decoder = load_ja_decoder(&root).unwrap();
@@ -1148,7 +1148,7 @@ mod tests {
     #[test]
     fn default_pack_enables_particle_rewrite() {
         let Some(root) = jc_testdata::root() else {
-            eprintln!("缺少測試資料：JC_TESTDATA");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
             return;
         };
         let decoder = load_ja_decoder(&root).unwrap();
@@ -1162,7 +1162,7 @@ mod tests {
     #[test]
     fn curated_ja_lexicon_converts_a_sentence() {
         let Some(root) = jc_testdata::root() else {
-            eprintln!("缺少測試資料：JC_TESTDATA");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
             return;
         };
         let decoder = load_curated_decoder(
@@ -1184,7 +1184,7 @@ mod tests {
     #[test]
     fn engine_data_degrades_without_models() {
         let Some(root) = jc_testdata::root() else {
-            eprintln!("缺少測試資料：JC_TESTDATA");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
             return;
         };
         let data = load_engine_data(&root).unwrap();
@@ -1218,7 +1218,7 @@ mod tests {
     #[test]
     fn mixed_session_keeps_long_literal_run() {
         let Some(root) = jc_testdata::root() else {
-            eprintln!("缺少測試資料：JC_TESTDATA");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
             return;
         };
         let data = load_engine_data(&root).unwrap();

@@ -244,7 +244,7 @@ mod tests {
     #[test]
     fn bin_resources_load_lm_and_bigrams() {
         let Some(root) = jc_testdata::root() else {
-            eprintln!("缺少測試資料：JC_TESTDATA");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
             return;
         };
         let bigram = load_zh_bin_from_root(&root)
@@ -269,7 +269,7 @@ mod tests {
     #[test]
     fn unigram_only_bin_pack_is_rejected() {
         let Some(plain) = jc_testdata::path("build-zh") else {
-            eprintln!("缺少測試資料：build-zh");
+            jc_testdata::report_missing("缺少測試資料：build-zh");
             return;
         };
         let lm = unigram_only_lm();
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn tsv_resources_can_attach_bigram_lm() {
         let Some(root) = jc_testdata::root() else {
-            eprintln!("缺少測試資料：JC_TESTDATA");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
             return;
         };
         let golden = root.join("0c-testdata/golden/zh/data");
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn default_pack_converts_a_sentence() {
         let Some(root) = jc_testdata::root() else {
-            eprintln!("缺少測試資料：JC_TESTDATA");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
             return;
         };
         let decoder = load_ja_decoder(&root).unwrap();
@@ -317,7 +317,7 @@ mod tests {
     #[test]
     fn curated_ja_lexicon_converts_a_sentence() {
         let Some(root) = jc_testdata::root() else {
-            eprintln!("缺少測試資料：JC_TESTDATA");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
             return;
         };
         let decoder = load_curated_decoder(

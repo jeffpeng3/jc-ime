@@ -38,6 +38,14 @@ pub fn report_missing(message: &str) {
     eprintln!("SKIP：{message}（設定 JC_REQUIRE_DATA=1 可讓缺資料直接失敗）");
 }
 
+/// 回報刻意允許缺席的開發者 fixture；不受 `JC_REQUIRE_DATA` 影響。
+///
+/// 只給「檔案本來就不在 shipped 測試資料包」的測試使用。一般缺資料一律走
+/// [`report_missing`]。
+pub fn report_optional_missing(message: &str) {
+    eprintln!("SKIP（optional）：{message}");
+}
+
 /// 回傳測試資料根目錄。
 ///
 /// 依序採用 `JC_TESTDATA` 環境變數與 [`DEFAULT_ROOT`]；兩者都不存在時
@@ -67,10 +75,9 @@ pub fn have(rel: &str) -> bool {
     path(rel).is_some()
 }
 
-/// 取得測試資料路徑；資料不存在時印出訊息並從測試 `return`。
+/// 取得測試資料路徑；資料不存在時回報並從測試 `return`。
 ///
-/// 這個巨集維持「缺資料就跳過」；需要 `JC_REQUIRE_DATA` 嚴格模式的手寫
-/// 測試改用 [`report_missing`]。
+/// `JC_REQUIRE_DATA=1` 時改走 [`report_missing`] 的 panic，不讓缺資料靜默通過。
 ///
 /// ```ignore
 /// #[test]
@@ -85,10 +92,10 @@ macro_rules! require_data {
         match $crate::path($rel) {
             Some(p) => p,
             None => {
-                eprintln!(
-                    "SKIP：缺少測試資料：{}（JC_TESTDATA 未設定或路徑不存在）",
+                $crate::report_missing(&format!(
+                    "缺少測試資料：{}（JC_TESTDATA 未設定或路徑不存在）",
                     $rel
-                );
+                ));
                 return;
             }
         }

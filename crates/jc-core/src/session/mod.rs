@@ -4146,7 +4146,7 @@ mod tests {
     #[test]
     fn test_ja_delete_visible_surface_rune_real_data() {
         let Some(mut s) = real_ja_live_session() else {
-            eprintln!("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
             return;
         };
         type_ja(&mut s, "watashi");
@@ -4175,7 +4175,7 @@ mod tests {
     #[test]
     fn test_ja_delete_freeze_keeps_surviving_surface_real_data() {
         let Some(mut s) = real_ja_live_session() else {
-            eprintln!("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
             return;
         };
         type_ja(&mut s, "watashi");
@@ -4191,6 +4191,7 @@ mod tests {
 
         // 候選窗開著時同樣先關窗再刪，剩下的字面也不重轉。
         let Some(mut s) = real_ja_live_session() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
             return;
         };
         type_ja(&mut s, "watashi");
@@ -4207,7 +4208,7 @@ mod tests {
     #[test]
     fn test_ja_delete_removes_all_units_of_visible_hanzi_real_data() {
         let Some(mut s) = real_ja_live_session() else {
-            eprintln!("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
             return;
         };
         type_ja(&mut s, "watashi");
@@ -4229,6 +4230,7 @@ mod tests {
 
         // cursor 0 Delete：先刪 私 整個字，再刪 し，中間不能冒出別的字。
         let Some(mut s) = real_ja_live_session() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
             return;
         };
         type_ja(&mut s, "watashi");
@@ -4247,6 +4249,7 @@ mod tests {
 
         // 方向鍵到開頭再 Delete，序列同上，不出現 獅子。
         let Some(mut s) = real_ja_live_session() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
             return;
         };
         type_ja(&mut s, "watashi");
@@ -4309,7 +4312,7 @@ mod tests {
     #[test]
     fn test_ja_live_partial_romaji_and_stable_prefix() {
         let Some(mut s) = real_ja_live_session() else {
-            eprintln!("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
             return;
         };
         type_ja(&mut s, "watashi");
@@ -4354,7 +4357,7 @@ mod tests {
     #[test]
     fn test_ja_live_per_key_cost_budget() {
         let Some(path) = jc_testdata::path("packs/ja-lexicon-mozc-v2.pack") else {
-            eprintln!("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
             return;
         };
         let decoder = Arc::new(
@@ -4404,7 +4407,7 @@ mod tests {
     #[test]
     fn test_ja_down_targets_last_display_unit() {
         let Some(mut s) = real_ja_live_session() else {
-            eprintln!("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
             return;
         };
         type_ja(&mut s, "watashiwa");
@@ -4444,7 +4447,7 @@ mod tests {
     #[test]
     fn test_ja_arrow_right_at_end_does_not_open_window() {
         let Some(mut s) = real_ja_live_session() else {
-            eprintln!("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
             return;
         };
         type_ja(&mut s, "watashiwa");

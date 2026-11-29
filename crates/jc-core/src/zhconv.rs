@@ -546,12 +546,12 @@ mod tests {
     #[test]
     fn test_real_catalog_converts_taiwan_forms() {
         let Some(root) = jc_testdata::root() else {
-            eprintln!("缺少測試資料：JC_TESTDATA");
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
             return;
         };
         let dir = root.join("opencc");
         if !dir.is_dir() {
-            eprintln!("缺少測試資料：opencc/");
+            jc_testdata::report_missing("缺少測試資料：opencc/");
             return;
         }
         let c = tw2s_from_dir(&dir).expect("讀取 OpenCC 字典");
