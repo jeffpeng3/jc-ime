@@ -15,7 +15,7 @@
 三個目標平台。dev-dependency、build-dependency 與 proc-macro crate 不會進
 安裝包，因此不列。
 
-共 668 個 crate、350 份不同的授權全文。
+共 658 個 crate、338 份不同的授權全文。
 
 上架包沒有附授權檔的 crate 只列 Cargo.toml 的宣告；條款本身不含著作權人時
 （Apache-2.0、Unicode-3.0），改為引用同樣條款的其他 crate 的全文。
@@ -27,573 +27,564 @@
 
 | crate | 版本 | 授權（Cargo.toml） | 授權全文 |
 |---|---|---|---|
-| `accesskit` | 0.24.1 | MIT OR Apache-2.0 | §231 |
-| `accesskit_atspi_common` | 0.19.1 | MIT OR Apache-2.0 | §231 |
-| `accesskit_consumer` | 0.38.0 | MIT OR Apache-2.0 | §231 |
-| `accesskit_unix` | 0.22.1 | MIT OR Apache-2.0 | §231 |
-| `accesskit_windows` | 0.34.0 | MIT OR Apache-2.0 | §231 |
-| `addr2line` | 0.27.1 | Apache-2.0 OR MIT | §231、§314 |
-| `adler2` | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | §60、§192、§200 |
-| `aes` | 0.8.4 | MIT OR Apache-2.0 | §237、§339 |
-| `ahash` | 0.8.12 | MIT OR Apache-2.0 | §13、§231 |
-| `aho-corasick` | 1.1.5 | Unlicense OR MIT | §7、§35、§181 |
-| `aligned` | 0.4.3 | MIT OR Apache-2.0 | §12、§231 |
-| `aligned-vec` | 0.6.4 | MIT | §266 |
-| `alloca` | 0.4.0 | MIT | §223 |
-| `allocator-api2` | 0.2.21 | MIT OR Apache-2.0 | §60、§140 |
-| `anes` | 0.1.6 | MIT OR Apache-2.0 | §231 |
-| `annotate-snippets` | 0.12.18 | MIT OR Apache-2.0 | §17、§157 |
-| `anstream` | 1.0.0 | MIT OR Apache-2.0 | §157、§254 |
-| `anstyle` | 1.0.14 | MIT OR Apache-2.0 | §157、§254 |
-| `anstyle-parse` | 1.0.0 | MIT OR Apache-2.0 | §157、§254 |
-| `anstyle-query` | 1.1.5 | MIT OR Apache-2.0 | §157、§254 |
-| `anstyle-wincon` | 3.0.11 | MIT OR Apache-2.0 | §157、§254 |
-| `anyhow` | 1.0.104 | MIT OR Apache-2.0 | §60、§140 |
-| `arc-swap` | 1.9.5 | MIT OR Apache-2.0 | §231、§348 |
+| `accesskit` | 0.24.1 | MIT OR Apache-2.0 | §223 |
+| `accesskit_atspi_common` | 0.19.1 | MIT OR Apache-2.0 | §223 |
+| `accesskit_consumer` | 0.38.0 | MIT OR Apache-2.0 | §223 |
+| `accesskit_unix` | 0.22.1 | MIT OR Apache-2.0 | §223 |
+| `accesskit_windows` | 0.34.0 | MIT OR Apache-2.0 | §223 |
+| `addr2line` | 0.27.1 | Apache-2.0 OR MIT | §223、§304 |
+| `adler2` | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | §60、§185、§193 |
+| `aes` | 0.8.4 | MIT OR Apache-2.0 | §229、§328 |
+| `ahash` | 0.8.12 | MIT OR Apache-2.0 | §13、§223 |
+| `aho-corasick` | 1.1.5 | Unlicense OR MIT | §7、§35、§175 |
+| `aligned` | 0.4.3 | MIT OR Apache-2.0 | §12、§223 |
+| `aligned-vec` | 0.6.4 | MIT | §257 |
+| `alloca` | 0.4.0 | MIT | §215 |
+| `allocator-api2` | 0.2.21 | MIT OR Apache-2.0 | §60、§137 |
+| `anes` | 0.1.6 | MIT OR Apache-2.0 | §223 |
+| `annotate-snippets` | 0.12.18 | MIT OR Apache-2.0 | §17、§154 |
+| `anstream` | 1.0.0 | MIT OR Apache-2.0 | §154、§245 |
+| `anstyle` | 1.0.14 | MIT OR Apache-2.0 | §154、§245 |
+| `anstyle-parse` | 1.0.0 | MIT OR Apache-2.0 | §154、§245 |
+| `anstyle-query` | 1.1.5 | MIT OR Apache-2.0 | §154、§245 |
+| `anstyle-wincon` | 3.0.11 | MIT OR Apache-2.0 | §154、§245 |
+| `anyhow` | 1.0.104 | MIT OR Apache-2.0 | §60、§137 |
+| `arc-swap` | 1.9.5 | MIT OR Apache-2.0 | §223、§336 |
 | `arraydeque` | 0.5.1 | MIT/Apache-2.0 | §27 |
 | `arrayref` | 0.3.9 | BSD-2-Clause | §47 |
-| `arrayvec` | 0.7.8 | MIT OR Apache-2.0 | §113、§231 |
-| `as-raw-xcb-connection` | 1.0.1 | MIT OR Apache-2.0 | §215、§271 |
-| `as-slice` | 0.2.1 | MIT OR Apache-2.0 | §231、§276 |
-| `ash` | 0.38.0+1.3.281 | MIT OR Apache-2.0 | §130、§272 |
-| `ashpd` | 0.13.13 | MIT | §245 |
-| `async-broadcast` | 0.7.2 | MIT OR Apache-2.0 | §63、§307 |
-| `async-channel` | 2.5.0 | Apache-2.0 OR MIT | §60、§231 |
-| `async-executor` | 1.14.1 | Apache-2.0 OR MIT | §60、§231 |
-| `async-fs` | 2.2.0 | Apache-2.0 OR MIT | §60、§231 |
-| `async-io` | 2.6.0 | Apache-2.0 OR MIT | §60、§231 |
-| `async-lock` | 3.5.0 | Apache-2.0 OR MIT | §60、§231 |
-| `async-net` | 2.0.0 | Apache-2.0 OR MIT | §60、§231 |
-| `async-process` | 2.5.0 | Apache-2.0 OR MIT | §60、§231 |
-| `async-signal` | 0.2.14 | Apache-2.0 OR MIT | §60、§231 |
-| `async-task` | 4.7.1 | Apache-2.0 OR MIT | §60、§231 |
-| `atomic` | 0.5.3 | Apache-2.0/MIT | §231、§277 |
-| `atomic-waker` | 1.1.2 | Apache-2.0 OR MIT | §60、§139、§231 |
-| `atspi` | 0.29.0 | Apache-2.0 OR MIT | §117、§238 |
-| `atspi-common` | 0.13.0 | Apache-2.0 OR MIT | §117、§238 |
-| `atspi-proxies` | 0.13.0 | Apache-2.0 OR MIT | §117、§238 |
+| `arrayvec` | 0.7.8 | MIT OR Apache-2.0 | §112、§223 |
+| `as-raw-xcb-connection` | 1.0.1 | MIT OR Apache-2.0 | §207、§262 |
+| `as-slice` | 0.2.1 | MIT OR Apache-2.0 | §223、§267 |
+| `ash` | 0.38.0+1.3.281 | MIT OR Apache-2.0 | §127、§263 |
+| `ashpd` | 0.13.13 | MIT | §237 |
+| `async-broadcast` | 0.7.2 | MIT OR Apache-2.0 | §63、§297 |
+| `async-channel` | 2.5.0 | Apache-2.0 OR MIT | §60、§223 |
+| `async-executor` | 1.14.1 | Apache-2.0 OR MIT | §60、§223 |
+| `async-fs` | 2.2.0 | Apache-2.0 OR MIT | §60、§223 |
+| `async-io` | 2.6.0 | Apache-2.0 OR MIT | §60、§223 |
+| `async-lock` | 3.5.0 | Apache-2.0 OR MIT | §60、§223 |
+| `async-net` | 2.0.0 | Apache-2.0 OR MIT | §60、§223 |
+| `async-process` | 2.5.0 | Apache-2.0 OR MIT | §60、§223 |
+| `async-signal` | 0.2.14 | Apache-2.0 OR MIT | §60、§223 |
+| `async-task` | 4.7.1 | Apache-2.0 OR MIT | §60、§223 |
+| `atomic` | 0.5.3 | Apache-2.0/MIT | §223、§268 |
+| `atomic-waker` | 1.1.2 | Apache-2.0 OR MIT | §60、§136、§223 |
+| `atspi` | 0.29.0 | Apache-2.0 OR MIT | §116、§230 |
+| `atspi-common` | 0.13.0 | Apache-2.0 OR MIT | §116、§230 |
+| `atspi-proxies` | 0.13.0 | Apache-2.0 OR MIT | §116、§230 |
 | `av-scenechange` | 0.14.1 | MIT | §51 |
-| `av1-grain` | 0.2.5 | BSD-2-Clause | §243 |
+| `av1-grain` | 0.2.5 | BSD-2-Clause | §235 |
 | `avif-serialize` | 0.8.9 | BSD-3-Clause | §14 |
-| `backtrace` | 0.3.77 | MIT OR Apache-2.0 | §85、§231 |
+| `backtrace` | 0.3.77 | MIT OR Apache-2.0 | §85、§223 |
 | `base62` | 2.2.6 | MIT | §72 |
-| `base64` | 0.13.1 | MIT/Apache-2.0 | §34、§231 |
-| `base64` | 0.22.1 | MIT OR Apache-2.0 | §34、§231 |
-| `base64` | 0.23.1 | MIT OR Apache-2.0 | §231、§241 |
-| `bit-set` | 0.10.0 | Apache-2.0 OR MIT | §150、§185 |
-| `bit-set` | 0.11.1 | Apache-2.0 OR MIT | §185、§333 |
-| `bit-set` | 0.8.0 | Apache-2.0 OR MIT | §185、§333 |
-| `bit-vec` | 0.10.2 | Apache-2.0 OR MIT | §185、§333 |
-| `bit-vec` | 0.8.0 | Apache-2.0 OR MIT | §185、§333 |
-| `bit-vec` | 0.9.1 | Apache-2.0 OR MIT | §185、§333 |
-| `bit_field` | 0.10.4 | MIT OR Apache-2.0 | §58、§254 |
-| `bitflags` | 1.3.2 | MIT/Apache-2.0 | §142、§231 |
-| `bitflags` | 2.13.2 | MIT OR Apache-2.0 | §142、§231 |
-| `bitstream-io` | 4.10.0 | MIT/Apache-2.0 | §171、§231 |
-| `block-buffer` | 0.10.4 | MIT OR Apache-2.0 | §237、§293 |
-| `block-buffer` | 0.12.1 | MIT OR Apache-2.0 | §218、§237 |
-| `block-padding` | 0.3.3 | MIT OR Apache-2.0 | §237、§293 |
-| `blocking` | 1.7.0 | Apache-2.0 OR MIT | §60、§231 |
-| `borsh` | 1.8.1 | MIT OR Apache-2.0 | §60、§176 |
-| `bstr` | 1.14.0 | MIT OR Apache-2.0 | §147、§151、§231 |
-| `bumpalo` | 3.20.4 | MIT OR Apache-2.0 | §143、§231 |
-| `bytemuck` | 1.25.2 | Zlib OR Apache-2.0 OR MIT | §190、§227、§306 |
-| `byteorder` | 1.5.0 | Unlicense OR MIT | §7、§35、§181 |
-| `byteorder-lite` | 0.1.0 | Unlicense OR MIT | §35、§181 |
+| `base64` | 0.13.1 | MIT/Apache-2.0 | §34、§223 |
+| `base64` | 0.22.1 | MIT OR Apache-2.0 | §34、§223 |
+| `base64` | 0.23.1 | MIT OR Apache-2.0 | §223、§233 |
+| `bit-set` | 0.10.0 | Apache-2.0 OR MIT | §147、§178 |
+| `bit-set` | 0.11.1 | Apache-2.0 OR MIT | §178、§322 |
+| `bit-set` | 0.8.0 | Apache-2.0 OR MIT | §178、§322 |
+| `bit-vec` | 0.10.2 | Apache-2.0 OR MIT | §178、§322 |
+| `bit-vec` | 0.8.0 | Apache-2.0 OR MIT | §178、§322 |
+| `bit-vec` | 0.9.1 | Apache-2.0 OR MIT | §178、§322 |
+| `bit_field` | 0.10.4 | MIT OR Apache-2.0 | §58、§245 |
+| `bitflags` | 1.3.2 | MIT/Apache-2.0 | §139、§223 |
+| `bitflags` | 2.13.2 | MIT OR Apache-2.0 | §139、§223 |
+| `bitstream-io` | 4.10.0 | MIT/Apache-2.0 | §167、§223 |
+| `block-buffer` | 0.10.4 | MIT OR Apache-2.0 | §229、§284 |
+| `block-buffer` | 0.12.1 | MIT OR Apache-2.0 | §210、§229 |
+| `block-padding` | 0.3.3 | MIT OR Apache-2.0 | §229、§284 |
+| `blocking` | 1.7.0 | Apache-2.0 OR MIT | §60、§223 |
+| `borsh` | 1.8.1 | MIT OR Apache-2.0 | §60、§171 |
+| `bstr` | 1.14.0 | MIT OR Apache-2.0 | §144、§148、§223 |
+| `bumpalo` | 3.20.4 | MIT OR Apache-2.0 | §140、§223 |
+| `bytemuck` | 1.25.2 | Zlib OR Apache-2.0 OR MIT | §183、§219、§296 |
+| `byteorder` | 1.5.0 | Unlicense OR MIT | §7、§35、§175 |
+| `byteorder-lite` | 0.1.0 | Unlicense OR MIT | §35、§175 |
 | `bytes` | 1.12.1 | MIT | §107 |
-| `c-enum` | 0.2.3 | MIT OR Apache-2.0 | §60、§231 |
-| `calloop` | 0.14.5 | MIT | §111 |
+| `c-enum` | 0.2.3 | MIT OR Apache-2.0 | §60、§223 |
+| `calloop` | 0.14.5 | MIT | §110 |
 | `calloop-wayland-source` | 0.4.1 | MIT | §21 |
-| `candle-core` | 0.11.1 | MIT OR Apache-2.0 | §271 |
-| `candle-nn` | 0.11.1 | MIT OR Apache-2.0 | §231 |
-| `candle-transformers` | 0.11.1 | MIT OR Apache-2.0 | §231 |
-| `cast` | 0.3.0 | MIT OR Apache-2.0 | §4、§231 |
-| `castaway` | 0.2.4 | MIT | §340 |
-| `cbc` | 0.1.2 | MIT OR Apache-2.0 | §141、§237 |
-| `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | §85、§231 |
-| `chacha20` | 0.10.2 | MIT OR Apache-2.0 | §237、§261 |
+| `candle-core` | 0.11.1 | MIT OR Apache-2.0 | §262 |
+| `candle-nn` | 0.11.1 | MIT OR Apache-2.0 | §223 |
+| `candle-transformers` | 0.11.1 | MIT OR Apache-2.0 | §223 |
+| `cast` | 0.3.0 | MIT OR Apache-2.0 | §4、§223 |
+| `castaway` | 0.2.4 | MIT | §329 |
+| `cbc` | 0.1.2 | MIT OR Apache-2.0 | §138、§229 |
+| `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | §85、§223 |
+| `chacha20` | 0.10.2 | MIT OR Apache-2.0 | §229、§252 |
 | `chrono` | 0.4.45 | MIT OR Apache-2.0 | §57 |
-| `ciborium` | 0.2.2 | Apache-2.0 | §271 |
-| `ciborium-io` | 0.2.2 | Apache-2.0 | §271 |
-| `ciborium-ll` | 0.2.2 | Apache-2.0 | §271 |
-| `cipher` | 0.4.4 | MIT OR Apache-2.0 | §131、§237 |
-| `clap` | 4.6.10 | MIT OR Apache-2.0 | §17、§157 |
-| `clap_builder` | 4.6.10 | MIT OR Apache-2.0 | §17、§157 |
-| `clap_lex` | 1.1.2 | MIT OR Apache-2.0 | §17、§157 |
-| `codespan-reporting` | 0.13.1 | Apache-2.0 | §271 |
-| `color_quant` | 1.1.0 | MIT | §124 |
-| `colorchoice` | 1.0.5 | MIT OR Apache-2.0 | §157、§254 |
+| `ciborium` | 0.2.2 | Apache-2.0 | §262 |
+| `ciborium-io` | 0.2.2 | Apache-2.0 | §262 |
+| `ciborium-ll` | 0.2.2 | Apache-2.0 | §262 |
+| `cipher` | 0.4.4 | MIT OR Apache-2.0 | §128、§229 |
+| `clap` | 4.6.10 | MIT OR Apache-2.0 | §17、§154 |
+| `clap_builder` | 4.6.10 | MIT OR Apache-2.0 | §17、§154 |
+| `clap_lex` | 1.1.2 | MIT OR Apache-2.0 | §17、§154 |
+| `codespan-reporting` | 0.13.1 | Apache-2.0 | §262 |
+| `color_quant` | 1.1.0 | MIT | §123 |
+| `colorchoice` | 1.0.5 | MIT OR Apache-2.0 | §154、§245 |
 | `compact_str` | 0.9.1 | MIT | §33 |
-| `concurrent-queue` | 2.5.0 | Apache-2.0 OR MIT | §60、§231 |
-| `const-oid` | 0.10.3 | Apache-2.0 OR MIT | §163、§237 |
-| `const-random` | 0.1.18 | MIT OR Apache-2.0 | §231、§349 |
-| `constant_time_eq` | 0.6.1 | CC0-1.0 OR MIT-0 OR Apache-2.0 | §140、§220、§230 |
-| `convert_case` | 0.10.0 | MIT | §303 |
-| `convert_case` | 0.11.0 | MIT | §303 |
-| `core_detect` | 1.0.0 | MIT/Apache-2.0 | §191、§231 |
-| `core_maths` | 0.1.1 | MIT | §109 |
-| `cosmic-text` | 0.19.0 | MIT OR Apache-2.0 | §1、§216 |
-| `cpufeatures` | 0.2.17 | MIT OR Apache-2.0 | §237、§247 |
-| `cpufeatures` | 0.3.1 | MIT OR Apache-2.0 | §163、§237 |
-| `crc32fast` | 1.5.4 | MIT OR Apache-2.0 | §137、§254 |
-| `criterion` | 0.8.2 | Apache-2.0 OR MIT | §105、§231 |
-| `criterion-plot` | 0.8.2 | Apache-2.0 OR MIT | §105、§231 |
-| `crossbeam-deque` | 0.8.8 | MIT OR Apache-2.0 | §121、§231 |
-| `crossbeam-epoch` | 0.9.21 | MIT OR Apache-2.0 | §121、§231 |
-| `crossbeam-queue` | 0.3.14 | MIT OR Apache-2.0 | §121、§231 |
-| `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 | §121、§231 |
+| `concurrent-queue` | 2.5.0 | Apache-2.0 OR MIT | §60、§223 |
+| `const-oid` | 0.10.3 | Apache-2.0 OR MIT | §159、§229 |
+| `const-random` | 0.1.18 | MIT OR Apache-2.0 | §223、§337 |
+| `constant_time_eq` | 0.6.1 | CC0-1.0 OR MIT-0 OR Apache-2.0 | §137、§212、§222 |
+| `convert_case` | 0.10.0 | MIT | §294 |
+| `convert_case` | 0.11.0 | MIT | §294 |
+| `core_detect` | 1.0.0 | MIT/Apache-2.0 | §184、§223 |
+| `core_maths` | 0.1.1 | MIT | §108 |
+| `cosmic-text` | 0.19.0 | MIT OR Apache-2.0 | §1、§208 |
+| `cpufeatures` | 0.2.17 | MIT OR Apache-2.0 | §229、§239 |
+| `cpufeatures` | 0.3.1 | MIT OR Apache-2.0 | §159、§229 |
+| `crc32fast` | 1.5.4 | MIT OR Apache-2.0 | §134、§245 |
+| `criterion` | 0.8.2 | Apache-2.0 OR MIT | §105、§223 |
+| `criterion-plot` | 0.8.2 | Apache-2.0 OR MIT | §105、§223 |
+| `crossbeam-deque` | 0.8.8 | MIT OR Apache-2.0 | §120、§223 |
+| `crossbeam-epoch` | 0.9.21 | MIT OR Apache-2.0 | §120、§223 |
+| `crossbeam-queue` | 0.3.14 | MIT OR Apache-2.0 | §120、§223 |
+| `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 | §120、§223 |
 | `crunchy` | 0.2.4 | MIT | §95 |
-| `crypto-common` | 0.1.7 | MIT OR Apache-2.0 | §82、§237 |
-| `crypto-common` | 0.2.2 | MIT OR Apache-2.0 | §237、§289 |
-| `daachorse` | 3.0.3 | MIT OR Apache-2.0 | §60、§140 |
-| `darling` | 0.20.11 | MIT | §211 |
-| `darling_core` | 0.20.11 | MIT | §211 |
-| `dary_heap` | 0.3.9 | MIT OR Apache-2.0 | §60、§140 |
-| `data-url` | 0.3.2 | MIT OR Apache-2.0 | §231、§251 |
-| `derive_builder` | 0.20.2 | MIT OR Apache-2.0 | §208、§254 |
-| `derive_builder_core` | 0.20.2 | MIT OR Apache-2.0 | §208、§254 |
-| `derive_more` | 2.1.1 | MIT | §198 |
-| `digest` | 0.10.7 | MIT OR Apache-2.0 | §229、§237 |
-| `digest` | 0.11.3 | MIT OR Apache-2.0 | §237、§248 |
-| `dirs` | 5.0.1 | MIT OR Apache-2.0 | §149、§291 |
-| `dirs` | 6.0.0 | MIT OR Apache-2.0 | §149、§291 |
-| `dirs-sys` | 0.4.1 | MIT OR Apache-2.0 | §149、§291 |
-| `dirs-sys` | 0.5.0 | MIT OR Apache-2.0 | §149、§291 |
-| `dlib` | 0.5.3 | MIT | §177 |
-| `downcast-rs` | 1.2.1 | MIT/Apache-2.0 | §185、§344 |
-| `dunce` | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | §230 |
-| `dyn-clone` | 1.0.20 | MIT OR Apache-2.0 | §60、§140 |
-| `dyn-stack` | 0.13.2 | MIT | §266 |
-| `either` | 1.19.0 | MIT OR Apache-2.0 | §166、§231 |
-| `encoding_rs` | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | §97、§188、§271 |
-| `encoding_rs_io` | 0.1.8 | MIT OR Apache-2.0 | §35、§38、§231 |
+| `crypto-common` | 0.1.7 | MIT OR Apache-2.0 | §82、§229 |
+| `crypto-common` | 0.2.2 | MIT OR Apache-2.0 | §229、§280 |
+| `daachorse` | 3.0.3 | MIT OR Apache-2.0 | §60、§137 |
+| `darling` | 0.20.11 | MIT | §204 |
+| `darling_core` | 0.20.11 | MIT | §204 |
+| `dary_heap` | 0.3.9 | MIT OR Apache-2.0 | §60、§137 |
+| `data-url` | 0.3.2 | MIT OR Apache-2.0 | §223、§243 |
+| `derive_builder` | 0.20.2 | MIT OR Apache-2.0 | §201、§245 |
+| `derive_builder_core` | 0.20.2 | MIT OR Apache-2.0 | §201、§245 |
+| `derive_more` | 2.1.1 | MIT | §191 |
+| `digest` | 0.10.7 | MIT OR Apache-2.0 | §221、§229 |
+| `digest` | 0.11.3 | MIT OR Apache-2.0 | §229、§240 |
+| `dirs` | 5.0.1 | MIT OR Apache-2.0 | §146、§282 |
+| `dirs` | 6.0.0 | MIT OR Apache-2.0 | §146、§282 |
+| `dirs-sys` | 0.4.1 | MIT OR Apache-2.0 | §146、§282 |
+| `dirs-sys` | 0.5.0 | MIT OR Apache-2.0 | §146、§282 |
+| `dlib` | 0.5.3 | MIT | §172 |
+| `downcast-rs` | 1.2.1 | MIT/Apache-2.0 | §178、§333 |
+| `dunce` | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | §222 |
+| `dyn-clone` | 1.0.20 | MIT OR Apache-2.0 | §60、§137 |
+| `dyn-stack` | 0.13.2 | MIT | §257 |
+| `either` | 1.19.0 | MIT OR Apache-2.0 | §162、§223 |
+| `encoding_rs` | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | §97、§181、§262 |
+| `encoding_rs_io` | 0.1.8 | MIT OR Apache-2.0 | §35、§38、§223 |
 | `endi` | 1.1.1 | MIT | §60 |
-| `enum-iterator` | 2.3.0 | 0BSD | §222 |
-| `enumflags2` | 0.7.12 | MIT OR Apache-2.0 | §77、§133 |
-| `env_filter` | 2.0.0 | MIT OR Apache-2.0 | §157、§254 |
-| `env_logger` | 0.11.11 | MIT OR Apache-2.0 | §157、§254 |
-| `equator` | 0.4.2 | MIT | §217 |
-| `equivalent` | 1.0.3 | Apache-2.0 OR MIT | §161、§231 |
-| `errno` | 0.3.15 | MIT OR Apache-2.0 | §195、§231 |
-| `esaxx-rs` | 0.1.10 | Apache-2.0 | §271 |
-| `etagere` | 0.2.15 | MIT/Apache-2.0 | §75、§226 |
-| `euclid` | 0.22.14 | MIT OR Apache-2.0 | §138、§231 |
-| `event-listener` | 5.4.2 | Apache-2.0 OR MIT | §60、§231 |
-| `event-listener-strategy` | 0.5.4 | Apache-2.0 OR MIT | §60、§231 |
-| `exr` | 1.74.3 | BSD-3-Clause | §242 |
+| `enum-iterator` | 2.3.0 | 0BSD | §214 |
+| `enumflags2` | 0.7.12 | MIT OR Apache-2.0 | §77、§130 |
+| `env_filter` | 2.0.0 | MIT OR Apache-2.0 | §154、§245 |
+| `env_logger` | 0.11.11 | MIT OR Apache-2.0 | §154、§245 |
+| `equator` | 0.4.2 | MIT | §209 |
+| `equivalent` | 1.0.3 | Apache-2.0 OR MIT | §157、§223 |
+| `errno` | 0.3.15 | MIT OR Apache-2.0 | §188、§223 |
+| `esaxx-rs` | 0.1.10 | Apache-2.0 | §262 |
+| `etagere` | 0.2.15 | MIT/Apache-2.0 | §75、§218 |
+| `euclid` | 0.22.14 | MIT OR Apache-2.0 | §135、§223 |
+| `event-listener` | 5.4.2 | Apache-2.0 OR MIT | §60、§223 |
+| `event-listener-strategy` | 0.5.4 | Apache-2.0 OR MIT | §60、§223 |
+| `exr` | 1.74.3 | BSD-3-Clause | §234 |
 | `fancy-regex` | 0.17.0 | MIT | §91 |
 | `fancy-regex` | 0.19.2 | MIT | §91 |
-| `fastrand` | 2.5.0 | Apache-2.0 OR MIT | §60、§231 |
-| `fax` | 0.2.7 | MIT | §160 |
-| `fdeflate` | 0.3.7 | MIT OR Apache-2.0 | §233、§273 |
+| `fastrand` | 2.5.0 | Apache-2.0 OR MIT | §60、§223 |
+| `fax` | 0.2.7 | MIT | §156 |
+| `fdeflate` | 0.3.7 | MIT OR Apache-2.0 | §225、§264 |
 | `filedescriptor` | 0.8.3 | MIT | §43 |
-| `fixedbitset` | 0.5.9 | MIT OR Apache-2.0 | §231、§284 |
-| `flate2` | 1.1.11 | MIT OR Apache-2.0 | §10、§231 |
+| `fixedbitset` | 0.5.9 | MIT OR Apache-2.0 | §223、§275 |
+| `flate2` | 1.1.11 | MIT OR Apache-2.0 | §10、§223 |
 | `float-cmp` | 0.9.0 | MIT | §98 |
-| `float-ord` | 0.3.2 | MIT / Apache-2.0 | §24、§254 |
-| `float8` | 0.7.0 | MIT | §225 |
+| `float-ord` | 0.3.2 | MIT / Apache-2.0 | §24、§245 |
+| `float8` | 0.7.0 | MIT | §217 |
 | `float_next_after` | 1.0.0 | MIT | §18 |
-| `fluent-uri` | 0.1.4 | MIT | §228 |
-| `flume` | 0.12.0 | Apache-2.0/MIT | §60、§308 |
-| `fnv` | 1.0.7 | Apache-2.0 / MIT | §144、§231 |
+| `fluent-uri` | 0.1.4 | MIT | §220 |
+| `flume` | 0.12.0 | Apache-2.0/MIT | §60、§298 |
+| `fnv` | 1.0.7 | Apache-2.0 / MIT | §141、§223 |
 | `foldhash` | 0.2.0 | Zlib | §50 |
-| `font-types` | 0.11.3 | MIT OR Apache-2.0 | §8、§199 |
-| `font-types` | 0.12.7 | MIT OR Apache-2.0 | §174、§319 |
-| `fontconfig-parser` | 0.5.8 | MIT | §331 |
-| `fontdb` | 0.23.0 | MIT | §126 |
-| `form_urlencoded` | 1.2.2 | MIT OR Apache-2.0 | §55、§231 |
+| `font-types` | 0.11.3 | MIT OR Apache-2.0 | §8、§192 |
+| `font-types` | 0.12.7 | MIT OR Apache-2.0 | §169、§309 |
+| `fontconfig-parser` | 0.5.8 | MIT | §320 |
+| `fontdb` | 0.23.0 | MIT | §125 |
+| `form_urlencoded` | 1.2.2 | MIT OR Apache-2.0 | §55、§223 |
 | `freetype-sys` | 0.20.1 | MIT | §104 |
-| `futf` | 0.1.5 | MIT / Apache-2.0 | §136、§231 |
-| `futures` | 0.3.34 | MIT OR Apache-2.0 | §66、§145 |
-| `futures-channel` | 0.3.34 | MIT OR Apache-2.0 | §66、§145 |
-| `futures-concurrency` | 7.7.1 | MIT OR Apache-2.0 | §63、§307 |
-| `futures-core` | 0.3.34 | MIT OR Apache-2.0 | §66、§145 |
-| `futures-executor` | 0.3.34 | MIT OR Apache-2.0 | §66、§145 |
-| `futures-io` | 0.3.34 | MIT OR Apache-2.0 | §66、§145 |
-| `futures-lite` | 2.6.1 | Apache-2.0 OR MIT | §60、§139、§231 |
-| `futures-sink` | 0.3.34 | MIT OR Apache-2.0 | §66、§145 |
-| `futures-task` | 0.3.34 | MIT OR Apache-2.0 | §66、§145 |
-| `futures-util` | 0.3.34 | MIT OR Apache-2.0 | §66、§145 |
-| `gemm` | 0.19.0 | MIT | §294 |
-| `gemm-c32` | 0.19.0 | MIT | §294 |
-| `gemm-c64` | 0.19.0 | MIT | §294 |
-| `gemm-common` | 0.19.0 | MIT | §294 |
-| `gemm-f16` | 0.19.0 | MIT | §294 |
-| `gemm-f32` | 0.19.0 | MIT | §294 |
-| `gemm-f64` | 0.19.0 | MIT | §294 |
-| `generic-array` | 0.14.7 | MIT | §317 |
-| `gethostname` | 1.1.0 | Apache-2.0 | §231 |
-| `getrandom` | 0.2.17 | MIT OR Apache-2.0 | §101、§240 |
-| `getrandom` | 0.3.4 | MIT OR Apache-2.0 | §70、§240 |
-| `getrandom` | 0.4.3 | MIT OR Apache-2.0 | §119、§240 |
-| `gif` | 0.13.3 | MIT OR Apache-2.0 | §168、§231 |
-| `gif` | 0.14.2 | MIT OR Apache-2.0 | §168、§231 |
-| `gimli` | 0.34.0 | MIT OR Apache-2.0 | §175、§231 |
-| `glob` | 0.3.4 | MIT OR Apache-2.0 | §142、§231 |
-| `globset` | 0.4.21 | Unlicense OR MIT | §7、§35、§181 |
-| `globwalk` | 0.8.1 | MIT | §318 |
-| `glow` | 0.17.0 | MIT OR Apache-2.0 OR Zlib | §60、§231、§253 |
-| `gpu-allocator` | 0.28.0 | MIT OR Apache-2.0 | §5、§263 |
-| `gpui-base` | 0.10.0 | Apache-2.0 | §286 |
-| `gpui-component` | 0.10.0 | Apache-2.0 | §286 |
-| `gpui-fast` | 0.1.17 | Apache-2.0 | §134 |
-| `gpui-fast-linux` | 0.1.17 | Apache-2.0 | §134 |
-| `gpui-fast-platform` | 0.1.17 | Apache-2.0 | §134 |
-| `gpui-fast-wgpu` | 0.1.17 | Apache-2.0 | §134 |
-| `gpui-fast-windows` | 0.1.17 | Apache-2.0 | §134 |
-| `gpui-kit` | 0.10.0 | Apache-2.0 | §231 |
-| `gpui-kit-assets` | 0.10.0 | Apache-2.0 | §255 |
-| `gpui-pre` | 0.3.12 | Apache-2.0 | §165 |
-| `gpui-pre-bench-metrics` | 0.3.12 | Apache-2.0 | §165 |
-| `gpui-pre-collections` | 0.3.12 | Apache-2.0 | §165 |
-| `gpui-pre-http-client` | 0.3.12 | Apache-2.0 | §165 |
-| `gpui-pre-linux` | 0.3.12 | Apache-2.0 | §165 |
-| `gpui-pre-platform` | 0.3.12 | Apache-2.0 | §165 |
-| `gpui-pre-refineable` | 0.3.12 | Apache-2.0 | §165 |
-| `gpui-pre-scheduler` | 0.3.12 | Apache-2.0 | §165 |
-| `gpui-pre-shared-string` | 0.3.12 | Apache-2.0 | §165 |
-| `gpui-pre-sum-tree` | 0.3.12 | Apache-2.0 | §165 |
-| `gpui-pre-util` | 0.3.12 | Apache-2.0 | §165 |
-| `gpui-pre-wgpu` | 0.3.12 | Apache-2.0 | §165 |
-| `gpui-pre-windows` | 0.3.12 | Apache-2.0 | §165 |
-| `gpui-pre-ztracing` | 0.3.12 | Apache-2.0 | §165 |
+| `futf` | 0.1.5 | MIT / Apache-2.0 | §133、§223 |
+| `futures` | 0.3.34 | MIT OR Apache-2.0 | §66、§142 |
+| `futures-channel` | 0.3.34 | MIT OR Apache-2.0 | §66、§142 |
+| `futures-concurrency` | 7.7.1 | MIT OR Apache-2.0 | §63、§297 |
+| `futures-core` | 0.3.34 | MIT OR Apache-2.0 | §66、§142 |
+| `futures-executor` | 0.3.34 | MIT OR Apache-2.0 | §66、§142 |
+| `futures-io` | 0.3.34 | MIT OR Apache-2.0 | §66、§142 |
+| `futures-lite` | 2.6.1 | Apache-2.0 OR MIT | §60、§136、§223 |
+| `futures-sink` | 0.3.34 | MIT OR Apache-2.0 | §66、§142 |
+| `futures-task` | 0.3.34 | MIT OR Apache-2.0 | §66、§142 |
+| `futures-util` | 0.3.34 | MIT OR Apache-2.0 | §66、§142 |
+| `gemm` | 0.19.0 | MIT | §285 |
+| `gemm-c32` | 0.19.0 | MIT | §285 |
+| `gemm-c64` | 0.19.0 | MIT | §285 |
+| `gemm-common` | 0.19.0 | MIT | §285 |
+| `gemm-f16` | 0.19.0 | MIT | §285 |
+| `gemm-f32` | 0.19.0 | MIT | §285 |
+| `gemm-f64` | 0.19.0 | MIT | §285 |
+| `generic-array` | 0.14.7 | MIT | §307 |
+| `gethostname` | 1.1.0 | Apache-2.0 | §223 |
+| `getrandom` | 0.2.17 | MIT OR Apache-2.0 | §101、§232 |
+| `getrandom` | 0.3.4 | MIT OR Apache-2.0 | §70、§232 |
+| `getrandom` | 0.4.3 | MIT OR Apache-2.0 | §118、§232 |
+| `gif` | 0.13.3 | MIT OR Apache-2.0 | §164、§223 |
+| `gif` | 0.14.2 | MIT OR Apache-2.0 | §164、§223 |
+| `gimli` | 0.34.0 | MIT OR Apache-2.0 | §170、§223 |
+| `glob` | 0.3.4 | MIT OR Apache-2.0 | §139、§223 |
+| `globset` | 0.4.21 | Unlicense OR MIT | §7、§35、§175 |
+| `globwalk` | 0.8.1 | MIT | §308 |
+| `glow` | 0.17.0 | MIT OR Apache-2.0 OR Zlib | §60、§223、§244 |
+| `gpu-allocator` | 0.28.0 | MIT OR Apache-2.0 | §5、§254 |
+| `gpui-base` | 0.10.0 | Apache-2.0 | §277 |
+| `gpui-component` | 0.10.0 | Apache-2.0 | §277 |
+| `gpui-fast` | 0.1.17 | Apache-2.0 | §131 |
+| `gpui-fast-linux` | 0.1.17 | Apache-2.0 | §131 |
+| `gpui-fast-platform` | 0.1.17 | Apache-2.0 | §131 |
+| `gpui-fast-wgpu` | 0.1.17 | Apache-2.0 | §131 |
+| `gpui-fast-windows` | 0.1.17 | Apache-2.0 | §131 |
+| `gpui-kit` | 0.10.0 | Apache-2.0 | §223 |
+| `gpui-kit-assets` | 0.10.0 | Apache-2.0 | §246 |
+| `gpui-pre` | 0.3.12 | Apache-2.0 | §161 |
+| `gpui-pre-bench-metrics` | 0.3.12 | Apache-2.0 | §161 |
+| `gpui-pre-collections` | 0.3.12 | Apache-2.0 | §161 |
+| `gpui-pre-http-client` | 0.3.12 | Apache-2.0 | §161 |
+| `gpui-pre-linux` | 0.3.12 | Apache-2.0 | §161 |
+| `gpui-pre-platform` | 0.3.12 | Apache-2.0 | §161 |
+| `gpui-pre-refineable` | 0.3.12 | Apache-2.0 | §161 |
+| `gpui-pre-scheduler` | 0.3.12 | Apache-2.0 | §161 |
+| `gpui-pre-shared-string` | 0.3.12 | Apache-2.0 | §161 |
+| `gpui-pre-sum-tree` | 0.3.12 | Apache-2.0 | §161 |
+| `gpui-pre-util` | 0.3.12 | Apache-2.0 | §161 |
+| `gpui-pre-wgpu` | 0.3.12 | Apache-2.0 | §161 |
+| `gpui-pre-windows` | 0.3.12 | Apache-2.0 | §161 |
+| `gpui-pre-ztracing` | 0.3.12 | Apache-2.0 | §161 |
 | `granit-parser` | 1.3.0 | MIT OR Apache-2.0 | §46 |
-| `half` | 2.7.1 | MIT OR Apache-2.0 | §116、§233 |
+| `half` | 2.7.1 | MIT OR Apache-2.0 | §115、§225 |
 | `harfrust` | 0.5.2 | MIT | （這個 crate 的上架包沒有附授權檔） |
-| `hash32` | 0.3.1 | MIT OR Apache-2.0 | §231、§276 |
-| `hashbrown` | 0.14.5 | MIT OR Apache-2.0 | §231、§349 |
-| `hashbrown` | 0.16.1 | MIT OR Apache-2.0 | §231、§349 |
-| `hashbrown` | 0.17.1 | MIT OR Apache-2.0 | §231、§349 |
-| `heapless` | 0.9.4 | MIT OR Apache-2.0 | §12、§231 |
-| `heck` | 0.5.0 | MIT OR Apache-2.0 | §175、§231 |
-| `hex` | 0.4.3 | MIT OR Apache-2.0 | §254、§337 |
-| `hkdf` | 0.12.4 | MIT OR Apache-2.0 | §237、§288 |
-| `hmac` | 0.12.1 | MIT OR Apache-2.0 | §229、§237 |
-| `html5ever` | 0.27.0 | MIT OR Apache-2.0 | §193、§231 |
-| `http` | 1.5.0 | MIT OR Apache-2.0 | §205、§301 |
+| `hash32` | 0.3.1 | MIT OR Apache-2.0 | §223、§267 |
+| `hashbrown` | 0.14.5 | MIT OR Apache-2.0 | §223、§337 |
+| `hashbrown` | 0.16.1 | MIT OR Apache-2.0 | §223、§337 |
+| `hashbrown` | 0.17.1 | MIT OR Apache-2.0 | §223、§337 |
+| `heapless` | 0.9.4 | MIT OR Apache-2.0 | §12、§223 |
+| `heck` | 0.5.0 | MIT OR Apache-2.0 | §170、§223 |
+| `hex` | 0.4.3 | MIT OR Apache-2.0 | §245、§326 |
+| `hkdf` | 0.12.4 | MIT OR Apache-2.0 | §229、§279 |
+| `hmac` | 0.12.1 | MIT OR Apache-2.0 | §221、§229 |
+| `html5ever` | 0.27.0 | MIT OR Apache-2.0 | §186、§223 |
+| `http` | 1.5.0 | MIT OR Apache-2.0 | §198、§292 |
 | `http-body` | 1.1.0 | MIT | §61 |
-| `httparse` | 1.10.1 | MIT OR Apache-2.0 | §42、§231 |
-| `hybrid-array` | 0.4.15 | MIT OR Apache-2.0 | §159、§237 |
-| `iana-time-zone` | 0.1.65 | MIT OR Apache-2.0 | §148、§298 |
-| `icu_collections` | 2.4.0 | Unicode-3.0 | §329 |
-| `icu_locale_core` | 2.4.0 | Unicode-3.0 | §329 |
-| `icu_locale_fallback` | 2.4.0 | Unicode-3.0 | §329 |
-| `icu_locale_fallback_data` | 2.4.0 | Unicode-3.0 | §329 |
-| `icu_normalizer` | 2.4.0 | Unicode-3.0 | §329 |
-| `icu_normalizer_data` | 2.4.0 | Unicode-3.0 | §329 |
-| `icu_properties` | 2.4.0 | Unicode-3.0 | §329 |
-| `icu_properties_data` | 2.4.0 | Unicode-3.0 | §329 |
-| `icu_provider` | 2.4.0 | Unicode-3.0 | §329 |
-| `icu_segmenter` | 2.4.0 | Unicode-3.0 | §329 |
-| `icu_segmenter_data` | 2.4.0 | Unicode-3.0 | §329 |
-| `ident_case` | 1.0.1 | MIT/Apache-2.0 | §116 |
-| `idna` | 1.1.0 | MIT OR Apache-2.0 | §231、§251 |
-| `idna_adapter` | 1.2.2 | Apache-2.0 OR MIT | §202、§231 |
-| `ignore` | 0.4.34 | Unlicense OR MIT | §7、§35、§181 |
-| `image` | 0.25.10 | MIT OR Apache-2.0 | §233、§273 |
-| `image-webp` | 0.2.4 | MIT OR Apache-2.0 | §233、§273 |
-| `imagesize` | 0.13.0 | MIT | §342 |
-| `imagesize` | 0.14.0 | MIT | §342 |
-| `imgref` | 1.12.3 | CC0-1.0 OR Apache-2.0 | §230、§271 |
-| `indexmap` | 2.14.2 | Apache-2.0 OR MIT | §231、§322 |
-| `inotify` | 0.11.5 | ISC | §183 |
-| `inotify-sys` | 0.1.8 | ISC | §183 |
-| `inout` | 0.1.4 | MIT OR Apache-2.0 | §78、§237 |
-| `instant` | 0.1.13 | BSD-3-Clause | §279 |
-| `interprocess` | 2.4.9 | 0BSD OR Apache-2.0 | §184、§212 |
-| `inventory` | 0.3.25 | MIT OR Apache-2.0 | §60、§140 |
-| `is-docker` | 0.2.0 | MIT | §162 |
-| `is-wsl` | 0.4.0 | MIT | §162 |
-| `is_terminal_polyfill` | 1.70.2 | MIT OR Apache-2.0 | §157、§254 |
-| `itertools` | 0.11.0 | MIT OR Apache-2.0 | §166、§231 |
-| `itertools` | 0.13.0 | MIT OR Apache-2.0 | §166、§231 |
-| `itertools` | 0.14.0 | MIT OR Apache-2.0 | §166、§231 |
-| `itoa` | 1.0.19 | MIT OR Apache-2.0 | §60、§140 |
-| `jiff` | 0.2.46 | Unlicense OR MIT | §7、§35、§181 |
-| `jiff-core` | 0.1.8 | Unlicense OR MIT | §7、§35、§181 |
-| `khronos-egl` | 6.0.0 | MIT/Apache-2.0 | §60、§231 |
-| `kurbo` | 0.11.3 | Apache-2.0 OR MIT | §59、§271 |
-| `kurbo` | 0.13.1 | Apache-2.0 OR MIT | §59、§271 |
-| `lazy_static` | 1.5.1 | MIT OR Apache-2.0 | §60、§231 |
-| `lebe` | 0.5.3 | BSD-3-Clause | §310 |
-| `libc` | 0.2.191 | MIT OR Apache-2.0 | §36、§140 |
-| `libloading` | 0.8.9 | ISC | §250 |
+| `hybrid-array` | 0.4.15 | MIT OR Apache-2.0 | §155、§229 |
+| `iana-time-zone` | 0.1.65 | MIT OR Apache-2.0 | §145、§289 |
+| `icu_collections` | 2.4.0 | Unicode-3.0 | §318 |
+| `icu_locale_core` | 2.4.0 | Unicode-3.0 | §318 |
+| `icu_locale_fallback` | 2.4.0 | Unicode-3.0 | §318 |
+| `icu_locale_fallback_data` | 2.4.0 | Unicode-3.0 | §318 |
+| `icu_normalizer` | 2.4.0 | Unicode-3.0 | §318 |
+| `icu_normalizer_data` | 2.4.0 | Unicode-3.0 | §318 |
+| `icu_properties` | 2.4.0 | Unicode-3.0 | §318 |
+| `icu_properties_data` | 2.4.0 | Unicode-3.0 | §318 |
+| `icu_provider` | 2.4.0 | Unicode-3.0 | §318 |
+| `icu_segmenter` | 2.4.0 | Unicode-3.0 | §318 |
+| `icu_segmenter_data` | 2.4.0 | Unicode-3.0 | §318 |
+| `ident_case` | 1.0.1 | MIT/Apache-2.0 | §115 |
+| `idna` | 1.1.0 | MIT OR Apache-2.0 | §223、§243 |
+| `idna_adapter` | 1.2.2 | Apache-2.0 OR MIT | §195、§223 |
+| `ignore` | 0.4.34 | Unlicense OR MIT | §7、§35、§175 |
+| `image` | 0.25.10 | MIT OR Apache-2.0 | §225、§264 |
+| `image-webp` | 0.2.4 | MIT OR Apache-2.0 | §225、§264 |
+| `imagesize` | 0.13.0 | MIT | §331 |
+| `imagesize` | 0.14.0 | MIT | §331 |
+| `imgref` | 1.12.3 | CC0-1.0 OR Apache-2.0 | §222、§262 |
+| `indexmap` | 2.14.2 | Apache-2.0 OR MIT | §223、§312 |
+| `inotify` | 0.11.5 | ISC | §176 |
+| `inotify-sys` | 0.1.8 | ISC | §176 |
+| `inout` | 0.1.4 | MIT OR Apache-2.0 | §78、§229 |
+| `instant` | 0.1.13 | BSD-3-Clause | §270 |
+| `interprocess` | 2.4.9 | 0BSD OR Apache-2.0 | §177、§205 |
+| `inventory` | 0.3.25 | MIT OR Apache-2.0 | §60、§137 |
+| `is-docker` | 0.2.0 | MIT | §158 |
+| `is-wsl` | 0.4.0 | MIT | §158 |
+| `is_terminal_polyfill` | 1.70.2 | MIT OR Apache-2.0 | §154、§245 |
+| `itertools` | 0.11.0 | MIT OR Apache-2.0 | §162、§223 |
+| `itertools` | 0.13.0 | MIT OR Apache-2.0 | §162、§223 |
+| `itertools` | 0.14.0 | MIT OR Apache-2.0 | §162、§223 |
+| `itoa` | 1.0.19 | MIT OR Apache-2.0 | §60、§137 |
+| `jiff` | 0.2.46 | Unlicense OR MIT | §7、§35、§175 |
+| `jiff-core` | 0.1.8 | Unlicense OR MIT | §7、§35、§175 |
+| `khronos-egl` | 6.0.0 | MIT/Apache-2.0 | §60、§223 |
+| `kurbo` | 0.11.3 | Apache-2.0 OR MIT | §59、§262 |
+| `kurbo` | 0.13.1 | Apache-2.0 OR MIT | §59、§262 |
+| `lazy_static` | 1.5.1 | MIT OR Apache-2.0 | §60、§223 |
+| `lebe` | 0.5.3 | BSD-3-Clause | §300 |
+| `libc` | 0.2.191 | MIT OR Apache-2.0 | §36、§137 |
+| `libloading` | 0.8.9 | ISC | §242 |
 | `libm` | 0.2.16 | MIT | §86 |
-| `linebender_resource_handle` | 0.1.1 | Apache-2.0 OR MIT | §116、§233 |
-| `linux-raw-sys` | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | §60、§89、§231 |
-| `litemap` | 0.8.3 | Unicode-3.0 | §329 |
-| `litrs` | 1.0.1 | MIT OR Apache-2.0 | §140、§180 |
-| `lock_api` | 0.4.14 | MIT OR Apache-2.0 | §231、§277 |
-| `log` | 0.4.35 | MIT OR Apache-2.0 | §142、§231 |
-| `loop9` | 0.1.5 | MIT | §249 |
+| `linebender_resource_handle` | 0.1.1 | Apache-2.0 OR MIT | §115、§225 |
+| `linux-raw-sys` | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | §60、§89、§223 |
+| `litemap` | 0.8.3 | Unicode-3.0 | §318 |
+| `litrs` | 1.0.1 | MIT OR Apache-2.0 | §137、§174 |
+| `lock_api` | 0.4.14 | MIT OR Apache-2.0 | §223、§268 |
+| `log` | 0.4.35 | MIT OR Apache-2.0 | §139、§223 |
+| `loop9` | 0.1.5 | MIT | §241 |
 | `lsp-types` | 0.97.0 | MIT | §23 |
-| `lyon` | 1.0.19 | MIT OR Apache-2.0 | §231 |
-| `lyon_algorithms` | 1.0.22 | MIT OR Apache-2.0 | §231 |
-| `lyon_geom` | 1.0.20 | MIT OR Apache-2.0 | §231 |
-| `lyon_path` | 1.0.19 | MIT OR Apache-2.0 | §231 |
-| `lyon_tessellation` | 1.0.23 | MIT OR Apache-2.0 | §231 |
+| `lyon` | 1.0.19 | MIT OR Apache-2.0 | §223 |
+| `lyon_algorithms` | 1.0.22 | MIT OR Apache-2.0 | §223 |
+| `lyon_geom` | 1.0.20 | MIT OR Apache-2.0 | §223 |
+| `lyon_path` | 1.0.19 | MIT OR Apache-2.0 | §223 |
+| `lyon_tessellation` | 1.0.23 | MIT OR Apache-2.0 | §223 |
 | `mac` | 0.1.1 | MIT/Apache-2.0 | （這個 crate 的上架包沒有附授權檔） |
-| `macro_rules_attribute` | 0.2.3 | Apache-2.0 OR MIT OR Zlib | §48、§87、§135 |
-| `markdown` | 1.0.0 | MIT | §311 |
-| `markup5ever` | 0.12.1 | MIT OR Apache-2.0 | §193、§231 |
-| `markup5ever_rcdom` | 0.3.0 | MIT OR Apache-2.0 | §193、§231 |
+| `macro_rules_attribute` | 0.2.3 | Apache-2.0 OR MIT OR Zlib | §48、§87、§132 |
+| `markdown` | 1.0.0 | MIT | §301 |
+| `markup5ever` | 0.12.1 | MIT OR Apache-2.0 | §186、§223 |
+| `markup5ever_rcdom` | 0.3.0 | MIT OR Apache-2.0 | §186、§223 |
 | `maybe-rayon` | 0.1.1 | MIT | §90 |
-| `md-5` | 0.10.6 | MIT OR Apache-2.0 | §237、§256 |
-| `memchr` | 2.8.3 | Unlicense OR MIT | §7、§35、§181 |
+| `md-5` | 0.10.6 | MIT OR Apache-2.0 | §229、§247 |
+| `memchr` | 2.8.3 | Unlicense OR MIT | §7、§35、§175 |
 | `memmap2` | 0.9.12 | MIT OR Apache-2.0 | §15、§32 |
-| `memoffset` | 0.9.1 | MIT | §318 |
-| `mime` | 0.3.18 | MIT OR Apache-2.0 | §204、§231 |
+| `memoffset` | 0.9.1 | MIT | §308 |
+| `mime` | 0.3.18 | MIT OR Apache-2.0 | §197、§223 |
 | `mime_guess` | 2.0.5 | MIT | §39 |
-| `minimal-lexical` | 0.2.1 | MIT/Apache-2.0 | §60、§185、§299 |
-| `miniz_oxide` | 0.8.9 | MIT OR Zlib OR Apache-2.0 | §25、§99、§170、§233 |
-| `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 | §25、§99、§170、§233 |
+| `minimal-lexical` | 0.2.1 | MIT/Apache-2.0 | §60、§178、§290 |
+| `miniz_oxide` | 0.8.9 | MIT OR Zlib OR Apache-2.0 | §25、§99、§166、§225 |
+| `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 | §25、§99、§166、§225 |
 | `mio` | 1.2.5 | MIT | §20 |
-| `monostate` | 0.1.18 | MIT OR Apache-2.0 | §60、§140 |
-| `moxcms` | 0.8.1 | BSD-3-Clause OR Apache-2.0 | §110、§213 |
-| `multiversion` | 0.8.1 | MIT OR Apache-2.0 | §93、§271 |
-| `naga` | 30.0.2 | MIT OR Apache-2.0 | §233、§300 |
-| `naga-types` | 30.0.2 | MIT OR Apache-2.0 | §233、§300 |
-| `new_debug_unreachable` | 1.0.6 | MIT | §335 |
-| `no_std_io2` | 0.9.4 | Apache-2.0 OR MIT | §254、§328 |
-| `nohash-hasher` | 0.2.0 | Apache-2.0 OR MIT | §271、§321 |
-| `nom` | 7.1.3 | MIT | §114 |
-| `nom` | 8.0.0 | MIT | §114 |
-| `normpath` | 1.5.2 | MIT OR Apache-2.0 | §152、§233、§302 |
+| `monostate` | 0.1.18 | MIT OR Apache-2.0 | §60、§137 |
+| `moxcms` | 0.8.1 | BSD-3-Clause OR Apache-2.0 | §109、§206 |
+| `multiversion` | 0.8.1 | MIT OR Apache-2.0 | §93、§262 |
+| `naga` | 30.0.2 | MIT OR Apache-2.0 | §225、§291 |
+| `naga-types` | 30.0.2 | MIT OR Apache-2.0 | §225、§291 |
+| `new_debug_unreachable` | 1.0.6 | MIT | §324 |
+| `no_std_io2` | 0.9.4 | Apache-2.0 OR MIT | §245、§317 |
+| `nohash-hasher` | 0.2.0 | Apache-2.0 OR MIT | §262、§311 |
+| `nom` | 7.1.3 | MIT | §113 |
+| `nom` | 8.0.0 | MIT | §113 |
+| `normpath` | 1.5.2 | MIT OR Apache-2.0 | §149、§225、§293 |
 | `notify` | 8.2.2 | CC0-1.0 | §71 |
-| `notify-rust` | 4.19.0 | MIT OR Apache-2.0 | §254、§296 |
-| `notify-types` | 2.3.1 | MIT OR Apache-2.0 | §258、§259 |
-| `ntapi` | 0.4.3 | Apache-2.0 OR MIT | §271、§330 |
-| `num` | 0.4.3 | MIT OR Apache-2.0 | §142、§231 |
-| `num-bigint` | 0.4.8 | MIT OR Apache-2.0 | §142、§231 |
-| `num-bigint-dig` | 0.9.1 | MIT/Apache-2.0 | §142、§231 |
-| `num-complex` | 0.4.6 | MIT OR Apache-2.0 | §142、§231 |
-| `num-integer` | 0.1.47 | MIT OR Apache-2.0 | §142、§231 |
-| `num-iter` | 0.1.46 | MIT OR Apache-2.0 | §142、§231 |
-| `num-rational` | 0.4.2 | MIT OR Apache-2.0 | §142、§231 |
-| `num-traits` | 0.2.19 | MIT OR Apache-2.0 | §142、§231 |
-| `num_cpus` | 1.17.0 | MIT OR Apache-2.0 | §42、§231 |
-| `object` | 0.40.0 | Apache-2.0 OR MIT | §31、§231 |
-| `once_cell` | 1.21.4 | MIT OR Apache-2.0 | §60、§231 |
-| `once_cell_polyfill` | 1.70.2 | MIT OR Apache-2.0 | §157、§254 |
-| `oo7` | 0.6.0 | MIT | §343 |
-| `oorandom` | 11.1.5 | MIT | §167 |
-| `open` | 5.4.5 | MIT | §312 |
+| `notify-rust` | 4.19.0 | MIT OR Apache-2.0 | §245、§287 |
+| `notify-types` | 2.3.1 | MIT OR Apache-2.0 | §249、§250 |
+| `ntapi` | 0.4.3 | Apache-2.0 OR MIT | §262、§319 |
+| `num` | 0.4.3 | MIT OR Apache-2.0 | §139、§223 |
+| `num-bigint` | 0.4.8 | MIT OR Apache-2.0 | §139、§223 |
+| `num-bigint-dig` | 0.9.1 | MIT/Apache-2.0 | §139、§223 |
+| `num-complex` | 0.4.6 | MIT OR Apache-2.0 | §139、§223 |
+| `num-integer` | 0.1.47 | MIT OR Apache-2.0 | §139、§223 |
+| `num-iter` | 0.1.46 | MIT OR Apache-2.0 | §139、§223 |
+| `num-rational` | 0.4.2 | MIT OR Apache-2.0 | §139、§223 |
+| `num-traits` | 0.2.19 | MIT OR Apache-2.0 | §139、§223 |
+| `num_cpus` | 1.17.0 | MIT OR Apache-2.0 | §42、§223 |
+| `object` | 0.40.0 | Apache-2.0 OR MIT | §31、§223 |
+| `once_cell` | 1.21.4 | MIT OR Apache-2.0 | §60、§223 |
+| `once_cell_polyfill` | 1.70.2 | MIT OR Apache-2.0 | §154、§245 |
+| `oo7` | 0.6.0 | MIT | §332 |
+| `oorandom` | 11.1.5 | MIT | §163 |
+| `open` | 5.4.5 | MIT | §302 |
 | `option-ext` | 0.2.0 | MPL-2.0 | §96 |
-| `ordered-float` | 5.5.1 | MIT | §335 |
-| `ordered-stream` | 0.2.0 | MIT OR Apache-2.0 | §60、§231 |
-| `page_size` | 0.6.0 | MIT/Apache-2.0 | §142、§231 |
-| `parking` | 2.2.1 | Apache-2.0 OR MIT | §60、§221、§231 |
-| `parking_lot` | 0.12.5 | MIT OR Apache-2.0 | §231、§277 |
-| `parking_lot_core` | 0.9.12 | MIT OR Apache-2.0 | §231、§277 |
+| `ordered-float` | 5.5.1 | MIT | §324 |
+| `ordered-stream` | 0.2.0 | MIT OR Apache-2.0 | §60、§223 |
+| `page_size` | 0.6.0 | MIT/Apache-2.0 | §139、§223 |
+| `parking` | 2.2.1 | Apache-2.0 OR MIT | §60、§213、§223 |
+| `parking_lot` | 0.12.5 | MIT OR Apache-2.0 | §223、§268 |
+| `parking_lot_core` | 0.9.12 | MIT OR Apache-2.0 | §223、§268 |
 | `pathfinder_geometry` | 0.5.1 | MIT/Apache-2.0 | （這個 crate 的上架包沒有附授權檔） |
-| `pathfinder_simd` | 0.5.6 | MIT OR Apache-2.0 | §231 |
-| `pbkdf2` | 0.12.2 | MIT OR Apache-2.0 | §210、§237 |
-| `percent-encoding` | 2.3.2 | MIT OR Apache-2.0 | §231、§251 |
-| `perf-event-data` | 0.1.8 | MIT OR Apache-2.0 | §60、§231 |
-| `perf-event-open-sys2` | 5.0.6 | MIT OR Apache-2.0 | §231 |
-| `perf-event2` | 0.7.4 | MIT OR Apache-2.0 | §231 |
+| `pathfinder_simd` | 0.5.6 | MIT OR Apache-2.0 | §223 |
+| `pbkdf2` | 0.12.2 | MIT OR Apache-2.0 | §203、§229 |
+| `percent-encoding` | 2.3.2 | MIT OR Apache-2.0 | §223、§243 |
+| `perf-event-data` | 0.1.8 | MIT OR Apache-2.0 | §60、§223 |
+| `perf-event-open-sys2` | 5.0.6 | MIT OR Apache-2.0 | §223 |
+| `perf-event2` | 0.7.4 | MIT OR Apache-2.0 | §223 |
 | `phf` | 0.11.3 | MIT | §28 |
 | `phf` | 0.13.1 | MIT | §28 |
 | `phf_generator` | 0.13.1 | MIT | §28 |
 | `phf_shared` | 0.11.3 | MIT | §28 |
 | `phf_shared` | 0.13.1 | MIT | §28 |
-| `pico-args` | 0.5.0 | MIT | §265 |
-| `pin-project` | 1.2.0 | Apache-2.0 OR MIT | §60、§233 |
-| `pin-project-lite` | 0.2.17 | Apache-2.0 OR MIT | §60、§233 |
-| `piper` | 0.2.5 | MIT OR Apache-2.0 | §60、§231 |
-| `plotters` | 0.3.7 | MIT | §172 |
-| `plotters-backend` | 0.3.7 | MIT | §172 |
-| `plotters-svg` | 0.3.7 | MIT | §172 |
-| `png` | 0.17.16 | MIT OR Apache-2.0 | §231、§316 |
-| `png` | 0.18.1 | MIT OR Apache-2.0 | §231、§316 |
-| `polling` | 3.11.0 | Apache-2.0 OR MIT | §60、§231 |
-| `pollster` | 0.2.5 | Apache-2.0/MIT | §231、§282 |
-| `pollster` | 0.4.0 | Apache-2.0/MIT | §231、§282 |
-| `polycool` | 0.4.0 | MIT OR Apache-2.0 | §59、§271 |
-| `postage` | 0.5.0 | MIT | §292 |
-| `potential_utf` | 0.1.6 | Unicode-3.0 | §329 |
-| `ppv-lite86` | 0.2.21 | MIT OR Apache-2.0 | §9、§112 |
-| `precomputed-hash` | 0.1.1 | MIT | §178 |
-| `presser` | 0.3.1 | MIT OR Apache-2.0 | §22、§185 |
-| `proc-macro-crate` | 3.5.0 | MIT OR Apache-2.0 | §60、§200 |
-| `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | §60、§140 |
-| `profiling` | 1.0.18 | MIT OR Apache-2.0 | §231 |
-| `proptest` | 1.12.0 | MIT OR Apache-2.0 | §231、§297 |
-| `prost` | 0.14.4 | Apache-2.0 | §231 |
-| `pulp` | 0.22.3 | MIT | §294 |
+| `pico-args` | 0.5.0 | MIT | §256 |
+| `pin-project` | 1.2.0 | Apache-2.0 OR MIT | §60、§225 |
+| `pin-project-lite` | 0.2.17 | Apache-2.0 OR MIT | §60、§225 |
+| `piper` | 0.2.5 | MIT OR Apache-2.0 | §60、§223 |
+| `plotters` | 0.3.7 | MIT | §168 |
+| `plotters-backend` | 0.3.7 | MIT | §168 |
+| `plotters-svg` | 0.3.7 | MIT | §168 |
+| `png` | 0.17.16 | MIT OR Apache-2.0 | §223、§306 |
+| `png` | 0.18.1 | MIT OR Apache-2.0 | §223、§306 |
+| `polling` | 3.11.0 | Apache-2.0 OR MIT | §60、§223 |
+| `pollster` | 0.2.5 | Apache-2.0/MIT | §223、§273 |
+| `pollster` | 0.4.0 | Apache-2.0/MIT | §223、§273 |
+| `polycool` | 0.4.0 | MIT OR Apache-2.0 | §59、§262 |
+| `postage` | 0.5.0 | MIT | §283 |
+| `potential_utf` | 0.1.6 | Unicode-3.0 | §318 |
+| `ppv-lite86` | 0.2.21 | MIT OR Apache-2.0 | §9、§111 |
+| `precomputed-hash` | 0.1.1 | MIT | §173 |
+| `presser` | 0.3.1 | MIT OR Apache-2.0 | §22、§178 |
+| `proc-macro-crate` | 3.5.0 | MIT OR Apache-2.0 | §60、§193 |
+| `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | §60、§137 |
+| `profiling` | 1.0.18 | MIT OR Apache-2.0 | §223 |
+| `proptest` | 1.12.0 | MIT OR Apache-2.0 | §223、§288 |
+| `prost` | 0.14.4 | Apache-2.0 | §223 |
+| `pulp` | 0.22.3 | MIT | §285 |
 | `pulp-wasm-simd-flag` | 0.1.1 | MIT | （這個 crate 的上架包沒有附授權檔） |
-| `pxfm` | 0.1.30 | BSD-3-Clause OR Apache-2.0 | §110、§213 |
-| `qoi` | 0.4.1 | MIT/Apache-2.0 | §106、§185 |
-| `quick-error` | 1.2.3 | MIT/Apache-2.0 | §16、§254 |
-| `quick-error` | 2.0.1 | MIT/Apache-2.0 | §16、§254 |
-| `quick-xml` | 0.41.0 | MIT | §327 |
-| `quote` | 1.0.47 | MIT OR Apache-2.0 | §60、§140 |
+| `pxfm` | 0.1.30 | BSD-3-Clause OR Apache-2.0 | §109、§206 |
+| `qoi` | 0.4.1 | MIT/Apache-2.0 | §106、§178 |
+| `quick-error` | 1.2.3 | MIT/Apache-2.0 | §16、§245 |
+| `quick-error` | 2.0.1 | MIT/Apache-2.0 | §16、§245 |
+| `quick-xml` | 0.41.0 | MIT | §316 |
+| `quote` | 1.0.47 | MIT OR Apache-2.0 | §60、§137 |
 | `rand` | 0.10.4 | MIT OR Apache-2.0 | §53、§83 |
 | `rand` | 0.8.8 | MIT OR Apache-2.0 | §53、§83 |
 | `rand` | 0.9.5 | MIT OR Apache-2.0 | §53、§83 |
-| `rand_chacha` | 0.3.1 | MIT OR Apache-2.0 | §53、§240 |
+| `rand_chacha` | 0.3.1 | MIT OR Apache-2.0 | §53、§232 |
 | `rand_chacha` | 0.9.0 | MIT OR Apache-2.0 | §53、§83 |
-| `rand_core` | 0.10.1 | MIT OR Apache-2.0 | §156、§203 |
-| `rand_core` | 0.6.4 | MIT OR Apache-2.0 | §53、§156 |
-| `rand_core` | 0.9.5 | MIT OR Apache-2.0 | §53、§156 |
-| `rand_distr` | 0.5.1 | MIT OR Apache-2.0 | §156、§235 |
+| `rand_core` | 0.10.1 | MIT OR Apache-2.0 | §153、§196 |
+| `rand_core` | 0.6.4 | MIT OR Apache-2.0 | §53、§153 |
+| `rand_core` | 0.9.5 | MIT OR Apache-2.0 | §53、§153 |
+| `rand_distr` | 0.5.1 | MIT OR Apache-2.0 | §153、§227 |
 | `rand_xorshift` | 0.5.0 | MIT OR Apache-2.0 | §53、§83 |
-| `rangemap` | 1.8.0 | MIT/Apache-2.0 | §69、§275 |
+| `rangemap` | 1.8.0 | MIT/Apache-2.0 | §69、§266 |
 | `rav1e` | 0.8.1 | BSD-2-Clause | §76 |
-| `ravif` | 0.13.0 | BSD-3-Clause | §336 |
-| `raw-cpuid` | 11.6.0 | MIT | §127 |
-| `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | §224、§233、§246 |
-| `rayon` | 1.12.0 | MIT OR Apache-2.0 | §19、§231 |
-| `rayon-cond` | 0.4.0 | Apache-2.0/MIT | §67、§231 |
-| `rayon-core` | 1.13.0 | MIT OR Apache-2.0 | §19、§231 |
-| `read-fonts` | 0.37.0 | MIT OR Apache-2.0 | §8、§199 |
-| `read-fonts` | 0.41.0 | MIT OR Apache-2.0 | §174、§319 |
-| `reborrow` | 0.5.5 | MIT | §266 |
-| `recvmsg` | 1.0.0 | 0BSD | §257 |
-| `ref-cast` | 1.0.27 | MIT OR Apache-2.0 | §60、§140 |
-| `regex` | 1.13.2 | MIT OR Apache-2.0 | §142、§231 |
-| `regex-automata` | 0.4.19 | MIT OR Apache-2.0 | §142、§231 |
-| `regex-syntax` | 0.8.12 | MIT OR Apache-2.0 | §142、§231 |
-| `renderdoc-sys` | 1.1.0 | MIT OR Apache-2.0 | §62、§231 |
-| `resvg` | 0.45.1 | Apache-2.0 OR MIT | §233、§334 |
-| `resvg` | 0.46.0 | Apache-2.0 OR MIT | §233、§334 |
+| `ravif` | 0.13.0 | BSD-3-Clause | §325 |
+| `raw-cpuid` | 11.6.0 | MIT | §126 |
+| `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | §216、§225、§238 |
+| `rayon` | 1.12.0 | MIT OR Apache-2.0 | §19、§223 |
+| `rayon-cond` | 0.4.0 | Apache-2.0/MIT | §67、§223 |
+| `rayon-core` | 1.13.0 | MIT OR Apache-2.0 | §19、§223 |
+| `read-fonts` | 0.37.0 | MIT OR Apache-2.0 | §8、§192 |
+| `read-fonts` | 0.41.0 | MIT OR Apache-2.0 | §169、§309 |
+| `reborrow` | 0.5.5 | MIT | §257 |
+| `recvmsg` | 1.0.0 | 0BSD | §248 |
+| `ref-cast` | 1.0.27 | MIT OR Apache-2.0 | §60、§137 |
+| `regex` | 1.13.2 | MIT OR Apache-2.0 | §139、§223 |
+| `regex-automata` | 0.4.19 | MIT OR Apache-2.0 | §139、§223 |
+| `regex-syntax` | 0.8.12 | MIT OR Apache-2.0 | §139、§223 |
+| `renderdoc-sys` | 1.1.0 | MIT OR Apache-2.0 | §62、§223 |
+| `resvg` | 0.45.1 | Apache-2.0 OR MIT | §225、§323 |
+| `resvg` | 0.46.0 | Apache-2.0 OR MIT | §225、§323 |
 | `rgb` | 0.8.53 | MIT | §103 |
-| `ring` | 0.17.14 | Apache-2.0 AND ISC | §252、§326、§346 |
-| `ropey` | 2.0.0-beta.1 | MIT OR Apache-2.0 | §26、§268 |
-| `roxmltree` | 0.20.0 | MIT OR Apache-2.0 | §231、§350 |
-| `roxmltree` | 0.21.2 | MIT OR Apache-2.0 | §231、§350 |
-| `rust-embed` | 8.14.0 | MIT | §122 |
-| `rust-embed-utils` | 8.14.0 | MIT | §122 |
-| `rust-i18n` | 4.2.4 | MIT | §295 |
+| `ropey` | 2.0.0-beta.1 | MIT OR Apache-2.0 | §26、§259 |
+| `roxmltree` | 0.20.0 | MIT OR Apache-2.0 | §223、§338 |
+| `roxmltree` | 0.21.2 | MIT OR Apache-2.0 | §223、§338 |
+| `rust-embed` | 8.14.0 | MIT | §121 |
+| `rust-embed-utils` | 8.14.0 | MIT | §121 |
+| `rust-i18n` | 4.2.4 | MIT | §286 |
 | `rust-i18n-support` | 4.2.4 | MIT | （這個 crate 的上架包沒有附授權檔） |
-| `rustc-demangle` | 0.1.28 | MIT/Apache-2.0 | §85、§231 |
-| `rustc-hash` | 1.1.0 | Apache-2.0/MIT | §60、§231 |
-| `rustc-hash` | 2.1.3 | Apache-2.0 OR MIT | §60、§140 |
-| `rustix` | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | §60、§89、§231 |
-| `rustls` | 0.23.46 | Apache-2.0 OR ISC OR MIT | §158、§179、§231 |
-| `rustls-pki-types` | 1.16.0 | MIT OR Apache-2.0 | §108、§214 |
-| `rustls-webpki` | 0.103.17 | ISC | §129 |
-| `rusty-fork` | 0.3.1 | MIT/Apache-2.0 | §231、§297 |
+| `rustc-demangle` | 0.1.28 | MIT/Apache-2.0 | §85、§223 |
+| `rustc-hash` | 1.1.0 | Apache-2.0/MIT | §60、§223 |
+| `rustc-hash` | 2.1.3 | Apache-2.0 OR MIT | §60、§137 |
+| `rustix` | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | §60、§89、§223 |
+| `rusty-fork` | 0.3.1 | MIT/Apache-2.0 | §223、§288 |
 | `rustybuzz` | 0.20.1 | MIT | §88 |
-| `ryu` | 1.0.23 | Apache-2.0 OR BSL-1.0 | §140、§278 |
-| `safetensors` | 0.8.0 | Apache-2.0 | §271 |
-| `same-file` | 1.0.6 | Unlicense/MIT | §7、§181、§280 |
+| `ryu` | 1.0.23 | Apache-2.0 OR BSL-1.0 | §137、§269 |
+| `safetensors` | 0.8.0 | Apache-2.0 | §262 |
+| `same-file` | 1.0.6 | Unlicense/MIT | §7、§175、§271 |
 | `schemars` | 1.2.3 | MIT | §45 |
-| `scoped-tls` | 1.0.1 | MIT/Apache-2.0 | §85、§231 |
-| `scopeguard` | 1.2.0 | MIT OR Apache-2.0 | §231、§345 |
+| `scoped-tls` | 1.0.1 | MIT/Apache-2.0 | §85、§223 |
+| `scopeguard` | 1.2.0 | MIT OR Apache-2.0 | §223、§334 |
 | `seahash` | 4.1.0 | MIT | （這個 crate 的上架包沒有附授權檔） |
-| `self_cell` | 1.3.0 | Apache-2.0 OR GPL-2.0-only | §186、§271 |
-| `serde` | 1.0.229 | MIT OR Apache-2.0 | §60、§140 |
-| `serde-saphyr` | 1.3.0 | MIT OR Apache-2.0 | §60、§140 |
-| `serde_bytes` | 0.11.19 | MIT OR Apache-2.0 | §60、§140 |
-| `serde_core` | 1.0.229 | MIT OR Apache-2.0 | §60、§140 |
-| `serde_derive_internals` | 0.30.0 | MIT OR Apache-2.0 | §60、§140 |
-| `serde_json` | 1.0.154 | MIT OR Apache-2.0 | §60、§140 |
-| `serde_plain` | 1.0.2 | MIT/Apache-2.0 | §142、§231 |
-| `serde_spanned` | 0.6.9 | MIT OR Apache-2.0 | §157、§254 |
-| `serde_urlencoded` | 0.7.1 | MIT/Apache-2.0 | §140、§262 |
+| `self_cell` | 1.3.0 | Apache-2.0 OR GPL-2.0-only | §179、§262 |
+| `serde` | 1.0.229 | MIT OR Apache-2.0 | §60、§137 |
+| `serde-saphyr` | 1.3.0 | MIT OR Apache-2.0 | §60、§137 |
+| `serde_bytes` | 0.11.19 | MIT OR Apache-2.0 | §60、§137 |
+| `serde_core` | 1.0.229 | MIT OR Apache-2.0 | §60、§137 |
+| `serde_derive_internals` | 0.30.0 | MIT OR Apache-2.0 | §60、§137 |
+| `serde_json` | 1.0.154 | MIT OR Apache-2.0 | §60、§137 |
+| `serde_plain` | 1.0.2 | MIT/Apache-2.0 | §139、§223 |
+| `serde_spanned` | 0.6.9 | MIT OR Apache-2.0 | §154、§245 |
+| `serde_urlencoded` | 0.7.1 | MIT/Apache-2.0 | §137、§253 |
 | `sha1_smol` | 1.0.1 | BSD-3-Clause | §68 |
-| `sha2` | 0.10.9 | MIT OR Apache-2.0 | §237、§256 |
-| `sha2` | 0.11.1 | MIT OR Apache-2.0 | §187、§237 |
-| `shellexpand` | 3.1.2 | MIT/Apache-2.0 | §231、§270 |
-| `signal-hook-registry` | 1.4.8 | MIT OR Apache-2.0 | §115、§231 |
+| `sha2` | 0.10.9 | MIT OR Apache-2.0 | §229、§247 |
+| `sha2` | 0.11.1 | MIT OR Apache-2.0 | §180、§229 |
+| `shellexpand` | 3.1.2 | MIT/Apache-2.0 | §223、§261 |
+| `signal-hook-registry` | 1.4.8 | MIT OR Apache-2.0 | §114、§223 |
 | `simd-adler32` | 0.3.10 | MIT | §100 |
-| `simdutf8` | 0.1.5 | MIT OR Apache-2.0 | §116、§233 |
-| `similar` | 2.7.0 | Apache-2.0 | §231 |
-| `simplecss` | 0.2.2 | Apache-2.0 OR MIT | §30、§231 |
-| `siphasher` | 1.0.4 | MIT OR Apache-2.0 | §271、§274、§341 |
-| `skrifa` | 0.40.0 | MIT OR Apache-2.0 | §8、§199 |
-| `skrifa` | 0.44.0 | MIT OR Apache-2.0 | §174、§319 |
-| `slab` | 0.4.12 | MIT | §209 |
-| `slotmap` | 1.1.1 | Zlib | §153 |
-| `smallvec` | 1.16.5 | MIT OR Apache-2.0 | §29、§231 |
-| `smol` | 2.0.2 | Apache-2.0 OR MIT | §60、§231 |
-| `smol_str` | 0.3.7 | MIT OR Apache-2.0 | §60、§231 |
-| `socket2` | 0.6.5 | MIT OR Apache-2.0 | §85、§231 |
-| `spin` | 0.10.1 | MIT | §123 |
-| `spin` | 0.9.9 | MIT | §123 |
-| `spirv` | 0.4.0+sdk-1.4.341.0 | Apache-2.0 | §231 |
-| `spm_precompiled` | 0.1.4 | Apache-2.0 | §271 |
-| `stable_deref_trait` | 1.2.1 | MIT OR Apache-2.0 | §92、§231 |
-| `static_assertions` | 1.1.0 | MIT OR Apache-2.0 | §271、§315 |
-| `str_indices` | 0.4.4 | MIT OR Apache-2.0 | §26、§116 |
+| `simdutf8` | 0.1.5 | MIT OR Apache-2.0 | §115、§225 |
+| `similar` | 2.7.0 | Apache-2.0 | §223 |
+| `simplecss` | 0.2.2 | Apache-2.0 OR MIT | §30、§223 |
+| `siphasher` | 1.0.4 | MIT OR Apache-2.0 | §262、§265、§330 |
+| `skrifa` | 0.40.0 | MIT OR Apache-2.0 | §8、§192 |
+| `skrifa` | 0.44.0 | MIT OR Apache-2.0 | §169、§309 |
+| `slab` | 0.4.12 | MIT | §202 |
+| `slotmap` | 1.1.1 | Zlib | §150 |
+| `smallvec` | 1.16.5 | MIT OR Apache-2.0 | §29、§223 |
+| `smol` | 2.0.2 | Apache-2.0 OR MIT | §60、§223 |
+| `smol_str` | 0.3.7 | MIT OR Apache-2.0 | §60、§223 |
+| `socket2` | 0.6.5 | MIT OR Apache-2.0 | §85、§223 |
+| `spin` | 0.10.1 | MIT | §122 |
+| `spin` | 0.9.9 | MIT | §122 |
+| `spirv` | 0.4.0+sdk-1.4.341.0 | Apache-2.0 | §223 |
+| `spm_precompiled` | 0.1.4 | Apache-2.0 | §262 |
+| `stable_deref_trait` | 1.2.1 | MIT OR Apache-2.0 | §92、§223 |
+| `static_assertions` | 1.1.0 | MIT OR Apache-2.0 | §262、§305 |
+| `str_indices` | 0.4.4 | MIT OR Apache-2.0 | §26、§115 |
 | `strict-num` | 0.1.1 | MIT | §79 |
-| `string_cache` | 0.8.9 | MIT OR Apache-2.0 | §138、§231 |
+| `string_cache` | 0.8.9 | MIT OR Apache-2.0 | §135、§223 |
 | `strsim` | 0.11.1 | MIT | §52 |
-| `strum` | 0.28.0 | MIT | §206 |
-| `subtle` | 2.6.1 | BSD-3-Clause | §283 |
+| `strum` | 0.28.0 | MIT | §199 |
+| `subtle` | 2.6.1 | BSD-3-Clause | §274 |
 | `svg_fmt` | 0.4.5 | MIT/Apache-2.0 | （這個 crate 的上架包沒有附授權檔） |
-| `svgtypes` | 0.15.3 | Apache-2.0 OR MIT | §231、§264 |
-| `svgtypes` | 0.16.2 | Apache-2.0 OR MIT | §231、§264 |
-| `swash` | 0.2.10 | Apache-2.0 OR MIT | §164、§231 |
-| `syn` | 2.0.119 | MIT OR Apache-2.0 | §60、§140 |
-| `syn` | 3.0.10 | MIT OR Apache-2.0 | §60、§140 |
+| `svgtypes` | 0.15.3 | Apache-2.0 OR MIT | §223、§255 |
+| `svgtypes` | 0.16.2 | Apache-2.0 OR MIT | §223、§255 |
+| `swash` | 0.2.10 | Apache-2.0 OR MIT | §160、§223 |
+| `syn` | 2.0.119 | MIT OR Apache-2.0 | §60、§137 |
+| `syn` | 3.0.10 | MIT OR Apache-2.0 | §60、§137 |
 | `synstructure` | 0.14.0 | MIT | §56 |
-| `sys-locale` | 0.3.2 | MIT OR Apache-2.0 | §132、§271 |
-| `sysinfo` | 0.31.4 | MIT | §146 |
+| `sys-locale` | 0.3.2 | MIT OR Apache-2.0 | §129、§262 |
+| `sysinfo` | 0.31.4 | MIT | §143 |
 | `taffy` | 0.15.1 | MIT | （這個 crate 的上架包沒有附授權檔） |
-| `target-features` | 0.1.6 | MIT OR Apache-2.0 | §154、§271 |
-| `tempfile` | 3.27.0 | MIT OR Apache-2.0 | §201、§231 |
-| `tendril` | 0.4.3 | MIT/Apache-2.0 | §136、§231 |
-| `termcolor` | 1.4.1 | Unlicense OR MIT | §7、§35、§181 |
-| `thiserror` | 1.0.69 | MIT OR Apache-2.0 | §60、§140 |
-| `thiserror` | 2.0.21 | MIT OR Apache-2.0 | §60、§140 |
+| `target-features` | 0.1.6 | MIT OR Apache-2.0 | §151、§262 |
+| `tempfile` | 3.27.0 | MIT OR Apache-2.0 | §194、§223 |
+| `tendril` | 0.4.3 | MIT/Apache-2.0 | §133、§223 |
+| `termcolor` | 1.4.1 | Unlicense OR MIT | §7、§35、§175 |
+| `thiserror` | 1.0.69 | MIT OR Apache-2.0 | §60、§137 |
+| `thiserror` | 2.0.21 | MIT OR Apache-2.0 | §60、§137 |
 | `tiff` | 0.11.3 | MIT | §54 |
-| `tiny-keccak` | 2.0.2 | CC0-1.0 | §230 |
-| `tiny-skia` | 0.11.4 | BSD-3-Clause | §155 |
-| `tiny-skia-path` | 0.11.4 | BSD-3-Clause | §155 |
-| `tinystr` | 0.8.5 | Unicode-3.0 | §329 |
-| `tinytemplate` | 1.2.1 | Apache-2.0 OR MIT | §231、§260 |
-| `tinyvec` | 1.13.3 | Zlib OR Apache-2.0 OR MIT | §190、§271、§347 |
-| `tokenizers` | 0.23.2 | Apache-2.0 | §271 |
-| `toml` | 0.8.23 | MIT OR Apache-2.0 | §157、§254 |
-| `toml_datetime` | 0.6.11 | MIT OR Apache-2.0 | §157、§254 |
-| `toml_datetime` | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | §17、§157 |
-| `toml_edit` | 0.22.27 | MIT OR Apache-2.0 | §157、§254 |
-| `toml_edit` | 0.25.19+spec-1.1.0 | MIT OR Apache-2.0 | §17、§157 |
-| `toml_parser` | 1.1.5+spec-1.1.0 | MIT OR Apache-2.0 | §17、§157 |
-| `toml_write` | 0.1.2 | MIT OR Apache-2.0 | §157、§254 |
-| `tracing` | 0.1.44 | MIT | §197 |
-| `tracing-core` | 0.1.36 | MIT | §197 |
-| `triomphe` | 0.1.17 | MIT OR Apache-2.0 | §41、§232 |
-| `ttf-parser` | 0.25.1 | MIT OR Apache-2.0 | §231、§264 |
-| `typed-path` | 0.13.0 | MIT OR Apache-2.0 | §60、§140 |
-| `typenum` | 1.20.1 | MIT OR Apache-2.0 | §84、§94、§236 |
-| `unarray` | 0.1.4 | MIT OR Apache-2.0 | §2、§271 |
-| `unicase` | 2.10.0 | MIT OR Apache-2.0 | §74、§231 |
-| `unicode-bidi` | 0.3.18 | MIT OR Apache-2.0 | §175、§231 |
-| `unicode-bidi-mirroring` | 0.4.0 | MIT/Apache-2.0 | §126、§231 |
-| `unicode-ccc` | 0.4.0 | MIT/Apache-2.0 | §126、§231 |
-| `unicode-id` | 0.3.7 | MIT OR Apache-2.0 | §175、§231 |
-| `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | §60、§140、§338 |
-| `unicode-linebreak` | 0.1.5 | Apache-2.0 | §271 |
-| `unicode-normalization` | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | §175、§231、§338 |
-| `unicode-normalization-alignments` | 0.1.12 | MIT/Apache-2.0 | §175、§231 |
-| `unicode-properties` | 0.1.5 | (MIT OR Apache-2.0) AND Unicode-3.0 | §175、§231、§313 |
-| `unicode-script` | 0.5.9 | MIT OR Apache-2.0 | §41、§118 |
-| `unicode-segmentation` | 1.13.3 | MIT OR Apache-2.0 | §175、§231 |
-| `unicode-vo` | 0.1.0 | MIT/Apache-2.0 | §30、§231 |
-| `unicode-width` | 0.2.3 | MIT OR Apache-2.0 | §175、§231 |
-| `unicode_categories` | 0.1.1 | MIT OR Apache-2.0 | §219、§254 |
-| `untrusted` | 0.9.0 | ISC | §173 |
-| `ureq` | 3.5.2 | MIT OR Apache-2.0 | §182、§271 |
-| `ureq-proto` | 0.7.1 | MIT OR Apache-2.0 | §128、§271 |
-| `url` | 2.5.8 | MIT OR Apache-2.0 | §231、§251 |
-| `usvg` | 0.45.1 | Apache-2.0 OR MIT | §233、§334 |
-| `usvg` | 0.46.0 | Apache-2.0 OR MIT | §233、§334 |
-| `utf-8` | 0.7.6 | MIT OR Apache-2.0 | §60、§140 |
-| `utf8-zero` | 0.8.1 | MIT OR Apache-2.0 | §60、§140 |
-| `utf8_iter` | 1.1.0 | Apache-2.0 OR MIT | §97、§271 |
-| `utf8parse` | 0.2.2 | Apache-2.0 OR MIT | §140、§309 |
-| `utf_types` | 1.0.0 | Apache-2.0 OR MIT | §97、§271 |
-| `uuid` | 1.29.3 | Apache-2.0 OR MIT | §102、§231 |
+| `tiny-keccak` | 2.0.2 | CC0-1.0 | §222 |
+| `tiny-skia` | 0.11.4 | BSD-3-Clause | §152 |
+| `tiny-skia-path` | 0.11.4 | BSD-3-Clause | §152 |
+| `tinystr` | 0.8.5 | Unicode-3.0 | §318 |
+| `tinytemplate` | 1.2.1 | Apache-2.0 OR MIT | §223、§251 |
+| `tinyvec` | 1.13.3 | Zlib OR Apache-2.0 OR MIT | §183、§262、§335 |
+| `tokenizers` | 0.23.2 | Apache-2.0 | §262 |
+| `toml` | 0.8.23 | MIT OR Apache-2.0 | §154、§245 |
+| `toml_datetime` | 0.6.11 | MIT OR Apache-2.0 | §154、§245 |
+| `toml_datetime` | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | §17、§154 |
+| `toml_edit` | 0.22.27 | MIT OR Apache-2.0 | §154、§245 |
+| `toml_edit` | 0.25.19+spec-1.1.0 | MIT OR Apache-2.0 | §17、§154 |
+| `toml_parser` | 1.1.5+spec-1.1.0 | MIT OR Apache-2.0 | §17、§154 |
+| `toml_write` | 0.1.2 | MIT OR Apache-2.0 | §154、§245 |
+| `tracing` | 0.1.44 | MIT | §190 |
+| `tracing-core` | 0.1.36 | MIT | §190 |
+| `triomphe` | 0.1.17 | MIT OR Apache-2.0 | §41、§224 |
+| `ttf-parser` | 0.25.1 | MIT OR Apache-2.0 | §223、§255 |
+| `typed-path` | 0.13.0 | MIT OR Apache-2.0 | §60、§137 |
+| `typenum` | 1.20.1 | MIT OR Apache-2.0 | §84、§94、§228 |
+| `unarray` | 0.1.4 | MIT OR Apache-2.0 | §2、§262 |
+| `unicase` | 2.10.0 | MIT OR Apache-2.0 | §74、§223 |
+| `unicode-bidi` | 0.3.18 | MIT OR Apache-2.0 | §170、§223 |
+| `unicode-bidi-mirroring` | 0.4.0 | MIT/Apache-2.0 | §125、§223 |
+| `unicode-ccc` | 0.4.0 | MIT/Apache-2.0 | §125、§223 |
+| `unicode-id` | 0.3.7 | MIT OR Apache-2.0 | §170、§223 |
+| `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | §60、§137、§327 |
+| `unicode-linebreak` | 0.1.5 | Apache-2.0 | §262 |
+| `unicode-normalization` | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | §170、§223、§327 |
+| `unicode-normalization-alignments` | 0.1.12 | MIT/Apache-2.0 | §170、§223 |
+| `unicode-properties` | 0.1.5 | (MIT OR Apache-2.0) AND Unicode-3.0 | §170、§223、§303 |
+| `unicode-script` | 0.5.9 | MIT OR Apache-2.0 | §41、§117 |
+| `unicode-segmentation` | 1.13.3 | MIT OR Apache-2.0 | §170、§223 |
+| `unicode-vo` | 0.1.0 | MIT/Apache-2.0 | §30、§223 |
+| `unicode-width` | 0.2.3 | MIT OR Apache-2.0 | §170、§223 |
+| `unicode_categories` | 0.1.1 | MIT OR Apache-2.0 | §211、§245 |
+| `url` | 2.5.8 | MIT OR Apache-2.0 | §223、§243 |
+| `usvg` | 0.45.1 | Apache-2.0 OR MIT | §225、§323 |
+| `usvg` | 0.46.0 | Apache-2.0 OR MIT | §225、§323 |
+| `utf-8` | 0.7.6 | MIT OR Apache-2.0 | §60、§137 |
+| `utf8_iter` | 1.1.0 | Apache-2.0 OR MIT | §97、§262 |
+| `utf8parse` | 0.2.2 | Apache-2.0 OR MIT | §137、§299 |
+| `utf_types` | 1.0.0 | Apache-2.0 OR MIT | §97、§262 |
+| `uuid` | 1.29.3 | Apache-2.0 OR MIT | §102、§223 |
 | `v_frame` | 0.3.9 | BSD-2-Clause | §11 |
-| `wait-timeout` | 0.2.1 | MIT/Apache-2.0 | §85、§231 |
-| `waker-fn` | 1.2.0 | Apache-2.0 OR MIT | §60、§231 |
-| `walkdir` | 2.5.0 | Unlicense/MIT | §7、§35、§181 |
-| `wasm-bindgen` | 0.2.130 | MIT OR Apache-2.0 | §85、§231 |
-| `wasm-bindgen-macro-support` | 0.2.130 | MIT OR Apache-2.0 | §85、§231 |
-| `wasm-bindgen-shared` | 0.2.130 | MIT OR Apache-2.0 | §85、§231 |
+| `wait-timeout` | 0.2.1 | MIT/Apache-2.0 | §85、§223 |
+| `waker-fn` | 1.2.0 | Apache-2.0 OR MIT | §60、§223 |
+| `walkdir` | 2.5.0 | Unlicense/MIT | §7、§35、§175 |
+| `wasm-bindgen` | 0.2.130 | MIT OR Apache-2.0 | §85、§223 |
+| `wasm-bindgen-macro-support` | 0.2.130 | MIT OR Apache-2.0 | §85、§223 |
+| `wasm-bindgen-shared` | 0.2.130 | MIT OR Apache-2.0 | §85、§223 |
 | `wayland-backend` | 0.3.17 | MIT | §49 |
 | `wayland-client` | 0.31.15 | MIT | §49 |
 | `wayland-cursor` | 0.31.14 | MIT | §49 |
@@ -601,98 +592,97 @@
 | `wayland-protocols-plasma` | 0.3.12 | MIT | §49 |
 | `wayland-protocols-wlr` | 0.3.12 | MIT | §49 |
 | `wayland-sys` | 0.31.11 | MIT | §49 |
-| `web-time` | 1.1.0 | MIT OR Apache-2.0 | §120、§332 |
-| `webpki-roots` | 1.0.12 | CDLA-Permissive-2.0 | §304 |
-| `weezl` | 0.1.12 | MIT OR Apache-2.0 | §169、§231 |
-| `wgpu` | 30.0.1 | MIT OR Apache-2.0 | §233、§300 |
-| `wgpu-core` | 30.0.2 | MIT OR Apache-2.0 | §233、§300 |
-| `wgpu-core-deps-windows-linux-android` | 30.0.2 | MIT OR Apache-2.0 | §233、§300 |
-| `wgpu-hal` | 30.0.2 | MIT OR Apache-2.0 | §233、§300 |
-| `wgpu-naga-bridge` | 30.0.2 | MIT OR Apache-2.0 | §233、§300 |
-| `wgpu-types` | 30.0.2 | MIT OR Apache-2.0 | §233、§300 |
+| `web-time` | 1.1.0 | MIT OR Apache-2.0 | §119、§321 |
+| `weezl` | 0.1.12 | MIT OR Apache-2.0 | §165、§223 |
+| `wgpu` | 30.0.1 | MIT OR Apache-2.0 | §225、§291 |
+| `wgpu-core` | 30.0.2 | MIT OR Apache-2.0 | §225、§291 |
+| `wgpu-core-deps-windows-linux-android` | 30.0.2 | MIT OR Apache-2.0 | §225、§291 |
+| `wgpu-hal` | 30.0.2 | MIT OR Apache-2.0 | §225、§291 |
+| `wgpu-naga-bridge` | 30.0.2 | MIT OR Apache-2.0 | §225、§291 |
+| `wgpu-types` | 30.0.2 | MIT OR Apache-2.0 | §225、§291 |
 | `which` | 8.0.6 | MIT | §3 |
-| `widestring` | 1.2.1 | MIT OR Apache-2.0 | §116、§233 |
-| `winapi` | 0.3.9 | MIT/Apache-2.0 | §254、§285 |
-| `winapi-util` | 0.1.11 | Unlicense OR MIT | §7、§181、§280 |
-| `windows` | 0.57.0 | MIT OR Apache-2.0 | §267、§269 |
-| `windows` | 0.58.0 | MIT OR Apache-2.0 | §267、§269 |
-| `windows` | 0.61.3 | MIT OR Apache-2.0 | §267、§269 |
-| `windows` | 0.62.2 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-capture` | 1.5.0 | MIT | §324 |
-| `windows-collections` | 0.2.0 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-collections` | 0.3.2 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-core` | 0.57.0 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-core` | 0.58.0 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-core` | 0.61.2 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-core` | 0.62.2 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-future` | 0.2.1 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-future` | 0.3.2 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-link` | 0.1.3 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-link` | 0.2.1 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-numerics` | 0.2.0 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-numerics` | 0.3.1 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-registry` | 0.6.1 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-result` | 0.1.2 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-result` | 0.2.0 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-result` | 0.3.4 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-result` | 0.4.1 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-strings` | 0.1.0 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-strings` | 0.4.2 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-strings` | 0.5.1 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-sys` | 0.48.0 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-sys` | 0.52.0 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-targets` | 0.48.5 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-targets` | 0.52.6 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-threading` | 0.1.0 | MIT OR Apache-2.0 | §267、§269 |
-| `windows-threading` | 0.2.1 | MIT OR Apache-2.0 | §267、§269 |
-| `windows_i686_msvc` | 0.48.5 | MIT OR Apache-2.0 | §267、§269 |
-| `windows_i686_msvc` | 0.52.6 | MIT OR Apache-2.0 | §267、§269 |
-| `windows_x86_64_msvc` | 0.48.5 | MIT OR Apache-2.0 | §267、§269 |
-| `windows_x86_64_msvc` | 0.52.6 | MIT OR Apache-2.0 | §267、§269 |
-| `winnow` | 0.7.15 | MIT | §281 |
-| `winnow` | 1.0.5 | MIT | §281 |
-| `writeable` | 0.6.4 | Unicode-3.0 | §329 |
+| `widestring` | 1.2.1 | MIT OR Apache-2.0 | §115、§225 |
+| `winapi` | 0.3.9 | MIT/Apache-2.0 | §245、§276 |
+| `winapi-util` | 0.1.11 | Unlicense OR MIT | §7、§175、§271 |
+| `windows` | 0.57.0 | MIT OR Apache-2.0 | §258、§260 |
+| `windows` | 0.58.0 | MIT OR Apache-2.0 | §258、§260 |
+| `windows` | 0.61.3 | MIT OR Apache-2.0 | §258、§260 |
+| `windows` | 0.62.2 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-capture` | 1.5.0 | MIT | §314 |
+| `windows-collections` | 0.2.0 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-collections` | 0.3.2 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-core` | 0.57.0 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-core` | 0.58.0 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-core` | 0.61.2 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-core` | 0.62.2 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-future` | 0.2.1 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-future` | 0.3.2 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-link` | 0.1.3 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-link` | 0.2.1 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-numerics` | 0.2.0 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-numerics` | 0.3.1 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-registry` | 0.6.1 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-result` | 0.1.2 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-result` | 0.2.0 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-result` | 0.3.4 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-result` | 0.4.1 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-strings` | 0.1.0 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-strings` | 0.4.2 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-strings` | 0.5.1 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-sys` | 0.48.0 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-sys` | 0.52.0 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-targets` | 0.48.5 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-targets` | 0.52.6 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-threading` | 0.1.0 | MIT OR Apache-2.0 | §258、§260 |
+| `windows-threading` | 0.2.1 | MIT OR Apache-2.0 | §258、§260 |
+| `windows_i686_msvc` | 0.48.5 | MIT OR Apache-2.0 | §258、§260 |
+| `windows_i686_msvc` | 0.52.6 | MIT OR Apache-2.0 | §258、§260 |
+| `windows_x86_64_msvc` | 0.48.5 | MIT OR Apache-2.0 | §258、§260 |
+| `windows_x86_64_msvc` | 0.52.6 | MIT OR Apache-2.0 | §258、§260 |
+| `winnow` | 0.7.15 | MIT | §272 |
+| `winnow` | 1.0.5 | MIT | §272 |
+| `writeable` | 0.6.4 | Unicode-3.0 | §318 |
 | `x11` | 2.21.0 | MIT | §60 |
-| `x11rb` | 0.13.2 | MIT OR Apache-2.0 | §234、§271 |
-| `x11rb-protocol` | 0.13.2 | MIT OR Apache-2.0 | §234、§271 |
-| `xcb` | 1.7.1 | MIT | §305 |
+| `x11rb` | 0.13.2 | MIT OR Apache-2.0 | §226、§262 |
+| `x11rb-protocol` | 0.13.2 | MIT OR Apache-2.0 | §226、§262 |
+| `xcb` | 1.7.1 | MIT | §295 |
 | `xcursor` | 0.3.11 | MIT | §81 |
 | `xim-ctext` | 0.3.0 | MIT | （這個 crate 的上架包沒有附授權檔） |
 | `xim-parser` | 0.2.2 | MIT | （這個 crate 的上架包沒有附授權檔） |
-| `xkbcommon` | 0.8.0 | MIT | §239 |
-| `xkeysym` | 0.2.1 | MIT OR Apache-2.0 OR Zlib | §6、§80、§194 |
-| `xml5ever` | 0.18.1 | MIT OR Apache-2.0 | §193、§231 |
+| `xkbcommon` | 0.8.0 | MIT | §231 |
+| `xkeysym` | 0.2.1 | MIT OR Apache-2.0 OR Zlib | §6、§80、§187 |
+| `xml5ever` | 0.18.1 | MIT OR Apache-2.0 | §186、§223 |
 | `xmlwriter` | 0.1.0 | MIT | §73 |
 | `y4m` | 0.8.0 | MIT | §37 |
-| `yazi` | 0.2.2 | Apache-2.0 OR MIT | §196、§231 |
+| `yazi` | 0.2.2 | Apache-2.0 OR MIT | §189、§223 |
 | `yeslogic-fontconfig-sys` | 6.0.1 | MIT | §44 |
-| `yoke` | 0.8.4 | Unicode-3.0 | §329 |
+| `yoke` | 0.8.4 | Unicode-3.0 | §318 |
 | `zbus` | 5.19.0 | MIT | §65 |
 | `zbus` | 6.4.0 | MIT | §65 |
 | `zbus-lockstep` | 0.5.2 | MIT | §60 |
 | `zbus_names` | 4.3.5 | MIT | §65 |
 | `zbus_utils` | 6.1.0 | MIT | §65 |
 | `zbus_xml` | 5.2.1 | MIT | §65 |
-| `zcheapstr` | 1.3.0 | MIT | §125 |
-| `zed-font-kit` | 0.14.1-zed | MIT OR Apache-2.0 | §60、§231 |
-| `zed-scap` | 0.0.8-zed | MIT | §323 |
-| `zed-xim` | 0.4.0-zed | MIT | §325 |
-| `zeno` | 0.3.3 | Apache-2.0 OR MIT | §164、§231 |
-| `zerocopy` | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT | §40、§64、§189 |
-| `zerofrom` | 0.1.8 | Unicode-3.0 | §329 |
-| `zeroize` | 1.9.2 | Apache-2.0 OR MIT | §207、§271 |
-| `zerotrie` | 0.2.5 | Unicode-3.0 | §329 |
-| `zerovec` | 0.11.9 | Unicode-3.0 | §329 |
-| `zip` | 9.7.3 | MIT | §123 |
-| `zlib-rs` | 0.6.8 | Zlib | §244 |
+| `zcheapstr` | 1.3.0 | MIT | §124 |
+| `zed-font-kit` | 0.14.1-zed | MIT OR Apache-2.0 | §60、§223 |
+| `zed-scap` | 0.0.8-zed | MIT | §313 |
+| `zed-xim` | 0.4.0-zed | MIT | §315 |
+| `zeno` | 0.3.3 | Apache-2.0 OR MIT | §160、§223 |
+| `zerocopy` | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT | §40、§64、§182 |
+| `zerofrom` | 0.1.8 | Unicode-3.0 | §318 |
+| `zeroize` | 1.9.2 | Apache-2.0 OR MIT | §200、§262 |
+| `zerotrie` | 0.2.5 | Unicode-3.0 | §318 |
+| `zerovec` | 0.11.9 | Unicode-3.0 | §318 |
+| `zip` | 9.7.3 | MIT | §122 |
+| `zlib-rs` | 0.6.8 | Zlib | §236 |
 | `zmij` | 1.0.23 | MIT | §60 |
-| `zruntime` | 0.2.4 | MIT | §320 |
-| `zune-core` | 0.4.12 | MIT OR Apache-2.0 OR Zlib | §231 |
-| `zune-core` | 0.5.3 | MIT OR Apache-2.0 OR Zlib | §271、§287、§290 |
-| `zune-inflate` | 0.2.54 | MIT OR Apache-2.0 OR Zlib | §231 |
-| `zune-jpeg` | 0.4.21 | MIT OR Apache-2.0 OR Zlib | §231 |
-| `zune-jpeg` | 0.5.15 | MIT OR Apache-2.0 OR Zlib | §271、§287、§290 |
+| `zruntime` | 0.2.4 | MIT | §310 |
+| `zune-core` | 0.4.12 | MIT OR Apache-2.0 OR Zlib | §223 |
+| `zune-core` | 0.5.3 | MIT OR Apache-2.0 OR Zlib | §262、§278、§281 |
+| `zune-inflate` | 0.2.54 | MIT OR Apache-2.0 OR Zlib | §223 |
+| `zune-jpeg` | 0.4.21 | MIT OR Apache-2.0 OR Zlib | §223 |
+| `zune-jpeg` | 0.5.15 | MIT OR Apache-2.0 OR Zlib | §262、§278、§281 |
 | `zvariant` | 5.15.1 | MIT | §65 |
 | `zvariant_utils` | 4.2.0 | MIT | §60 |
 
@@ -3350,7 +3340,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### §42 Copyright (c) 2015-2025 Sean McArthur
 
-使用這個全文的 crate（2 個）：`httparse` 1.10.1、`num_cpus` 1.17.0
+使用這個全文的 crate（1 個）：`num_cpus` 1.17.0
 
 ```text
 Copyright (c) 2015-2025 Sean McArthur
@@ -4067,7 +4057,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### §60 Permission is hereby granted, free of charge, to any
 
-使用這個全文的 crate（71 個）：`adler2` 2.0.1、`allocator-api2` 0.2.21、`anyhow` 1.0.104、`async-channel` 2.5.0、`async-executor` 1.14.1、`async-fs` 2.2.0、`async-io` 2.6.0、`async-lock` 3.5.0、`async-net` 2.0.0、`async-process` 2.5.0、`async-signal` 0.2.14、`async-task` 4.7.1、`atomic-waker` 1.1.2、`blocking` 1.7.0、`borsh` 1.8.1、`c-enum` 0.2.3、`concurrent-queue` 2.5.0、`daachorse` 3.0.3、`dary_heap` 0.3.9、`dyn-clone` 1.0.20、`endi` 1.1.1、`event-listener` 5.4.2、`event-listener-strategy` 0.5.4、`fastrand` 2.5.0、`flume` 0.12.0、`futures-lite` 2.6.1、`glow` 0.17.0、`inventory` 0.3.25、`itoa` 1.0.19、`khronos-egl` 6.0.0、`lazy_static` 1.5.1、`linux-raw-sys` 0.12.1、`minimal-lexical` 0.2.1、`monostate` 0.1.18、`once_cell` 1.21.4、`ordered-stream` 0.2.0、`parking` 2.2.1、`perf-event-data` 0.1.8、`pin-project` 1.2.0、`pin-project-lite` 0.2.17、`piper` 0.2.5、`polling` 3.11.0、`proc-macro-crate` 3.5.0、`proc-macro2` 1.0.107、`quote` 1.0.47、`ref-cast` 1.0.27、`rustc-hash` 1.1.0、`rustc-hash` 2.1.3、`rustix` 1.1.6、`serde` 1.0.229、`serde-saphyr` 1.3.0、`serde_bytes` 0.11.19、`serde_core` 1.0.229、`serde_derive_internals` 0.30.0、`serde_json` 1.0.154、`smol` 2.0.2、`smol_str` 0.3.7、`syn` 2.0.119、`syn` 3.0.10、`thiserror` 1.0.69、`thiserror` 2.0.21、`typed-path` 0.13.0、`unicode-ident` 1.0.27、`utf-8` 0.7.6、`utf8-zero` 0.8.1、`waker-fn` 1.2.0、`x11` 2.21.0、`zbus-lockstep` 0.5.2、`zed-font-kit` 0.14.1-zed、`zmij` 1.0.23、`zvariant_utils` 4.2.0
+使用這個全文的 crate（70 個）：`adler2` 2.0.1、`allocator-api2` 0.2.21、`anyhow` 1.0.104、`async-channel` 2.5.0、`async-executor` 1.14.1、`async-fs` 2.2.0、`async-io` 2.6.0、`async-lock` 3.5.0、`async-net` 2.0.0、`async-process` 2.5.0、`async-signal` 0.2.14、`async-task` 4.7.1、`atomic-waker` 1.1.2、`blocking` 1.7.0、`borsh` 1.8.1、`c-enum` 0.2.3、`concurrent-queue` 2.5.0、`daachorse` 3.0.3、`dary_heap` 0.3.9、`dyn-clone` 1.0.20、`endi` 1.1.1、`event-listener` 5.4.2、`event-listener-strategy` 0.5.4、`fastrand` 2.5.0、`flume` 0.12.0、`futures-lite` 2.6.1、`glow` 0.17.0、`inventory` 0.3.25、`itoa` 1.0.19、`khronos-egl` 6.0.0、`lazy_static` 1.5.1、`linux-raw-sys` 0.12.1、`minimal-lexical` 0.2.1、`monostate` 0.1.18、`once_cell` 1.21.4、`ordered-stream` 0.2.0、`parking` 2.2.1、`perf-event-data` 0.1.8、`pin-project` 1.2.0、`pin-project-lite` 0.2.17、`piper` 0.2.5、`polling` 3.11.0、`proc-macro-crate` 3.5.0、`proc-macro2` 1.0.107、`quote` 1.0.47、`ref-cast` 1.0.27、`rustc-hash` 1.1.0、`rustc-hash` 2.1.3、`rustix` 1.1.6、`serde` 1.0.229、`serde-saphyr` 1.3.0、`serde_bytes` 0.11.19、`serde_core` 1.0.229、`serde_derive_internals` 0.30.0、`serde_json` 1.0.154、`smol` 2.0.2、`smol_str` 0.3.7、`syn` 2.0.119、`syn` 3.0.10、`thiserror` 1.0.69、`thiserror` 2.0.21、`typed-path` 0.13.0、`unicode-ident` 1.0.27、`utf-8` 0.7.6、`waker-fn` 1.2.0、`x11` 2.21.0、`zbus-lockstep` 0.5.2、`zed-font-kit` 0.14.1-zed、`zmij` 1.0.23、`zvariant_utils` 4.2.0
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -6959,215 +6949,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §108 Apache License
-
-使用這個全文的 crate（1 個）：`rustls-pki-types` 1.16.0
-
-```text
-                              Apache License
-                        Version 2.0, January 2004
-                     http://www.apache.org/licenses/
-
-TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
-
-1. Definitions.
-
-   "License" shall mean the terms and conditions for use, reproduction,
-   and distribution as defined by Sections 1 through 9 of this document.
-
-   "Licensor" shall mean the copyright owner or entity authorized by
-   the copyright owner that is granting the License.
-
-   "Legal Entity" shall mean the union of the acting entity and all
-   other entities that control, are controlled by, or are under common
-   control with that entity. For the purposes of this definition,
-   "control" means (i) the power, direct or indirect, to cause the
-   direction or management of such entity, whether by contract or
-   otherwise, or (ii) ownership of fifty percent (50%) or more of the
-   outstanding shares, or (iii) beneficial ownership of such entity.
-
-   "You" (or "Your") shall mean an individual or Legal Entity
-   exercising permissions granted by this License.
-
-   "Source" form shall mean the preferred form for making modifications,
-   including but not limited to software source code, documentation
-   source, and configuration files.
-
-   "Object" form shall mean any form resulting from mechanical
-   transformation or translation of a Source form, including but
-   not limited to compiled object code, generated documentation,
-   and conversions to other media types.
-
-   "Work" shall mean the work of authorship, whether in Source or
-   Object form, made available under the License, as indicated by a
-   copyright notice that is included in or attached to the work
-   (an example is provided in the Appendix below).
-
-   "Derivative Works" shall mean any work, whether in Source or Object
-   form, that is based on (or derived from) the Work and for which the
-   editorial revisions, annotations, elaborations, or other modifications
-   represent, as a whole, an original work of authorship. For the purposes
-   of this License, Derivative Works shall not include works that remain
-   separable from, or merely link (or bind by name) to the interfaces of,
-   the Work and Derivative Works thereof.
-
-   "Contribution" shall mean any work of authorship, including
-   the original version of the Work and any modifications or additions
-   to that Work or Derivative Works thereof, that is intentionally
-   submitted to Licensor for inclusion in the Work by the copyright owner
-   or by an individual or Legal Entity authorized to submit on behalf of
-   the copyright owner. For the purposes of this definition, "submitted"
-   means any form of electronic, verbal, or written communication sent
-   to the Licensor or its representatives, including but not limited to
-   communication on electronic mailing lists, source code control systems,
-   and issue tracking systems that are managed by, or on behalf of, the
-   Licensor for the purpose of discussing and improving the Work, but
-   excluding communication that is conspicuously marked or otherwise
-   designated in writing by the copyright owner as "Not a Contribution."
-
-   "Contributor" shall mean Licensor and any individual or Legal Entity
-   on behalf of whom a Contribution has been received by Licensor and
-   subsequently incorporated within the Work.
-
-2. Grant of Copyright License. Subject to the terms and conditions of
-   this License, each Contributor hereby grants to You a perpetual,
-   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-   copyright license to reproduce, prepare Derivative Works of,
-   publicly display, publicly perform, sublicense, and distribute the
-   Work and such Derivative Works in Source or Object form.
-
-3. Grant of Patent License. Subject to the terms and conditions of
-   this License, each Contributor hereby grants to You a perpetual,
-   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-   (except as stated in this section) patent license to make, have made,
-   use, offer to sell, sell, import, and otherwise transfer the Work,
-   where such license applies only to those patent claims licensable
-   by such Contributor that are necessarily infringed by their
-   Contribution(s) alone or by combination of their Contribution(s)
-   with the Work to which such Contribution(s) was submitted. If You
-   institute patent litigation against any entity (including a
-   cross-claim or counterclaim in a lawsuit) alleging that the Work
-   or a Contribution incorporated within the Work constitutes direct
-   or contributory patent infringement, then any patent licenses
-   granted to You under this License for that Work shall terminate
-   as of the date such litigation is filed.
-
-4. Redistribution. You may reproduce and distribute copies of the
-   Work or Derivative Works thereof in any medium, with or without
-   modifications, and in Source or Object form, provided that You
-   meet the following conditions:
-
-   (a) You must give any other recipients of the Work or
-       Derivative Works a copy of this License; and
-
-   (b) You must cause any modified files to carry prominent notices
-       stating that You changed the files; and
-
-   (c) You must retain, in the Source form of any Derivative Works
-       that You distribute, all copyright, patent, trademark, and
-       attribution notices from the Source form of the Work,
-       excluding those notices that do not pertain to any part of
-       the Derivative Works; and
-
-   (d) If the Work includes a "NOTICE" text file as part of its
-       distribution, then any Derivative Works that You distribute must
-       include a readable copy of the attribution notices contained
-       within such NOTICE file, excluding those notices that do not
-       pertain to any part of the Derivative Works, in at least one
-       of the following places: within a NOTICE text file distributed
-       as part of the Derivative Works; within the Source form or
-       documentation, if provided along with the Derivative Works; or,
-       within a display generated by the Derivative Works, if and
-       wherever such third-party notices normally appear. The contents
-       of the NOTICE file are for informational purposes only and
-       do not modify the License. You may add Your own attribution
-       notices within Derivative Works that You distribute, alongside
-       or as an addendum to the NOTICE text from the Work, provided
-       that such additional attribution notices cannot be construed
-       as modifying the License.
-
-   You may add Your own copyright statement to Your modifications and
-   may provide additional or different license terms and conditions
-   for use, reproduction, or distribution of Your modifications, or
-   for any such Derivative Works as a whole, provided Your use,
-   reproduction, and distribution of the Work otherwise complies with
-   the conditions stated in this License.
-
-5. Submission of Contributions. Unless You explicitly state otherwise,
-   any Contribution intentionally submitted for inclusion in the Work
-   by You to the Licensor shall be under the terms and conditions of
-   this License, without any additional terms or conditions.
-   Notwithstanding the above, nothing herein shall supersede or modify
-   the terms of any separate license agreement you may have executed
-   with Licensor regarding such Contributions.
-
-6. Trademarks. This License does not grant permission to use the trade
-   names, trademarks, service marks, or product names of the Licensor,
-   except as required for reasonable and customary use in describing the
-   origin of the Work and reproducing the content of the NOTICE file.
-
-7. Disclaimer of Warranty. Unless required by applicable law or
-   agreed to in writing, Licensor provides the Work (and each
-   Contributor provides its Contributions) on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-   implied, including, without limitation, any warranties or conditions
-   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-   PARTICULAR PURPOSE. You are solely responsible for determining the
-   appropriateness of using or redistributing the Work and assume any
-   risks associated with Your exercise of permissions under this License.
-
-8. Limitation of Liability. In no event and under no legal theory,
-   whether in tort (including negligence), contract, or otherwise,
-   unless required by applicable law (such as deliberate and grossly
-   negligent acts) or agreed to in writing, shall any Contributor be
-   liable to You for damages, including any direct, indirect, special,
-   incidental, or consequential damages of any character arising as a
-   result of this License or out of the use or inability to use the
-   Work (including but not limited to damages for loss of goodwill,
-   work stoppage, computer failure or malfunction, or any and all
-   other commercial damages or losses), even if such Contributor
-   has been advised of the possibility of such damages.
-
-9. Accepting Warranty or Additional Liability. While redistributing
-   the Work or Derivative Works thereof, You may choose to offer,
-   and charge a fee for, acceptance of support, warranty, indemnity,
-   or other liability obligations and/or rights consistent with this
-   License. However, in accepting such obligations, You may act only
-   on Your own behalf and on Your sole responsibility, not on behalf
-   of any other Contributor, and only if You agree to indemnify,
-   defend, and hold each Contributor harmless for any liability
-   incurred by, or claims asserted against, such Contributor by reason
-   of your accepting any such warranty or additional liability.
-
-END OF TERMS AND CONDITIONS
-
-APPENDIX: How to apply the Apache License to your work.
-
-   To apply the Apache License to your work, attach the following
-   boilerplate notice, with the fields enclosed by brackets "[]"
-   replaced with your own identifying information. (Don't include
-   the brackets!)  The text should be enclosed in the appropriate
-   comment syntax for the file format. We also recommend that a
-   file or class name and description of purpose be included on the
-   same "printed page" as the copyright notice for easier
-   identification within third-party archives.
-
-Copyright 2023 Dirkjan Ochtman
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-	http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-```
-
-### §109 MIT License
+### §108 MIT License
 
 使用這個全文的 crate（1 個）：`core_maths` 0.1.1
 
@@ -7195,7 +6977,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §110 Copyright (c) Radzivon Bartoshyk. All rights reserved.
+### §109 Copyright (c) Radzivon Bartoshyk. All rights reserved.
 
 使用這個全文的 crate（2 個）：`moxcms` 0.8.1、`pxfm` 0.1.30
 
@@ -7228,7 +7010,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### §111 Copyright (c) 2018 Victor Berger
+### §110 Copyright (c) 2018 Victor Berger
 
 使用這個全文的 crate（1 個）：`calloop` 0.14.5
 
@@ -7254,7 +7036,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### §112 Copyright (c) 2019 The CryptoCorrosion Contributors
+### §111 Copyright (c) 2019 The CryptoCorrosion Contributors
 
 使用這個全文的 crate（1 個）：`ppv-lite86` 0.2.21
 
@@ -7286,7 +7068,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §113 Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
+### §112 Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
 
 使用這個全文的 crate（1 個）：`arrayvec` 0.7.8
 
@@ -7318,7 +7100,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §114 Copyright (c) 2014-2019 Geoffroy Couprie
+### §113 Copyright (c) 2014-2019 Geoffroy Couprie
 
 使用這個全文的 crate（2 個）：`nom` 7.1.3、`nom` 8.0.0
 
@@ -7345,7 +7127,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### §115 Copyright (c) 2017 tokio-jsonrpc developers
+### §114 Copyright (c) 2017 tokio-jsonrpc developers
 
 使用這個全文的 crate（1 個）：`signal-hook-registry` 1.4.8
 
@@ -7377,7 +7159,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §116 MIT License
+### §115 MIT License
 
 使用這個全文的 crate（6 個）：`half` 2.7.1、`ident_case` 1.0.1、`linebender_resource_handle` 0.1.1、`simdutf8` 0.1.5、`str_indices` 0.4.4、`widestring` 1.2.1
 
@@ -7403,7 +7185,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §117 Apache License
+### §116 Apache License
 
 使用這個全文的 crate（3 個）：`atspi` 0.29.0、`atspi-common` 0.13.0、`atspi-proxies` 0.13.0
 
@@ -7611,7 +7393,7 @@ Apache License
    limitations under the License.
 ```
 
-### §118 Apache License
+### §117 Apache License
 
 使用這個全文的 crate（1 個）：`unicode-script` 0.5.9
 
@@ -7819,7 +7601,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §119 Copyright (c) 2018-2026 The rust-random Project Developers
+### §118 Copyright (c) 2018-2026 The rust-random Project Developers
 
 使用這個全文的 crate（1 個）：`getrandom` 0.4.3
 
@@ -7852,7 +7634,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §120 Apache License
+### §119 Apache License
 
 使用這個全文的 crate（1 個）：`web-time` 1.1.0
 
@@ -8060,7 +7842,7 @@ DEALINGS IN THE SOFTWARE.
    limitations under the License.
 ```
 
-### §121 The MIT License (MIT)
+### §120 The MIT License (MIT)
 
 使用這個全文的 crate（4 個）：`crossbeam-deque` 0.8.8、`crossbeam-epoch` 0.9.21、`crossbeam-queue` 0.3.14、`crossbeam-utils` 0.8.23
 
@@ -8094,7 +7876,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §122 The MIT License (MIT)
+### §121 The MIT License (MIT)
 
 使用這個全文的 crate（2 個）：`rust-embed` 8.14.0、`rust-embed-utils` 8.14.0
 
@@ -8122,7 +7904,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §123 The MIT License (MIT)
+### §122 The MIT License (MIT)
 
 使用這個全文的 crate（3 個）：`spin` 0.10.1、`spin` 0.9.9、`zip` 9.7.3
 
@@ -8150,7 +7932,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §124 The MIT License (MIT)
+### §123 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`color_quant` 1.1.0
 
@@ -8178,7 +7960,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §125 Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
+### §124 Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
 
 使用這個全文的 crate（1 個）：`zcheapstr` 1.3.0
 
@@ -8210,7 +7992,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §126 The MIT License (MIT)
+### §125 The MIT License (MIT)
 
 使用這個全文的 crate（3 個）：`fontdb` 0.23.0、`unicode-bidi-mirroring` 0.4.0、`unicode-ccc` 0.4.0
 
@@ -8238,7 +8020,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §127 The MIT License (MIT)
+### §126 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`raw-cpuid` 11.6.0
 
@@ -8266,47 +8048,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### §128 Copyright 2022 Martin Algesten
-
-使用這個全文的 crate（1 個）：`ureq-proto` 0.7.1
-
-```text
-Copyright 2022 Martin Algesten
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
-### §129 Except as otherwise noted, this project is licensed under the following
-
-使用這個全文的 crate（1 個）：`rustls-webpki` 0.103.17
-
-```text
-Except as otherwise noted, this project is licensed under the following
-(ISC-style) terms:
-
-Copyright 2015 Brian Smith.
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHORS DISCLAIM ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
-The files under third-party/chromium are licensed as described in
-third-party/chromium/LICENSE.
-```
-
-### §130 Apache License
+### §127 Apache License
 
 使用這個全文的 crate（1 個）：`ash` 0.38.0+1.3.281
 
@@ -8380,7 +8122,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §131 Copyright (c) 2016-2020 RustCrypto Developers
+### §128 Copyright (c) 2016-2020 RustCrypto Developers
 
 使用這個全文的 crate（1 個）：`cipher` 0.4.4
 
@@ -8412,7 +8154,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §132 MIT License
+### §129 MIT License
 
 使用這個全文的 crate（1 個）：`sys-locale` 0.3.2
 
@@ -8440,7 +8182,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §133 Apache License
+### §130 Apache License
 
 使用這個全文的 crate（1 個）：`enumflags2` 0.7.12
 
@@ -8515,7 +8257,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §134 Copyright 2022 - 2025 Zed Industries, Inc.
+### §131 Copyright 2022 - 2025 Zed Industries, Inc.
 
 使用這個全文的 crate（5 個）：`gpui-fast` 0.1.17、`gpui-fast-linux` 0.1.17、`gpui-fast-platform` 0.1.17、`gpui-fast-wgpu` 0.1.17、`gpui-fast-windows` 0.1.17
 
@@ -8728,7 +8470,7 @@ Apache License
    END OF TERMS AND CONDITIONS
 ```
 
-### §135 MIT License
+### §132 MIT License
 
 使用這個全文的 crate（1 個）：`macro_rules_attribute` 0.2.3
 
@@ -8756,7 +8498,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §136 Copyright (c) 2015 Keegan McAllister
+### §133 Copyright (c) 2015 Keegan McAllister
 
 使用這個全文的 crate（2 個）：`futf` 0.1.5、`tendril` 0.4.3
 
@@ -8788,7 +8530,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §137 MIT License
+### §134 MIT License
 
 使用這個全文的 crate（1 個）：`crc32fast` 1.5.4
 
@@ -8816,7 +8558,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §138 Copyright (c) 2012-2013 Mozilla Foundation
+### §135 Copyright (c) 2012-2013 Mozilla Foundation
 
 使用這個全文的 crate（2 個）：`euclid` 0.22.14、`string_cache` 0.8.9
 
@@ -8848,7 +8590,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §139 ========================================================================
+### §136 ========================================================================
 
 使用這個全文的 crate（2 個）：`atomic-waker` 1.1.2、`futures-lite` 2.6.1
 
@@ -8900,9 +8642,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §140 Apache License
+### §137 Apache License
 
-使用這個全文的 crate（32 個）：`allocator-api2` 0.2.21、`anyhow` 1.0.104、`constant_time_eq` 0.6.1、`daachorse` 3.0.3、`dary_heap` 0.3.9、`dyn-clone` 1.0.20、`inventory` 0.3.25、`itoa` 1.0.19、`libc` 0.2.191、`litrs` 1.0.1、`monostate` 0.1.18、`proc-macro2` 1.0.107、`quote` 1.0.47、`ref-cast` 1.0.27、`rustc-hash` 2.1.3、`ryu` 1.0.23、`serde` 1.0.229、`serde-saphyr` 1.3.0、`serde_bytes` 0.11.19、`serde_core` 1.0.229、`serde_derive_internals` 0.30.0、`serde_json` 1.0.154、`serde_urlencoded` 0.7.1、`syn` 2.0.119、`syn` 3.0.10、`thiserror` 1.0.69、`thiserror` 2.0.21、`typed-path` 0.13.0、`unicode-ident` 1.0.27、`utf-8` 0.7.6、`utf8-zero` 0.8.1、`utf8parse` 0.2.2
+使用這個全文的 crate（31 個）：`allocator-api2` 0.2.21、`anyhow` 1.0.104、`constant_time_eq` 0.6.1、`daachorse` 3.0.3、`dary_heap` 0.3.9、`dyn-clone` 1.0.20、`inventory` 0.3.25、`itoa` 1.0.19、`libc` 0.2.191、`litrs` 1.0.1、`monostate` 0.1.18、`proc-macro2` 1.0.107、`quote` 1.0.47、`ref-cast` 1.0.27、`rustc-hash` 2.1.3、`ryu` 1.0.23、`serde` 1.0.229、`serde-saphyr` 1.3.0、`serde_bytes` 0.11.19、`serde_core` 1.0.229、`serde_derive_internals` 0.30.0、`serde_json` 1.0.154、`serde_urlencoded` 0.7.1、`syn` 2.0.119、`syn` 3.0.10、`thiserror` 1.0.69、`thiserror` 2.0.21、`typed-path` 0.13.0、`unicode-ident` 1.0.27、`utf-8` 0.7.6、`utf8parse` 0.2.2
 
 ```text
                               Apache License
@@ -9083,7 +8825,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### §141 Copyright (c) 2018-2022 RustCrypto Developers
+### §138 Copyright (c) 2018-2022 RustCrypto Developers
 
 使用這個全文的 crate（1 個）：`cbc` 0.1.2
 
@@ -9116,7 +8858,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §142 Copyright (c) 2014 The Rust Project Developers
+### §139 Copyright (c) 2014 The Rust Project Developers
 
 使用這個全文的 crate（17 個）：`bitflags` 1.3.2、`bitflags` 2.13.2、`glob` 0.3.4、`log` 0.4.35、`num` 0.4.3、`num-bigint` 0.4.8、`num-bigint-dig` 0.9.1、`num-complex` 0.4.6、`num-integer` 0.1.47、`num-iter` 0.1.46、`num-rational` 0.4.2、`num-traits` 0.2.19、`page_size` 0.6.0、`regex` 1.13.2、`regex-automata` 0.4.19、`regex-syntax` 0.8.12、`serde_plain` 1.0.2
 
@@ -9148,7 +8890,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §143 Copyright (c) 2019 Nick Fitzgerald
+### §140 Copyright (c) 2019 Nick Fitzgerald
 
 使用這個全文的 crate（1 個）：`bumpalo` 3.20.4
 
@@ -9180,7 +8922,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §144 Copyright (c) 2017 Contributors
+### §141 Copyright (c) 2017 Contributors
 
 使用這個全文的 crate（1 個）：`fnv` 1.0.7
 
@@ -9212,7 +8954,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §145 Copyright (c) 2016 Alex Crichton
+### §142 Copyright (c) 2016 Alex Crichton
 
 使用這個全文的 crate（8 個）：`futures` 0.3.34、`futures-channel` 0.3.34、`futures-core` 0.3.34、`futures-executor` 0.3.34、`futures-io` 0.3.34、`futures-sink` 0.3.34、`futures-task` 0.3.34、`futures-util` 0.3.34
 
@@ -9245,7 +8987,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §146 The MIT License (MIT)
+### §143 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`sysinfo` 0.31.4
 
@@ -9273,7 +9015,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §147 This project is licensed under either of
+### §144 This project is licensed under either of
 
 使用這個全文的 crate（1 個）：`bstr` 1.14.0
 
@@ -9288,7 +9030,7 @@ This project is licensed under either of
 at your option.
 ```
 
-### §148 Apache License
+### §145 Apache License
 
 使用這個全文的 crate（1 個）：`iana-time-zone` 0.1.65
 
@@ -9496,7 +9238,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §149 Copyright (c) 2018-2019 dirs-rs contributors
+### §146 Copyright (c) 2018-2019 dirs-rs contributors
 
 使用這個全文的 crate（4 個）：`dirs` 5.0.1、`dirs` 6.0.0、`dirs-sys` 0.4.1、`dirs-sys` 0.5.0
 
@@ -9522,7 +9264,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §150 Copyright (c) 2026 The Rust Project Developers
+### §147 Copyright (c) 2026 The Rust Project Developers
 
 使用這個全文的 crate（1 個）：`bit-set` 0.10.0
 
@@ -9554,7 +9296,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §151 The MIT License (MIT)
+### §148 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`bstr` 1.14.0
 
@@ -9582,7 +9324,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### §152 ========================================================================
+### §149 ========================================================================
 
 使用這個全文的 crate（1 個）：`normpath` 1.5.2
 
@@ -10033,7 +9775,7 @@ https://github.com/nvzqz/fruity/blob/320efcf715c2c5fbd2f3084f671f2be2e03a6f2b/LI
    limitations under the License.
 ```
 
-### §153 Copyright (c) 2021 Orson Peters <orsonpeters@gmail.com>
+### §150 Copyright (c) 2021 Orson Peters <orsonpeters@gmail.com>
 
 使用這個全文的 crate（1 個）：`slotmap` 1.1.1
 
@@ -10059,7 +9801,7 @@ the following restrictions:
  3. This notice may not be removed or altered from any source distribution.
 ```
 
-### §154 Copyright 2022 Caleb Zulawski
+### §151 Copyright 2022 Caleb Zulawski
 
 使用這個全文的 crate（1 個）：`target-features` 0.1.6
 
@@ -10073,7 +9815,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### §155 Copyright (c) 2011 Google Inc. All rights reserved.
+### §152 Copyright (c) 2011 Google Inc. All rights reserved.
 
 使用這個全文的 crate（2 個）：`tiny-skia` 0.11.4、`tiny-skia-path` 0.11.4
 
@@ -10110,7 +9852,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### §156 Apache License
+### §153 Apache License
 
 使用這個全文的 crate（4 個）：`rand_core` 0.10.1、`rand_core` 0.6.4、`rand_core` 0.9.5、`rand_distr` 0.5.1
 
@@ -10304,7 +10046,7 @@ APPENDIX: How to apply the Apache License to your work.
    identification within third-party archives.
 ```
 
-### §157 Copyright (c) Individual contributors
+### §154 Copyright (c) Individual contributors
 
 使用這個全文的 crate（22 個）：`annotate-snippets` 0.12.18、`anstream` 1.0.0、`anstyle` 1.0.14、`anstyle-parse` 1.0.0、`anstyle-query` 1.1.5、`anstyle-wincon` 3.0.11、`clap` 4.6.10、`clap_builder` 4.6.10、`clap_lex` 1.1.2、`colorchoice` 1.0.5、`env_filter` 2.0.0、`env_logger` 0.11.11、`is_terminal_polyfill` 1.70.2、`once_cell_polyfill` 1.70.2、`serde_spanned` 0.6.9、`toml` 0.8.23、`toml_datetime` 0.6.11、`toml_datetime` 1.1.3+spec-1.1.0、`toml_edit` 0.22.27、`toml_edit` 0.25.19+spec-1.1.0、`toml_parser` 1.1.5+spec-1.1.0、`toml_write` 0.1.2
 
@@ -10330,39 +10072,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §158 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
-
-使用這個全文的 crate（1 個）：`rustls` 0.23.46
-
-```text
-Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-### §159 Copyright (c) 2022-2026 The RustCrypto Project Developers
+### §155 Copyright (c) 2022-2026 The RustCrypto Project Developers
 
 使用這個全文的 crate（1 個）：`hybrid-array` 0.4.15
 
@@ -10394,7 +10104,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §160 Copyright © 2021 The pdf-rs contributers.
+### §156 Copyright © 2021 The pdf-rs contributers.
 
 使用這個全文的 crate（1 個）：`fax` 0.2.7
 
@@ -10408,7 +10118,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### §161 Copyright (c) 2016--2023
+### §157 Copyright (c) 2016--2023
 
 使用這個全文的 crate（1 個）：`equivalent` 1.0.3
 
@@ -10440,7 +10150,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §162 MIT License
+### §158 MIT License
 
 使用這個全文的 crate（2 個）：`is-docker` 0.2.0、`is-wsl` 0.4.0
 
@@ -10468,7 +10178,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §163 Copyright (c) 2020-2026 The RustCrypto Project Developers
+### §159 Copyright (c) 2020-2026 The RustCrypto Project Developers
 
 使用這個全文的 crate（2 個）：`const-oid` 0.10.3、`cpufeatures` 0.3.1
 
@@ -10500,7 +10210,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §164 Copyright (c) 2020 Chad Brokaw
+### §160 Copyright (c) 2020 Chad Brokaw
 
 使用這個全文的 crate（2 個）：`swash` 0.2.10、`zeno` 0.3.3
 
@@ -10532,7 +10242,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §165 Copyright 2022 - 2025 Zed Industries, Inc.
+### §161 Copyright 2022 - 2025 Zed Industries, Inc.
 
 使用這個全文的 crate（14 個）：`gpui-pre` 0.3.12、`gpui-pre-bench-metrics` 0.3.12、`gpui-pre-collections` 0.3.12、`gpui-pre-http-client` 0.3.12、`gpui-pre-linux` 0.3.12、`gpui-pre-platform` 0.3.12、`gpui-pre-refineable` 0.3.12、`gpui-pre-scheduler` 0.3.12、`gpui-pre-shared-string` 0.3.12、`gpui-pre-sum-tree` 0.3.12、`gpui-pre-util` 0.3.12、`gpui-pre-wgpu` 0.3.12、`gpui-pre-windows` 0.3.12、`gpui-pre-ztracing` 0.3.12
 
@@ -10761,7 +10471,7 @@ Apache License
    END OF TERMS AND CONDITIONS
 ```
 
-### §166 Copyright (c) 2015
+### §162 Copyright (c) 2015
 
 使用這個全文的 crate（4 個）：`either` 1.19.0、`itertools` 0.11.0、`itertools` 0.13.0、`itertools` 0.14.0
 
@@ -10793,7 +10503,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §167 The MIT License (MIT)
+### §163 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`oorandom` 11.1.5
 
@@ -10821,7 +10531,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §168 The MIT License (MIT)
+### §164 The MIT License (MIT)
 
 使用這個全文的 crate（2 個）：`gif` 0.13.3、`gif` 0.14.2
 
@@ -10849,7 +10559,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §169 The MIT License (MIT)
+### §165 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`weezl` 0.1.12
 
@@ -10877,7 +10587,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §170 MIT License
+### §166 MIT License
 
 使用這個全文的 crate（2 個）：`miniz_oxide` 0.8.9、`miniz_oxide` 0.9.1
 
@@ -10908,7 +10618,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §171 Copyright (c) 2017 Brian Langenberger
+### §167 Copyright (c) 2017 Brian Langenberger
 
 使用這個全文的 crate（1 個）：`bitstream-io` 4.10.0
 
@@ -10940,7 +10650,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §172 ../LICENSE
+### §168 ../LICENSE
 
 使用這個全文的 crate（3 個）：`plotters` 0.3.7、`plotters-backend` 0.3.7、`plotters-svg` 0.3.7
 
@@ -10948,27 +10658,7 @@ DEALINGS IN THE SOFTWARE.
 ../LICENSE
 ```
 
-### §173 // Copyright 2015-2016 Brian Smith.
-
-使用這個全文的 crate（1 個）：`untrusted` 0.9.0
-
-```text
-// Copyright 2015-2016 Brian Smith.
-//
-// Permission to use, copy, modify, and/or distribute this software for any
-// purpose with or without fee is hereby granted, provided that the above
-// copyright notice and this permission notice appear in all copies.
-//
-// THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHORS DISCLAIM ALL WARRANTIES
-// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR
-// ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-// ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-// OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-```
-
-### §174 Copyright (c) 2019 Fontations Developers
+### §169 Copyright (c) 2019 Fontations Developers
 
 使用這個全文的 crate（3 個）：`font-types` 0.12.7、`read-fonts` 0.41.0、`skrifa` 0.44.0
 
@@ -11000,7 +10690,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §175 Copyright (c) 2015 The Rust Project Developers
+### §170 Copyright (c) 2015 The Rust Project Developers
 
 使用這個全文的 crate（9 個）：`gimli` 0.34.0、`heck` 0.5.0、`unicode-bidi` 0.3.18、`unicode-id` 0.3.7、`unicode-normalization` 0.1.26、`unicode-normalization-alignments` 0.1.12、`unicode-properties` 0.1.5、`unicode-segmentation` 1.13.3、`unicode-width` 0.2.3
 
@@ -11032,7 +10722,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §176 Apache License
+### §171 Apache License
 
 使用這個全文的 crate（1 個）：`borsh` 1.8.1
 
@@ -11240,7 +10930,7 @@ DEALINGS IN THE SOFTWARE.
    limitations under the License.
 ```
 
-### §177 Copyright (c) 2015 Victor Berger
+### §172 Copyright (c) 2015 Victor Berger
 
 使用這個全文的 crate（1 個）：`dlib` 0.5.3
 
@@ -11266,7 +10956,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### §178 MIT License
+### §173 MIT License
 
 使用這個全文的 crate（1 個）：`precomputed-hash` 0.1.1
 
@@ -11294,29 +10984,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §179 ISC License (ISC)
-
-使用這個全文的 crate（1 個）：`rustls` 0.23.46
-
-```text
-ISC License (ISC)
-Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
-
-Permission to use, copy, modify, and/or distribute this software for
-any purpose with or without fee is hereby granted, provided that the
-above copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL
-WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
-AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL
-DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR
-PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS
-ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
-THIS SOFTWARE.
-```
-
-### §180 Copyright (c) 2020 Project Developers
+### §174 Copyright (c) 2020 Project Developers
 
 使用這個全文的 crate（1 個）：`litrs` 1.0.1
 
@@ -11348,7 +11016,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §181 This is free and unencumbered software released into the public domain.
+### §175 This is free and unencumbered software released into the public domain.
 
 使用這個全文的 crate（12 個）：`aho-corasick` 1.1.5、`byteorder` 1.5.0、`byteorder-lite` 0.1.0、`globset` 0.4.21、`ignore` 0.4.34、`jiff` 0.2.46、`jiff-core` 0.1.8、`memchr` 2.8.3、`same-file` 1.0.6、`termcolor` 1.4.1、`walkdir` 2.5.0、`winapi-util` 0.1.11
 
@@ -11379,35 +11047,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
-### §182 MIT License
-
-使用這個全文的 crate（1 個）：`ureq` 3.5.2
-
-```text
-MIT License
-
-Copyright (c) 2019 Martin Algesten
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-### §183 Copyright (c) Hanno Braun and contributors
+### §176 Copyright (c) Hanno Braun and contributors
 
 使用這個全文的 crate（2 個）：`inotify` 0.11.5、`inotify-sys` 0.1.8
 
@@ -11427,7 +11067,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-### §184 Apache License
+### §177 Apache License
 
 使用這個全文的 crate（1 個）：`interprocess` 2.4.9
 
@@ -11610,7 +11250,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### §185 Apache License
+### §178 Apache License
 
 使用這個全文的 crate（10 個）：`bit-set` 0.10.0、`bit-set` 0.11.1、`bit-set` 0.8.0、`bit-vec` 0.10.2、`bit-vec` 0.8.0、`bit-vec` 0.9.1、`downcast-rs` 1.2.1、`minimal-lexical` 0.2.1、`presser` 0.3.1、`qoi` 0.4.1
 
@@ -11818,7 +11458,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §186 GNU GENERAL PUBLIC LICENSE
+### §179 GNU GENERAL PUBLIC LICENSE
 
 使用這個全文的 crate（1 個）：`self_cell` 1.3.0
 
@@ -12164,7 +11804,7 @@ library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.
 ```
 
-### §187 Copyright (c) 2016-2026 The RustCrypto Project Developers
+### §180 Copyright (c) 2016-2026 The RustCrypto Project Developers
 
 使用這個全文的 crate（1 個）：`sha2` 0.11.1
 
@@ -12199,7 +11839,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §188 Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
+### §181 Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
 
 使用這個全文的 crate（1 個）：`encoding_rs` 0.8.44
 
@@ -12232,7 +11872,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### §189 Copyright 2019 The Fuchsia Authors.
+### §182 Copyright 2019 The Fuchsia Authors.
 
 使用這個全文的 crate（1 個）：`zerocopy` 0.8.63
 
@@ -12263,7 +11903,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### §190 Copyright (c) 2019 Daniel "Lokathor" Gee.
+### §183 Copyright (c) 2019 Daniel "Lokathor" Gee.
 
 使用這個全文的 crate（2 個）：`bytemuck` 1.25.2、`tinyvec` 1.13.3
 
@@ -12281,7 +11921,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### §191 Copyright (c) 2017-2020 The Rust Project Developers
+### §184 Copyright (c) 2017-2020 The Rust Project Developers
 
 使用這個全文的 crate（1 個）：`core_detect` 1.0.0
 
@@ -12313,7 +11953,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §192 Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
+### §185 Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
 
 使用這個全文的 crate（1 個）：`adler2` 2.0.1
 
@@ -12332,7 +11972,7 @@ AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### §193 Copyright (c) 2014 The html5ever Project Developers
+### §186 Copyright (c) 2014 The html5ever Project Developers
 
 使用這個全文的 crate（4 個）：`html5ever` 0.27.0、`markup5ever` 0.12.1、`markup5ever_rcdom` 0.3.0、`xml5ever` 0.18.1
 
@@ -12364,7 +12004,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §194 Copyright (c) 2022-2023 John Nunley
+### §187 Copyright (c) 2022-2023 John Nunley
 
 使用這個全文的 crate（1 個）：`xkeysym` 0.2.1
 
@@ -12390,7 +12030,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §195 Copyright (c) 2014 Chris Wong
+### §188 Copyright (c) 2014 Chris Wong
 
 使用這個全文的 crate（1 個）：`errno` 0.3.15
 
@@ -12422,7 +12062,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §196 Copyright (c) 2020 Chad Brokaw
+### §189 Copyright (c) 2020 Chad Brokaw
 
 使用這個全文的 crate（1 個）：`yazi` 0.2.2
 
@@ -12448,7 +12088,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### §197 Copyright (c) 2019 Tokio Contributors
+### §190 Copyright (c) 2019 Tokio Contributors
 
 使用這個全文的 crate（2 個）：`tracing` 0.1.44、`tracing-core` 0.1.36
 
@@ -12480,7 +12120,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §198 The MIT License (MIT)
+### §191 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`derive_more` 2.1.1
 
@@ -12508,7 +12148,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §199 Copyright (c) 2019 Colin Rothfels
+### §192 Copyright (c) 2019 Colin Rothfels
 
 使用這個全文的 crate（3 個）：`font-types` 0.11.3、`read-fonts` 0.37.0、`skrifa` 0.40.0
 
@@ -12540,7 +12180,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §200 Apache License
+### §193 Apache License
 
 使用這個全文的 crate（2 個）：`adler2` 2.0.1、`proc-macro-crate` 3.5.0
 
@@ -12748,7 +12388,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §201 Copyright (c) 2015 Steven Allen
+### §194 Copyright (c) 2015 Steven Allen
 
 使用這個全文的 crate（1 個）：`tempfile` 3.27.0
 
@@ -12780,7 +12420,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §202 Copyright (c) The rust-url developers
+### §195 Copyright (c) The rust-url developers
 
 使用這個全文的 crate（1 個）：`idna_adapter` 1.2.2
 
@@ -12812,7 +12452,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §203 Copyright (c) 2018-2026 The Rand Project Developers
+### §196 Copyright (c) 2018-2026 The Rand Project Developers
 
 使用這個全文的 crate（1 個）：`rand_core` 0.10.1
 
@@ -12844,7 +12484,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §204 Copyright (c) 2014 Sean McArthur
+### §197 Copyright (c) 2014 Sean McArthur
 
 使用這個全文的 crate（1 個）：`mime` 0.3.18
 
@@ -12870,7 +12510,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### §205 Apache License
+### §198 Apache License
 
 使用這個全文的 crate（1 個）：`http` 1.5.0
 
@@ -13078,7 +12718,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §206 MIT License
+### §199 MIT License
 
 使用這個全文的 crate（1 個）：`strum` 0.28.0
 
@@ -13106,7 +12746,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §207 Copyright (c) 2018-2026 The RustCrypto Project Developers
+### §200 Copyright (c) 2018-2026 The RustCrypto Project Developers
 
 使用這個全文的 crate（1 個）：`zeroize` 1.9.2
 
@@ -13138,7 +12778,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §208 The MIT License (MIT)
+### §201 The MIT License (MIT)
 
 使用這個全文的 crate（2 個）：`derive_builder` 0.20.2、`derive_builder_core` 0.20.2
 
@@ -13166,7 +12806,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §209 Copyright (c) 2019 Carl Lerche
+### §202 Copyright (c) 2019 Carl Lerche
 
 使用這個全文的 crate（1 個）：`slab` 0.4.12
 
@@ -13198,7 +12838,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §210 Copyright (c) 2017 Artyom Pavlov
+### §203 Copyright (c) 2017 Artyom Pavlov
 
 使用這個全文的 crate（1 個）：`pbkdf2` 0.12.2
 
@@ -13231,7 +12871,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §211 MIT License
+### §204 MIT License
 
 使用這個全文的 crate（2 個）：`darling` 0.20.11、`darling_core` 0.20.11
 
@@ -13259,7 +12899,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §212 BSD Zero Clause License
+### §205 BSD Zero Clause License
 
 使用這個全文的 crate（1 個）：`interprocess` 2.4.9
 
@@ -13280,7 +12920,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### §213 Apache License
+### §206 Apache License
 
 使用這個全文的 crate（2 個）：`moxcms` 0.8.1、`pxfm` 0.1.30
 
@@ -13488,39 +13128,7 @@ PERFORMANCE OF THIS SOFTWARE.
    limitations under the License.
 ```
 
-### §214 Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
-
-使用這個全文的 crate（1 個）：`rustls-pki-types` 1.16.0
-
-```text
-Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-```
-
-### §215 Copyright 2019 as-raw-xcb-connection Contributers
+### §207 Copyright 2019 as-raw-xcb-connection Contributers
 
 使用這個全文的 crate（1 個）：`as-raw-xcb-connection` 1.0.1
 
@@ -13552,7 +13160,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §216 The MIT License (MIT)
+### §208 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`cosmic-text` 0.19.0
 
@@ -13580,7 +13188,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §217 MIT License
+### §209 MIT License
 
 使用這個全文的 crate（1 個）：`equator` 0.4.2
 
@@ -13608,7 +13216,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §218 Copyright (c) 2018-2025 The RustCrypto Project Developers
+### §210 Copyright (c) 2018-2025 The RustCrypto Project Developers
 
 使用這個全文的 crate（1 個）：`block-buffer` 0.12.1
 
@@ -13640,7 +13248,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §219 Copyright (c) 2015 The unicode-categories Developers
+### §211 Copyright (c) 2015 The unicode-categories Developers
 
 使用這個全文的 crate（1 個）：`unicode_categories` 0.1.1
 
@@ -13666,7 +13274,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §220 Permission is hereby granted, free of charge, to any person obtaining a
+### §212 Permission is hereby granted, free of charge, to any person obtaining a
 
 使用這個全文的 crate（1 個）：`constant_time_eq` 0.6.1
 
@@ -13687,7 +13295,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### §221 ========================================================================
+### §213 ========================================================================
 
 使用這個全文的 crate（1 個）：`parking` 2.2.1
 
@@ -13703,7 +13311,7 @@ option. All files in the project carrying such notice may not be
 copied, modified, or distributed except according to those terms.
 ```
 
-### §222 BSD Zero Clause License
+### §214 BSD Zero Clause License
 
 使用這個全文的 crate（1 個）：`enum-iterator` 2.3.0
 
@@ -13724,7 +13332,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### §223 MIT License
+### §215 MIT License
 
 使用這個全文的 crate（1 個）：`alloca` 0.4.0
 
@@ -13752,7 +13360,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §224 MIT License
+### §216 MIT License
 
 使用這個全文的 crate（1 個）：`raw-window-handle` 0.6.2
 
@@ -13780,7 +13388,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §225 MIT License
+### §217 MIT License
 
 使用這個全文的 crate（1 個）：`float8` 0.7.0
 
@@ -13808,7 +13416,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §226 The MIT License (MIT)
+### §218 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`etagere` 0.2.15
 
@@ -13835,7 +13443,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### §227 MIT License
+### §219 MIT License
 
 使用這個全文的 crate（1 個）：`bytemuck` 1.25.2
 
@@ -13851,7 +13459,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### §228 MIT License
+### §220 MIT License
 
 使用這個全文的 crate（1 個）：`fluent-uri` 0.1.4
 
@@ -13879,7 +13487,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §229 Copyright (c) 2017 Artyom Pavlov
+### §221 Copyright (c) 2017 Artyom Pavlov
 
 使用這個全文的 crate（2 個）：`digest` 0.10.7、`hmac` 0.12.1
 
@@ -13911,7 +13519,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §230 Creative Commons Legal Code
+### §222 Creative Commons Legal Code
 
 使用這個全文的 crate（4 個）：`constant_time_eq` 0.6.1、`dunce` 1.0.5、`imgref` 1.12.3、`tiny-keccak` 2.0.2
 
@@ -14039,9 +13647,9 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 ```
 
-### §231 Apache License
+### §223 Apache License
 
-使用這個全文的 crate（187 個）：`accesskit` 0.24.1、`accesskit_atspi_common` 0.19.1、`accesskit_consumer` 0.38.0、`accesskit_unix` 0.22.1、`accesskit_windows` 0.34.0、`addr2line` 0.27.1、`ahash` 0.8.12、`aligned` 0.4.3、`anes` 0.1.6、`arc-swap` 1.9.5、`arrayvec` 0.7.8、`as-slice` 0.2.1、`async-channel` 2.5.0、`async-executor` 1.14.1、`async-fs` 2.2.0、`async-io` 2.6.0、`async-lock` 3.5.0、`async-net` 2.0.0、`async-process` 2.5.0、`async-signal` 0.2.14、`async-task` 4.7.1、`atomic` 0.5.3、`atomic-waker` 1.1.2、`backtrace` 0.3.77、`base64` 0.13.1、`base64` 0.22.1、`base64` 0.23.1、`bitflags` 1.3.2、`bitflags` 2.13.2、`bitstream-io` 4.10.0、`blocking` 1.7.0、`bstr` 1.14.0、`bumpalo` 3.20.4、`c-enum` 0.2.3、`candle-nn` 0.11.1、`candle-transformers` 0.11.1、`cast` 0.3.0、`cfg-if` 1.0.5、`concurrent-queue` 2.5.0、`const-random` 0.1.18、`core_detect` 1.0.0、`criterion` 0.8.2、`criterion-plot` 0.8.2、`crossbeam-deque` 0.8.8、`crossbeam-epoch` 0.9.21、`crossbeam-queue` 0.3.14、`crossbeam-utils` 0.8.23、`data-url` 0.3.2、`either` 1.19.0、`encoding_rs_io` 0.1.8、`equivalent` 1.0.3、`errno` 0.3.15、`euclid` 0.22.14、`event-listener` 5.4.2、`event-listener-strategy` 0.5.4、`fastrand` 2.5.0、`fixedbitset` 0.5.9、`flate2` 1.1.11、`fnv` 1.0.7、`form_urlencoded` 1.2.2、`futf` 0.1.5、`futures-lite` 2.6.1、`gethostname` 1.1.0、`gif` 0.13.3、`gif` 0.14.2、`gimli` 0.34.0、`glob` 0.3.4、`glow` 0.17.0、`gpui-kit` 0.10.0、`hash32` 0.3.1、`hashbrown` 0.14.5、`hashbrown` 0.16.1、`hashbrown` 0.17.1、`heapless` 0.9.4、`heck` 0.5.0、`html5ever` 0.27.0、`httparse` 1.10.1、`idna` 1.1.0、`idna_adapter` 1.2.2、`indexmap` 2.14.2、`itertools` 0.11.0、`itertools` 0.13.0、`itertools` 0.14.0、`khronos-egl` 6.0.0、`lazy_static` 1.5.1、`linux-raw-sys` 0.12.1、`lock_api` 0.4.14、`log` 0.4.35、`lyon` 1.0.19、`lyon_algorithms` 1.0.22、`lyon_geom` 1.0.20、`lyon_path` 1.0.19、`lyon_tessellation` 1.0.23、`markup5ever` 0.12.1、`markup5ever_rcdom` 0.3.0、`mime` 0.3.18、`num` 0.4.3、`num-bigint` 0.4.8、`num-bigint-dig` 0.9.1、`num-complex` 0.4.6、`num-integer` 0.1.47、`num-iter` 0.1.46、`num-rational` 0.4.2、`num-traits` 0.2.19、`num_cpus` 1.17.0、`object` 0.40.0、`once_cell` 1.21.4、`ordered-stream` 0.2.0、`page_size` 0.6.0、`parking` 2.2.1、`parking_lot` 0.12.5、`parking_lot_core` 0.9.12、`pathfinder_simd` 0.5.6、`percent-encoding` 2.3.2、`perf-event-data` 0.1.8、`perf-event-open-sys2` 5.0.6、`perf-event2` 0.7.4、`piper` 0.2.5、`png` 0.17.16、`png` 0.18.1、`polling` 3.11.0、`pollster` 0.2.5、`pollster` 0.4.0、`profiling` 1.0.18、`proptest` 1.12.0、`prost` 0.14.4、`rayon` 1.12.0、`rayon-cond` 0.4.0、`rayon-core` 1.13.0、`regex` 1.13.2、`regex-automata` 0.4.19、`regex-syntax` 0.8.12、`renderdoc-sys` 1.1.0、`roxmltree` 0.20.0、`roxmltree` 0.21.2、`rustc-demangle` 0.1.28、`rustc-hash` 1.1.0、`rustix` 1.1.6、`rustls` 0.23.46、`rusty-fork` 0.3.1、`scoped-tls` 1.0.1、`scopeguard` 1.2.0、`serde_plain` 1.0.2、`shellexpand` 3.1.2、`signal-hook-registry` 1.4.8、`similar` 2.7.0、`simplecss` 0.2.2、`smallvec` 1.16.5、`smol` 2.0.2、`smol_str` 0.3.7、`socket2` 0.6.5、`spirv` 0.4.0+sdk-1.4.341.0、`stable_deref_trait` 1.2.1、`string_cache` 0.8.9、`svgtypes` 0.15.3、`svgtypes` 0.16.2、`swash` 0.2.10、`tempfile` 3.27.0、`tendril` 0.4.3、`tinytemplate` 1.2.1、`ttf-parser` 0.25.1、`unicase` 2.10.0、`unicode-bidi` 0.3.18、`unicode-bidi-mirroring` 0.4.0、`unicode-ccc` 0.4.0、`unicode-id` 0.3.7、`unicode-normalization` 0.1.26、`unicode-normalization-alignments` 0.1.12、`unicode-properties` 0.1.5、`unicode-segmentation` 1.13.3、`unicode-vo` 0.1.0、`unicode-width` 0.2.3、`url` 2.5.8、`uuid` 1.29.3、`wait-timeout` 0.2.1、`waker-fn` 1.2.0、`wasm-bindgen` 0.2.130、`wasm-bindgen-macro-support` 0.2.130、`wasm-bindgen-shared` 0.2.130、`weezl` 0.1.12、`xml5ever` 0.18.1、`yazi` 0.2.2、`zed-font-kit` 0.14.1-zed、`zeno` 0.3.3、`zune-core` 0.4.12、`zune-inflate` 0.2.54、`zune-jpeg` 0.4.21
+使用這個全文的 crate（185 個）：`accesskit` 0.24.1、`accesskit_atspi_common` 0.19.1、`accesskit_consumer` 0.38.0、`accesskit_unix` 0.22.1、`accesskit_windows` 0.34.0、`addr2line` 0.27.1、`ahash` 0.8.12、`aligned` 0.4.3、`anes` 0.1.6、`arc-swap` 1.9.5、`arrayvec` 0.7.8、`as-slice` 0.2.1、`async-channel` 2.5.0、`async-executor` 1.14.1、`async-fs` 2.2.0、`async-io` 2.6.0、`async-lock` 3.5.0、`async-net` 2.0.0、`async-process` 2.5.0、`async-signal` 0.2.14、`async-task` 4.7.1、`atomic` 0.5.3、`atomic-waker` 1.1.2、`backtrace` 0.3.77、`base64` 0.13.1、`base64` 0.22.1、`base64` 0.23.1、`bitflags` 1.3.2、`bitflags` 2.13.2、`bitstream-io` 4.10.0、`blocking` 1.7.0、`bstr` 1.14.0、`bumpalo` 3.20.4、`c-enum` 0.2.3、`candle-nn` 0.11.1、`candle-transformers` 0.11.1、`cast` 0.3.0、`cfg-if` 1.0.5、`concurrent-queue` 2.5.0、`const-random` 0.1.18、`core_detect` 1.0.0、`criterion` 0.8.2、`criterion-plot` 0.8.2、`crossbeam-deque` 0.8.8、`crossbeam-epoch` 0.9.21、`crossbeam-queue` 0.3.14、`crossbeam-utils` 0.8.23、`data-url` 0.3.2、`either` 1.19.0、`encoding_rs_io` 0.1.8、`equivalent` 1.0.3、`errno` 0.3.15、`euclid` 0.22.14、`event-listener` 5.4.2、`event-listener-strategy` 0.5.4、`fastrand` 2.5.0、`fixedbitset` 0.5.9、`flate2` 1.1.11、`fnv` 1.0.7、`form_urlencoded` 1.2.2、`futf` 0.1.5、`futures-lite` 2.6.1、`gethostname` 1.1.0、`gif` 0.13.3、`gif` 0.14.2、`gimli` 0.34.0、`glob` 0.3.4、`glow` 0.17.0、`gpui-kit` 0.10.0、`hash32` 0.3.1、`hashbrown` 0.14.5、`hashbrown` 0.16.1、`hashbrown` 0.17.1、`heapless` 0.9.4、`heck` 0.5.0、`html5ever` 0.27.0、`idna` 1.1.0、`idna_adapter` 1.2.2、`indexmap` 2.14.2、`itertools` 0.11.0、`itertools` 0.13.0、`itertools` 0.14.0、`khronos-egl` 6.0.0、`lazy_static` 1.5.1、`linux-raw-sys` 0.12.1、`lock_api` 0.4.14、`log` 0.4.35、`lyon` 1.0.19、`lyon_algorithms` 1.0.22、`lyon_geom` 1.0.20、`lyon_path` 1.0.19、`lyon_tessellation` 1.0.23、`markup5ever` 0.12.1、`markup5ever_rcdom` 0.3.0、`mime` 0.3.18、`num` 0.4.3、`num-bigint` 0.4.8、`num-bigint-dig` 0.9.1、`num-complex` 0.4.6、`num-integer` 0.1.47、`num-iter` 0.1.46、`num-rational` 0.4.2、`num-traits` 0.2.19、`num_cpus` 1.17.0、`object` 0.40.0、`once_cell` 1.21.4、`ordered-stream` 0.2.0、`page_size` 0.6.0、`parking` 2.2.1、`parking_lot` 0.12.5、`parking_lot_core` 0.9.12、`pathfinder_simd` 0.5.6、`percent-encoding` 2.3.2、`perf-event-data` 0.1.8、`perf-event-open-sys2` 5.0.6、`perf-event2` 0.7.4、`piper` 0.2.5、`png` 0.17.16、`png` 0.18.1、`polling` 3.11.0、`pollster` 0.2.5、`pollster` 0.4.0、`profiling` 1.0.18、`proptest` 1.12.0、`prost` 0.14.4、`rayon` 1.12.0、`rayon-cond` 0.4.0、`rayon-core` 1.13.0、`regex` 1.13.2、`regex-automata` 0.4.19、`regex-syntax` 0.8.12、`renderdoc-sys` 1.1.0、`roxmltree` 0.20.0、`roxmltree` 0.21.2、`rustc-demangle` 0.1.28、`rustc-hash` 1.1.0、`rustix` 1.1.6、`rusty-fork` 0.3.1、`scoped-tls` 1.0.1、`scopeguard` 1.2.0、`serde_plain` 1.0.2、`shellexpand` 3.1.2、`signal-hook-registry` 1.4.8、`similar` 2.7.0、`simplecss` 0.2.2、`smallvec` 1.16.5、`smol` 2.0.2、`smol_str` 0.3.7、`socket2` 0.6.5、`spirv` 0.4.0+sdk-1.4.341.0、`stable_deref_trait` 1.2.1、`string_cache` 0.8.9、`svgtypes` 0.15.3、`svgtypes` 0.16.2、`swash` 0.2.10、`tempfile` 3.27.0、`tendril` 0.4.3、`tinytemplate` 1.2.1、`ttf-parser` 0.25.1、`unicase` 2.10.0、`unicode-bidi` 0.3.18、`unicode-bidi-mirroring` 0.4.0、`unicode-ccc` 0.4.0、`unicode-id` 0.3.7、`unicode-normalization` 0.1.26、`unicode-normalization-alignments` 0.1.12、`unicode-properties` 0.1.5、`unicode-segmentation` 1.13.3、`unicode-vo` 0.1.0、`unicode-width` 0.2.3、`url` 2.5.8、`uuid` 1.29.3、`wait-timeout` 0.2.1、`waker-fn` 1.2.0、`wasm-bindgen` 0.2.130、`wasm-bindgen-macro-support` 0.2.130、`wasm-bindgen-shared` 0.2.130、`weezl` 0.1.12、`xml5ever` 0.18.1、`yazi` 0.2.2、`zed-font-kit` 0.14.1-zed、`zeno` 0.3.3、`zune-core` 0.4.12、`zune-inflate` 0.2.54、`zune-jpeg` 0.4.21
 
 ```text
                               Apache License
@@ -14247,7 +13855,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §232 Apache License
+### §224 Apache License
 
 使用這個全文的 crate（1 個）：`triomphe` 0.1.17
 
@@ -14455,7 +14063,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §233 Apache License
+### §225 Apache License
 
 使用這個全文的 crate（25 個）：`fdeflate` 0.3.7、`half` 2.7.1、`image` 0.25.10、`image-webp` 0.2.4、`linebender_resource_handle` 0.1.1、`miniz_oxide` 0.8.9、`miniz_oxide` 0.9.1、`naga` 30.0.2、`naga-types` 30.0.2、`normpath` 1.5.2、`pin-project` 1.2.0、`pin-project-lite` 0.2.17、`raw-window-handle` 0.6.2、`resvg` 0.45.1、`resvg` 0.46.0、`simdutf8` 0.1.5、`usvg` 0.45.1、`usvg` 0.46.0、`wgpu` 30.0.1、`wgpu-core` 30.0.2、`wgpu-core-deps-windows-linux-android` 30.0.2、`wgpu-hal` 30.0.2、`wgpu-naga-bridge` 30.0.2、`wgpu-types` 30.0.2、`widestring` 1.2.1
 
@@ -14638,7 +14246,7 @@ limitations under the License.
    END OF TERMS AND CONDITIONS
 ```
 
-### §234 Copyright 2019 x11rb Contributers
+### §226 Copyright 2019 x11rb Contributers
 
 使用這個全文的 crate（2 個）：`x11rb` 0.13.2、`x11rb-protocol` 0.13.2
 
@@ -14670,7 +14278,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §235 Copyright 2018 Developers of the Rand project
+### §227 Copyright 2018 Developers of the Rand project
 
 使用這個全文的 crate（1 個）：`rand_distr` 0.5.1
 
@@ -14702,7 +14310,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §236 The MIT License (MIT)
+### §228 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`typenum` 1.20.1
 
@@ -14730,7 +14338,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §237 Apache License
+### §229 Apache License
 
 使用這個全文的 crate（22 個）：`aes` 0.8.4、`block-buffer` 0.10.4、`block-buffer` 0.12.1、`block-padding` 0.3.3、`cbc` 0.1.2、`chacha20` 0.10.2、`cipher` 0.4.4、`const-oid` 0.10.3、`cpufeatures` 0.2.17、`cpufeatures` 0.3.1、`crypto-common` 0.1.7、`crypto-common` 0.2.2、`digest` 0.10.7、`digest` 0.11.3、`hkdf` 0.12.4、`hmac` 0.12.1、`hybrid-array` 0.4.15、`inout` 0.1.4、`md-5` 0.10.6、`pbkdf2` 0.12.2、`sha2` 0.10.9、`sha2` 0.11.1
 
@@ -14938,7 +14546,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §238 Copyright (c) 2022 Tait Hoyem <tait@tait.tech>
+### §230 Copyright (c) 2022 Tait Hoyem <tait@tait.tech>
 
 使用這個全文的 crate（3 個）：`atspi` 0.29.0、`atspi-common` 0.13.0、`atspi-proxies` 0.13.0
 
@@ -14964,7 +14572,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### §239 Copyright (c) 2016 Remi Thebault <remi.thebault@gmail.com>
+### §231 Copyright (c) 2016 Remi Thebault <remi.thebault@gmail.com>
 
 使用這個全文的 crate（1 個）：`xkbcommon` 0.8.0
 
@@ -14996,7 +14604,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §240 Apache License
+### §232 Apache License
 
 使用這個全文的 crate（4 個）：`getrandom` 0.2.17、`getrandom` 0.3.4、`getrandom` 0.4.3、`rand_chacha` 0.3.1
 
@@ -15204,7 +14812,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §241 The MIT License (MIT)
+### §233 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`base64` 0.23.1
 
@@ -15232,7 +14840,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### §242 Licenses
+### §234 Licenses
 
 使用這個全文的 crate（1 個）：`exr` 1.74.3
 
@@ -15272,7 +14880,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### §243 BSD 2-Clause License
+### §235 BSD 2-Clause License
 
 使用這個全文的 crate（1 個）：`av1-grain` 0.2.5
 
@@ -15304,7 +14912,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### §244 (C) 2024 Trifecta Tech Foundation
+### §236 (C) 2024 Trifecta Tech Foundation
 
 使用這個全文的 crate（1 個）：`zlib-rs` 0.6.8
 
@@ -15330,7 +14938,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### §245 MIT License
+### §237 MIT License
 
 使用這個全文的 crate（1 個）：`ashpd` 0.13.13
 
@@ -15358,7 +14966,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §246 Copyright (c) 2020 Osspial
+### §238 Copyright (c) 2020 Osspial
 
 使用這個全文的 crate（1 個）：`raw-window-handle` 0.6.2
 
@@ -15376,7 +14984,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### §247 Copyright (c) 2020-2025 The RustCrypto Project Developers
+### §239 Copyright (c) 2020-2025 The RustCrypto Project Developers
 
 使用這個全文的 crate（1 個）：`cpufeatures` 0.2.17
 
@@ -15408,7 +15016,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §248 Copyright (c) 2017-2025 RustCrypto Developers
+### §240 Copyright (c) 2017-2025 RustCrypto Developers
 
 使用這個全文的 crate（1 個）：`digest` 0.11.3
 
@@ -15441,7 +15049,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §249 © Kornel Lesiński
+### §241 © Kornel Lesiński
 
 使用這個全文的 crate（1 個）：`loop9` 0.1.5
 
@@ -15455,7 +15063,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### §250 Copyright © 2015, Simonas Kazlauskas
+### §242 Copyright © 2015, Simonas Kazlauskas
 
 使用這個全文的 crate（1 個）：`libloading` 0.8.9
 
@@ -15474,7 +15082,7 @@ NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE US
 THIS SOFTWARE.
 ```
 
-### §251 Copyright (c) 2013-2025 The rust-url developers
+### §243 Copyright (c) 2013-2025 The rust-url developers
 
 使用這個全文的 crate（4 個）：`data-url` 0.3.2、`idna` 1.1.0、`percent-encoding` 2.3.2、`url` 2.5.8
 
@@ -15506,23 +15114,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §252 *ring* uses an "ISC" license, like BoringSSL used to use, for new code
-
-使用這個全文的 crate（1 個）：`ring` 0.17.14
-
-```text
-*ring* uses an "ISC" license, like BoringSSL used to use, for new code
-files. See LICENSE-other-bits for the text of that license.
-
-See LICENSE-BoringSSL for code that was sourced from BoringSSL under the
-Apache 2.0 license. Some code that was sourced from BoringSSL under the ISC
-license. In each case, the license info is at the top of the file.
-
-See src/polyfill/once_cell/LICENSE-APACHE and src/polyfill/once_cell/LICENSE-MIT
-for the license to code that was sourced from the once_cell project.
-```
-
-### §253 This software is provided 'as-is', without any express or implied
+### §244 This software is provided 'as-is', without any express or implied
 
 使用這個全文的 crate（1 個）：`glow` 0.17.0
 
@@ -15544,7 +15136,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### §254 Apache License
+### §245 Apache License
 
 使用這個全文的 crate（27 個）：`anstream` 1.0.0、`anstyle` 1.0.14、`anstyle-parse` 1.0.0、`anstyle-query` 1.1.5、`anstyle-wincon` 3.0.11、`bit_field` 0.10.4、`colorchoice` 1.0.5、`crc32fast` 1.5.4、`derive_builder` 0.20.2、`derive_builder_core` 0.20.2、`env_filter` 2.0.0、`env_logger` 0.11.11、`float-ord` 0.3.2、`hex` 0.4.3、`is_terminal_polyfill` 1.70.2、`no_std_io2` 0.9.4、`notify-rust` 4.19.0、`once_cell_polyfill` 1.70.2、`quick-error` 1.2.3、`quick-error` 2.0.1、`serde_spanned` 0.6.9、`toml` 0.8.23、`toml_datetime` 0.6.11、`toml_edit` 0.22.27、`toml_write` 0.1.2、`unicode_categories` 0.1.1、`winapi` 0.3.9
 
@@ -15752,7 +15344,7 @@ freely, subject to the following restrictions:
    limitations under the License.
 ```
 
-### §255 ISC License
+### §246 ISC License
 
 使用這個全文的 crate（1 個）：`gpui-kit-assets` 0.10.0
 
@@ -15802,7 +15394,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §256 Copyright (c) 2006-2009 Graydon Hoare
+### §247 Copyright (c) 2006-2009 Graydon Hoare
 
 使用這個全文的 crate（2 個）：`md-5` 0.10.6、`sha2` 0.10.9
 
@@ -15836,7 +15428,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §257 BSD Zero Clause License
+### §248 BSD Zero Clause License
 
 使用這個全文的 crate（1 個）：`recvmsg` 1.0.0
 
@@ -15857,7 +15449,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-### §258 Apache License
+### §249 Apache License
 
 使用這個全文的 crate（1 個）：`notify-types` 2.3.1
 
@@ -16065,7 +15657,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §259 Copyright (c) 2023 Notify Contributors
+### §250 Copyright (c) 2023 Notify Contributors
 
 使用這個全文的 crate（1 個）：`notify-types` 2.3.1
 
@@ -16097,7 +15689,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §260 Copyright (c) 2019 Brook Heisler
+### §251 Copyright (c) 2019 Brook Heisler
 
 使用這個全文的 crate（1 個）：`tinytemplate` 1.2.1
 
@@ -16129,7 +15721,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §261 Copyright (c) 2019-2026 The RustCrypto Project Developers
+### §252 Copyright (c) 2019-2026 The RustCrypto Project Developers
 
 使用這個全文的 crate（1 個）：`chacha20` 0.10.2
 
@@ -16161,7 +15753,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §262 Copyright (c) 2016 Anthony Ramine
+### §253 Copyright (c) 2016 Anthony Ramine
 
 使用這個全文的 crate（1 個）：`serde_urlencoded` 0.7.1
 
@@ -16193,7 +15785,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §263 Copyright (c) 2021 Traverse Research B.V.
+### §254 Copyright (c) 2021 Traverse Research B.V.
 
 使用這個全文的 crate（1 個）：`gpu-allocator` 0.28.0
 
@@ -16207,7 +15799,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### §264 Copyright (c) 2018 Yevhenii Reizner
+### §255 Copyright (c) 2018 Yevhenii Reizner
 
 使用這個全文的 crate（3 個）：`svgtypes` 0.15.3、`svgtypes` 0.16.2、`ttf-parser` 0.25.1
 
@@ -16233,7 +15825,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### §265 Copyright (c) 2019 Yevhenii Reizner
+### §256 Copyright (c) 2019 Yevhenii Reizner
 
 使用這個全文的 crate（1 個）：`pico-args` 0.5.0
 
@@ -16259,7 +15851,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### §266 MIT License
+### §257 MIT License
 
 使用這個全文的 crate（3 個）：`aligned-vec` 0.6.4、`dyn-stack` 0.13.2、`reborrow` 0.5.5
 
@@ -16287,7 +15879,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §267 Apache License
+### §258 Apache License
 
 使用這個全文的 crate（35 個）：`windows` 0.57.0、`windows` 0.58.0、`windows` 0.61.3、`windows` 0.62.2、`windows-collections` 0.2.0、`windows-collections` 0.3.2、`windows-core` 0.57.0、`windows-core` 0.58.0、`windows-core` 0.61.2、`windows-core` 0.62.2、`windows-future` 0.2.1、`windows-future` 0.3.2、`windows-link` 0.1.3、`windows-link` 0.2.1、`windows-numerics` 0.2.0、`windows-numerics` 0.3.1、`windows-registry` 0.6.1、`windows-result` 0.1.2、`windows-result` 0.2.0、`windows-result` 0.3.4、`windows-result` 0.4.1、`windows-strings` 0.1.0、`windows-strings` 0.4.2、`windows-strings` 0.5.1、`windows-sys` 0.48.0、`windows-sys` 0.52.0、`windows-sys` 0.61.2、`windows-targets` 0.48.5、`windows-targets` 0.52.6、`windows-threading` 0.1.0、`windows-threading` 0.2.1、`windows_i686_msvc` 0.48.5、`windows_i686_msvc` 0.52.6、`windows_x86_64_msvc` 0.48.5、`windows_x86_64_msvc` 0.52.6
 
@@ -16495,7 +16087,7 @@ SOFTWARE.
    limitations under the License.
 ```
 
-### §268 MIT License
+### §259 MIT License
 
 使用這個全文的 crate（1 個）：`ropey` 2.0.0-beta.1
 
@@ -16523,7 +16115,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §269 MIT License
+### §260 MIT License
 
 使用這個全文的 crate（35 個）：`windows` 0.57.0、`windows` 0.58.0、`windows` 0.61.3、`windows` 0.62.2、`windows-collections` 0.2.0、`windows-collections` 0.3.2、`windows-core` 0.57.0、`windows-core` 0.58.0、`windows-core` 0.61.2、`windows-core` 0.62.2、`windows-future` 0.2.1、`windows-future` 0.3.2、`windows-link` 0.1.3、`windows-link` 0.2.1、`windows-numerics` 0.2.0、`windows-numerics` 0.3.1、`windows-registry` 0.6.1、`windows-result` 0.1.2、`windows-result` 0.2.0、`windows-result` 0.3.4、`windows-result` 0.4.1、`windows-strings` 0.1.0、`windows-strings` 0.4.2、`windows-strings` 0.5.1、`windows-sys` 0.48.0、`windows-sys` 0.52.0、`windows-sys` 0.61.2、`windows-targets` 0.48.5、`windows-targets` 0.52.6、`windows-threading` 0.1.0、`windows-threading` 0.2.1、`windows_i686_msvc` 0.48.5、`windows_i686_msvc` 0.52.6、`windows_x86_64_msvc` 0.48.5、`windows_x86_64_msvc` 0.52.6
 
@@ -16551,7 +16143,7 @@ SOFTWARE.
     SOFTWARE
 ```
 
-### §270 The MIT License (MIT)
+### §261 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`shellexpand` 3.1.2
 
@@ -16579,9 +16171,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §271 Apache License
+### §262 Apache License
 
-使用這個全文的 crate（35 個）：`as-raw-xcb-connection` 1.0.1、`candle-core` 0.11.1、`ciborium` 0.2.2、`ciborium-io` 0.2.2、`ciborium-ll` 0.2.2、`codespan-reporting` 0.13.1、`encoding_rs` 0.8.44、`esaxx-rs` 0.1.10、`imgref` 1.12.3、`kurbo` 0.11.3、`kurbo` 0.13.1、`multiversion` 0.8.1、`nohash-hasher` 0.2.0、`ntapi` 0.4.3、`polycool` 0.4.0、`safetensors` 0.8.0、`self_cell` 1.3.0、`siphasher` 1.0.4、`spm_precompiled` 0.1.4、`static_assertions` 1.1.0、`sys-locale` 0.3.2、`target-features` 0.1.6、`tinyvec` 1.13.3、`tokenizers` 0.23.2、`unarray` 0.1.4、`unicode-linebreak` 0.1.5、`ureq` 3.5.2、`ureq-proto` 0.7.1、`utf8_iter` 1.1.0、`utf_types` 1.0.0、`x11rb` 0.13.2、`x11rb-protocol` 0.13.2、`zeroize` 1.9.2、`zune-core` 0.5.3、`zune-jpeg` 0.5.15
+使用這個全文的 crate（33 個）：`as-raw-xcb-connection` 1.0.1、`candle-core` 0.11.1、`ciborium` 0.2.2、`ciborium-io` 0.2.2、`ciborium-ll` 0.2.2、`codespan-reporting` 0.13.1、`encoding_rs` 0.8.44、`esaxx-rs` 0.1.10、`imgref` 1.12.3、`kurbo` 0.11.3、`kurbo` 0.13.1、`multiversion` 0.8.1、`nohash-hasher` 0.2.0、`ntapi` 0.4.3、`polycool` 0.4.0、`safetensors` 0.8.0、`self_cell` 1.3.0、`siphasher` 1.0.4、`spm_precompiled` 0.1.4、`static_assertions` 1.1.0、`sys-locale` 0.3.2、`target-features` 0.1.6、`tinyvec` 1.13.3、`tokenizers` 0.23.2、`unarray` 0.1.4、`unicode-linebreak` 0.1.5、`utf8_iter` 1.1.0、`utf_types` 1.0.0、`x11rb` 0.13.2、`x11rb-protocol` 0.13.2、`zeroize` 1.9.2、`zune-core` 0.5.3、`zune-jpeg` 0.5.15
 
 ```text
                                  Apache License
@@ -16787,7 +16379,7 @@ SOFTWARE.
    limitations under the License.
 ```
 
-### §272 Copyright (c) 2016 ASH
+### §263 Copyright (c) 2016 ASH
 
 使用這個全文的 crate（1 個）：`ash` 0.38.0+1.3.281
 
@@ -16819,7 +16411,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §273 MIT License
+### §264 MIT License
 
 使用這個全文的 crate（3 個）：`fdeflate` 0.3.7、`image` 0.25.10、`image-webp` 0.2.4
 
@@ -16851,7 +16443,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §274 Copyright 2012-2016 The Rust Project Developers.
+### §265 Copyright 2012-2016 The Rust Project Developers.
 
 使用這個全文的 crate（1 個）：`siphasher` 1.0.4
 
@@ -16865,7 +16457,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option.
 ```
 
-### §275 Apache License
+### §266 Apache License
 
 使用這個全文的 crate（1 個）：`rangemap` 1.8.0
 
@@ -17062,7 +16654,7 @@ option.
    limitations under the License.
 ```
 
-### §276 Copyright (c) 2018 Jorge Aparicio
+### §267 Copyright (c) 2018 Jorge Aparicio
 
 使用這個全文的 crate（2 個）：`as-slice` 0.2.1、`hash32` 0.3.1
 
@@ -17094,7 +16686,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §277 Copyright (c) 2016 The Rust Project Developers
+### §268 Copyright (c) 2016 The Rust Project Developers
 
 使用這個全文的 crate（4 個）：`atomic` 0.5.3、`lock_api` 0.4.14、`parking_lot` 0.12.5、`parking_lot_core` 0.9.12
 
@@ -17126,7 +16718,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §278 Boost Software License - Version 1.0 - August 17th, 2003
+### §269 Boost Software License - Version 1.0 - August 17th, 2003
 
 使用這個全文的 crate（1 個）：`ryu` 1.0.23
 
@@ -17156,7 +16748,7 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §279 Copyright (c) 2019, Sébastien Crozet
+### §270 Copyright (c) 2019, Sébastien Crozet
 
 使用這個全文的 crate（1 個）：`instant` 0.1.13
 
@@ -17190,7 +16782,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### §280 The MIT License (MIT)
+### §271 The MIT License (MIT)
 
 使用這個全文的 crate（2 個）：`same-file` 1.0.6、`winapi-util` 0.1.11
 
@@ -17218,7 +16810,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### §281 Permission is hereby granted, free of charge, to any person obtaining
+### §272 Permission is hereby granted, free of charge, to any person obtaining
 
 使用這個全文的 crate（2 個）：`winnow` 0.7.15、`winnow` 1.0.5
 
@@ -17243,7 +16835,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### §282 Copyright (c) 2020-2021 Joshua Barretto
+### §273 Copyright (c) 2020-2021 Joshua Barretto
 
 使用這個全文的 crate（2 個）：`pollster` 0.2.5、`pollster` 0.4.0
 
@@ -17275,7 +16867,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §283 Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All righ
+### §274 Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All righ
 
 使用這個全文的 crate（1 個）：`subtle` 2.6.1
 
@@ -17311,7 +16903,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### §284 Copyright (c) 2015-2017
+### §275 Copyright (c) 2015-2017
 
 使用這個全文的 crate（1 個）：`fixedbitset` 0.5.9
 
@@ -17343,7 +16935,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §285 Copyright (c) 2015-2018 The winapi-rs Developers
+### §276 Copyright (c) 2015-2018 The winapi-rs Developers
 
 使用這個全文的 crate（1 個）：`winapi` 0.3.9
 
@@ -17369,7 +16961,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §286 Copyright 2024 - 2026 Longbridge <https://longbridge.com>
+### §277 Copyright 2024 - 2026 Longbridge <https://longbridge.com>
 
 使用這個全文的 crate（2 個）：`gpui-base` 0.10.0、`gpui-component` 0.10.0
 
@@ -17567,7 +17159,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### §287 zlib License
+### §278 zlib License
 
 使用這個全文的 crate（2 個）：`zune-core` 0.5.3、`zune-jpeg` 0.5.15
 
@@ -17593,7 +17185,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### §288 Copyright (c) 2015-2018 Vlad Filippov
+### §279 Copyright (c) 2015-2018 Vlad Filippov
 
 使用這個全文的 crate（1 個）：`hkdf` 0.12.4
 
@@ -17626,7 +17218,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §289 Copyright (c) 2021-2026 RustCrypto Developers
+### §280 Copyright (c) 2021-2026 RustCrypto Developers
 
 使用這個全文的 crate（1 個）：`crypto-common` 0.2.2
 
@@ -17658,7 +17250,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §290 MIT License
+### §281 MIT License
 
 使用這個全文的 crate（2 個）：`zune-core` 0.5.3、`zune-jpeg` 0.5.15
 
@@ -17686,7 +17278,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §291 Apache License
+### §282 Apache License
 
 使用這個全文的 crate（4 個）：`dirs` 5.0.1、`dirs` 6.0.0、`dirs-sys` 0.4.1、`dirs-sys` 0.5.0
 
@@ -17867,7 +17459,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
    of your accepting any such warranty or additional liability.
 ```
 
-### §292 MIT License
+### §283 MIT License
 
 使用這個全文的 crate（1 個）：`postage` 0.5.0
 
@@ -17895,7 +17487,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §293 Copyright (c) 2018-2019 The RustCrypto Project Developers
+### §284 Copyright (c) 2018-2019 The RustCrypto Project Developers
 
 使用這個全文的 crate（2 個）：`block-buffer` 0.10.4、`block-padding` 0.3.3
 
@@ -17927,7 +17519,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §294 MIT License
+### §285 MIT License
 
 使用這個全文的 crate（8 個）：`gemm` 0.19.0、`gemm-c32` 0.19.0、`gemm-c64` 0.19.0、`gemm-common` 0.19.0、`gemm-f16` 0.19.0、`gemm-f32` 0.19.0、`gemm-f64` 0.19.0、`pulp` 0.22.3
 
@@ -17955,7 +17547,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §295 MIT License
+### §286 MIT License
 
 使用這個全文的 crate（1 個）：`rust-i18n` 4.2.4
 
@@ -17983,7 +17575,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §296 MIT License
+### §287 MIT License
 
 使用這個全文的 crate（1 個）：`notify-rust` 4.19.0
 
@@ -18011,7 +17603,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §297 Copyright (c) 2016 FullContact, Inc
+### §288 Copyright (c) 2016 FullContact, Inc
 
 使用這個全文的 crate（2 個）：`proptest` 1.12.0、`rusty-fork` 0.3.1
 
@@ -18043,7 +17635,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §298 Copyright (c) 2020 Andrew D. Straw
+### §289 Copyright (c) 2020 Andrew D. Straw
 
 使用這個全文的 crate（1 個）：`iana-time-zone` 0.1.65
 
@@ -18075,7 +17667,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §299 Minimal-lexical is dual licensed under the Apache 2.0 license as well as
+### §290 Minimal-lexical is dual licensed under the Apache 2.0 license as well as
 
 使用這個全文的 crate（1 個）：`minimal-lexical` 0.2.1
 
@@ -18119,7 +17711,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### §300 MIT License
+### §291 MIT License
 
 使用這個全文的 crate（8 個）：`naga` 30.0.2、`naga-types` 30.0.2、`wgpu` 30.0.1、`wgpu-core` 30.0.2、`wgpu-core-deps-windows-linux-android` 30.0.2、`wgpu-hal` 30.0.2、`wgpu-naga-bridge` 30.0.2、`wgpu-types` 30.0.2
 
@@ -18147,7 +17739,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §301 Copyright (c) 2017 http-rs authors
+### §292 Copyright (c) 2017 http-rs authors
 
 使用這個全文的 crate（1 個）：`http` 1.5.0
 
@@ -18179,7 +17771,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §302 MIT License
+### §293 MIT License
 
 使用這個全文的 crate（1 個）：`normpath` 1.5.2
 
@@ -18207,7 +17799,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §303 MIT License
+### §294 MIT License
 
 使用這個全文的 crate（2 個）：`convert_case` 0.10.0、`convert_case` 0.11.0
 
@@ -18235,75 +17827,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §304 Community Data License Agreement - Permissive - Version 2.0
-
-使用這個全文的 crate（1 個）：`webpki-roots` 1.0.12
-
-```text
-# Community Data License Agreement - Permissive - Version 2.0
-
-This is the Community Data License Agreement - Permissive, Version
-2.0 (the "agreement"). Data Provider(s) and Data Recipient(s) agree
-as follows:
-
-## 1. Provision of the Data
-
-1.1. A Data Recipient may use, modify, and share the Data made
-available by Data Provider(s) under this agreement if that Data
-Recipient follows the terms of this agreement.
-
-1.2. This agreement does not impose any restriction on a Data
-Recipient's use, modification, or sharing of any portions of the
-Data that are in the public domain or that may be used, modified,
-or shared under any other legal exception or limitation.
-
-## 2. Conditions for Sharing Data
-
-2.1. A Data Recipient may share Data, with or without modifications, so
-long as the Data Recipient makes available the text of this agreement
-with the shared Data.
-
-## 3. No Restrictions on Results
-
-3.1. This agreement does not impose any restriction or obligations
-with respect to the use, modification, or sharing of Results.
-
-## 4. No Warranty; Limitation of Liability
-
-4.1. All Data Recipients receive the Data subject to the following
-terms:
-
-THE DATA IS PROVIDED ON AN "AS IS" BASIS, WITHOUT REPRESENTATIONS,
-WARRANTIES OR CONDITIONS OF ANY KIND, EITHER EXPRESS OR IMPLIED
-INCLUDING, WITHOUT LIMITATION, ANY WARRANTIES OR CONDITIONS OF TITLE,
-NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
-
-NO DATA PROVIDER SHALL HAVE ANY LIABILITY FOR ANY DIRECT, INDIRECT,
-INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING
-WITHOUT LIMITATION LOST PROFITS), HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE DATA OR RESULTS,
-EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
-
-## 5. Definitions
-
-5.1. "Data" means the material received by a Data Recipient under
-this agreement.
-
-5.2. "Data Provider" means any person who is the source of Data
-provided under this agreement and in reliance on a Data Recipient's
-agreement to its terms.
-
-5.3. "Data Recipient" means any person who receives Data directly
-or indirectly from a Data Provider and agrees to the terms of this
-agreement.
-
-5.4. "Results" means any outcome obtained by computational analysis
-of Data, including for example machine learning models and models'
-insights.
-```
-
-### §305 Copyright (c) 2013 James Miller <james@aatch.net>
+### §295 Copyright (c) 2013 James Miller <james@aatch.net>
 
 使用這個全文的 crate（1 個）：`xcb` 1.7.1
 
@@ -18336,7 +17860,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §306 Apache License
+### §296 Apache License
 
 使用這個全文的 crate（1 個）：`bytemuck` 1.25.2
 
@@ -18404,7 +17928,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §307 Apache License
+### §297 Apache License
 
 使用這個全文的 crate（2 個）：`async-broadcast` 0.7.2、`futures-concurrency` 7.7.1
 
@@ -18601,7 +18125,7 @@ limitations under the License.
    limitations under the License.
 ```
 
-### §308 Apache License
+### §298 Apache License
 
 使用這個全文的 crate（1 個）：`flume` 0.12.0
 
@@ -18809,7 +18333,7 @@ limitations under the License.
    limitations under the License.
 ```
 
-### §309 Copyright (c) 2016 Joe Wilm
+### §299 Copyright (c) 2016 Joe Wilm
 
 使用這個全文的 crate（1 個）：`utf8parse` 0.2.2
 
@@ -18841,7 +18365,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §310 Copyright (c) 2022 Contributors to the lebe Project. All rights reserved
+### §300 Copyright (c) 2022 Contributors to the lebe Project. All rights reserved
 
 使用這個全文的 crate（1 個）：`lebe` 0.5.3
 
@@ -18874,7 +18398,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
 USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### §311 (The MIT License)
+### §301 (The MIT License)
 
 使用這個全文的 crate（1 個）：`markdown` 1.0.0
 
@@ -18903,7 +18427,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### §312 The MIT License (MIT)
+### §302 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`open` 5.4.5
 
@@ -18935,7 +18459,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### §313 UNICODE LICENSE V3
+### §303 UNICODE LICENSE V3
 
 使用這個全文的 crate（1 個）：`unicode-properties` 0.1.5
 
@@ -18981,7 +18505,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-### §314 Copyright (c) 2016-2018 The gimli Developers
+### §304 Copyright (c) 2016-2018 The gimli Developers
 
 使用這個全文的 crate（1 個）：`addr2line` 0.27.1
 
@@ -19013,7 +18537,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §315 MIT License
+### §305 MIT License
 
 使用這個全文的 crate（1 個）：`static_assertions` 1.1.0
 
@@ -19041,7 +18565,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §316 Copyright (c) 2015 nwin
+### §306 Copyright (c) 2015 nwin
 
 使用這個全文的 crate（2 個）：`png` 0.17.16、`png` 0.18.1
 
@@ -19073,7 +18597,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §317 The MIT License (MIT)
+### §307 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`generic-array` 0.14.7
 
@@ -19101,7 +18625,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §318 Copyright (c) 2017 Gilad Naaman
+### §308 Copyright (c) 2017 Gilad Naaman
 
 使用這個全文的 crate（2 個）：`globwalk` 0.8.1、`memoffset` 0.9.1
 
@@ -19127,7 +18651,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §319 Apache License
+### §309 Apache License
 
 使用這個全文的 crate（3 個）：`font-types` 0.12.7、`read-fonts` 0.41.0、`skrifa` 0.44.0
 
@@ -19201,7 +18725,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### §320 Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
+### §310 Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
 
 使用這個全文的 crate（1 個）：`zruntime` 0.2.4
 
@@ -19239,7 +18763,7 @@ benchmark (`benches/broadcast.rs`) come from the async-broadcast crate
 Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
 ```
 
-### §321 Copyright 2018 Parity Technologies (UK) Ltd.
+### §311 Copyright 2018 Parity Technologies (UK) Ltd.
 
 使用這個全文的 crate（1 個）：`nohash-hasher` 0.2.0
 
@@ -19264,7 +18788,7 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### §322 Copyright (c) 2016--2017
+### §312 Copyright (c) 2016--2017
 
 使用這個全文的 crate（1 個）：`indexmap` 2.14.2
 
@@ -19296,7 +18820,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §323 MIT License
+### §313 MIT License
 
 使用這個全文的 crate（1 個）：`zed-scap` 0.0.8-zed
 
@@ -19325,7 +18849,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §324 MIT License
+### §314 MIT License
 
 使用這個全文的 crate（1 個）：`windows-capture` 1.5.0
 
@@ -19353,7 +18877,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §325 MIT License
+### §315 MIT License
 
 使用這個全文的 crate（1 個）：`zed-xim` 0.4.0-zed
 
@@ -19381,27 +18905,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §326 Copyright 2015-2025 Brian Smith.
-
-使用這個全文的 crate（1 個）：`ring` 0.17.14
-
-```text
-Copyright 2015-2025 Brian Smith.
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
-SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
-OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
-CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-```
-
-### §327 The MIT License (MIT)
+### §316 The MIT License (MIT)
 
 使用這個全文的 crate（1 個）：`quick-xml` 0.41.0
 
@@ -19431,7 +18935,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### §328 Copyright (c) 2020-2021 Brendan Molloy <brendan@bbqsrc.net>
+### §317 Copyright (c) 2020-2021 Brendan Molloy <brendan@bbqsrc.net>
 
 使用這個全文的 crate（1 個）：`no_std_io2` 0.9.4
 
@@ -19457,7 +18961,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §329 UNICODE LICENSE V3
+### §318 UNICODE LICENSE V3
 
 使用這個全文的 crate（19 個）：`icu_collections` 2.4.0、`icu_locale_core` 2.4.0、`icu_locale_fallback` 2.4.0、`icu_locale_fallback_data` 2.4.0、`icu_normalizer` 2.4.0、`icu_normalizer_data` 2.4.0、`icu_properties` 2.4.0、`icu_properties_data` 2.4.0、`icu_provider` 2.4.0、`icu_segmenter` 2.4.0、`icu_segmenter_data` 2.4.0、`litemap` 0.8.3、`potential_utf` 0.1.6、`tinystr` 0.8.5、`writeable` 0.6.4、`yoke` 0.8.4、`zerofrom` 0.1.8、`zerotrie` 0.2.5、`zerovec` 0.11.9
 
@@ -19510,7 +19014,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ```
 
-### §330 Permission is hereby granted, free of charge, to any person obtaining a 
+### §319 Permission is hereby granted, free of charge, to any person obtaining a 
 
 使用這個全文的 crate（1 個）：`ntapi` 0.4.3
 
@@ -19534,7 +19038,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §331 MIT License
+### §320 MIT License
 
 使用這個全文的 crate（1 個）：`fontconfig-parser` 0.5.8
 
@@ -19562,7 +19066,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §332 MIT License
+### §321 MIT License
 
 使用這個全文的 crate（1 個）：`web-time` 1.1.0
 
@@ -19590,7 +19094,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §333 Copyright (c) 2023 The Rust Project Developers
+### §322 Copyright (c) 2023 The Rust Project Developers
 
 使用這個全文的 crate（5 個）：`bit-set` 0.11.1、`bit-set` 0.8.0、`bit-vec` 0.10.2、`bit-vec` 0.8.0、`bit-vec` 0.9.1
 
@@ -19622,7 +19126,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §334 Copyright 2017 the Resvg Authors
+### §323 Copyright 2017 the Resvg Authors
 
 使用這個全文的 crate（4 個）：`resvg` 0.45.1、`resvg` 0.46.0、`usvg` 0.45.1、`usvg` 0.46.0
 
@@ -19654,7 +19158,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §335 Copyright (c) 2015 Jonathan Reem
+### §324 Copyright (c) 2015 Jonathan Reem
 
 使用這個全文的 crate（2 個）：`new_debug_unreachable` 1.0.6、`ordered-float` 5.5.1
 
@@ -19686,7 +19190,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §336 BSD 3-Clause License
+### §325 BSD 3-Clause License
 
 使用這個全文的 crate（1 個）：`ravif` 0.13.0
 
@@ -19722,7 +19226,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### §337 Copyright (c) 2013-2014 The Rust Project Developers.
+### §326 Copyright (c) 2013-2014 The Rust Project Developers.
 
 使用這個全文的 crate（1 個）：`hex` 0.4.3
 
@@ -19749,7 +19253,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §338 UNICODE LICENSE V3
+### §327 UNICODE LICENSE V3
 
 使用這個全文的 crate（2 個）：`unicode-ident` 1.0.27、`unicode-normalization` 0.1.26
 
@@ -19795,7 +19299,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-### §339 Copyright (c) 2018 Artyom Pavlov
+### §328 Copyright (c) 2018 Artyom Pavlov
 
 使用這個全文的 crate（1 個）：`aes` 0.8.4
 
@@ -19827,7 +19331,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §340 MIT License
+### §329 MIT License
 
 使用這個全文的 crate（1 個）：`castaway` 0.2.4
 
@@ -19855,7 +19359,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §341 Permission is hereby granted, free of charge, to any person obtaining a 
+### §330 Permission is hereby granted, free of charge, to any person obtaining a 
 
 使用這個全文的 crate（1 個）：`siphasher` 1.0.4
 
@@ -19879,7 +19383,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §342 MIT License
+### §331 MIT License
 
 使用這個全文的 crate（2 個）：`imagesize` 0.13.0、`imagesize` 0.14.0
 
@@ -19907,7 +19411,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §343 MIT License
+### §332 MIT License
 
 使用這個全文的 crate（1 個）：`oo7` 0.6.0
 
@@ -19935,7 +19439,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### §344 Copyright (c) 2020 Ashish Myles and contributors
+### §333 Copyright (c) 2020 Ashish Myles and contributors
 
 使用這個全文的 crate（1 個）：`downcast-rs` 1.2.1
 
@@ -19967,7 +19471,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §345 Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
+### §334 Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
 
 使用這個全文的 crate（1 個）：`scopeguard` 1.2.0
 
@@ -19999,285 +19503,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §346 Apache License
-
-使用這個全文的 crate（1 個）：`ring` 0.17.14
-
-```text
-                                 Apache License
-                           Version 2.0, January 2004
-                        http://www.apache.org/licenses/
-
-   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
-
-   1. Definitions.
-
-      "License" shall mean the terms and conditions for use, reproduction,
-      and distribution as defined by Sections 1 through 9 of this document.
-
-      "Licensor" shall mean the copyright owner or entity authorized by
-      the copyright owner that is granting the License.
-
-      "Legal Entity" shall mean the union of the acting entity and all
-      other entities that control, are controlled by, or are under common
-      control with that entity. For the purposes of this definition,
-      "control" means (i) the power, direct or indirect, to cause the
-      direction or management of such entity, whether by contract or
-      otherwise, or (ii) ownership of fifty percent (50%) or more of the
-      outstanding shares, or (iii) beneficial ownership of such entity.
-
-      "You" (or "Your") shall mean an individual or Legal Entity
-      exercising permissions granted by this License.
-
-      "Source" form shall mean the preferred form for making modifications,
-      including but not limited to software source code, documentation
-      source, and configuration files.
-
-      "Object" form shall mean any form resulting from mechanical
-      transformation or translation of a Source form, including but
-      not limited to compiled object code, generated documentation,
-      and conversions to other media types.
-
-      "Work" shall mean the work of authorship, whether in Source or
-      Object form, made available under the License, as indicated by a
-      copyright notice that is included in or attached to the work
-      (an example is provided in the Appendix below).
-
-      "Derivative Works" shall mean any work, whether in Source or Object
-      form, that is based on (or derived from) the Work and for which the
-      editorial revisions, annotations, elaborations, or other modifications
-      represent, as a whole, an original work of authorship. For the purposes
-      of this License, Derivative Works shall not include works that remain
-      separable from, or merely link (or bind by name) to the interfaces of,
-      the Work and Derivative Works thereof.
-
-      "Contribution" shall mean any work of authorship, including
-      the original version of the Work and any modifications or additions
-      to that Work or Derivative Works thereof, that is intentionally
-      submitted to Licensor for inclusion in the Work by the copyright owner
-      or by an individual or Legal Entity authorized to submit on behalf of
-      the copyright owner. For the purposes of this definition, "submitted"
-      means any form of electronic, verbal, or written communication sent
-      to the Licensor or its representatives, including but not limited to
-      communication on electronic mailing lists, source code control systems,
-      and issue tracking systems that are managed by, or on behalf of, the
-      Licensor for the purpose of discussing and improving the Work, but
-      excluding communication that is conspicuously marked or otherwise
-      designated in writing by the copyright owner as "Not a Contribution."
-
-      "Contributor" shall mean Licensor and any individual or Legal Entity
-      on behalf of whom a Contribution has been received by Licensor and
-      subsequently incorporated within the Work.
-
-   2. Grant of Copyright License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      copyright license to reproduce, prepare Derivative Works of,
-      publicly display, publicly perform, sublicense, and distribute the
-      Work and such Derivative Works in Source or Object form.
-
-   3. Grant of Patent License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      (except as stated in this section) patent license to make, have made,
-      use, offer to sell, sell, import, and otherwise transfer the Work,
-      where such license applies only to those patent claims licensable
-      by such Contributor that are necessarily infringed by their
-      Contribution(s) alone or by combination of their Contribution(s)
-      with the Work to which such Contribution(s) was submitted. If You
-      institute patent litigation against any entity (including a
-      cross-claim or counterclaim in a lawsuit) alleging that the Work
-      or a Contribution incorporated within the Work constitutes direct
-      or contributory patent infringement, then any patent licenses
-      granted to You under this License for that Work shall terminate
-      as of the date such litigation is filed.
-
-   4. Redistribution. You may reproduce and distribute copies of the
-      Work or Derivative Works thereof in any medium, with or without
-      modifications, and in Source or Object form, provided that You
-      meet the following conditions:
-
-      (a) You must give any other recipients of the Work or
-          Derivative Works a copy of this License; and
-
-      (b) You must cause any modified files to carry prominent notices
-          stating that You changed the files; and
-
-      (c) You must retain, in the Source form of any Derivative Works
-          that You distribute, all copyright, patent, trademark, and
-          attribution notices from the Source form of the Work,
-          excluding those notices that do not pertain to any part of
-          the Derivative Works; and
-
-      (d) If the Work includes a "NOTICE" text file as part of its
-          distribution, then any Derivative Works that You distribute must
-          include a readable copy of the attribution notices contained
-          within such NOTICE file, excluding those notices that do not
-          pertain to any part of the Derivative Works, in at least one
-          of the following places: within a NOTICE text file distributed
-          as part of the Derivative Works; within the Source form or
-          documentation, if provided along with the Derivative Works; or,
-          within a display generated by the Derivative Works, if and
-          wherever such third-party notices normally appear. The contents
-          of the NOTICE file are for informational purposes only and
-          do not modify the License. You may add Your own attribution
-          notices within Derivative Works that You distribute, alongside
-          or as an addendum to the NOTICE text from the Work, provided
-          that such additional attribution notices cannot be construed
-          as modifying the License.
-
-      You may add Your own copyright statement to Your modifications and
-      may provide additional or different license terms and conditions
-      for use, reproduction, or distribution of Your modifications, or
-      for any such Derivative Works as a whole, provided Your use,
-      reproduction, and distribution of the Work otherwise complies with
-      the conditions stated in this License.
-
-   5. Submission of Contributions. Unless You explicitly state otherwise,
-      any Contribution intentionally submitted for inclusion in the Work
-      by You to the Licensor shall be under the terms and conditions of
-      this License, without any additional terms or conditions.
-      Notwithstanding the above, nothing herein shall supersede or modify
-      the terms of any separate license agreement you may have executed
-      with Licensor regarding such Contributions.
-
-   6. Trademarks. This License does not grant permission to use the trade
-      names, trademarks, service marks, or product names of the Licensor,
-      except as required for reasonable and customary use in describing the
-      origin of the Work and reproducing the content of the NOTICE file.
-
-   7. Disclaimer of Warranty. Unless required by applicable law or
-      agreed to in writing, Licensor provides the Work (and each
-      Contributor provides its Contributions) on an "AS IS" BASIS,
-      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-      implied, including, without limitation, any warranties or conditions
-      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-      PARTICULAR PURPOSE. You are solely responsible for determining the
-      appropriateness of using or redistributing the Work and assume any
-      risks associated with Your exercise of permissions under this License.
-
-   8. Limitation of Liability. In no event and under no legal theory,
-      whether in tort (including negligence), contract, or otherwise,
-      unless required by applicable law (such as deliberate and grossly
-      negligent acts) or agreed to in writing, shall any Contributor be
-      liable to You for damages, including any direct, indirect, special,
-      incidental, or consequential damages of any character arising as a
-      result of this License or out of the use or inability to use the
-      Work (including but not limited to damages for loss of goodwill,
-      work stoppage, computer failure or malfunction, or any and all
-      other commercial damages or losses), even if such Contributor
-      has been advised of the possibility of such damages.
-
-   9. Accepting Warranty or Additional Liability. While redistributing
-      the Work or Derivative Works thereof, You may choose to offer,
-      and charge a fee for, acceptance of support, warranty, indemnity,
-      or other liability obligations and/or rights consistent with this
-      License. However, in accepting such obligations, You may act only
-      on Your own behalf and on Your sole responsibility, not on behalf
-      of any other Contributor, and only if You agree to indemnify,
-      defend, and hold each Contributor harmless for any liability
-      incurred by, or claims asserted against, such Contributor by reason
-      of your accepting any such warranty or additional liability.
-
-   END OF TERMS AND CONDITIONS
-
-   APPENDIX: How to apply the Apache License to your work.
-
-      To apply the Apache License to your work, attach the following
-      boilerplate notice, with the fields enclosed by brackets "[]"
-      replaced with your own identifying information. (Don't include
-      the brackets!)  The text should be enclosed in the appropriate
-      comment syntax for the file format. We also recommend that a
-      file or class name and description of purpose be included on the
-      same "printed page" as the copyright notice for easier
-      identification within third-party archives.
-
-   Copyright [yyyy] [name of copyright owner]
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-
-Licenses for support code
--------------------------
-
-Parts of the TLS test suite are under the Go license. This code is not included
-in BoringSSL (i.e. libcrypto and libssl) when compiled, however, so
-distributing code linked against BoringSSL does not trigger this license:
-
-Copyright (c) 2009 The Go Authors. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-   * Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-   * Redistributions in binary form must reproduce the above
-copyright notice, this list of conditions and the following disclaimer
-in the documentation and/or other materials provided with the
-distribution.
-   * Neither the name of Google Inc. nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-
-BoringSSL uses the Chromium test infrastructure to run a continuous build,
-trybots etc. The scripts which manage this, and the script for generating build
-metadata, are under the Chromium license. Distributing code linked against
-BoringSSL does not trigger this license.
-
-Copyright 2015 The Chromium Authors. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are
-met:
-
-   * Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-   * Redistributions in binary form must reproduce the above
-copyright notice, this list of conditions and the following disclaimer
-in the documentation and/or other materials provided with the
-distribution.
-   * Neither the name of Google Inc. nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-### §347 Permission is hereby granted, free of charge, to any person obtaining a 
+### §335 Permission is hereby granted, free of charge, to any person obtaining a 
 
 使用這個全文的 crate（1 個）：`tinyvec` 1.13.3
 
@@ -20289,7 +19515,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### §348 Copyright (c) 2017 arc-swap developers
+### §336 Copyright (c) 2017 arc-swap developers
 
 使用這個全文的 crate（1 個）：`arc-swap` 1.9.5
 
@@ -20321,7 +19547,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §349 Copyright (c) 2016 Amanieu d'Antras
+### §337 Copyright (c) 2016 Amanieu d'Antras
 
 使用這個全文的 crate（4 個）：`const-random` 0.1.18、`hashbrown` 0.14.5、`hashbrown` 0.16.1、`hashbrown` 0.17.1
 
@@ -20353,7 +19579,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### §350 The MIT License (MIT)
+### §338 The MIT License (MIT)
 
 使用這個全文的 crate（2 個）：`roxmltree` 0.20.0、`roxmltree` 0.21.2
 
