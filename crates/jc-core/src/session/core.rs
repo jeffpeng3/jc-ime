@@ -87,6 +87,7 @@ impl Session {
             || (key.ctrl && key.code == KeyCode::Char('z'));
         if undo {
             self.personal.rollback_learning(now_millis());
+            self.zh_window_dirty = true;
             return;
         }
         self.personal.accept_learning();
@@ -1981,6 +1982,8 @@ impl Session {
         if units.is_empty() {
             return;
         }
+        // 學習會改變排序；下一次重建不能沿用舊的顯示，但前後釘住不變。
+        self.zh_window_dirty = true;
         self.note_candidate_skips(index, &candidate.surface);
         let short = crate::personal::reading_len(&candidate.reading) < self.config.min_trigger_len;
         let hypothesis = self
@@ -2182,6 +2185,8 @@ impl Session {
             false
         };
         if changed {
+            // 排序資料已變，不能沿用視窗快取的顯示與名次。
+            self.zh_window_dirty = true;
             // `rebuild()` 在候選窗開著且 `mixed_target` 還在時會直接 return；
             // 清掉逐字元 target，畫面與清單才會立刻反映忘記後的排序。
             self.mixed_target = None;
@@ -2195,6 +2200,7 @@ impl Session {
     pub(super) fn refresh_lexicon(&mut self) {
         self.lexicon = self.personal.augment_lexicon(&self.base_lexicon);
         self.fuzzy_cache.borrow_mut().take();
+        self.zh_window = None;
         self.install_tone_gate();
     }
 
@@ -2417,6 +2423,13 @@ impl Session {
             self.sync_units();
             return;
         }
+        // 音節讀音沒變（同一個音節還在打聲調／注音）時顯示與候選都相同，
+        // 只更新尾巴的未完成注音，不重跑視窗解碼。
+        if self.zh_lane && self.reuse_zh_window() {
+            return;
+        }
+        // 視窗以目前游標為中心；`base` 清掉前先換算成音節格。
+        let zh_anchor = if self.zh_lane { self.zh_cell() } else { 0 };
         self.base.clear();
         self.pending.clear();
         // 日文逐字変換的純重畫（游標移動、開候選窗）讀音沒變，保留候選
@@ -2438,7 +2451,7 @@ impl Session {
         if self.in_ja_lane() {
             self.rebuild_ja();
         } else if self.zh_lane {
-            self.rebuild_zh();
+            self.rebuild_zh(zh_anchor);
         } else {
             self.rebuild_mixed();
         }
@@ -2446,6 +2459,24 @@ impl Session {
             self.highlighted = 0;
         }
         self.sync_units();
+        self.remember_zh_window_units();
+    }
+
+    /// 把這次重建完成的 unit 存進視窗快取，供下一個同音節按鍵沿用。
+    fn remember_zh_window_units(&mut self) {
+        if !self.zh_lane {
+            return;
+        }
+        let pending = self.pending.chars().count();
+        let completed = self.units.len().saturating_sub(pending);
+        let segments = self
+            .segments
+            .len()
+            .saturating_sub(usize::from(!self.pending.is_empty()));
+        if let Some(state) = self.zh_window.as_mut() {
+            state.unit_count = completed;
+            state.segment_count = segments;
+        }
     }
 
     /// 注音顯示與候選共用的排序：nbest → 個人學習 → rerank。
@@ -2495,7 +2526,133 @@ impl Session {
         }
     }
 
-    pub(super) fn rebuild_zh(&mut self) {
+    /// 游標附近要重解的音節範圍；尾巴打字時取尾巴 N 個。
+    fn zh_window_bounds(total: usize, anchor: usize, edit: Option<EditWindow>) -> (usize, usize) {
+        let window = ZH_WINDOW_SYLLABLES.max(1);
+        let left = window / 2;
+        let right = window - left;
+        // 明確選字時只重解 target 本身；左右鄰居用上下文鎖釘住。
+        if let Some(edit) = edit {
+            let start = edit.start.min(total.saturating_sub(1));
+            let end = edit
+                .start
+                .saturating_add(edit.len.max(1))
+                .max(start + 1)
+                .min(total);
+            return (start, end);
+        }
+        let cell = anchor.min(total);
+        if cell >= total {
+            (total.saturating_sub(window), total)
+        } else {
+            (cell.saturating_sub(left), (cell + right).min(total))
+        }
+    }
+
+    /// 把整段鎖定平移到視窗內的索引；視窗外的鎖定由釘住的片段負責。
+    fn window_locks(locks: &Locks, start: usize, end: usize) -> Locks {
+        locks
+            .iter()
+            .filter_map(|(lock_start, lock)| {
+                let lock_end = lock_start.saturating_add(lock.len);
+                (*lock_start >= start && lock_end <= end).then(|| {
+                    let shifted = lock.clone();
+                    (*lock_start - start, shifted)
+                })
+            })
+            .collect()
+    }
+
+    /// 把視窗解碼出來的片段接回前後已釘住的部分。
+    fn stitch_segments(
+        prefix: &[crate::decode::Seg],
+        window: &[crate::decode::Seg],
+        start: usize,
+        suffix: &[crate::decode::Seg],
+    ) -> Vec<crate::decode::Seg> {
+        let mut joined = prefix.to_vec();
+        joined.extend(window.iter().map(|seg| crate::decode::Seg {
+            start: seg.start + start,
+            end: seg.end + start,
+            ..seg.clone()
+        }));
+        joined.extend_from_slice(suffix);
+        joined
+    }
+
+    /// 讀音與鎖定都沒變時，沿用上次解碼結果，只更新未完成注音。
+    fn reuse_zh_window(&mut self) -> bool {
+        if self.zh_window_dirty {
+            return false;
+        }
+        if self.edit.is_some() || self.unit_pin.is_some() {
+            return false;
+        }
+        // 字面與補全不屬於已釘住的注音片段，留給完整重建處理。
+        if !self.literal.is_empty()
+            || !self.literal_tail.is_empty()
+            || self.accepted_completion.is_some()
+        {
+            return false;
+        }
+        let Some(state) = self.zh_window.take() else {
+            return false;
+        };
+        // 未完成注音只在游標結尾時接在尾端；游標在中間時交給完整重建，
+        // unit 與片段才會插在正確的音節格。
+        let at_end = self.pending_cursor.is_none() && self.zh_cell() >= self.syllables.len();
+        if !self.zh.pending().is_empty() && !at_end {
+            self.zh_window = Some(state);
+            return false;
+        }
+        self.sync_zh_locks();
+        if !self.zh_readings_match(&state.readings) || self.locks != state.locks {
+            self.zh_window = Some(state);
+            return false;
+        }
+        self.pending = self.zh.pending();
+        if self.pending.is_empty() {
+            self.pending_cursor = None;
+        } else if let Some(offset) = self.pending_cursor {
+            self.pending_cursor = Some(offset.min(self.pending.chars().count()));
+        }
+        // 已完成的部分完全不動；只換掉尾巴的未完成注音。
+        self.segments.truncate(state.segment_count);
+        if !self.pending.is_empty() {
+            let start = self.base.len();
+            self.segments.push(Segment::new(
+                start,
+                start + self.pending.len(),
+                Lang::Zh,
+                Script::Bopomofo,
+            ));
+        }
+        if self.pending_cursor.is_none() && at_end {
+            self.composition
+                .replace_zh_pending_tail(&self.pending, usize::MAX);
+        } else {
+            self.sync_composition_zh(&state.readings, &state.segments);
+        }
+        self.append_pending_units(state.unit_count);
+        self.zh_window = Some(state);
+        true
+    }
+
+    /// 不配置新的讀音字串，直接比對目前音節是否等於上次解碼的讀音。
+    fn zh_readings_match(&self, readings: &[String]) -> bool {
+        if self.syllables.len() != readings.len() {
+            return false;
+        }
+        if self.config.toneless {
+            return self.zh_readings(&self.syllables) == readings;
+        }
+        self.syllables
+            .iter()
+            .zip(readings)
+            .all(|(syllable, reading)| syllable.as_str() == reading)
+    }
+
+    pub(super) fn rebuild_zh(&mut self, anchor: usize) {
         self.pending = self.zh.pending();
         if self.pending.is_empty() {
             self.pending_cursor = None;
@@ -2505,41 +2662,210 @@ impl Session {
         let syllables = self.syllables.to_vec();
         if syllables.is_empty() {
             self.unit_pin = None;
+            self.zh_window = None;
             self.sync_composition_zh(&[], &[]);
             return;
         }
         let readings = self.zh_readings(&syllables);
-        let units: Vec<&str> = readings.iter().map(String::as_str).collect();
         // 片段鎖定只涵蓋目前還在的音節；由 `Composition` 的 User 標記推導，
         // 過期的標記在推導時自然被丟掉。
         self.sync_zh_locks();
-        let Ok(lattice) = Lattice::build(&units, &self.lexicon, &self.ctx) else {
-            self.unit_pin = None;
-            self.base = units.join("");
-            self.sync_composition_zh(&readings, &[]);
-            return;
-        };
-        let scorer = zh_scorer(&self.ctx, self.zh_lm.as_deref());
-        let decoder = zh_decoder(&self.lexicon, &self.ctx, scorer.as_ref());
+        let total = readings.len();
+        let prev = self.zh_window.take();
+        // 視窗外的片段直接沿用上一次結果；只有視窗內的音節重新解碼。
+        let mut start = 0usize;
+        let mut end = total;
+        let mut pin_left = 0usize;
+        let mut pin_right = total;
+        if let Some(prev) = &prev {
+            let (mut left, mut right) = Self::zh_window_bounds(total, anchor, self.edit);
+            left = left.min(total.saturating_sub(1));
+            right = right.max(left + 1).min(total);
+            if self.edit.is_some() {
+                pin_left = left;
+                pin_right = right;
+            }
+            // 視窗邊界不得切開上一次的詞或使用者鎖定的詞；明確選字時
+            // 只擴到 target 之外，target 本身仍留給解碼器換字。
+            for seg in &prev.segments {
+                if seg.start < left && left < seg.end {
+                    if self.edit.is_none() || seg.end <= pin_left {
+                        left = seg.start;
+                    } else if seg.start < pin_left && pin_left < seg.end {
+                        // target 落在這個詞中間：整個詞一起重解，詞外不動。
+                        left = seg.start;
+                        pin_left = seg.start;
+                    }
+                }
+                if seg.start < right && right < seg.end {
+                    if self.edit.is_none() || seg.start >= pin_right {
+                        right = seg.end;
+                    } else if seg.start < pin_right && pin_right < seg.end {
+                        right = seg.end;
+                        pin_right = seg.end;
+                    }
+                }
+            }
+            for (lock_start, lock) in &self.locks {
+                let lock_end = lock_start.saturating_add(lock.len);
+                if *lock_start < left && left < lock_end {
+                    left = *lock_start;
+                }
+                if *lock_start < right && right < lock_end {
+                    right = lock_end;
+                }
+            }
+            left = left.min(total.saturating_sub(1));
+            right = right.max(left + 1).min(total);
+            // 讀音必須在同一個位置對得上；中間插入／刪除會讓索引位移，退回整段。
+            let prefix_ok =
+                left <= prev.readings.len() && prev.readings[..left] == readings[..left];
+            let suffix_ok = right == total
+                || (right <= prev.readings.len()
+                    && prev.readings.len() == total
+                    && prev.readings[right..] == readings[right..]);
+            if prefix_ok && suffix_ok {
+                let prefix_end = prev
+                    .segments
+                    .iter()
+                    .filter(|seg| seg.end <= left)
+                    .map(|seg| seg.end)
+                    .max();
+                let suffix_start = prev
+                    .segments
+                    .iter()
+                    .filter(|seg| seg.start >= right)
+                    .map(|seg| seg.start)
+                    .min();
+                if (left == 0 || prefix_end == Some(left))
+                    && (right == total || suffix_start == Some(right))
+                {
+                    pin_left = left;
+                    pin_right = right;
+                    // 視窗左右各多帶幾個已釘住的音節當 bigram 上下文；
+                    // 這些音節用鎖定固定，只有視窗內容會改變。
+                    let mut ctx_start = left.saturating_sub(ZH_WINDOW_CONTEXT);
+                    for seg in &prev.segments {
+                        if seg.start < ctx_start
+                            && ctx_start < seg.end
+                            && (self.edit.is_none() || seg.end <= pin_left)
+                        {
+                            ctx_start = seg.start;
+                        }
+                    }
+                    let mut ctx_end = (right + ZH_WINDOW_CONTEXT).min(total);
+                    for seg in &prev.segments {
+                        if seg.start < ctx_end
+                            && ctx_end < seg.end
+                            && (self.edit.is_none() || seg.start >= pin_right)
+                        {
+                            ctx_end = seg.end;
+                        }
+                    }
+                    ctx_end = ctx_end.min(total);
+                    start = ctx_start.min(total.saturating_sub(1));
+                    end = ctx_end.max(start + 1).min(total);
+                }
+            }
+            if start == 0 && end == total {
+                pin_left = 0;
+                pin_right = total;
+            }
+        }
+        let mut prefix_text = String::new();
+        let mut prefix_segments: Vec<crate::decode::Seg> = Vec::new();
+        let mut suffix_text = String::new();
+        let mut suffix_segments: Vec<crate::decode::Seg> = Vec::new();
+        if let Some(prev) = &prev {
+            for seg in &prev.segments {
+                if start > 0 && seg.end <= start {
+                    prefix_text.push_str(&seg.word);
+                    prefix_segments.push(seg.clone());
+                } else if end < total && seg.start >= end {
+                    suffix_text.push_str(&seg.word);
+                    suffix_segments.push(seg.clone());
+                }
+            }
+        }
+        let window_readings = readings[start..end].to_vec();
+        let units: Vec<&str> = window_readings.iter().map(String::as_str).collect();
+        let mut window_locks = Self::window_locks(&self.locks, start, end);
+        // 已釘住、但落在解碼範圍內當上下文的片段：鎖成原本的詞。
+        if let Some(prev) = &prev {
+            for seg in &prev.segments {
+                let left_context = seg.start >= start && seg.end <= pin_left;
+                let right_context = seg.start >= pin_right && seg.end <= end;
+                if left_context || right_context {
+                    window_locks.insert(
+                        seg.start - start,
+                        crate::decode::Lock {
+                            segmentation: true,
+                            word: seg.word.clone(),
+                            len: seg.end - seg.start,
+                            ..crate::decode::Lock::default()
+                        },
+                    );
+                }
+            }
+        }
+        let window_reading = window_readings.join(" ");
+        let window_literal = window_readings.join("");
+        let lattice = Lattice::build(&units, &self.lexicon, &self.ctx).ok();
         let reading = readings.join(" ");
         let literal = readings.join("");
-        // 顯示與候選共用同一份排序：nbest → 個人學習 → rerank。兩邊各自
-        // 再算一次會分叉（`ji3` 顯示「我」、清單第一項卻是「捰」）。
-        let (hypotheses, _) = decoder.nbest(&lattice, &self.locks, false, self.max_candidates());
-        let mut hypotheses = self.rank_zh_hypotheses(hypotheses, &reading);
-        Self::prefer_dictionary_hypothesis(&mut hypotheses, &literal);
-        let mut display_segments = if let Some(best) = hypotheses.first() {
-            self.base = best.text.clone();
-            self.segments = Self::segments_of(&best.segments, Lang::Zh, Script::Bopomofo);
-            best.segments.clone()
+        let (window_base, window_segments, hypotheses, suggestion) = if let Some(lattice) = lattice
+        {
+            let scorer = zh_scorer(&self.ctx, self.zh_lm.as_deref());
+            let decoder = zh_decoder(&self.lexicon, &self.ctx, scorer.as_ref());
+            // 顯示與候選共用同一份排序：nbest → 個人學習 → rerank。
+            let (found, _) = decoder.nbest(&lattice, &window_locks, false, self.max_candidates());
+            let mut found = self.rank_zh_hypotheses(found, &window_reading);
+            Self::prefer_dictionary_hypothesis(&mut found, &window_literal);
+            let (surface, segments) = if let Some(best) = found.first() {
+                (best.text.clone(), best.segments.clone())
+            } else {
+                // nbest 沒有結果時退回解碼器的最佳路徑，至少維持可顯示與可送出。
+                let (segs, _) = decoder.best(&lattice, &window_locks, false);
+                let conversion = decoder.conversion(&lattice, &segs, Lang::Zh);
+                (conversion.surface, segs)
+            };
+            let (completion, _) = decoder.complete(&lattice, &segments);
+            let suggestion = completion.found().then(|| completion.entry.surface.clone());
+            let mapped = found
+                .into_iter()
+                .map(|mut hypothesis| {
+                    hypothesis.text = format!("{prefix_text}{}{suffix_text}", hypothesis.text);
+                    hypothesis.segments = Self::stitch_segments(
+                        &prefix_segments,
+                        &hypothesis.segments,
+                        start,
+                        &suffix_segments,
+                    );
+                    hypothesis
+                })
+                .collect();
+            (surface, segments, mapped, suggestion)
         } else {
-            // nbest 沒有結果時退回解碼器的最佳路徑，至少維持可顯示與可送出。
-            let (segs, _) = decoder.best(&lattice, &self.locks, false);
-            let conversion = decoder.conversion(&lattice, &segs, Lang::Zh);
-            self.base = conversion.surface;
-            self.segments = Self::segments_of(&segs, Lang::Zh, Script::Bopomofo);
-            segs
+            (
+                window_literal.clone(),
+                vec![crate::decode::Seg::new(
+                    window_literal.clone(),
+                    0,
+                    window_readings.len(),
+                )],
+                Vec::new(),
+                None,
+            )
         };
+        let mut display_segments = prefix_segments;
+        display_segments.extend(window_segments.iter().map(|seg| crate::decode::Seg {
+            start: seg.start + start,
+            end: seg.end + start,
+            ..seg.clone()
+        }));
+        display_segments.extend(suffix_segments);
+        self.base = format!("{prefix_text}{window_base}{suffix_text}");
+        self.segments = Self::segments_of(&display_segments, Lang::Zh, Script::Bopomofo);
         // 刪除一個 unit 後，其餘 unit 的字面與 keys 不變；只有按鍵流仍
         // 完全相同時才套用，下一次真正改讀音就自然失效。
         if let Some((pin_units, pin_spans)) = self.unit_pin.take() {
@@ -2560,11 +2886,6 @@ impl Session {
         // 顯示字串的 byte 位置；不能拿 `segments[anchor-1].end`，因為新音節
         // 插在字面之後時，`anchor-1` 指的可能是新的那一段，字面就會被推到
         // 整段結尾（`你好aa你好` 變成 `你好你好aa`）。
-        //
-        // 補全只依賴顯示片段與詞格；先算好，讓 `decoder` 的借用早點結束，
-        // 後面的模糊音快取才能取得 `&mut self`。
-        let (completion, _) = decoder.complete(&lattice, &display_segments);
-        let suggestion = completion.found().then(|| completion.entry.surface.clone());
         self.literal_offset = if self.literal_anchor == 0 {
             0
         } else {
@@ -2584,6 +2905,15 @@ impl Session {
             }
             at.unwrap_or(self.base.len()).min(self.base.len())
         };
+        self.zh_window = Some(ZhWindowState {
+            readings: readings.clone(),
+            segments: display_segments.clone(),
+            locks: self.locks.clone(),
+            unit_count: 0,
+            segment_count: 0,
+            span: (start, end),
+        });
+        self.zh_window_dirty = false;
         self.last_hypotheses = hypotheses.clone();
         let mixed_lane = self.zh_lane;
         let hypotheses: Vec<Candidate> = hypotheses
@@ -2604,7 +2934,43 @@ impl Session {
             hypotheses,
         );
         // 模糊音插在字面讀音前；只跳過已存在的字面，不做整份去重。
-        let near = self.fuzzy_candidates(&readings);
+        // 只對視窗尾端那一個詞算近音；前面已釘住的讀音不重跑。
+        let mut fuzzy_start = if start == 0 && self.edit.is_none() {
+            0
+        } else {
+            end.saturating_sub(1)
+        };
+        if start > 0 {
+            for seg in &display_segments {
+                if seg.start < fuzzy_start && fuzzy_start < seg.end {
+                    fuzzy_start = seg.start;
+                }
+            }
+        }
+        let mut fuzzy_prefix = String::new();
+        let mut fuzzy_suffix = String::new();
+        if start > 0 {
+            for seg in &display_segments {
+                if seg.end <= fuzzy_start {
+                    fuzzy_prefix.push_str(&seg.word);
+                } else if seg.start >= end {
+                    fuzzy_suffix.push_str(&seg.word);
+                }
+            }
+        }
+        let fuzzy_readings = readings[fuzzy_start..end].to_vec();
+        let near: Vec<Candidate> = self
+            .fuzzy_candidates(&fuzzy_readings)
+            .into_iter()
+            .map(|mut candidate| {
+                if start > 0 {
+                    candidate.surface =
+                        format!("{fuzzy_prefix}{}{fuzzy_suffix}", candidate.surface);
+                }
+                candidate.reading = reading.clone();
+                candidate
+            })
+            .collect();
         set.insert_before_unique(&literal, near);
         // 尾端差一個符號的完整詞：一般候選只是顯示，選了才改字。
         let phonetic = self.phonetic_candidates(&display_segments);
@@ -3602,6 +3968,99 @@ mod tests {
 
         edited.press(Key::new(KeyCode::Enter, None, false));
         assert_eq!(edited.commit(), want);
+    }
+
+    /// 長句逐鍵只重解尾巴視窗，不重跑整段。
+    #[test]
+    fn test_long_zh_rebuild_only_decodes_tail_window() {
+        let mut s = session();
+        for _ in 0..80 {
+            type_syllable(&mut s, "ㄕˋ");
+        }
+        assert_eq!(s.snapshot().preedit.chars().count(), 80);
+        assert_segments_cover(&s.snapshot());
+        let state = s.zh_window.as_ref().expect("長句要有視窗狀態");
+        assert!(state.span.0 > 0, "視窗不能從頭開始：{:?}", state.span);
+        assert_eq!(state.span.1, 80, "視窗要涵蓋尾巴");
+        assert!(
+            state.span.1 - state.span.0 <= ZH_WINDOW_SYLLABLES + ZH_WINDOW_CONTEXT + 4,
+            "每鍵只該解尾巴，實際範圍 {:?}",
+            state.span
+        );
+    }
+
+    /// 游標移到中間選字：視窗跟著游標，前後鄰居的 surface／keys 不變，
+    /// 候選清單與同一音節單獨輸入時相同。
+    #[test]
+    fn test_middle_selection_window_follows_cursor_and_keeps_neighbors() {
+        let mut s = session();
+        for _ in 0..40 {
+            type_syllable(&mut s, "ㄕˋ");
+        }
+        let before_units = s.units().to_vec();
+        assert_eq!(before_units.len(), 40);
+        s.set_zh_cell(20);
+        s.press(Key::new(KeyCode::Down, None, false));
+        let opened = s.snapshot();
+        assert!(
+            opened.candidates.iter().any(|c| c.surface == "乙"),
+            "候選要含同音字"
+        );
+        let target = s
+            .mixed_target
+            .as_ref()
+            .map(|target| s.unit_index_at_rune(target.rune_start))
+            .expect("↓ 要開單字 target");
+        let index = opened
+            .candidates
+            .iter()
+            .enumerate()
+            .find(|(at, candidate)| {
+                candidate.surface == "乙"
+                    && s.mixed_choices.get(*at).is_some_and(|choice| {
+                        choice
+                            .as_ref()
+                            .is_some_and(|choice| choice.syllable_edit.is_some())
+                    })
+            })
+            .map(|(at, _)| at)
+            .expect("乙 在候選中且走片段選字");
+        s.choose_candidate(index).expect("選乙");
+        let after = s.snapshot();
+        assert_eq!(after.preedit.chars().count(), 40, "只換一個字");
+        assert_eq!(s.units()[target].surface, "乙");
+        for (at, (before, after)) in before_units.iter().zip(s.units()).enumerate() {
+            if at == target {
+                continue;
+            }
+            assert_eq!(
+                before.surface, after.surface,
+                "第 {at} 個 unit surface 被改"
+            );
+            assert_eq!(before.keys, after.keys, "第 {at} 個 unit keys 被改");
+        }
+        let state = s.zh_window.as_ref().expect("選字後仍有視窗狀態");
+        assert!(
+            state.span.0 <= 20 && 20 < state.span.1,
+            "視窗要跟著游標：{:?}",
+            state.span
+        );
+
+        // 同一個 target 的候選清單只由該音節的 keys 決定，與組字長度無關。
+        let mut short = session();
+        type_syllable(&mut short, "ㄕˋ");
+        short.press(Key::new(KeyCode::Down, None, false));
+        let long_list: Vec<&str> = opened
+            .candidates
+            .iter()
+            .map(|c| c.surface.as_str())
+            .collect();
+        let short_list: Vec<&str> = short
+            .candidates()
+            .iter()
+            .map(|c| c.surface.as_str())
+            .collect();
+        assert_eq!(long_list, short_list, "長短組字的 target 候選要一致");
     }
 
     /// 中間 Backspace 與 Delete 各自刪對位置，重建後片段仍連續。

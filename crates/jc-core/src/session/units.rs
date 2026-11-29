@@ -113,6 +113,21 @@ impl Session {
         }
     }
 
+    /// 已完成音節的 unit 不變時，只把未完成注音接回尾端。
+    pub(super) fn append_pending_units(&mut self, completed: usize) {
+        self.units.truncate(completed);
+        self.unit_spans.truncate(completed);
+        let mut at = self.unit_spans.last().map_or(0, |&(_, end)| end);
+        if !self.pending.is_empty() {
+            for item in self.pending_units() {
+                let len = item.unit.keys.len();
+                self.unit_spans.push((at, at + len));
+                self.units.push(item.unit);
+                at += len;
+            }
+        }
+    }
+
     /// 目前的顯示字元 provenance。
     pub fn units(&self) -> &[DisplayUnit] {
         &self.units

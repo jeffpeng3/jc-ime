@@ -30,6 +30,14 @@ const ASCII_SENTENCE: &str =
 /// 引擎實際轉出的完整句（臺灣字形）。
 const EXPECTED_ZH: &str = "今天天氣很好我想去臺北車站附近吃午餐順便買一杯咖啡";
 
+/// 80 個音節的長句，只用前 N 個音節量長度曲線。
+const LONG_ZH_READINGS: &str = "ㄐㄧㄣ ㄊㄧㄢ ㄊㄧㄢ ㄑㄧˋ ㄏㄣˇ ㄏㄠˇ ㄨㄛˇ ㄒㄧㄤˇ ㄑㄩˋ \
+    ㄊㄞˊ ㄅㄟˇ ㄔㄜ ㄓㄢˋ ㄈㄨˋ ㄐㄧㄣˋ ㄔ ㄨˇ ㄘㄢ ㄕㄨㄣˋ ㄅㄧㄢˋ ㄇㄞˇ ㄧ ㄅㄟ \
+    ㄎㄚ ㄈㄟ ㄇㄧㄥˊ ㄊㄧㄢ ㄗㄠˇ ㄕㄤˋ ㄨㄛˇ ㄇㄣˊ ㄧ ㄑㄧˇ ㄉㄚ ㄐㄧㄝˊ ㄩㄣˋ ㄉㄠˋ \
+    ㄍㄨㄥ ㄙ ㄎㄞ ㄏㄨㄟˋ ㄊㄠˇ ㄌㄨㄣˋ ㄒㄧㄣ ㄉㄜ ㄓㄨㄢ ㄢˋ ㄐㄧˋ ㄏㄨㄚˋ ㄒㄧㄚˋ ㄍㄜ \
+    ㄒㄧㄥ ㄑㄧ ㄙㄢ ㄕˋ ㄆㄥˊ ㄧㄡˇ ㄉㄜ ㄕㄥ ㄖˋ ㄨㄢˇ ㄕㄤˋ ㄩㄝ ㄗㄞˋ ㄘㄢ ㄊㄧㄥ ㄔ \
+    ㄈㄢˋ ㄎㄢˋ ㄉㄧㄢˋ ㄧㄥˇ ㄓㄜˋ ㄐㄧㄢˋ ㄕˋ ㄓㄣ ㄉㄜ ㄏㄣˇ ㄓㄨㄥˋ ㄧㄠˋ ㄛ";
+
 fn repeats(name: &str, default: usize) -> usize {
     std::env::var(name)
         .ok()
@@ -227,6 +235,7 @@ fn main() {
         .map(|value| value != "0")
         .unwrap_or(false);
     if !ja_only {
+        measure_length_curve();
         measure_full_sentence_latency();
     }
     measure_ja_prefix_latency();
@@ -333,6 +342,94 @@ fn measure_english_spelling_latency() {
     }
     println!("[en D 注音 su3cl3] n={repeats} corrections={zh_calls} preedit={zh_preedit:?}");
     print_summary("  每鍵 press", &zh_key.summary());
+}
+
+/// 長度曲線：同一句取前 5／10／20／40／80 個音節，量每鍵、↓ 開窗與選字。
+fn measure_length_curve() {
+    let Some(root) = jc_testdata::root() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let data = jc_engine::loader::load_engine_data(&root).expect("載入引擎資料");
+    if std::env::var("JC_BENCH_MODEL")
+        .map(|value| value.eq_ignore_ascii_case("off"))
+        .unwrap_or(false)
+    {
+        jc_engine::loader::disable_select_model();
+    }
+    let syllables: Vec<&str> = LONG_ZH_READINGS.split_whitespace().collect();
+    assert_eq!(syllables.len(), 80, "長句音節數");
+    let repeats = repeats("JC_BENCH_CURVE_REPEATS", 20);
+    // 先把選字模型與詞典快取加熱，曲線只反映長度差異。
+    let warm_keys = zh_keys(&syllables.join(" "));
+    let mut warm = session(&data);
+    for ch in warm_keys.chars() {
+        warm.press(Key::char(ch, false));
+    }
+    print_model_stats("曲線暖機後");
+    println!("\n== 長度曲線（真實引擎路徑，release，n={repeats}） ==");
+    println!(
+        "{:>4} {:>6} {:>10} {:>10} {:>12} {:>12} {:>12} {:>10} {:>10}",
+        "音節",
+        "字數",
+        "每鍵p50",
+        "每鍵p95",
+        "最後一鍵p50",
+        "↓開窗p50",
+        "選字p50",
+        "選字p95",
+        "整句p50"
+    );
+    for &length in &[5usize, 10, 20, 40, 80] {
+        let readings = syllables[..length].join(" ");
+        let keys = zh_keys(&readings);
+        let mut per_key = Samples::default();
+        let mut last_key = Samples::default();
+        let mut down_open = Samples::default();
+        let mut choose = Samples::default();
+        let mut whole = Samples::default();
+        let mut last_preedit = String::new();
+        for _ in 0..repeats {
+            let mut s = session(&data);
+            let started_all = Instant::now();
+            let mut last_elapsed = Duration::ZERO;
+            for ch in keys.chars() {
+                let started = Instant::now();
+                s.press(Key::char(ch, false));
+                let elapsed = started.elapsed();
+                per_key.push(elapsed);
+                last_elapsed = elapsed;
+            }
+            last_key.push(last_elapsed);
+            let started = Instant::now();
+            let snapshot = s.press(down());
+            down_open.push(started.elapsed());
+            last_preedit = snapshot.preedit;
+            assert!(!s.candidates().is_empty(), "↓ 要開候選窗");
+            let started = Instant::now();
+            s.choose_candidate(0).expect("選第一項");
+            choose.push(started.elapsed());
+            whole.push(started_all.elapsed());
+        }
+        let key_summary = per_key.summary();
+        let last_summary = last_key.summary();
+        let down_summary = down_open.summary();
+        let choose_summary = choose.summary();
+        let whole_summary = whole.summary();
+        println!(
+            "{:>4} {:>6} {:>9.3} {:>9.3} {:>11.3} {:>11.3} {:>11.3} {:>9.3} {:>9.3}",
+            length,
+            last_preedit.chars().count(),
+            ms(key_summary.p50),
+            ms(key_summary.p95),
+            ms(last_summary.p50),
+            ms(down_summary.p50),
+            ms(choose_summary.p50),
+            ms(choose_summary.p95),
+            ms(whole_summary.p50),
+        );
+    }
+    print_model_stats("曲線後");
 }
 
 fn measure_full_sentence_latency() {

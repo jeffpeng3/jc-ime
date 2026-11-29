@@ -343,6 +343,31 @@ pub(super) struct MixedTarget {
     pub(super) zhuyin: bool,
 }
 
+/// 上一次注音重建的完整結果，供下一次只重解尾巴視窗。
+///
+/// `readings` 與 `segments` 是整段組字的讀音與顯示片段；視窗外的片段直接
+/// 沿用，不再送進解碼器。結構性編輯（中間插入／刪除）讓前後讀音對不上時
+/// 退回整段解碼。
+#[derive(Debug, Clone)]
+pub(super) struct ZhWindowState {
+    pub(super) readings: Vec<String>,
+    pub(super) segments: Vec<crate::decode::Seg>,
+    pub(super) locks: Locks,
+    /// 已完成音節的顯示 unit 數；未完成注音每次重按時另外接上。
+    pub(super) unit_count: usize,
+    /// 已完成音節的片段數；未完成注音每次重按時另外接上。
+    pub(super) segment_count: usize,
+    /// 最後一次實際送去解碼的音節範圍。
+    #[allow(dead_code)] // 只給單元測試檢查視窗大小。
+    pub(super) span: (usize, usize),
+}
+
+/// 每鍵只重解尾巴（或游標附近）幾個音節。
+pub(super) const ZH_WINDOW_SYLLABLES: usize = 4;
+
+/// 視窗左右再多帶幾個已釘住的音節當語言模型上下文。
+pub(super) const ZH_WINDOW_CONTEXT: usize = 2;
+
 /// 候選套用時，`span` 指向哪一份按鍵流。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum KeySource {
@@ -553,6 +578,10 @@ pub struct Session {
     /// 讀音會重跑最多 16 次完整解碼。快取只在讀音、詞典或模糊音設定變動時
     /// 失效，結果與重算完全相同。
     pub(super) fuzzy_cache: RefCell<Option<(Vec<String>, Vec<Candidate>)>>,
+    /// 上一次注音重建的讀音與片段；下一次只重解尾巴視窗，前面釘住。
+    pub(super) zh_window: Option<ZhWindowState>,
+    /// 排序資料變了，下一次重建必須重新解碼（但仍保留前後釘住的片段）。
+    pub(super) zh_window_dirty: bool,
     /// 日文待選結果的快照；提交時用來依文節學習。
     pub(super) last_ja_results: Vec<JaResult>,
     /// 混合模式的英數按鍵推斷。
@@ -747,6 +776,8 @@ impl Session {
             zh_pending_caps: String::new(),
             zh_run_breaks: Vec::new(),
             fuzzy_cache: RefCell::new(None),
+            zh_window: None,
+            zh_window_dirty: false,
             ja_run: false,
             ja_run_keys: String::new(),
             ja_delete_surface: None,
@@ -1422,6 +1453,7 @@ impl Session {
         self.personal.accept_learning();
         let undone = self.personal.undo_language_note();
         if undone {
+            self.zh_window_dirty = true;
             // 排名資料變了，已鎖定的文節不能沿用；重建時重新轉換。
             if let Some(live) = &mut self.live {
                 live.reset();
@@ -1437,6 +1469,7 @@ impl Session {
         let changed = self.personal.forget(word);
         if changed {
             self.highlighted = 0;
+            self.zh_window_dirty = true;
         }
         changed
     }

@@ -500,6 +500,44 @@ impl Composition {
         self.rematch_marks();
     }
 
+    /// 只換掉尾端未完成注音的顯示片段；已完成片段與所有權不動。
+    ///
+    /// `cursor` 是新的 rune 游標；超過長度時夾在結尾。讀音與片段沒變時
+    /// 逐鍵重建不必重跑 `replace_segments` 與所有權比對。
+    pub(crate) fn replace_zh_pending_tail(&mut self, pending: &str, cursor: usize) {
+        let rune_len = crate::output::rune_len(&self.text);
+        let tail = self
+            .segments
+            .last()
+            .filter(|segment| {
+                segment.lang == Lang::Zh
+                    && segment.units == 0
+                    && segment.reading.is_empty()
+                    && segment.span.end == rune_len
+            })
+            .cloned();
+        let prefix = tail.as_ref().map_or(rune_len, |segment| segment.span.start);
+        let bytes = byte_at_rune(&self.text, prefix);
+        let mut text = String::with_capacity(bytes + pending.len());
+        text.push_str(&self.text[..bytes]);
+        text.push_str(pending);
+        if tail.is_some() {
+            self.segments.pop();
+        }
+        let pending_len = crate::output::rune_len(pending);
+        if pending_len > 0 {
+            self.segments.push(CompSegment::new(
+                prefix..prefix + pending_len,
+                "",
+                0,
+                Lang::Zh,
+                Owner::Auto,
+            ));
+        }
+        self.text = text;
+        self.cursor = cursor.min(prefix + pending_len);
+    }
+
     /// 回傳目前所有連續的 `Auto` 區段。
     ///
     /// 只在同一語言、相鄰、而且都有讀音單位時連成一段；`User` 片段、字面
