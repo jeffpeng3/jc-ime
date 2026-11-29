@@ -510,27 +510,6 @@ impl NeuralRuntime {
         }
     }
 
-    /// 送出請求但不等結果；回傳的回應通道由呼叫端輪詢。
-    ///
-    /// worker 本身仍會丟掉佇列中較舊的請求；single-flight 模式由呼叫端保證
-    /// 同時最多一筆。
-    pub fn start(
-        &self,
-        request: &NeuralRequest,
-    ) -> Result<mpsc::Receiver<Result<String, NeuralError>>, NeuralError> {
-        let (reply, rx) = mpsc::channel();
-        let job = Job {
-            request: request.clone(),
-            reply,
-        };
-        self.tx
-            .lock()
-            .map_err(|_| NeuralError::Unavailable("worker 鎖壞掉".to_string()))?
-            .send(job)
-            .map_err(|_| NeuralError::Unavailable("worker 已結束".to_string()))?;
-        Ok(rx)
-    }
-
     /// 目前的統計快照。
     pub fn stats(&self) -> NeuralStatsSnapshot {
         self.stats

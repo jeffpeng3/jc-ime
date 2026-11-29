@@ -7,8 +7,8 @@ use jc_core::zh::fuzzy;
 
 use crate::profiles::fresh_settings;
 use crate::settings::{
-    hidden_specs, language_specs, model_specs, read, save, specs, FileState, SetCode, SetError,
-    Settings, SettingsError, SCHEMA_VERSION,
+    hidden_specs, language_specs, model_specs, read, recover, save, specs, FileState, SetCode,
+    SetError, Settings, SettingsError, SCHEMA_VERSION,
 };
 use crate::{load, quarantine, ProfileAction, MODEL_RESIDENCY_DUAL_MB, MODEL_RESIDENCY_SINGLE_MB};
 
@@ -611,6 +611,38 @@ fn test_corrupt_file_is_reported_and_can_be_quarantined() {
         assert_eq!(read_text(&moved), body);
         assert_eq!(read(&path, "linux").state, FileState::Missing);
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_recover_quarantines_empty_file_and_rebuilds() {
+    let dir = tmpdir("recover-empty");
+    let path = dir.join("settings.json");
+    // 0 byte 檔會被當成壞檔；復原要保留舊檔並讓存檔重新可用。
+    write_settings(&path, "");
+    let report = read(&path, "linux");
+    assert_eq!(report.state, FileState::Corrupt, "0 byte 視為壞檔");
+    assert!(report.error.is_some());
+
+    let recovered = recover(&path, "linux").expect("隔離壞檔");
+    assert_eq!(recovered.state, FileState::Missing);
+    assert!(recovered.error.is_none(), "復原後不該再有讀取錯誤");
+    assert!(!path.exists(), "壞檔已改名，原路徑要空出來給預設值");
+    let quarantined: Vec<_> = fs::read_dir(&dir)
+        .expect("列目錄")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"))
+        .collect();
+    assert_eq!(quarantined.len(), 1, "壞檔要原樣保留一份");
+
+    let mut rebuilt = recovered.settings;
+    rebuilt
+        .set("selection", crate::STATISTICAL, "linux")
+        .expect("設定項目");
+    save(&path, &rebuilt).expect("復原後要能重建設定檔");
+    let after = read(&path, "linux");
+    assert_eq!(after.state, FileState::Ok);
+    assert_eq!(after.settings.selection, crate::STATISTICAL);
     let _ = fs::remove_dir_all(&dir);
 }
 

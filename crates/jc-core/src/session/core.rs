@@ -390,10 +390,7 @@ impl Session {
         // 被當成音節分隔（`ji3 hello` 曾變成 `我he lぉ`）。
         if self.zh_lane && self.zh_space_closed {
             self.zh_space_closed = false;
-            if let Some(span) = self.flush_zh_lane_for_mixed() {
-                self.literal_spans.push(LiteralSpan::new(span.0, span.1));
-                self.rebuild();
-            }
+            self.flush_zh_lane_for_mixed();
         }
         // 選取模式中 j／k 換前後一個候選；其他時候 j／k 仍是注音鍵。
         if self.in_zh_lane()
@@ -464,6 +461,27 @@ impl Session {
         self.candidate_window = false;
         if !window {
             self.highlighted = 0;
+        }
+        // 注音 lane 遇到撇號：先交回已完成音節，再把鍵盤上的中文標點接在
+        // 後面。撇號不是注音鍵，整段重播會讓混打把 `u ek7m,4'` 當成英數
+        // 字面，整段退成原始按鍵。其他標點仍走 router，與批次轉換一致。
+        if self.in_zh_lane() && ch == '\'' && !self.mixed_zh_lane_continues(ch) {
+            self.flush_zh_lane_for_mixed();
+            let text = self
+                .zh
+                .keyboard()
+                .punct(ch)
+                .map(str::to_string)
+                .unwrap_or_else(|| ch.to_string());
+            let start = self.ascii.typed().len();
+            self.ascii.seed_literal(&text);
+            let end = self.ascii.typed().len();
+            if start < end {
+                self.literal_spans.push(LiteralSpan::new(start, end));
+            }
+            self.cursor_rune = Self::MIXED_CURSOR_END;
+            self.rebuild();
+            return;
         }
         // 符號與表情選單改由外殼或公開 API 開啟；一般標點與等號照字面。
         // P1：先問 router。只有單一 `Claim` 或單一參與者時直接跑該 lane；
@@ -837,9 +855,9 @@ impl Session {
 
     /// 把純注音組字整段交回混打管線，不附加額外按鍵。
     ///
-    /// 回傳字面段在重播按鍵流裡的位元組範圍；呼叫端可把它記進
-    /// `literal_spans`，避免重建時被混打規劃當成片段之間的停頓吃掉。
-    pub(super) fn flush_zh_lane_for_mixed(&mut self) -> Option<(usize, usize)> {
+    /// 字面段在重播按鍵流裡的位元組範圍由這個函式自己記進 `literal_spans`，
+    /// 避免重建時被混打規劃當成片段之間的停頓吃掉；呼叫端不可能漏記。
+    pub(super) fn flush_zh_lane_for_mixed(&mut self) {
         let mut keys = self.zh_keys_for_range(0, self.syllables.len());
         keys.push_str(&self.zh_pending_keys);
         let literal_start = keys.len();
@@ -872,10 +890,12 @@ impl Session {
         self.pending_tone = None;
         self.ascii.replay(&keys, &self.lexicon);
         self.literal_spans.clear();
+        if literal_start < literal_end && literal_end <= self.ascii.typed().len() {
+            self.literal_spans
+                .push(LiteralSpan::new(literal_start, literal_end));
+        }
         self.cursor_rune = Self::MIXED_CURSOR_END;
         self.rebuild();
-        (literal_start < literal_end && literal_end <= self.ascii.typed().len())
-            .then_some((literal_start, literal_end))
     }
 
     /// 候選視窗開啟時，選字鍵選取目前頁的第幾項。

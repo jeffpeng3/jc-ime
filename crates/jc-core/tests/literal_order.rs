@@ -146,6 +146,50 @@ fn trailing_literal_stays_after_zh_segment() {
     assert_order(&mut s, "你好aa", &["su3", "cl3", "a", "a"], "尾端字面");
 }
 
+/// 注音 lane 之後打撇號或反引號都不得把整段退成原始按鍵。
+///
+/// 實機：`u ek7m,4` → 一個月；直接打 `'` 曾整段退成 `u ek7m,4'`。反引號
+/// 前導路徑也要保留已轉換的文字。
+#[test]
+fn symbol_prefix_after_zh_lane_keeps_converted_text() {
+    let Some(mut s) = real_zh_session() else {
+        return;
+    };
+    type_keys(&mut s, "u ek7m,4");
+    assert_eq!(s.preedit(), "一個月", "注音組字");
+    type_keys(&mut s, "'");
+    let after = s.preedit();
+    assert_ne!(after, "u ek7m,4'", "不得退化成原始按鍵");
+    assert!(
+        after.starts_with("一個月"),
+        "標點之後仍要保留轉換結果：{after:?}"
+    );
+    assert_eq!(surfaces(&s), after, "units 順序要等於 preedit");
+    assert_eq!(s.commit(), after, "commit 順序要等於 preedit");
+
+    // 反引號路徑：注音 lane 裡的空白要先由 flush 記進 literal_spans，
+    // 下一個前導鍵重整畫面才不會把整段退成原始按鍵。
+    let mut backtick = real_zh_session().expect("詞庫");
+    type_keys(&mut backtick, "u ek7m,4");
+    type_keys(&mut backtick, " ");
+    assert_eq!(backtick.preedit(), "一個月 ", "注音 lane 的字面空白");
+    type_keys(&mut backtick, "`");
+    let after_backtick = backtick.preedit();
+    assert!(
+        after_backtick.starts_with("一個月 "),
+        "反引號不得弄掉已轉換的文字：{after_backtick:?}"
+    );
+    type_keys(&mut backtick, "'");
+    let after = backtick.preedit();
+    assert_ne!(after, "u ek7m,4 `'", "不得退化成原始按鍵");
+    assert!(
+        after.starts_with("一個月 "),
+        "前導鍵之後仍要保留轉換結果：{after:?}"
+    );
+    assert_eq!(surfaces(&backtick), after, "units 順序要等於 preedit");
+    assert_eq!(backtick.commit(), after, "commit 順序要等於 preedit");
+}
+
 #[test]
 fn ja_path_keeps_literal_order() {
     let Some(mut s) = real_ja_session() else {

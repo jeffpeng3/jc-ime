@@ -1534,6 +1534,20 @@ pub fn quarantine_now(path: &Path) -> io::Result<PathBuf> {
     quarantine(path, &utc_stamp(SystemTime::now()))
 }
 
+/// 隔離無法解析的設定檔並重新讀取，讓呼叫端重建預設值。
+///
+/// 只有 [`FileState::Corrupt`] 會動到檔案；壞檔改名保留為
+/// `settings.json.corrupt-<stamp>` 後回傳 [`FileState::Missing`] 的報告。
+/// 其他狀態原樣回傳。
+pub fn recover(path: &Path, goos: &str) -> io::Result<Report> {
+    let report = read(path, goos);
+    if report.state != FileState::Corrupt {
+        return Ok(report);
+    }
+    quarantine_now(&report.path)?;
+    Ok(read(path, goos))
+}
+
 fn utc_stamp(now: SystemTime) -> String {
     let seconds = now
         .duration_since(UNIX_EPOCH)

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use jc_settings::{
-    read, save, Chord, ChordError, FileState, ProfileAction, Settings, SettingsError,
+    read, recover, save, Chord, ChordError, FileState, ProfileAction, Settings, SettingsError,
 };
 
 use crate::data::DataStatus;
@@ -109,7 +109,21 @@ impl SettingsView {
     pub fn load(options: &LaunchOptions) -> Self {
         let goos = current_goos();
         let mut report = read(&options.settings_path, goos);
-        let mut notes = report.notes;
+        let mut notes = std::mem::take(&mut report.notes);
+        if report.state == FileState::Corrupt {
+            // 壞檔先改名保留，再重建預設值；不能讓無法解析的內容把設定
+            // 程式鎖成唯讀。0 byte 檔也走這條路。
+            match recover(&options.settings_path, goos) {
+                Ok(recovered) => {
+                    notes.push("設定檔無法解析，已改名保留並重建預設值。".to_string());
+                    report = recovered;
+                    notes.extend(std::mem::take(&mut report.notes));
+                }
+                Err(err) => {
+                    notes.push(format!("無法隔離損壞的設定檔：{err}；本次不會寫入。"));
+                }
+            }
+        }
         let mut file_state = report.state;
         if file_state == FileState::Missing
             && report.error.is_none()
@@ -657,14 +671,25 @@ mod tests {
     }
 
     #[test]
-    fn test_corrupt_file_is_not_overwritten() {
+    fn test_corrupt_file_is_quarantined_and_rebuilt() {
         let dir = TempDir::new("corrupt");
         fs::write(dir.0.join("settings.json"), b"{not json").expect("寫入壞檔");
         let mut view = view(&dir);
-        assert!(!view.editable());
+        assert!(view.editable(), "壞檔隔離後要能重建，不能鎖成唯讀");
         view.apply_bool("esc-clear", false);
-        let bytes = fs::read(dir.0.join("settings.json")).expect("讀回壞檔");
-        assert_eq!(bytes, b"{not json", "壞檔不可被覆寫");
+        let bytes = fs::read(dir.0.join("settings.json")).expect("讀回重建檔");
+        assert_ne!(bytes, b"{not json", "原路徑要換成可解析的設定");
+        let kept: Vec<_> = fs::read_dir(&dir.0)
+            .expect("列目錄")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"))
+            .collect();
+        assert_eq!(kept.len(), 1, "壞檔要原樣保留一份");
+        assert_eq!(
+            fs::read(kept[0].path()).expect("讀回壞檔"),
+            b"{not json",
+            "隔離檔內容不變"
+        );
     }
 
     #[test]

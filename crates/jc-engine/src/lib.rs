@@ -11,7 +11,7 @@
 //! [`Registry`] 只放 metadata 與一個 `SessionFactory`，兩者都是 `Send + Sync`。
 //! 這樣既不需要改 jc-core，也讓 Mutex 臨界區完全避開 `engineDo` 的長計算。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -80,14 +80,20 @@ pub type SessionFactory = Arc<dyn Fn() -> Session + Send + Sync>;
 /// drain watcher 的 polling 間隔。
 const DRAIN_POLL: Duration = Duration::from_millis(50);
 
+/// 每條 session 保留的請求數上限。
+///
+/// replay 只需要最近一段組字狀態；長時間連線不能讓 log 無限成長。
+const SESSION_LOG_CAPACITY: usize = 4096;
+
 /// 一條 session 的共享 metadata。真正的 `Session` 在持有它的 worker 裡。
 #[derive(Debug, Clone)]
 struct SessionMeta {
     owner: ConnId,
     composing: bool,
     last_active: Instant,
-    /// 已處理過的請求。連線重開、generation 改變時供上層重播（replay 載體）。
-    log: Vec<Request>,
+    /// 已處理過的請求。連線重開、generation 改變時供上層重播（replay 載體）；
+    /// 超過 [`SESSION_LOG_CAPACITY`] 時丟掉最舊的請求。
+    log: VecDeque<Request>,
 }
 
 /// 全行程共享的引擎狀態。Mutex 臨界區只有 metadata 讀寫與旗標切換，
@@ -416,7 +422,7 @@ impl Engine {
                     owner: DEFAULT_CONN,
                     composing: false,
                     last_active: Instant::now(),
-                    log: Vec::new(),
+                    log: VecDeque::new(),
                 },
             );
         }
@@ -527,7 +533,7 @@ impl Engine {
     pub fn session_log(&self, session: u64) -> Vec<Request> {
         let registry = lock(&self.shared);
         match registry.meta.get(&session) {
-            Some(meta) if meta.owner == self.conn => meta.log.clone(),
+            Some(meta) if meta.owner == self.conn => meta.log.iter().cloned().collect(),
             _ => Vec::new(),
         }
     }
@@ -537,12 +543,12 @@ impl Engine {
     /// 重播是跨連線搬移組字狀態：直接從 registry 拿 log，不走 [`Self::session_log`]
     /// 的連線歸屬檢查。歸屬檢查只擋外部讀取，不擋引擎自己把 log 放進新 session。
     pub fn replay_into(&mut self, from: u64, to: u64) -> Vec<Response> {
-        let log = {
+        let log: Vec<Request> = {
             let registry = lock(&self.shared);
             registry
                 .meta
                 .get(&from)
-                .map(|meta| meta.log.clone())
+                .map(|meta| meta.log.iter().cloned().collect())
                 .unwrap_or_default()
         };
         let keymap = lock(&self.shared).settings_keymap.clone();
@@ -900,7 +906,7 @@ impl Engine {
                 owner: self.conn,
                 composing: false,
                 last_active: Instant::now(),
-                log: Vec::new(),
+                log: VecDeque::new(),
             },
         );
     }
@@ -969,12 +975,12 @@ impl Engine {
             return ownership_error();
         };
         if let Some(request) = request {
-            lock(&self.shared)
-                .meta
-                .get_mut(&id)
-                .expect("歸屬檢查已通過")
-                .log
-                .push(request);
+            let mut registry = lock(&self.shared);
+            let log = &mut registry.meta.get_mut(&id).expect("歸屬檢查已通過").log;
+            if log.len() == SESSION_LOG_CAPACITY {
+                log.pop_front();
+            }
+            log.push_back(request);
         }
         let response = f(session);
         let composing = !session.preedit().is_empty();
@@ -2309,6 +2315,20 @@ mod tests {
         assert_eq!(replies.len(), 2);
         // 第一條連線的 log 對第二條不可見（歸屬檢查）。
         assert!(conn.session_log(from).is_empty());
+    }
+
+    /// 長時間連線的請求 log 不能無限成長；只保留最近 `SESSION_LOG_CAPACITY` 筆。
+    #[test]
+    fn session_log_is_bounded() {
+        let mut engine = Engine::new();
+        hello(&mut engine);
+        for _ in 0..(SESSION_LOG_CAPACITY + 16) {
+            engine.handle(Request::Key {
+                key: Key::char('a', false),
+            });
+        }
+        let id = engine.session_ids()[0];
+        assert_eq!(engine.session_log(id).len(), SESSION_LOG_CAPACITY);
     }
 
     /// 建一個 replay 測試用的引擎；所有連線共用同一份注音詞典。

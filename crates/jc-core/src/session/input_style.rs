@@ -627,7 +627,7 @@ impl Session {
         self.edit = None;
         self.highlighted = 0;
         if self.in_zh_lane() {
-            let _ = self.flush_zh_lane_for_mixed();
+            self.flush_zh_lane_for_mixed();
             self.ascii.seed_literal("`");
             self.cursor_rune = Self::MIXED_CURSOR_END;
             self.rebuild();

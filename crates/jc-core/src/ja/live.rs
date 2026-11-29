@@ -167,34 +167,6 @@ impl Statistical {
 pub trait NeuralGate {
     /// 判斷是否採用神經輸出。
     fn adopt(&self, request: &GateRequest<'_>) -> Option<String>;
-
-    /// 非同步送出一次請求；已有推論在跑或不需要模型時回傳 `false`。
-    fn start(&self, _request: &GateRequest<'_>) -> bool {
-        false
-    }
-
-    /// 取出已完成的非同步結果；還沒完成時回傳 `None`。
-    fn take(&self) -> Option<FlightResult> {
-        None
-    }
-
-    /// 是否還有推論在跑。
-    fn busy(&self) -> bool {
-        false
-    }
-}
-
-/// 一次非同步推論的完成結果。
-#[derive(Debug, Clone)]
-pub struct FlightResult {
-    /// 送出時的 generation。
-    pub generation: u64,
-    /// 送出時的讀音前綴。
-    pub reading: String,
-    /// 通過驗證的輸出；`None` 代表跳過、逾時或拒絕。
-    pub surface: Option<String>,
-    /// 推論耗時。
-    pub elapsed: Duration,
 }
 
 /// 一次神經採用的請求。
@@ -388,11 +360,6 @@ pub struct Config {
     /// 非同步補正的推論預算；模型超過這個時間就丟棄結果，維持統計輸出。
     /// 0 表示不檢查，只用於 [`NeuralTiming::Deferred`]。
     pub neural_budget: Duration,
-    /// single-flight：同時最多一個推論，完成後套用到送出的讀音前綴。
-    ///
-    /// 開啟時忽略長度／邊界／停頓觸發，每一鍵都會先顯示統計結果，模型在
-    /// 背景跑；期間的新輸入只增加尾巴，不排隊。
-    pub neural_flight: bool,
     /// 逐鍵部分預覽：每個新單位先顯示可確定的前綴與かな尾巴，停頓只補完
     /// 最後一個文節。
     ///
@@ -407,9 +374,6 @@ pub struct Config {
     pub prefix_cache: bool,
     /// 前綴快取保留幾個文節不進快取，預設 1。
     pub cache_keep: usize,
-    /// 非同步回應只要求「目前讀音仍以送出前綴開頭」；`false` 時要求
-    /// generation 完全相同。
-    pub flight_append: bool,
     /// 神經採用器；`None` 時逐字路徑完全不呼叫模型，行為與關閉相同。
     ///
     /// 由 [`crate::session::neural::live_gate`] 依 `ja_neural` 建立；只有
@@ -434,11 +398,9 @@ impl std::fmt::Debug for Config {
             .field("neural_scope", &self.neural_scope)
             .field("neural_timing", &self.neural_timing)
             .field("neural_budget", &self.neural_budget)
-            .field("neural_flight", &self.neural_flight)
             .field("deferred_sentence", &self.deferred_sentence)
             .field("prefix_cache", &self.prefix_cache)
             .field("cache_keep", &self.cache_keep)
-            .field("flight_append", &self.flight_append)
             .finish_non_exhaustive()
     }
 }
@@ -459,11 +421,9 @@ impl Default for Config {
             neural_scope: NeuralScope::Clause,
             neural_timing: NeuralTiming::Deferred,
             neural_budget: Duration::from_millis(35),
-            neural_flight: false,
             deferred_sentence: true,
             prefix_cache: false,
             cache_keep: 1,
-            flight_append: true,
             neural: None,
             clock: None,
         }
@@ -605,21 +565,6 @@ impl PrefixCache {
     }
 }
 
-/// 一次 single-flight 推論的送出狀態。
-#[derive(Debug, Clone)]
-struct FlightRequest {
-    /// 送出時的完整前綴讀音（快取＋尾巴）。
-    prefix: String,
-    /// 送出的未快取尾巴讀音。
-    reading: String,
-    /// 尾巴的讀音單位數。
-    units: usize,
-    /// 尾巴的統計詞面。
-    statistical: String,
-    /// 尾巴的統計成本。
-    cost: i32,
-}
-
 /// 最後一個未鎖定文節的統計基線與文脈。
 #[derive(Debug, Clone)]
 struct ClauseRequest {
@@ -687,8 +632,6 @@ pub struct Controller {
     provisional: bool,
     /// 前綴快取：已轉換的讀音前綴與文字。
     cache: PrefixCache,
-    /// 等待中的 single-flight 推論。
-    flight: Option<FlightRequest>,
     /// 使用者固定的片段；重轉時不變。
     user_segments: Vec<UserSegment>,
     /// 最近一次統計結果的總成本。
@@ -726,7 +669,6 @@ impl Controller {
             pending_neural: None,
             provisional: false,
             cache: PrefixCache::default(),
-            flight: None,
             user_segments: Vec::new(),
             last_cost: 0.0,
             last_score: 0.0,
@@ -1225,7 +1167,6 @@ impl Controller {
         self.pending_neural = None;
         self.provisional = false;
         self.cache = PrefixCache::default();
-        self.flight = None;
         self.user_segments.clear();
     }
 
@@ -2004,13 +1945,6 @@ impl Controller {
         self.last_cost = result.cost;
         self.last_score = result.score;
         let mut clauses = result.clauses;
-        if self.flight.is_some() {
-            // 推論中：統計結果只當畫面，不快取，讓送出的前綴保持可套用。
-            self.tail = clauses;
-            let plan = self.publish(0, self.last_cost, self.last_score);
-            self.pump_flight(true);
-            return plan;
-        }
         let keep = self.cfg.cache_keep.min(clauses.len());
         let cache_n = clauses.len() - keep;
         let tail = clauses.split_off(cache_n);
@@ -2022,137 +1956,7 @@ impl Controller {
             .map(clause_reading)
             .collect::<String>();
         self.tail = tail;
-        let plan = self.publish(0, self.last_cost, self.last_score);
-        self.pump_flight(true);
-        plan
-    }
-
-    /// 輪詢 single-flight 結果；套用後回傳新的顯示計畫。
-    pub fn poll_flight(&mut self) -> Option<Plan> {
-        if !self.cfg.neural_flight {
-            return None;
-        }
-        self.pump_flight(true)
-    }
-
-    /// 取出結果、套用，並在需要時再送一次。
-    fn pump_flight(&mut self, start_new: bool) -> Option<Plan> {
-        let gate = self.cfg.neural.clone()?;
-        let mut plan = None;
-        if let Some(result) = gate.take() {
-            plan = self.apply_flight(result);
-        }
-        if start_new && !gate.busy() {
-            self.start_flight();
-        }
-        plan
-    }
-
-    /// 送出目前未快取尾巴的推論；已有請求時不做事。
-    fn start_flight(&mut self) {
-        let Some(gate) = self.cfg.neural.clone() else {
-            return;
-        };
-        if gate.busy() || self.tail.is_empty() {
-            return;
-        }
-        let reading: String = self.tail.iter().map(clause_reading).collect();
-        if reading.is_empty() {
-            return;
-        }
-        let mut ctx = self.ctx.clone();
-        ctx.left = format!("{}{}", self.cache.text(), ctx.left);
-        let Ok(statistical) = self.conv.statistical(&reading, &ctx) else {
-            return;
-        };
-        if statistical.result.clauses.is_empty() {
-            return;
-        }
-        let baseline = statistical.result.surface();
-        let units: usize = self.tail.iter().map(clause_units).sum();
-        let prefix = format!("{}{}", self.cache.reading, reading);
-        let request = GateRequest {
-            reading: &reading,
-            left: &ctx.left,
-            right: &ctx.right,
-            statistical: &baseline,
-            statistical_cost: statistical.result.conversion().cost,
-            runner_up_cost: statistical.runner_up_cost,
-            mean_candidates: statistical.mean_candidates,
-            phase: GatePhase::Live,
-            generation: self.generation,
-        };
-        self.stats.neural_requests += 1;
-        if gate.start(&request) {
-            self.flight = Some(FlightRequest {
-                prefix,
-                reading,
-                units,
-                statistical: baseline,
-                cost: statistical
-                    .result
-                    .clauses
-                    .iter()
-                    .map(|clause| clause.cost)
-                    .fold(0, i32::saturating_add),
-            });
-        }
-    }
-
-    /// 套用 single-flight 結果；只改尚未快取的尾巴。
-    fn apply_flight(&mut self, result: FlightResult) -> Option<Plan> {
-        let flight = self.flight.take()?;
-        if !self.cfg.flight_append && result.generation != self.generation {
-            self.stats.stale_discards += 1;
-            return None;
-        }
-        let current: String = self.seq.iter().map(Unit::as_str).collect();
-        let sent = format!("{}{}", flight.prefix, flight.reading);
-        if !current.starts_with(&sent) || self.cache.reading != flight.prefix {
-            self.stats.stale_discards += 1;
-            return None;
-        }
-        let surface = result.surface?;
-        if surface == flight.statistical {
-            return None;
-        }
-        let mut covered = 0;
-        let mut index = 0;
-        while index < self.tail.len() && covered < flight.units {
-            covered += clause_units(&self.tail[index]);
-            index += 1;
-        }
-        if covered != flight.units {
-            self.stats.stale_discards += 1;
-            return None;
-        }
-        let read: String = self.tail[..index].iter().map(clause_reading).collect();
-        if read != flight.reading {
-            self.stats.stale_discards += 1;
-            return None;
-        }
-        let neural = JaClause {
-            reading: flight.reading.clone(),
-            surface,
-            segments: Vec::new(),
-            cost: flight.cost,
-        };
-        let mut clauses = vec![neural];
-        clauses.extend(self.tail[index..].iter().cloned());
-        let keep = self.cfg.cache_keep.min(clauses.len());
-        let cache_n = clauses.len() - keep;
-        let tail = clauses.split_off(cache_n);
-        self.cache.clauses.extend(clauses);
-        self.cache.reading = self
-            .cache
-            .clauses
-            .iter()
-            .map(clause_reading)
-            .collect::<String>();
-        self.tail = tail;
-        self.stats.neural_adopted += 1;
-        self.last_cost = flight.cost as f64;
-        Some(self.publish(0, self.last_cost, self.last_score))
+        self.publish(0, self.last_cost, self.last_score)
     }
 
     /// 呼叫神經採用器；只有通過門檻與五條驗證時才換掉整段尾端。

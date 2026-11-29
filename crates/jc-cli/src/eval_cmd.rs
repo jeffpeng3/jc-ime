@@ -267,10 +267,6 @@ pub struct JaOptions {
     pub live_prefix_cache: bool,
     /// 前綴快取保留文節數。
     pub live_cache_keep: usize,
-    /// single-flight 非同步推論。
-    pub live_flight: bool,
-    /// single-flight 要求 generation 完全相同。
-    pub live_flight_strict: bool,
     /// 補正推論預算（毫秒）。
     pub live_budget_ms: u64,
     /// 補正的額外嚴格倍率；套用在成本差門檻上。
@@ -308,8 +304,6 @@ pub fn ja(options: JaOptions, out: &mut dyn Write) -> Result<(), CliError> {
         live_idle_ms,
         live_prefix_cache,
         live_cache_keep,
-        live_flight,
-        live_flight_strict,
         live_budget_ms,
         live_correction_ratio,
         live_keep_tail,
@@ -366,11 +360,8 @@ pub fn ja(options: JaOptions, out: &mut dyn Write) -> Result<(), CliError> {
     if live {
         // 逐字変換模擬實際輸入：debounce 與時間預算都由評測的牆鐘負責，
         // 控制器本身立刻轉換，延遲才看得到逐鍵成本。
-        let sentence = live_sentence
-            || (live_trigger.is_none()
-                && live_scope.is_none()
-                && !live_prefix_cache
-                && !live_flight);
+        let sentence =
+            live_sentence || (live_trigger.is_none() && live_scope.is_none() && !live_prefix_cache);
         let spec = live_trigger.unwrap_or(crate::cli::LiveTriggerSpec {
             min_units: 12,
             boundary: true,
@@ -409,8 +400,6 @@ pub fn ja(options: JaOptions, out: &mut dyn Write) -> Result<(), CliError> {
             deferred_sentence: sentence,
             prefix_cache: live_prefix_cache,
             cache_keep: live_cache_keep,
-            neural_flight: live_flight,
-            flight_append: !live_flight_strict,
             ..jc_core::ja::live::Config::default()
         });
     }

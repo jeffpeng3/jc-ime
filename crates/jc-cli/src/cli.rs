@@ -163,10 +163,6 @@ pub enum Command {
         live_prefix_cache: bool,
         /// 前綴快取保留幾個文節。
         live_cache_keep: usize,
-        /// single-flight 非同步推論。
-        live_flight: bool,
-        /// single-flight 要求 generation 完全相同才套用。
-        live_flight_strict: bool,
         /// 補正推論預算（毫秒）。
         live_budget_ms: u64,
         /// 補正的額外嚴格倍率；套用在成本差門檻上。
@@ -402,8 +398,6 @@ fn parse_eval(args: &[String]) -> Result<Command, CliError> {
     let mut live_idle_ms = 300u64;
     let mut live_prefix_cache = false;
     let mut live_cache_keep = 1usize;
-    let mut live_flight = false;
-    let mut live_flight_strict = false;
     let mut live_budget_ms = 35u64;
     let mut live_correction_ratio = 0.5f32;
     let mut live_keep_tail = 1usize;
@@ -517,8 +511,6 @@ fn parse_eval(args: &[String]) -> Result<Command, CliError> {
                     .parse()
                     .map_err(|_| CliError::Usage("--live-cache-keep 需要整數".to_string()))?;
             }
-            "--live-flight" => live_flight = true,
-            "--live-flight-strict" => live_flight_strict = true,
             "--live-budget-ms" => {
                 index += 1;
                 live_budget_ms = value(rest, index, "--live-budget-ms")?
@@ -552,8 +544,6 @@ fn parse_eval(args: &[String]) -> Result<Command, CliError> {
         || live_inline
         || live_sentence
         || live_prefix_cache
-        || live_flight
-        || live_flight_strict
         || live_idle_ms != 300
         || live_cache_keep != 1
         || live_report
@@ -610,8 +600,6 @@ fn parse_eval(args: &[String]) -> Result<Command, CliError> {
                 live_idle_ms,
                 live_prefix_cache,
                 live_cache_keep,
-                live_flight,
-                live_flight_strict,
                 live_budget_ms,
                 live_correction_ratio,
                 live_keep_tail,
@@ -1399,8 +1387,6 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
             live_idle_ms,
             live_prefix_cache,
             live_cache_keep,
-            live_flight,
-            live_flight_strict,
             live_budget_ms,
             live_correction_ratio,
             live_keep_tail,
@@ -1425,8 +1411,6 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
                 live_idle_ms: *live_idle_ms,
                 live_prefix_cache: *live_prefix_cache,
                 live_cache_keep: *live_cache_keep,
-                live_flight: *live_flight,
-                live_flight_strict: *live_flight_strict,
                 live_budget_ms: *live_budget_ms,
                 live_correction_ratio: *live_correction_ratio,
                 live_keep_tail: *live_keep_tail,
@@ -1558,7 +1542,7 @@ pub fn usage() -> String {
          --live-trigger 以逗號組合 length:N、boundary、idle；省略等於每鍵轉換。\n\
          --live-sentence 延遲整句轉換；--live-idle-ms 是停頓門檻（預設 300）。\n\
          --live-deferred 停頓後才補正尾巴；--live-inline 強制即時補正；--live-budget-ms 是預算。\n\
-         --live-prefix-cache 用前綴快取（對照）；--live-flight 用 single-flight 非同步推論。\n\
+         --live-prefix-cache 用前綴快取（對照）。\n\
          --live-scope clause 只讓模型補最後一個片段；--live-keep-tail 保留幾個片段不鎖定。\n\
          --live-report 印出每鍵延遲、呼叫次數、補正率與已顯示片段變動率。\n\
          --user-data 指定個人資料目錄；日文學習寫進同一個 personal.json，--pick 記下第幾個候選。\n\
@@ -1623,8 +1607,6 @@ mod tests {
                 live_idle_ms: 300,
                 live_prefix_cache: false,
                 live_cache_keep: 1,
-                live_flight: false,
-                live_flight_strict: false,
                 live_budget_ms: 35,
                 live_correction_ratio: 0.5,
                 live_keep_tail: 1,
@@ -1712,8 +1694,6 @@ mod tests {
                 live_idle_ms: 300,
                 live_prefix_cache: false,
                 live_cache_keep: 1,
-                live_flight: false,
-                live_flight_strict: false,
                 live_budget_ms: 35,
                 live_correction_ratio: 0.5,
                 live_keep_tail: 1,
@@ -1745,8 +1725,6 @@ mod tests {
                 live_idle_ms: 300,
                 live_prefix_cache: false,
                 live_cache_keep: 1,
-                live_flight: false,
-                live_flight_strict: false,
                 live_budget_ms: 35,
                 live_correction_ratio: 0.5,
                 live_keep_tail: 1,
@@ -1789,8 +1767,6 @@ mod tests {
                 live_idle_ms: 300,
                 live_prefix_cache: false,
                 live_cache_keep: 1,
-                live_flight: false,
-                live_flight_strict: false,
                 live_budget_ms: 35,
                 live_correction_ratio: 0.5,
                 live_keep_tail: 1,
@@ -1830,8 +1806,6 @@ mod tests {
                 live_idle_ms: 300,
                 live_prefix_cache: false,
                 live_cache_keep: 1,
-                live_flight: false,
-                live_flight_strict: false,
                 live_budget_ms: 35,
                 live_correction_ratio: 0.5,
                 live_keep_tail: 1,
@@ -1865,8 +1839,6 @@ mod tests {
                 live_idle_ms: 300,
                 live_prefix_cache: false,
                 live_cache_keep: 1,
-                live_flight: false,
-                live_flight_strict: false,
                 live_budget_ms: 35,
                 live_correction_ratio: 0.5,
                 live_keep_tail: 1,
@@ -1894,8 +1866,6 @@ mod tests {
                 live_idle_ms: 300,
                 live_prefix_cache: false,
                 live_cache_keep: 1,
-                live_flight: false,
-                live_flight_strict: false,
                 live_budget_ms: 35,
                 live_correction_ratio: 0.5,
                 live_keep_tail: 1,
@@ -1923,8 +1893,6 @@ mod tests {
                 live_idle_ms: 300,
                 live_prefix_cache: false,
                 live_cache_keep: 1,
-                live_flight: false,
-                live_flight_strict: false,
                 live_budget_ms: 35,
                 live_correction_ratio: 0.5,
                 live_keep_tail: 1,
