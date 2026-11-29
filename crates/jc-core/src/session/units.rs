@@ -1,12 +1,12 @@
-//! 顯示字元 provenance。
+//! 顯示 unit 的 provenance。
 //!
-//! 候選、刪除與未來的記憶都以「一個顯示字元」為單位，不再用整段字面
-//! span。每個 [`DisplayUnit`] 記住畫面上的那一個字元、產生它的原始按鍵、
-//! 讀音、語言與所有權。`units.surface` 串接起來必須等於 `preedit`。
+//! 最小單位是「一次輸入 token」，不是單一顯示字元：一般假名、拗音
+//! （きょ）、促音組（っか）與詞典詞（今日）各自是一個 [`DisplayUnit`]，
+//! 一個 unit 可以佔 1..n 個顯示字元。注音未完成的每個符號本身就是一個
+//! unit。`units.surface` 串接起來必須等於 `preedit`。
 //!
-//! `keys` 是正規化後的字串：注音是標準鍵盤按鍵（`ji3`），日文是羅馬字
-//! （`shi`），英數與標點是字元本身。`meta` 說明這個單位是怎麼來的，讓
-//! 後續規則不必再从字面猜。
+//! `keys` 是產生這個 unit 的原始按鍵（唯一真相）。`reading` 只是解碼與
+//! 刪除時用得到的衍生資料，不是可獨立修改的狀態。
 
 use crate::composition::{CompSegment, Owner};
 use crate::ja::input::RomajiInput;
@@ -35,14 +35,14 @@ pub enum DisplayUnitMeta {
     Unknown,
 }
 
-/// 一個顯示字元的來源。
+/// 一次輸入 token 的來源。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayUnit {
-    /// 畫面上的那一個字元。
+    /// 這個 unit 的顯示字面（1..n 個字元）。
     pub surface: String,
-    /// 產生這個字元的正規化原始按鍵。
+    /// 產生這個 unit 的原始按鍵（唯一真相）。
     pub keys: String,
-    /// 讀音；字面沒有讀音時為 `None`。
+    /// 衍生讀音；字面沒有讀音時為 `None`。
     pub reading: Option<String>,
     /// 語言。
     pub lang: Lang,
@@ -118,6 +118,63 @@ impl Session {
         &self.units
     }
 
+    /// rune 位置落在第幾個 unit；結尾或超出時回傳 unit 數。
+    ///
+    /// 游標與候選都以 unit 為索引；一個 unit 可以佔多個 rune
+    /// （きょ、っか、今日），所以不能拿 rune 直接當 unit index。
+    pub(super) fn unit_index_at_rune(&self, rune: usize) -> usize {
+        let mut at = 0usize;
+        for (index, unit) in self.units.iter().enumerate() {
+            let width = unit.surface.chars().count();
+            if rune < at + width {
+                return index;
+            }
+            at += width;
+        }
+        self.units.len()
+    }
+
+    /// 第 `index` 個 unit 在顯示字串的 rune 起點。
+    pub(super) fn unit_start_rune(&self, index: usize) -> usize {
+        self.units
+            .iter()
+            .take(index)
+            .map(|unit| unit.surface.chars().count())
+            .sum()
+    }
+
+    /// 第 `index` 個 unit 的 rune 範圍（起點與長度）。
+    pub(super) fn unit_rune_span(&self, index: usize) -> Option<(usize, usize)> {
+        let unit = self.units.get(index)?;
+        Some((self.unit_start_rune(index), unit.surface.chars().count()))
+    }
+
+    /// 直接把一個 unit 的顯示字面換掉，保留它的原始按鍵。
+    ///
+    /// 這是候選套用的最後一步：組字管線已經把畫面改成新字面，這裡只把
+    /// provenance 固定成「新 surface、原本 keys」，之後重建不會把按鍵
+    /// 退回成別的解析。
+    pub(super) fn convert_unit(
+        &mut self,
+        index: usize,
+        surface: impl Into<String>,
+        keys: impl Into<String>,
+        lang: Lang,
+        meta: DisplayUnitMeta,
+    ) {
+        let mut units = self.units.clone();
+        let Some(unit) = units.get_mut(index) else {
+            return;
+        };
+        unit.surface = surface.into();
+        unit.keys = keys.into();
+        unit.reading = None;
+        unit.lang = lang;
+        unit.meta = meta;
+        let spans = key_spans(&units);
+        self.set_unit_override(units, spans);
+    }
+
     pub(super) fn compute_units(&self) -> (Vec<DisplayUnit>, Vec<(usize, usize)>) {
         let text = self.composed_text();
         if let Some((units, spans)) = &self.unit_override {
@@ -156,28 +213,34 @@ impl Session {
             return (units, spans);
         }
         let built = self.build_units();
-        let mut units = Vec::with_capacity(expected.len());
-        let mut spans = Vec::with_capacity(expected.len());
-        let mut ok = built.len() == expected.len();
-        if ok {
-            // `Built.rune` 只負責排序；字面插入點的起點可能被上游算成
-            // 音節格而不是 rune，但輸出順序仍等於畫面。這裡用 surface
-            // 序列驗證，避免一個偏移就讓整段退成 Unknown。
-            for (index, item) in built.iter().enumerate() {
-                if item.unit.surface.chars().count() != 1 {
-                    ok = false;
-                    break;
-                }
-                let want: String = expected[index].to_string();
-                if item.unit.surface != want {
-                    ok = false;
-                    break;
-                }
-                units.push(item.unit.clone());
-                spans.push(item.typed);
+        let mut units = Vec::new();
+        let mut spans = Vec::new();
+        let mut at = 0usize;
+        let mut ok = true;
+        // `Built.rune` 只負責排序；字面插入點的起點可能被上游算成
+        // 音節格而不是 rune，但輸出順序仍等於畫面。一個 unit 可以是
+        // 多個顯示字元（きょ、っか、今日），所以用整段 surface 驗證，
+        // 不再要求一個 unit 等於一個 rune。
+        for item in built {
+            if item.rune != at {
+                ok = false;
+                break;
             }
+            let width = item.unit.surface.chars().count();
+            if width == 0 || at + width > expected.len() {
+                ok = false;
+                break;
+            }
+            let want: String = expected[at..at + width].iter().collect();
+            if item.unit.surface != want {
+                ok = false;
+                break;
+            }
+            units.push(item.unit);
+            spans.push(item.typed);
+            at += width;
         }
-        if !ok {
+        if !ok || at != expected.len() {
             return fallback_units(&expected);
         }
         (units, spans)
@@ -316,12 +379,17 @@ impl Session {
                 zh_unit_at = zh_unit_at.saturating_add(segment.units);
             }
             let units = split_segment_units(&surface, segment, &raw);
-            for (offset, unit) in units.into_iter().enumerate() {
+            let mut rune = span_start;
+            let mut offset = 0usize;
+            for unit in units {
+                let width = unit.surface.chars().count().max(1);
                 out.push(Built {
-                    rune: span_start + offset,
-                    unit,
+                    rune,
                     typed: unit_span(typed_span, &surface, offset, typed),
+                    unit,
                 });
+                rune += width;
+                offset += width;
             }
         }
         // 沒有 composition 片段時（例如直接字面），逐字補齊。
@@ -346,12 +414,19 @@ impl Session {
                 });
             }
         }
+        // 日文 token 可能跨 composition 片段（`kka` 的 っ 與 か 是兩個
+        // segment）；在 provenance 層把同一個音節的相鄰單位合併。這只看
+        // 字元種類，不看 lane 或文節。
+        let mut out = merge_ja_tokens(out);
         // 日文與純注音 lane 沒有可用的 `AsciiInput::typed()`；span 改成
         // 按鍵流（unit keys）的位元組範圍，候選套用才有正確的 provenance
         // 座標。混打 lane 仍用 `AsciiInput::typed()` 的實際位置。
         if self.in_ja_lane() || self.in_zh_lane() {
             let mut at = 0usize;
+            let mut rune = 0usize;
             for item in &mut out {
+                item.rune = rune;
+                rune += item.unit.surface.chars().count();
                 let len = item.unit.keys.len();
                 item.typed = (at, at + len);
                 at += len;
@@ -360,14 +435,16 @@ impl Session {
         out
     }
 
-    /// 刪一個日文顯示字元，只移除這個 unit 的按鍵。
+    /// 刪一個日文 unit（可能涵蓋多個顯示字元），只移除這個 unit 的按鍵。
     ///
     /// 日文 lane 用羅馬字單位刪；混打 lane 用 `AsciiInput::typed()` 的
     /// unit span。重播若把剩下的按鍵退成待定前綴（`k`），改用畫面字面固定，
     /// 但保留原本記下的 keys（`き` 仍是 `k`）。
-    pub(super) fn delete_ja_unit_visible(&mut self, rune: usize) -> bool {
-        let (units, spans) = self.compute_units();
-        let Some(unit) = units.get(rune) else {
+    pub(super) fn delete_ja_unit_visible(&mut self, index: usize) -> bool {
+        self.sync_units();
+        let units = self.units.clone();
+        let spans = self.unit_spans.clone();
+        let Some(unit) = units.get(index) else {
             return false;
         };
         if unit.lang != Lang::Ja
@@ -378,22 +455,26 @@ impl Session {
         {
             return false;
         }
+        let Some((start_rune, width)) = self.unit_rune_span(index) else {
+            return false;
+        };
+        let end_rune = start_rune + width;
         let expected: String = self
             .composed_text()
             .chars()
             .enumerate()
-            .filter(|(index, _)| *index != rune)
+            .filter(|(at, _)| *at < start_rune || *at >= end_rune)
             .map(|(_, ch)| ch)
             .collect();
         let desired: Vec<DisplayUnit> = units
             .iter()
             .enumerate()
-            .filter(|(index, _)| *index != rune)
+            .filter(|(at, _)| *at != index)
             .map(|(_, unit)| unit.clone())
             .collect();
 
         if self.in_ja_lane() {
-            let Some((start, count)) = self.ja_units_at_rune(rune) else {
+            let Some((start, count)) = self.ja_units_at_unit(index) else {
                 return false;
             };
             if !self.romaji.delete_units(start, count) {
@@ -409,14 +490,12 @@ impl Session {
             if self.composed_text() != expected {
                 return false;
             }
-            if !units_match(&self.units, &desired) {
-                let spans = key_spans(&desired);
-                self.set_unit_override(desired, spans);
-            }
+            let spans = key_spans(&desired);
+            self.set_unit_override(desired, spans);
             return true;
         }
 
-        let (start, end) = spans.get(rune).copied().unwrap_or((0, 0));
+        let (start, end) = spans.get(index).copied().unwrap_or((0, 0));
         let typed = self.ascii.typed().to_string();
         if start >= end || end > typed.len() || !typed.is_char_boundary(start) {
             return false;
@@ -427,18 +506,24 @@ impl Session {
         next.push_str(&typed[end..]);
         self.ascii.replay(&next, &self.lexicon);
         self.literal_spans = literal_spans;
+        self.rebuild();
         if self.composed_text() != expected {
             self.ascii.replay(&expected, &self.lexicon);
-            let spans = char_spans(&expected);
-            if !units_match(&self.units, &desired) {
-                self.set_unit_override(desired, spans);
-            }
+            self.rebuild();
         }
+        let spans = key_spans(&desired);
+        self.set_unit_override(desired, spans);
         true
     }
 
     fn set_unit_override(&mut self, units: Vec<DisplayUnit>, spans: Vec<(usize, usize)>) {
         self.unit_override = Some((units, spans));
+    }
+
+    /// 用一整組 unit 取代目前的 provenance；顯示文字不變時生效。
+    pub(super) fn override_units(&mut self, units: Vec<DisplayUnit>) {
+        let spans = key_spans(&units);
+        self.set_unit_override(units, spans);
     }
 
     fn pending_units(&self) -> Vec<Built> {
@@ -475,17 +560,6 @@ impl Session {
     }
 }
 
-fn units_match(current: &[DisplayUnit], desired: &[DisplayUnit]) -> bool {
-    current.len() == desired.len()
-        && current.iter().zip(desired).all(|(left, right)| {
-            left.surface == right.surface
-                && left.keys == right.keys
-                && left.reading == right.reading
-                && left.lang == right.lang
-                && left.meta == right.meta
-        })
-}
-
 fn key_spans(units: &[DisplayUnit]) -> Vec<(usize, usize)> {
     let mut at = 0usize;
     units
@@ -496,14 +570,6 @@ fn key_spans(units: &[DisplayUnit]) -> Vec<(usize, usize)> {
             (start, at)
         })
         .collect()
-}
-
-fn char_spans(text: &str) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
-    for (byte, ch) in text.char_indices() {
-        spans.push((byte, byte + ch.len_utf8()));
-    }
-    spans
 }
 
 fn fallback_units(chars: &[char]) -> (Vec<DisplayUnit>, Vec<(usize, usize)>) {
@@ -525,7 +591,11 @@ fn insert_built(mut built: Vec<Built>, at: usize, items: Vec<Built>) -> Vec<Buil
     if items.is_empty() {
         return built;
     }
-    let width = items.len();
+    // 插入寬度是顯示字元數，不是 unit 數；一個 unit 可能佔多個 rune。
+    let width: usize = items
+        .iter()
+        .map(|item| item.unit.surface.chars().count())
+        .sum();
     for item in &mut built {
         if item.rune >= at {
             item.rune += width;
@@ -612,7 +682,7 @@ fn split_segment_units(surface: &str, segment: &CompSegment, raw: &str) -> Vec<D
     // fallback 只套在對不上的這一個 segment；其他 segment 的 provenance
     // 原樣保留。`compute_units` 只在整個結構壞掉時才退成整段字面。
     let joined: String = units.iter().map(|unit| unit.surface.as_str()).collect();
-    if joined != surface || units.iter().any(|unit| unit.surface.chars().count() != 1) {
+    if joined != surface {
         // 這一段的 provenance 對不上：只讓這一段失去來源（Unknown），
         // 不能退成 Literal 假裝 keys = surface。
         return chars
@@ -964,6 +1034,47 @@ fn zh_key_spans(raw: &str) -> Vec<(usize, usize)> {
     out
 }
 
+/// 合併同一個日文音節的相鄰單位。
+///
+/// 促音（っ）與後面的假名、以及和前一個假名分開的小書きかな（ゃ、ょ）
+/// 都屬於同一個音節；一般假名不合併，所以 `わた` 仍是わ、た。
+fn merge_ja_tokens(items: Vec<Built>) -> Vec<Built> {
+    let mut out: Vec<Built> = Vec::with_capacity(items.len());
+    for item in items {
+        let merge = out.last().is_some_and(|last| {
+            ja_kana_unit(last)
+                && ja_kana_unit(&item)
+                && (last.unit.surface.chars().last().is_some_and(is_sokuon)
+                    || item
+                        .unit
+                        .surface
+                        .chars()
+                        .next()
+                        .is_some_and(|ch| is_small_kana(ch) && !is_sokuon(ch)))
+        });
+        if merge {
+            if let Some(last) = out.last_mut() {
+                last.unit.surface.push_str(&item.unit.surface);
+                last.unit.keys.push_str(&item.unit.keys);
+                match (&mut last.unit.reading, item.unit.reading) {
+                    (Some(reading), Some(next)) => reading.push_str(&next),
+                    (slot @ None, next) => *slot = next,
+                    _ => {}
+                }
+            }
+        } else {
+            out.push(item);
+        }
+    }
+    out
+}
+
+fn ja_kana_unit(item: &Built) -> bool {
+    item.unit.lang == Lang::Ja
+        && item.unit.meta == DisplayUnitMeta::Kana
+        && item.unit.surface.chars().all(is_kana_surface)
+}
+
 fn split_ja_units(chars: &[char], segment: &CompSegment, raw: &str) -> Vec<DisplayUnit> {
     // 混打 lane 的かな segment 可能沒有 reading（`ko-` 被判成字面）；畫面
     // 就是讀音，用畫面補上，才不會讓整段退回字面。
@@ -972,271 +1083,265 @@ fn split_ja_units(chars: &[char], segment: &CompSegment, raw: &str) -> Vec<Displ
     } else {
         segment.reading.chars().collect()
     };
-    if chars.len() == 1 {
-        let ch = chars[0];
-        return vec![DisplayUnit::new(
-            ch.to_string(),
-            if raw.is_empty() {
-                ch.to_string()
-            } else {
-                raw.to_string()
-            },
-            (!reading.is_empty()).then(|| reading.iter().collect()),
-            Lang::Ja,
-            segment.owner,
-            if crate::zh::han::is_han(ch) {
-                DisplayUnitMeta::Han
-            } else {
-                DisplayUnitMeta::Kana
-            },
-        )];
-    }
-    if chars.iter().all(|ch| is_kana_surface(*ch)) && reading.len() == chars.len() {
-        let parts = split_kana_keys(raw, chars.len());
+    // 讀音單位數與讀音長度對不上，代表這個片段本身壞了；只讓它失去
+    // provenance，不拿錯誤的單位數去分按鍵。
+    if !segment.reading.is_empty() && segment.units != 0 && reading.len() != segment.units {
         return chars
             .iter()
-            .enumerate()
-            .map(|(index, ch)| {
-                DisplayUnit::new(
-                    ch.to_string(),
-                    parts
-                        .get(index)
-                        .cloned()
-                        .filter(|keys| !keys.is_empty())
-                        .unwrap_or_else(|| ch.to_string()),
-                    Some(ch.to_string()),
-                    Lang::Ja,
-                    segment.owner,
-                    DisplayUnitMeta::Kana,
-                )
-            })
+            .map(|ch| unknown_unit(*ch, segment.owner))
             .collect();
     }
-    // 一個文節有多個漢字／非かな顯示字元時，把讀音單位平均分給每個字元。
-    // `東京`（とうきょう）的 `京` 因此拿到 `きょう` 與 keys `kyou`，候選
-    // 才能只針對游標所在的那一個顯示字元。
-    if chars.len() < segment.units && reading.len() == segment.units {
-        let key_parts = if raw.is_empty() {
-            Vec::new()
-        } else {
-            split_kana_keys(raw, segment.units)
+    let raw_parts = ja_raw_parts(raw, reading.len());
+    // 把畫面切成漢字／かな／其他三種連續區段。漢字區段是一個詞典詞
+    // （私、今日、東京）；かな區段再依音節切（拗音、促音組）。
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while at < chars.len() {
+        let kind = ja_char_kind(chars[at]);
+        let mut end = at + 1;
+        while end < chars.len() && ja_char_kind(chars[end]) == kind {
+            end += 1;
+        }
+        let read_start = match kind {
+            JaCharKind::Han => ja_read_start_before(chars, &reading, at),
+            _ => ja_read_pos(chars, &reading, at).unwrap_or(0),
         };
-        // 先按字數平均分，再用かな字元從右往左對齊讀音；`私は` 的 `は`
-        // 才不會拿到前一段的 `しわ`。漢字之間沒有かな錨點時維持平均分。
-        // 讀音單位比字元多時，依平均分配找切點，但切點要落在 mora 邊界
-        // （下一個單位不是小書きかな）。`今日/きょう` 因此切成
-        // `今:きょ`＋`日:う`；`東京/とうきょう` 切成 `東:とう`＋`京:きょう`。
-        let mut bounds = vec![0usize];
-        for index in 1..chars.len() {
-            let lo = bounds[index - 1] + 1;
-            let hi = segment.units.saturating_sub(chars.len() - index).max(lo);
-            let ideal = (index * segment.units + chars.len() / 2) / chars.len();
-            let mut at = ideal.clamp(lo, hi);
-            let valid = |at: usize| at == segment.units || !is_small_kana(reading[at]);
-            if !valid(at) {
-                for delta in 1..=segment.units {
-                    if at >= lo + delta && valid(at - delta) {
-                        at -= delta;
-                        break;
-                    }
-                    if at + delta <= hi && valid(at + delta) {
-                        at += delta;
-                        break;
-                    }
-                }
-            }
-            bounds.push(at);
-        }
-        bounds.push(segment.units);
-        let mut read_end = segment.units;
-        for index in (0..chars.len()).rev() {
-            if !is_kana(chars[index]) {
-                continue;
-            }
-            let Some(at) = reading[..read_end]
-                .iter()
-                .rposition(|symbol| *symbol == chars[index])
-            else {
-                continue;
-            };
-            bounds[index] = at;
-            bounds[index + 1] = read_end;
-            read_end = at;
-        }
-        // 小書きかな不能當一個顯示字元的開頭；併回前一段。前一個顯示字元
-        // 是漢字時不併，否則 `今日` 的 `ょ` 會被拉進 `日`，`今` 只剩 `k`。
-        for index in 1..chars.len() {
-            while is_kana(chars[index - 1])
-                && bounds[index] > bounds[index - 1]
-                && reading
-                    .get(bounds[index])
-                    .is_some_and(|symbol| is_small_kana(*symbol))
-            {
-                bounds[index] -= 1;
-            }
-        }
-        return chars
-            .iter()
-            .enumerate()
-            .map(|(index, ch)| {
-                let start = bounds[index];
-                let end = bounds[index + 1].max(start + 1);
-                let reading: String = reading[start..end.min(reading.len())].iter().collect();
-                let keys: String = if key_parts.len() == segment.units {
-                    key_parts[start..end.min(key_parts.len())].concat()
-                } else {
-                    ch.to_string()
-                };
-                DisplayUnit::new(
-                    ch.to_string(),
+        let read_end = match kind {
+            JaCharKind::Han => ja_read_end_after(chars, &reading, end),
+            _ => ja_read_pos(chars, &reading, end.saturating_sub(1))
+                .map(|pos| pos + 1)
+                .unwrap_or(reading.len()),
+        };
+        match kind {
+            JaCharKind::Han => {
+                let surface: String = chars[at..end].iter().collect();
+                let keys = raw_parts
+                    .as_ref()
+                    .and_then(|parts| parts.get(read_start..read_end))
+                    .map(|parts| parts.concat())
+                    .filter(|keys| !keys.is_empty())
+                    .unwrap_or_else(|| surface.clone());
+                let reading: String = reading
+                    .get(read_start..read_end)
+                    .map(|part| part.iter().collect())
+                    .unwrap_or_default();
+                out.push(DisplayUnit::new(
+                    surface,
                     keys,
                     (!reading.is_empty()).then_some(reading),
                     Lang::Ja,
                     segment.owner,
-                    if crate::zh::han::is_han(*ch) {
-                        DisplayUnitMeta::Han
-                    } else {
-                        DisplayUnitMeta::Kana
-                    },
-                )
-            })
-            .collect();
-    }
-    chars
-        .iter()
-        .map(|ch| unknown_unit(*ch, segment.owner))
-        .collect()
-}
-
-/// 把一段羅馬字切成かな數量相符的按鍵片段。
-///
-/// 先讓 [`RomajiInput`] 依實際對照表產生讀音單位，再把它記下的原始按鍵分配
-/// 給各かな。促音（`kka` → `っ:k`、`か:ka`）、拗音（`kyou` → `き:k`、
-/// `ょ:yo`、`う:u`）與長音（`ko-` → `こ:ko`、`ー:-`）因此都跟實際按鍵
-/// 一致；一組表項產生多個かな時，第一個かな拿 onset、其餘拿剩下的部分
-/// （`kyo` → `k`＋`yo`，`sha` → `sh`＋`a`）。
-fn split_kana_keys(raw: &str, count: usize) -> Vec<String> {
-    if count == 0 {
-        return Vec::new();
-    }
-    if raw.is_empty() {
-        return vec![String::new(); count];
-    }
-    if let Some(parts) = romaji_key_parts(raw, count) {
-        return parts;
-    }
-    if raw.chars().count() == count {
-        return raw.chars().map(|ch| ch.to_string()).collect();
-    }
-    let mut chunks = vowel_chunks(raw);
-    while chunks.len() < count {
-        // 先拆有 `y` 的長音（`kyo` → `k`＋`yo`）；它本來就代表兩個かな，
-        // 比把 `to` 硬拆成 `t`＋`o` 更接近實際讀音單位。
-        let index = chunks
-            .iter()
-            .position(|chunk| chunk.contains('y') && split_onset(chunk).is_some())
-            .or_else(|| chunks.iter().position(|chunk| split_onset(chunk).is_some()));
-        let Some(index) = index else {
-            break;
-        };
-        let chunk = chunks.remove(index);
-        let (head, tail) = split_onset(&chunk).expect("position 已確認可切");
-        chunks.insert(index, tail);
-        chunks.insert(index, head);
-    }
-    while chunks.len() > count {
-        let tail = chunks.pop().unwrap_or_default();
-        if let Some(last) = chunks.last_mut() {
-            last.push_str(&tail);
+                    DisplayUnitMeta::Han,
+                ));
+            }
+            JaCharKind::Kana => {
+                let groups = kana_token_groups(&chars[at..end]);
+                let whole_segment = at == 0 && end == chars.len();
+                for (start, stop) in groups {
+                    let surface: String = chars[at + start..at + stop].iter().collect();
+                    let keys = raw_parts
+                        .as_ref()
+                        .and_then(|parts| parts.get(read_start + start..read_start + stop))
+                        .map(|parts| parts.concat())
+                        .filter(|keys| !keys.is_empty())
+                        .unwrap_or_else(|| {
+                            // 促音 segment 的 raw 是尚未完成的 `k`，不能被
+                            // RomajiInput 解析成完整音節；單一 segment 時
+                            // 直接用它當 keys。
+                            if whole_segment && !raw.is_empty() {
+                                raw.to_string()
+                            } else {
+                                surface.clone()
+                            }
+                        });
+                    let reading: String = reading
+                        .get(read_start + start..read_start + stop)
+                        .map(|part| part.iter().collect())
+                        .unwrap_or_else(|| surface.clone());
+                    out.push(DisplayUnit::new(
+                        surface,
+                        keys,
+                        Some(reading),
+                        Lang::Ja,
+                        segment.owner,
+                        DisplayUnitMeta::Kana,
+                    ));
+                }
+            }
+            JaCharKind::Other => {
+                for ch in &chars[at..end] {
+                    out.push(DisplayUnit::new(
+                        ch.to_string(),
+                        ch.to_string(),
+                        None,
+                        Lang::Ja,
+                        segment.owner,
+                        DisplayUnitMeta::Kana,
+                    ));
+                }
+            }
         }
-    }
-    chunks
-}
-
-/// 用 [`RomajiInput`] 的實際單位切出每個かな的原始按鍵。
-///
-/// `raw` 必須是完整的已轉換按鍵流；未完成前綴或單位數對不上時回 `None`，
-/// 由呼叫端退回舊的母音切法。
-fn romaji_key_parts(raw: &str, count: usize) -> Option<Vec<String>> {
-    let mut input = RomajiInput::new();
-    for ch in raw.chars() {
-        input.press(Key::char(ch, false));
-    }
-    if !input.pending().is_empty() || input.units().len() != count {
-        return None;
-    }
-    let raws = input.raw_units();
-    if raws.len() != count {
-        return None;
-    }
-    let mut parts = Vec::with_capacity(count);
-    let mut index = 0usize;
-    while index < count {
-        let group_raw = raws[index].as_str();
-        if group_raw.is_empty() {
-            return None;
-        }
-        let mut end = index + 1;
-        while end < count && raws[end].is_empty() {
-            end += 1;
-        }
-        let mut group = split_raw_group(group_raw, end - index)?;
-        parts.append(&mut group);
-        index = end;
-    }
-    (parts.len() == count).then_some(parts)
-}
-
-/// 一個對照表項的 raw 依かな數量分配：第一個拿 onset，其餘遞迴拿剩下的。
-fn split_raw_group(raw: &str, count: usize) -> Option<Vec<String>> {
-    if count == 1 {
-        return Some(vec![raw.to_string()]);
-    }
-    let (head, tail) = split_onset(raw)?;
-    let mut parts = vec![head];
-    parts.extend(split_raw_group(&tail, count - 1)?);
-    Some(parts)
-}
-
-fn vowel_chunks(raw: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    for ch in raw.chars() {
-        current.push(ch);
-        if is_vowel(ch) {
-            out.push(std::mem::take(&mut current));
-        }
-    }
-    if !current.is_empty() {
-        out.push(current);
+        at = end;
     }
     out
 }
 
-fn is_vowel(ch: char) -> bool {
-    matches!(ch, 'a' | 'i' | 'u' | 'e' | 'o')
+/// 日文片段內的三種字元種類；只有漢字會整段合成一個詞典 unit。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JaCharKind {
+    Han,
+    Kana,
+    Other,
 }
 
-fn split_onset(chunk: &str) -> Option<(String, String)> {
-    let chars: Vec<char> = chunk.chars().collect();
-    if chars.len() < 2 {
-        return None;
+fn ja_char_kind(ch: char) -> JaCharKind {
+    if crate::zh::han::is_han(ch) {
+        JaCharKind::Han
+    } else if is_kana_surface(ch) {
+        JaCharKind::Kana
+    } else {
+        JaCharKind::Other
     }
-    // `kyo` → `k` + `yo`；`sha` → `sh` + `a`。
-    if let Some(at) = chars.iter().position(|ch| *ch == 'y') {
-        if at > 0 {
-            let head: String = chars[..at].iter().collect();
-            let tail: String = chars[at..].iter().collect();
-            return Some((head, tail));
+}
+
+/// 畫面第 `index` 個かな字元對應的讀音位置。
+fn ja_read_pos(chars: &[char], reading: &[char], index: usize) -> Option<usize> {
+    let mut cursor = 0usize;
+    for (at, ch) in chars.iter().enumerate() {
+        if ja_char_kind(*ch) != JaCharKind::Kana {
+            continue;
+        }
+        let pos = cursor
+            + reading[cursor..]
+                .iter()
+                .position(|symbol| kana_eq(*symbol, *ch))?;
+        if at == index {
+            return Some(pos);
+        }
+        cursor = pos + 1;
+    }
+    None
+}
+
+/// 第 `index` 個字元之前最後一個かな之後的讀音位置；沒有かな時是 0。
+fn ja_read_start_before(chars: &[char], reading: &[char], index: usize) -> usize {
+    let mut cursor = 0usize;
+    for ch in chars.iter().take(index) {
+        if ja_char_kind(*ch) != JaCharKind::Kana {
+            continue;
+        }
+        if let Some(pos) = reading[cursor..]
+            .iter()
+            .position(|symbol| kana_eq(*symbol, *ch))
+        {
+            cursor += pos + 1;
         }
     }
-    let at = chars
-        .iter()
-        .rposition(|ch| is_vowel(*ch))
-        .filter(|at| *at > 0)?;
-    let head: String = chars[..at].iter().collect();
-    let tail: String = chars[at..].iter().collect();
-    Some((head, tail))
+    cursor.min(reading.len())
+}
+
+/// 第 `index` 個字元之後第一個かな的讀音位置；沒有時是讀音長度。
+fn ja_read_end_after(chars: &[char], reading: &[char], index: usize) -> usize {
+    let mut cursor = 0usize;
+    for (at, ch) in chars.iter().enumerate() {
+        if ja_char_kind(*ch) != JaCharKind::Kana {
+            continue;
+        }
+        let Some(pos) = reading[cursor..]
+            .iter()
+            .position(|symbol| kana_eq(*symbol, *ch))
+        else {
+            break;
+        };
+        let pos = cursor + pos;
+        if at >= index {
+            return pos;
+        }
+        cursor = pos + 1;
+    }
+    reading.len()
+}
+
+fn kana_eq(left: char, right: char) -> bool {
+    left == right || hiragana(left) == hiragana(right)
+}
+
+/// 片假名轉平假名，用來比對畫面與讀音；其他字元原樣回傳。
+fn hiragana(ch: char) -> char {
+    if ('\u{30a1}'..='\u{30f6}').contains(&ch) {
+        char::from_u32(ch as u32 - 0x60).unwrap_or(ch)
+    } else {
+        ch
+    }
+}
+
+/// 羅馬字按鍵依讀音單位切好的片段；對不上時回 `None`。
+fn ja_raw_parts(raw: &str, count: usize) -> Option<Vec<String>> {
+    if raw.is_empty() || count == 0 {
+        return None;
+    }
+    let mut input = RomajiInput::new();
+    for ch in raw.chars() {
+        if input.press(Key::char(ch, false)) == crate::ja::input::RomajiEvent::Rejected {
+            return None;
+        }
+    }
+    if !input.pending().is_empty() || input.units().len() != count {
+        return None;
+    }
+    Some(input.raw_units().to_vec())
+}
+
+/// 一個日文片段內的音節邊界（rune 索引，半開區間）。
+///
+/// 只有三種合併：拗音的小書きかな併回前一個音節、促音併到下一個音節、
+/// 其餘一個假名一個 unit。詞典詞另外由 [`split_ja_units`] 整段處理。
+fn kana_token_groups(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut groups = Vec::new();
+    let mut at = 0usize;
+    while at < chars.len() {
+        let start = at;
+        if is_sokuon(chars[at]) && at + 1 < chars.len() {
+            // 促音＋後面的假名（含拗音）是一個音節：っか、っきょ。
+            at += 2;
+            while at < chars.len() && is_small_kana(chars[at]) && !is_sokuon(chars[at]) {
+                at += 1;
+            }
+        } else {
+            at += 1;
+            while at < chars.len() && is_small_kana(chars[at]) && !is_sokuon(chars[at]) {
+                at += 1;
+            }
+        }
+        groups.push((start, at));
+    }
+    groups
+}
+
+fn is_sokuon(ch: char) -> bool {
+    matches!(ch, 'っ' | 'ッ' | 'ｯ')
+}
+
+/// 一串羅馬字是否只組成一個音節（拗音或促音組）。
+///
+/// 只給「字面往右可組合」的候選 target 用：`kyo`、`kka` 可以聚成一個
+/// 日文音節；`hello`、`watashi` 不是單一音節，維持一個字母一個 unit。
+pub(super) fn romaji_single_syllable(keys: &str) -> Option<String> {
+    if keys.is_empty() || !keys.chars().all(|ch| ch.is_ascii_alphabetic()) {
+        return None;
+    }
+    let mut input = RomajiInput::new();
+    for ch in keys.chars() {
+        if input.press(Key::char(ch, false)) == crate::ja::input::RomajiEvent::Rejected {
+            return None;
+        }
+    }
+    if !input.pending().is_empty() {
+        return None;
+    }
+    let kana: String = input.units().iter().map(|unit| unit.as_str()).collect();
+    let chars: Vec<char> = kana.chars().collect();
+    (kana_token_groups(&chars).len() == 1).then_some(kana)
 }
 
 fn is_kana(ch: char) -> bool {
@@ -1318,10 +1423,9 @@ mod tests {
             .map(|unit| unit.surface.as_str())
             .collect();
         assert_eq!(joined, session.preedit(), "{label}: units 串接 != preedit");
-        assert_eq!(
-            session.units().len(),
-            session.preedit().chars().count(),
-            "{label}: unit 數 != 顯示字元數"
+        assert!(
+            session.units().len() <= session.preedit().chars().count(),
+            "{label}: unit 數不能超過顯示字元數"
         );
     }
 
@@ -1384,15 +1488,20 @@ mod tests {
     }
 
     #[test]
-    fn split_kana_keys_keeps_small_kana_separate() {
-        assert_eq!(split_kana_keys("kyo", 2), ["k", "yo"]);
-        assert_eq!(split_kana_keys("kyou", 3), ["k", "yo", "u"]);
-        assert_eq!(split_kana_keys("wata", 2), ["wa", "ta"]);
-        assert_eq!(
-            split_kana_keys("toukyou", 5),
-            ["to", "u", "k", "yo", "u"],
-            "長音以かな單位對齊，不要把 to 硬拆開"
-        );
+    fn kana_token_groups_follow_syllables() {
+        let group = |text: &str| {
+            let chars: Vec<char> = text.chars().collect();
+            kana_token_groups(&chars)
+                .into_iter()
+                .map(|(start, end)| chars[start..end].iter().collect::<String>())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(group("きょ"), ["きょ"], "拗音是一個音節");
+        assert_eq!(group("っか"), ["っか"], "促音＋後面的假名是一個音節");
+        assert_eq!(group("っきょ"), ["っきょ"], "促音＋拗音是一個音節");
+        assert_eq!(group("きょう"), ["きょ", "う"], "長音不合併");
+        assert_eq!(group("わた"), ["わ", "た"], "一般假名不合併");
+        assert_eq!(group("ワタ"), ["ワ", "タ"], "一般假名不合併");
     }
 
     #[test]
@@ -1566,26 +1675,18 @@ mod tests {
         };
         typed(&mut s, "kka");
         assert_eq!(s.preedit(), "っか");
-        assert_eq!(surfaces_of(&s), ["っ", "か"]);
-        assert_eq!(
-            keys_of(&s),
-            ["k", "ka"],
-            "日文 lane 的 っ／か 要拿各自的羅馬字按鍵"
-        );
+        assert_eq!(surfaces_of(&s), ["っか"], "促音＋後面的假名是一個 unit");
+        assert_eq!(keys_of(&s), ["kka"], "整個音節帶完整羅馬字按鍵");
     }
 
-    /// 促音在混打 lane 也要用同一個羅馬字單位：`kka` → `っ:k`、`か:ka`。
+    /// 促音在混打 lane 也是同一個音節 unit：`kka` → `っか:kka`。
     #[test]
     fn mixed_sokuon_units_use_romaji_units() {
-        for (input, surfaces, keys) in [
-            ("kka", ["っ", "か"], ["k", "ka"]),
-            ("tta", ["っ", "た"], ["t", "ta"]),
-            ("sshi", ["っ", "し"], ["s", "shi"]),
-        ] {
+        for (input, surface) in [("kka", "っか"), ("tta", "った"), ("sshi", "っし")] {
             let mut s = Session::new(SessionConfig::new(Mode::Mixed));
             typed(&mut s, input);
-            assert_eq!(surfaces_of(&s), surfaces, "{input}");
-            assert_eq!(keys_of(&s), keys, "{input}");
+            assert_eq!(surfaces_of(&s), [surface], "{input}");
+            assert_eq!(keys_of(&s), [input], "{input}");
             assert_invariant(&s, input);
         }
     }
@@ -1601,35 +1702,32 @@ mod tests {
         assert!(s.units().iter().all(|unit| unit.lang == Lang::Ja));
     }
 
-    /// 多字漢字把讀音單位分給各字：`今日/きょう` → `今:きょ(kyo)`、`日:う(u)`。
+    /// 詞典詞是一個 unit：`今日/きょう` → `今日:kyou`。
     #[test]
-    fn japanese_multi_han_split_reading_units_real_data() {
+    fn japanese_multi_han_word_is_one_unit_real_data() {
         let Some(mut s) = real_ja_session() else {
             return;
         };
         typed(&mut s, "kyou");
         s.ja_live_idle();
         assert_eq!(s.preedit(), "今日");
-        assert_eq!(surfaces_of(&s), ["今", "日"]);
-        assert_eq!(
-            keys_of(&s),
-            ["kyo", "u"],
-            "讀音單位比字多時，多出來的單位分給前面的字"
-        );
+        assert_eq!(surfaces_of(&s), ["今日"], "詞典詞整段是一個 unit");
+        assert_eq!(keys_of(&s), ["kyou"], "keys 是產生整個詞的羅馬字");
     }
 
-    /// 刪掉中間的 `ょ` 後，剩餘單位重算按鍵：`き` 仍是 `k`，不會留 `yo`。
+    /// `kyou` 沒有詞典詞時是 `きょ`＋`う` 兩個音節 unit；刪掉 `う` 後
+    /// 剩下的 `きょ` 仍記 `kyo`。
     #[test]
-    fn deleting_middle_kana_recomputes_remaining_keys() {
+    fn deleting_kana_unit_keeps_remaining_keys() {
         let mut s = Session::new(SessionConfig::new(Mode::Mixed));
         typed(&mut s, "kyou");
-        assert_eq!(keys_of(&s), ["k", "yo", "u"]);
-        s.press(Key::new(KeyCode::Home, None, false));
-        s.press(Key::new(KeyCode::ArrowRight, None, false));
+        assert_eq!(surfaces_of(&s), ["きょ", "う"]);
+        assert_eq!(keys_of(&s), ["kyo", "u"]);
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
         let snap = s.press(Key::new(KeyCode::Delete, None, false));
-        assert_eq!(snap.preedit, "きう");
-        assert_eq!(keys_of(&s), ["k", "u"]);
-        assert_invariant(&s, "刪中間かな");
+        assert_eq!(snap.preedit, "きょ");
+        assert_eq!(keys_of(&s), ["kyo"]);
+        assert_invariant(&s, "刪かな unit");
     }
 
     /// 一音節多字：`台灣/ㄊㄞˊ` 的 `台`、`灣` 各有自己的 keys。

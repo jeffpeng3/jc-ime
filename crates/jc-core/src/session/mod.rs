@@ -863,10 +863,10 @@ impl Session {
     /// 處理一個按鍵並回傳完整快照。
     ///
     /// `Enter` 會把組字結果放進待提交區，下一次 [`Session::commit`] 取走；
-    /// `Escape` 先關候選窗、再清未完成的注音，最後才清整段組字。上下鍵、
-    /// 翻頁鍵、Home／End 在候選清單中移動，左右方向鍵與 Tab 也在候選間移動。
-    /// 字面尾巴（英文模式或 Shift 字面）存在且沒有補全建議時，Tab 是 no-op：
-    /// 英文模式是 raw input，沒有東西可以補全。
+    /// `Escape` 先關候選窗、再清未完成的注音，最後才清整段組字。上下鍵與
+    /// 左右方向鍵移動候選或組字游標；Home／End 沒有輸入法功能，直接交還
+    /// 應用程式。字面尾巴（英文模式或 Shift 字面）存在且沒有補全建議時，
+    /// Tab 是 no-op：英文模式是 raw input，沒有東西可以補全。
     pub fn press(&mut self, mut key: Key) -> Snapshot {
         self.key_consumed = true;
         self.expire_segment_view();
@@ -3937,9 +3937,8 @@ mod tests {
 
         let mut ja = ja_kana_session();
         type_ja(&mut ja, "kya");
-        ja.press(Key::new(KeyCode::ArrowLeft, None, false));
         let snap = ja.press(Key::new(KeyCode::Backspace, None, false));
-        assert_eq!(snap.preedit, "ゃ");
+        assert_eq!(snap.preedit, "", "拗音是一個 unit，Backspace 刪整個音節");
         assert_eq!(snap.cursor_rune, 0);
 
         // 注音：我|吃 Delete 刪 吃；我|吃 Backspace 刪 我。
@@ -4168,7 +4167,7 @@ mod tests {
         assert_eq!(snap.preedit, "");
         assert_eq!(snap.cursor_rune, 0);
 
-        // Home 到開頭再 Delete，序列同上，不出現 獅子。
+        // 方向鍵到開頭再 Delete，序列同上，不出現 獅子。
         let Some(mut s) = real_ja_live_session() else {
             return;
         };
@@ -4176,7 +4175,8 @@ mod tests {
         s.ja_live_idle();
         type_ja(&mut s, "shi");
         s.ja_live_idle();
-        s.press(Key::new(KeyCode::Home, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
         assert_eq!(s.snapshot().cursor_rune, 0);
         let snap = s.press(Key::new(KeyCode::Delete, None, false));
         assert_eq!(snap.preedit, "し");
@@ -4487,7 +4487,7 @@ mod tests {
         assert_eq!(again.preedit, "とうきょうに", "拆回讀音後又被重轉成漢字");
     }
 
-    /// `東京` 的目標是游標右側的 `京`；候選只列這個 unit 的漢字與かな變體。
+    /// `東京` 是一個詞典 unit；候選只列這個 unit 的漢字與かな變體。
     #[test]
     fn test_ja_live_candidates_include_all_kana_scripts() {
         let source = LiveTestSource(vec![
@@ -4515,17 +4515,14 @@ mod tests {
             .iter()
             .map(|candidate| candidate.surface.as_str())
             .collect();
-        assert_eq!(surfaces.first().copied(), Some("京"), "{surfaces:?}");
-        for want in ["京", "kyou", "きょう", "キョウ", "ｷｮｳ"] {
+        assert_eq!(surfaces.first().copied(), Some("東京"), "{surfaces:?}");
+        for want in ["東京", "toukyou", "とうきょう", "トウキョウ", "ﾄｳｷｮｳ"] {
             assert!(surfaces.contains(&want), "缺少 {want}：{surfaces:?}");
         }
         assert!(
-            !surfaces.contains(&"東京"),
-            "不能回到整個文節：{surfaces:?}"
+            !surfaces.contains(&"東京は"),
+            "不能把下一個文節收進 target：{surfaces:?}"
         );
-        let kanji = surfaces.iter().position(|text| *text == "京").unwrap();
-        let hira = surfaces.iter().position(|text| *text == "きょう").unwrap();
-        assert!(kanji < hira, "假名候選要排在漢字後面：{surfaces:?}");
     }
 
     /// 漢字片段按一次 F7 變平假名，再按變全角片假名。

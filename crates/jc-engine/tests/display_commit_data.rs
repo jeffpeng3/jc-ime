@@ -174,13 +174,18 @@ fn long_japanese_clause_preview_only_replaces_target() {
     let target = "使";
     let target_byte = before.find(target).expect("長串要有目標字元");
     let target_rune = before[..target_byte].chars().count();
-    let tail_runes = before.chars().count() - target_rune;
-    for _ in 0..tail_runes {
-        send_key(
+    // 游標一次移動一個 unit；一直按到目標 rune 為止。
+    for _ in 0..before.chars().count() {
+        let Response::State { cursor_rune, .. } = send_key(
             &mut child,
             &mut output,
             Key::new(jc_core::KeyCode::ArrowLeft, None, false),
-        );
+        ) else {
+            panic!("← 應回 State");
+        };
+        if cursor_rune == target_rune {
+            break;
+        }
     }
 
     let opened = send_key(

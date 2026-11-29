@@ -1131,6 +1131,18 @@ impl Session {
 
     /// 有 target 的候選：依 action 的 keys 來源走同一條取代路徑。
     fn apply_key_action(&mut self, action: &CandidateAction) -> bool {
+        // 字面羅馬字音節（k、y、o 三個 unit）的 target 不在解碼器按鍵流
+        // 裡；直接換掉字面尾巴上的那幾個字元，保留原始 keys。
+        if action.target.as_ref().is_some_and(|target| {
+            target.reading.is_none()
+                && !target.ja
+                && !target.zhuyin
+                && target.rune_len > 1
+                && target.raw.chars().all(|ch| ch.is_ascii_alphabetic())
+                && target.typed == (0, 0)
+        }) {
+            return self.apply_literal_token(action);
+        }
         if action.target.as_ref().is_some_and(|target| target.ja) {
             return self.apply_unit_fix(action);
         }
@@ -1138,6 +1150,62 @@ impl Session {
             KeySource::DisplayUnits => self.apply_units_action(action),
             KeySource::AsciiTyped => self.apply_typed_action(action),
         }
+    }
+
+    /// 把字面尾巴上的羅馬字音節換成候選字面，並把 provenance 固定成一個
+    /// unit；keys 保留原本的羅馬字。
+    fn apply_literal_token(&mut self, action: &CandidateAction) -> bool {
+        let Some(target) = action.target.clone() else {
+            return false;
+        };
+        let tail = self.literal_tail.chars().count();
+        let base = self.rune_count().saturating_sub(tail);
+        if target.rune_start < base {
+            return false;
+        }
+        let start = target.rune_start - base;
+        let end = start + target.rune_len;
+        let mut chars: Vec<char> = self.literal_tail.chars().collect();
+        if end > chars.len() {
+            return false;
+        }
+        chars.splice(start..end, action.insert.chars());
+        self.literal_tail = chars.into_iter().collect();
+        self.candidate_window = false;
+        self.candidate_expanded = false;
+        self.navigating = false;
+        self.keep_candidates = false;
+        self.highlighted = 0;
+        self.mixed_target = None;
+        self.mixed_choices.clear();
+        self.candidates.clear();
+        self.sync_units();
+        let start_unit = self.unit_index_at_rune(target.rune_start);
+        let end_unit = self.unit_index_at_rune(target.rune_start + target.rune_len);
+        let meta = if action.insert.chars().any(is_han) {
+            DisplayUnitMeta::Han
+        } else {
+            DisplayUnitMeta::Kana
+        };
+        let mut units = self.units.clone();
+        if start_unit < end_unit && end_unit <= units.len() {
+            units.splice(
+                start_unit..end_unit,
+                [DisplayUnit {
+                    surface: action.insert.clone(),
+                    keys: target.raw.clone(),
+                    reading: None,
+                    lang: Lang::Ja,
+                    owner: crate::composition::Owner::Auto,
+                    meta,
+                }],
+            );
+            self.override_units(units);
+        }
+        self.sync_units();
+        let cursor = target.rune_start + action.insert.chars().count();
+        self.set_mixed_rune(cursor.min(self.rune_count()));
+        true
     }
 
     /// 選字完成後與 `press` 相同的收尾：關掉候選窗並重建顯示。
@@ -1230,35 +1298,6 @@ impl Session {
         let byte = self.ja_byte().min(self.base.len());
         self.set_ja_byte(byte);
         self.sync_composition_ja();
-    }
-
-    /// 日文組字游標往左或往右移一個字元。
-    ///
-    /// 游標範圍包含尾巴未完成的羅馬字前綴，才能把游標停在かな與前綴之間；
-    /// 刪除與插入都以游標看到的下一個字元為準。
-    fn move_ja_cursor(&mut self, delta: isize) -> bool {
-        let text = self.composed_text();
-        if text.is_empty() {
-            return false;
-        }
-        let byte = self.ja_byte().min(text.len());
-        let at = rune_offset(&text, byte);
-        let runes = text.chars().count();
-        let target = if delta < 0 {
-            at.saturating_sub(delta.unsigned_abs())
-        } else {
-            at.saturating_add(delta.unsigned_abs()).min(runes)
-        };
-        if target == at {
-            return false;
-        }
-        let byte = text
-            .char_indices()
-            .nth(target)
-            .map(|(byte, _)| byte)
-            .unwrap_or(text.len());
-        self.set_ja_byte(byte);
-        true
     }
 
     /// 下鍵：第一次開候選窗並進入選取模式，之後往下換一項。
@@ -1380,34 +1419,6 @@ impl Session {
         self.navigating = false;
         self.keep_candidates = false;
         self.highlighted = 0;
-    }
-
-    /// `Home`／`End`：選取模式中移到候選清單的第一項或最後一項。
-    ///
-    /// 候選窗沒開或只是顯示時，這兩個鍵移動組字游標到開頭／結尾，對照上游
-    /// `moveShownCandidateCursor`；游標不動候選內容，也不會進入選取模式。
-    pub(super) fn candidate_edge(&mut self, end: bool) {
-        if !self.navigating {
-            if self.in_ja_lane() {
-                self.set_ja_byte(if end { self.composed_text().len() } else { 0 });
-                return;
-            }
-            if !self.in_zh_lane() {
-                let runes = self.composed_text().chars().count();
-                self.move_mixed_cursor_to(if end { runes } else { 0 });
-                return;
-            }
-            if self.in_zh_lane() {
-                let target = if end { self.syllables.len() } else { 0 };
-                self.move_cursor_to(target);
-            }
-            return;
-        }
-        if self.candidates.is_empty() {
-            return;
-        }
-        self.highlighted = if end { self.candidates.len() - 1 } else { 0 };
-        self.navigating = true;
     }
 
     /// 快照的補全尾綴：注音用路徑補全，混打用英文前綴補全。
@@ -1799,30 +1810,18 @@ impl Session {
             self.move_column(delta);
             return;
         }
-        if self.in_ja_lane() && self.live.is_some() {
-            if self.move_ja_cursor(delta) {
-                return;
-            }
-            // 游標已經在組字頭尾：方向鍵不開候選窗，也不留下選取狀態。
-            // 舊路徑會落到下面的 `navigating = true`，在結尾按 → 時跳出一個
-            // 只有目前詞面的候選窗。
-            self.candidate_window = false;
-            self.candidate_expanded = false;
-            self.navigating = false;
-            self.keep_candidates = false;
-            return;
-        }
-        if !self.in_zh_lane() && !self.in_ja_lane() {
-            self.navigate_mixed(delta);
-            return;
-        }
+        // 注音還沒打完就移動游標：待定音節先凍結成原始按鍵字面，再照
+        // unit 邊界移動。pending 的每個符號本身就是一個 unit。
         if self.in_zh_lane() && (!self.zh_pending_keys.is_empty() || !self.zh.pending().is_empty())
         {
-            // 注音還沒打完就移動游標：待定音節凍結成原始按鍵字面，不能被
-            // 混打管線重新讀成日文或英文。游標停在凍結尾巴的左緣。
-            let completed = self.freeze_pending_zhuyin_for_mixed();
-            let len = self.composed_text().chars().count();
-            self.move_mixed_cursor_to(if delta < 0 { completed } else { len });
+            self.freeze_pending_zhuyin_for_mixed();
+            self.move_cursor_by_units(delta);
+            return;
+        }
+        // 日文與混打：候選窗只是顯示時，左右鍵仍移動組字游標；進入選取
+        // 模式後才由上面的候選介面處理。
+        if !self.in_zh_lane() {
+            self.move_cursor_by_units(delta);
             return;
         }
         if self.in_zh_lane() && self.candidate_window && !self.navigating {
@@ -1836,30 +1835,45 @@ impl Session {
             }
             return;
         }
-        if self.in_zh_lane() && !self.candidate_window {
-            // 候選窗沒開時方向鍵只移動游標，不順便開窗。
-            self.move_cursor_to(self.zh_cell().saturating_add_signed(delta));
+        if !self.candidate_window {
+            // 候選窗沒開時方向鍵只移動游標，不順便開窗；一次一個 unit。
+            self.move_cursor_by_units(delta);
             return;
         }
         if self.candidates.is_empty() {
             return;
         }
         self.navigating = true;
-        if !self.candidate_window {
-            self.candidate_window = true;
-            return;
-        }
         self.move_highlight(delta);
     }
 
-    /// 把混合模式的游標移到指定 rune；會關掉候選窗。
-    pub(super) fn move_mixed_cursor_to(&mut self, pos: usize) {
-        let len = self.rune_count();
-        let target = pos.min(len);
-        if target == self.mixed_rune().min(len) {
-            return;
+    /// 依 unit 邊界移動游標；一次一個 unit，不是一個顯示 rune。
+    ///
+    /// `きょ`、`っか`、`今日` 都是一個 unit，游標直接跨過整個字面；
+    /// pending 的注音符号與羅馬字母各自是一個 unit，所以也能停在裡面。
+    pub(super) fn move_cursor_by_units(&mut self, delta: isize) -> bool {
+        self.sync_units();
+        let count = self.units.len();
+        if count == 0 {
+            return false;
         }
-        self.set_mixed_rune(target);
+        let at = self.cursor_runes();
+        let index = self.unit_index_at_rune(at).min(count);
+        let step = delta.unsigned_abs();
+        let target = if delta < 0 {
+            index.saturating_sub(step)
+        } else {
+            index.saturating_add(step).min(count)
+        };
+        let rune = self.unit_start_rune(target);
+        if rune == at {
+            return false;
+        }
+        self.cursor_rune = if target >= count {
+            Self::MIXED_CURSOR_END
+        } else {
+            rune
+        };
         self.candidate_window = false;
         self.candidate_expanded = false;
         self.navigating = false;
@@ -1868,20 +1882,7 @@ impl Session {
         self.highlighted = 0;
         self.mixed_target = None;
         self.mixed_choices.clear();
-    }
-
-    /// 混合模式的方向鍵：逐 rune 移動游標。
-    ///
-    /// 顯示字串可能是注音詞、かな或英文；游標一律停在 rune 邊界，跨越片段
-    /// 邊界時直接進到相鄰片段的第一／最後一個 rune。
-    pub(super) fn navigate_mixed(&mut self, delta: isize) {
-        let len = self.rune_count();
-        if len == 0 {
-            return;
-        }
-        let at = self.mixed_rune().min(len);
-        let target = at.saturating_add_signed(delta).min(len);
-        self.move_mixed_cursor_to(target);
+        true
     }
 
     /// 把這次送出的候選記進個人學習。
@@ -3281,27 +3282,23 @@ mod tests {
         assert!(!s.candidate_window);
     }
 
-    /// 對照 `TestHomeEndDependOnSelectionMode`：選取模式的 Home／End 是
-    /// 第一個／最後一個候選；只是顯示時不動作。
+    /// Home／End 沒有輸入法功能，直接交還應用程式；即使候選窗開著也不
+    /// 移動反白或游標。
     #[test]
-    fn test_home_end_move_only_in_selection_mode() {
+    fn test_home_end_are_passed_through() {
         let mut s = session();
         type_syllable(&mut s, "ㄕˋ");
         s.press(Key::new(KeyCode::Space, None, false));
-
-        let home = s.press(Key::new(KeyCode::Home, None, false));
-        assert!(!home.navigating, "只是顯示候選時 Home 不進入選取模式");
-        assert_eq!(home.highlighted, 0);
-
         s.press(Key::new(KeyCode::Down, None, false));
-        let end = s.press(Key::new(KeyCode::End, None, false));
-        assert_eq!(
-            end.highlighted,
-            end.candidates.len() - 1,
-            "End 到清單最後一項"
-        );
+        let before = s.snapshot();
         let home = s.press(Key::new(KeyCode::Home, None, false));
-        assert_eq!(home.highlighted, 0, "Home 回到第一項");
+        assert!(!s.last_key_consumed(), "Home 要交還應用程式");
+        assert_eq!(home.highlighted, before.highlighted);
+        assert_eq!(home.cursor_rune, before.cursor_rune);
+        let end = s.press(Key::new(KeyCode::End, None, false));
+        assert!(!s.last_key_consumed(), "End 要交還應用程式");
+        assert_eq!(end.highlighted, before.highlighted);
+        assert_eq!(end.cursor_rune, before.cursor_rune);
     }
 
     /// 對照 `TestDownEntersSelectionMode...` 的「打字離開選取模式」。
@@ -3542,7 +3539,8 @@ mod tests {
         let mut s = session();
         type_syllable(&mut s, "ㄊㄞˊ");
         type_syllable(&mut s, "ㄅㄟˇ");
-        s.press(Key::new(KeyCode::Home, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
         let whole = s.snapshot();
         assert_eq!(whole.preedit, "台北");
         assert_eq!(whole.segments.len(), 1, "兩音節合成一個片段");
@@ -3639,7 +3637,7 @@ mod tests {
         );
 
         // Enter 已關掉候選窗，游標停在剛選的字後面；再插一個音節，片段保持。
-        type_syllable(&mut s, "ㄈㄢˊ");
+        type_syllable(&mut s, "ㄔ");
         let kept = s.snapshot();
         assert!(
             kept.preedit.contains('像'),

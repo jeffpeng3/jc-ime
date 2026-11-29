@@ -68,19 +68,14 @@ fn real_ja_decoder_keeps_unit_keys() {
     assert_eq!(s.preedit(), "私");
     assert_eq!(keys(&s), [("私".to_string(), "watashi".to_string())]);
 
-    // kyo 走真實 decoder：刪 ょ 後留下 き，keys 仍是 k。
+    // kyo 走真實 decoder：拗音是一個 unit，keys 是整段 kyo；Backspace
+    // 刪掉整個音節。
     let mut s = session(&data);
     type_keys(&mut s, "kyo");
     assert_eq!(s.preedit(), "きょ");
-    assert_eq!(
-        keys(&s),
-        [
-            ("き".to_string(), "k".to_string()),
-            ("ょ".to_string(), "yo".to_string())
-        ]
-    );
-    assert_eq!(backspace(&mut s), "き");
-    assert_eq!(keys(&s), [("き".to_string(), "k".to_string())]);
+    assert_eq!(keys(&s), [("きょ".to_string(), "kyo".to_string())]);
+    assert_eq!(backspace(&mut s), "");
+    assert!(s.units().is_empty());
 }
 
 #[test]

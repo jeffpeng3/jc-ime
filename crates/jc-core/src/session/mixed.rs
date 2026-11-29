@@ -1306,33 +1306,59 @@ impl Session {
     /// 游標所在的那一個 unit，往右只延伸同一組注音符號，沒有整段字面
     /// 或整段組字的特例。
     pub(super) fn mixed_target_at_cursor(&self) -> Option<MixedTarget> {
-        let (units, spans) = self.compute_units();
-        let runes = units.len();
-        if runes == 0 {
+        let units = &self.units;
+        let count = units.len();
+        if count == 0 {
             return None;
         }
-        // 結尾（含注音 pending 時 lane 游標仍回結尾）一律落回最後一個
-        // 顯示字元；target 只由 units 決定，不靠 lane 游標換算。
-        let rune_start = self.mixed_rune().min(runes.saturating_sub(1));
-        let mut end = rune_start + 1;
-        // 注音只往右組合相鄰的注音符号（`ㄛ|ˇ`）；漢字、かな與英數
-        // 都只作用在自己那一個字元。
+        // 游標是 rune 座標；候選 target 是 unit。先換成 unit index，結尾
+        // 或超出時落回最後一個 unit。空白不是可轉換 target，往回找。
+        let mut start = self.unit_index_at_rune(self.mixed_rune()).min(count - 1);
+        while start > 0 && units[start].surface.chars().all(char::is_whitespace) {
+            start -= 1;
+        }
+        let mut end = start + 1;
+        // 注音只往右組合相鄰的注音符号（`ㄛ|ˇ`）；漢字、かな與詞典詞都
+        // 只作用在自己的 unit。
         let zhuyin =
             |unit: &DisplayUnit| unit.lang == Lang::Zh && unit.meta == DisplayUnitMeta::Zhuyin;
-        while end < units.len() && zhuyin(&units[rune_start]) && zhuyin(&units[end]) {
-            end += 1;
+        if zhuyin(&units[start]) {
+            while end < count && zhuyin(&units[end]) {
+                end += 1;
+            }
+        } else if literal_ascii_unit(&units[start]) {
+            // 字面字母：往右聚成一個可組合的羅馬字音節（kyo、kka），
+            // 不是把整個英文詞當 target。`hello` 不是單一音節，維持一格。
+            let mut run_end = end;
+            while run_end < count && literal_ascii_unit(&units[run_end]) {
+                run_end += 1;
+            }
+            if run_end > end {
+                let keys: String = units[start..run_end]
+                    .iter()
+                    .map(|unit| unit.keys.as_str())
+                    .collect();
+                if super::units::romaji_single_syllable(&keys).is_some() {
+                    end = run_end;
+                }
+            }
         }
-        let raw = units[rune_start..end]
+        let raw = units[start..end]
             .iter()
             .map(|unit| unit.keys.as_str())
             .collect::<String>();
-        let reading = units[rune_start..end]
+        let reading = units[start..end]
             .iter()
             .map(|unit| unit.reading.as_deref())
             .collect::<Option<Vec<&str>>>()
             .map(|parts| parts.concat());
-        let typed = match (spans.get(rune_start), spans.get(end - 1)) {
-            (Some(start), Some(last)) if start.0 < last.1 => (start.0, last.1),
+        let rune_start = self.unit_start_rune(start);
+        let rune_len: usize = units[start..end]
+            .iter()
+            .map(|unit| unit.surface.chars().count())
+            .sum();
+        let typed = match (self.unit_spans.get(start), self.unit_spans.get(end - 1)) {
+            (Some(first), Some(last)) if first.0 < last.1 => (first.0, last.1),
             _ => (0, 0),
         };
         let (toneless, tone) = split_tone_key(&raw);
@@ -1342,14 +1368,11 @@ impl Session {
             raw_toneless: toneless,
             tone_key: tone,
             rune_start,
-            rune_len: end - rune_start,
+            rune_len,
             syllable: None,
             reading,
-            ja: units[rune_start].lang == Lang::Ja
-                && units[rune_start].meta != DisplayUnitMeta::Literal,
-            zhuyin: units[rune_start..end]
-                .iter()
-                .all(|unit| unit.meta == DisplayUnitMeta::Zhuyin),
+            ja: units[start].lang == Lang::Ja && units[start].meta != DisplayUnitMeta::Literal,
+            zhuyin: units[start..end].iter().all(zhuyin),
         })
     }
 
@@ -1378,6 +1401,7 @@ impl Session {
     }
 
     fn open_mixed_candidates(&mut self, whole_pending: bool) -> bool {
+        self.sync_units();
         let text = self.composed_text();
         let runes = text.chars().count();
         if runes == 0 {
@@ -1445,19 +1469,19 @@ impl Session {
             self.sync_units();
             return true;
         }
-        if self.mixed_rune().min(runes) >= runes {
-            // 結尾取最後一個顯示字元；尾巴是字面空白時往回找，空格不是
+        if self.unit_index_at_rune(self.mixed_rune()) >= self.units.len() {
+            // 結尾取最後一個 unit；尾巴是字面空白時往回找，空格不是
             // 可轉換的 target。
-            let (units, _) = self.compute_units();
-            let mut at = runes.saturating_sub(1);
+            let mut at = self.units.len().saturating_sub(1);
             while at > 0
-                && units
+                && self
+                    .units
                     .get(at)
                     .is_some_and(|unit| unit.surface.chars().all(char::is_whitespace))
             {
                 at -= 1;
             }
-            self.set_mixed_rune(at);
+            self.set_mixed_rune(self.unit_start_rune(at));
         }
         let Some(target) = self.mixed_target_at_cursor() else {
             return false;
@@ -1529,8 +1553,8 @@ impl Session {
         {
             return None;
         }
-        let (units, _) = self.compute_units();
-        let unit = units.get(target.rune_start)?;
+        let index_at = self.unit_index_at_rune(target.rune_start);
+        let unit = self.units.get(index_at)?;
         if unit.lang != Lang::Zh
             || matches!(
                 unit.meta,
@@ -1539,9 +1563,10 @@ impl Session {
         {
             return None;
         }
-        let index = units
+        let index = self
+            .units
             .iter()
-            .take(target.rune_start)
+            .take(index_at)
             .filter(|unit| {
                 unit.lang == Lang::Zh
                     && !matches!(
@@ -1573,6 +1598,61 @@ impl Session {
             + start;
         let surface = text[start..end].to_string();
         let mut out: Vec<(Candidate, CandidateAction)> = Vec::new();
+        // 字面字母聚成的羅馬字音節（游標在 k 的 kyo）：候選要含かな與
+        // 詞典詞，選了之後才由 `convert_unit` 固定成一個 unit。這是
+        // target 的 keys 決定，不是整串英文補全。
+        let literal_romaji = target.reading.is_none()
+            && !target.ja
+            && target.rune_len > 1
+            && target.raw.chars().all(|ch| ch.is_ascii_alphabetic());
+        if literal_romaji {
+            if let Some(kana) = Self::ja_keys_kana(&target.raw) {
+                let mut push = |text: String, cost: i32, source: CandidateSource| {
+                    if out.iter().any(|(candidate, _)| candidate.surface == text) {
+                        return;
+                    }
+                    out.push((
+                        Candidate::new(text.clone(), target.raw.clone(), cost, source),
+                        CandidateAction {
+                            insert: text,
+                            leftover: String::new(),
+                            force_literal: false,
+                            cursor: ChoiceCursor::AfterInsert,
+                            syllable_edit: None,
+                            ..CandidateAction::default()
+                        },
+                    ));
+                };
+                push(surface.clone(), 0, CandidateSource::Literal);
+                push(kana.clone(), 1, CandidateSource::Literal);
+                if target.raw != surface && target.raw != kana {
+                    push(target.raw.clone(), i32::MAX, CandidateSource::Literal);
+                }
+                for transform in [
+                    crate::ja::live::KanaTransform::Katakana,
+                    crate::ja::live::KanaTransform::HalfwidthKana,
+                ] {
+                    let text = transform.apply(&kana);
+                    if !text.is_empty() && text != kana {
+                        push(text, i32::MAX / 2, CandidateSource::Literal);
+                    }
+                }
+                if let Some(decoder) = self.config.ja.clone() {
+                    let chars: Vec<char> = kana.chars().collect();
+                    for result in
+                        decoder.results(&chars, &JaContext::default(), self.max_candidates().max(1))
+                    {
+                        let conversion = result.conversion();
+                        push(
+                            conversion.surface,
+                            conversion.cost,
+                            CandidateSource::Lexicon,
+                        );
+                    }
+                }
+                return split_choices(out);
+            }
+        }
         // 字面片段：只列這一個字元（英文 `hello` 的 `o`），不往左組詞。
         if target.reading.is_none() && !target.ja {
             out.push((
@@ -2047,6 +2127,29 @@ impl Session {
             ChoiceCursor::TokenEnd => self.composed_text().chars().count(),
         };
         self.set_mixed_rune(cursor.min(self.composed_text().chars().count()));
+        // 字面羅馬字音節選了かな／詞典詞：保留原始 keys，把 target 固定成
+        // 一個 unit，之後重建不會再拆回字母。
+        if target.reading.is_none()
+            && !target.ja
+            && !target.zhuyin
+            && target.rune_len > 1
+            && target.raw.chars().all(|ch| ch.is_ascii_alphabetic())
+        {
+            self.sync_units();
+            let index = self.unit_index_at_rune(rune_start);
+            let meta = if action.insert.chars().any(is_han) {
+                DisplayUnitMeta::Han
+            } else {
+                DisplayUnitMeta::Kana
+            };
+            self.convert_unit(
+                index,
+                action.insert.clone(),
+                target.raw.clone(),
+                Lang::Ja,
+                meta,
+            );
+        }
         if action.learn && learn_whole_english {
             self.learn_english_choice(&english_raw, &action.insert);
         }
@@ -2147,7 +2250,8 @@ impl Session {
         // 候選窗開著時 `displayed_base()` 會換成高亮候選，不能拿它重算
         // units；開窗時同步好的 provenance 才是實際畫面。
         let units = self.units.clone();
-        let target_end = target.rune_start.saturating_add(target.rune_len);
+        let target_start = self.unit_index_at_rune(target.rune_start);
+        let target_end = self.unit_index_at_rune(target.rune_start.saturating_add(target.rune_len));
         let romaji: Vec<String> = self
             .romaji
             .units()
@@ -2155,9 +2259,9 @@ impl Session {
             .map(|unit| unit.as_str().to_string())
             .collect();
         let mut segments = Vec::with_capacity(units.len());
-        for (rune, unit) in units.iter().enumerate() {
+        for (index, unit) in units.iter().enumerate() {
             // 字面尾巴不屬於日文讀音流；它會在套用後原樣接回畫面。
-            let Some((start, count)) = self.ja_units_at_rune(rune) else {
+            let Some((start, count)) = self.ja_units_at_unit(index) else {
                 continue;
             };
             let Some(reading) = romaji
@@ -2167,7 +2271,7 @@ impl Session {
             else {
                 return false;
             };
-            let surface = if rune >= target.rune_start && rune < target_end {
+            let surface = if index >= target_start && index < target_end {
                 action.insert.clone()
             } else {
                 unit.surface.clone()
@@ -3244,6 +3348,14 @@ fn zh_raw_keys(reading: &str, raw: &str) -> String {
     } else {
         keys
     }
+}
+
+/// 一個字面 ASCII 字母 unit；只有這種 unit 可以往右聚成羅馬字音節。
+fn literal_ascii_unit(unit: &DisplayUnit) -> bool {
+    unit.meta == DisplayUnitMeta::Literal
+        && !unit.keys.is_empty()
+        && unit.keys.chars().all(|ch| ch.is_ascii_alphabetic())
+        && unit.surface.chars().all(|ch| ch.is_ascii_alphabetic())
 }
 
 /// 把原始按鍵拆成無聲調按鍵與聲調鍵。
@@ -4617,7 +4729,7 @@ mod tests {
         assert_eq!(s.snapshot().preedit, "ㄨㄛ");
         let snap = s.press(Key::new(KeyCode::ArrowLeft, None, false));
         assert_eq!(snap.preedit, "ji", "待定音節要凍結成原始按鍵");
-        assert_eq!(snap.cursor_rune, 0);
+        assert_eq!(snap.cursor_rune, 1, "游標停在 pending 的兩個 unit 之間");
         assert!(
             snap.segments.iter().all(|segment| segment.mode != Lang::Ja),
             "游標移動不能生出日文片段：{:?}",
@@ -4632,7 +4744,7 @@ mod tests {
         assert_eq!(s.snapshot().preedit, "ㄋㄧ");
         let snap = s.press(Key::new(KeyCode::ArrowLeft, None, false));
         assert_eq!(snap.preedit, "su", "`su` 要留在原始按鍵");
-        assert_eq!(snap.cursor_rune, 0);
+        assert_eq!(snap.cursor_rune, 1, "游標停在 pending 的兩個 unit 之間");
         assert!(
             snap.segments.iter().all(|segment| segment.mode != Lang::Ja),
             "`su` 不能變成す：{:?}",
@@ -5072,12 +5184,12 @@ mod tests {
         mixed_type(&mut s, "kyo");
         assert_eq!(s.snapshot().preedit, "きょ");
         let surfaces: Vec<&str> = s.units().iter().map(|unit| unit.surface.as_str()).collect();
-        assert_eq!(surfaces, ["き", "ょ"]);
+        assert_eq!(surfaces, ["きょ"], "拗音是一個 unit");
         let keys: Vec<&str> = s.units().iter().map(|unit| unit.keys.as_str()).collect();
-        assert_eq!(keys, ["k", "yo"], "小書きかな只帶自己的按鍵");
+        assert_eq!(keys, ["kyo"], "unit 帶完整拗音按鍵");
 
         let snap = s.press(Key::new(KeyCode::Backspace, None, false));
-        assert_eq!(snap.preedit, "き", "只刪 ょ 與它的 keys");
+        assert_eq!(snap.preedit, "", "Backspace 刪掉整個拗音 unit");
     }
 
     /// 尾端重複的拆解候選只移除最後一項，不做全域去重。

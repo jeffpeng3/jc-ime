@@ -1261,9 +1261,10 @@ mod tests {
         assert_eq!(snap.highlighted, 0, "剛開窗不移動反白");
     }
 
-    /// 對照 `moveShownCandidateCursor`：只是顯示候選時 Home／End 移動組字游標。
+    /// Home／End 沒有輸入法功能：候選只是顯示時也直接交還應用程式，
+    /// 不移動組字游標。
     #[test]
-    fn test_home_end_move_composition_cursor_when_shown() {
+    fn test_home_end_do_not_move_composition_cursor_when_shown() {
         let mut s = session();
         type_syllable(&mut s, "ㄨㄛˇ");
         type_syllable(&mut s, "ㄒㄧㄤˇ");
@@ -1274,15 +1275,14 @@ mod tests {
         assert_eq!(shown.cursor_rune, 3, "游標本來在結尾");
 
         let home = s.press(Key::new(KeyCode::Home, None, false));
-        assert_eq!(home.cursor_rune, 0, "Home 移到組字開頭");
-        assert_eq!(home.cursor_utf16, 0);
-        assert_eq!(home.preedit, "我想吃", "移動游標不改組字");
-        assert!(!home.navigating, "移動游標不進入選取模式");
-        assert_eq!(home.highlighted, 0);
+        assert_eq!(home.cursor_rune, 3, "Home 不移動游標");
+        assert!(!s.last_key_consumed(), "Home 交還應用程式");
+        assert_eq!(home.preedit, "我想吃");
+        assert!(!home.navigating);
 
         let end = s.press(Key::new(KeyCode::End, None, false));
-        assert_eq!(end.cursor_rune, 3, "End 回到結尾");
-        assert_eq!(end.cursor_utf16, 3);
+        assert_eq!(end.cursor_rune, 3, "End 也不移動游標");
+        assert!(!s.last_key_consumed(), "End 交還應用程式");
         assert_eq!(end.preedit, "我想吃");
     }
 
@@ -1310,16 +1310,20 @@ mod tests {
         assert_eq!(forward.preedit, "我想吃");
     }
 
-    /// 多音節詞的游標也要落在顯示字串的正確 rune 邊界。
+    /// 多音節詞的游標也要落在顯示字串的正確 rune 邊界；用方向鍵逐 unit
+    /// 移動，不用 Home／End。
     #[test]
-    fn test_home_end_cursor_inside_multi_syllable_word() {
+    fn test_arrows_cursor_inside_multi_syllable_word() {
         let mut s = session();
         type_syllable(&mut s, "ㄈㄥ");
         type_syllable(&mut s, "ㄐㄧㄥˇ");
         assert_eq!(s.snapshot().preedit, "風景");
-        let home = s.press(Key::new(KeyCode::Home, None, false));
-        assert_eq!(home.cursor_rune, 0);
-        let end = s.press(Key::new(KeyCode::End, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        assert_eq!(s.snapshot().cursor_rune, 0);
+        let end = s.press(Key::new(KeyCode::ArrowRight, None, false));
+        assert_eq!(end.cursor_rune, 1);
+        let end = s.press(Key::new(KeyCode::ArrowRight, None, false));
         assert_eq!(end.cursor_rune, 2, "兩個字的詞結尾是 rune 2");
         assert_eq!(end.cursor_utf16, 2);
     }

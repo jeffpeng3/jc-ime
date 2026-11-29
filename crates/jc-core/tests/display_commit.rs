@@ -257,8 +257,14 @@ fn test_ja_long_clause_preview_only_replaces_target() {
     let target = "使";
     let target_start = before.find(target).expect("長串要有目標文節");
     let target_rune = before[..target_start].chars().count();
-    let tail_runes = before.chars().count() - target_rune;
-    for _ in 0..tail_runes {
+    // 游標以 unit 移動；`使` 是一個漢字詞 unit，左移它後面的 unit 數。
+    let target_unit = s
+        .units()
+        .iter()
+        .position(|unit| unit.surface == target)
+        .expect("目標 unit");
+    let tail_units = s.units().len() - target_unit;
+    for _ in 0..tail_units {
         press(&mut s, Key::new(KeyCode::ArrowLeft, None, false));
     }
     assert_eq!(

@@ -21,13 +21,14 @@ pub(super) enum KeyAction {
     Space,
     Down,
     Up,
-    CandidateEdge(bool),
     Tab,
     ResizeSegment(isize),
     MoveCursor(isize),
     Char(char),
     /// 組字中沒有對應動作，按鍵由組字區吃掉。
     Ignore,
+    /// 沒有輸入法功能，交還應用程式。
+    PassThrough,
 }
 
 /// `press()` 是否需要重建畫面。
@@ -78,12 +79,12 @@ impl Session {
             KeyAction::Space => self.space(),
             KeyAction::Down => self.down(),
             KeyAction::Up => self.up(),
-            KeyAction::CandidateEdge(end) => self.candidate_edge(end),
             KeyAction::Tab => return self.tab(),
             KeyAction::ResizeSegment(delta) => self.resize_segment(delta),
             KeyAction::MoveCursor(delta) => self.navigate(delta),
             KeyAction::Char(ch) => self.press_char(ch, key.caps),
             KeyAction::Ignore => {}
+            KeyAction::PassThrough => return KeyOutcome::Unchanged,
         }
         KeyOutcome::Changed
     }
@@ -108,8 +109,6 @@ impl Session {
             KeyCode::Tab => Some(KeyAction::Tab),
             KeyCode::Down => Some(KeyAction::Down),
             KeyCode::Up => Some(KeyAction::Up),
-            KeyCode::Home => Some(KeyAction::CandidateEdge(false)),
-            KeyCode::End => Some(KeyAction::CandidateEdge(true)),
             // 沒有候選窗時方向鍵只移游標；有窗時由 `navigate` 依 lane 決定
             // 換候選或移游標，決策留在同一條路徑。
             KeyCode::ArrowRight if !key.shift => Some(KeyAction::MoveCursor(1)),
@@ -158,9 +157,13 @@ impl Session {
         }
     }
 
-    /// 第三層：全域。候選介面與 lane 都沒有對應時，只留下忽略。
-    fn global_key(&self, _key: &Key) -> KeyAction {
-        KeyAction::Ignore
+    /// 第三層：全域。候選介面與 lane 都沒有對應時，只留下忽略或交還。
+    fn global_key(&self, key: &Key) -> KeyAction {
+        match key.code {
+            // Home／End 沒有輸入法功能，直接交給應用程式。
+            KeyCode::Home | KeyCode::End => KeyAction::PassThrough,
+            _ => KeyAction::Ignore,
+        }
     }
 
     /// `Tab`：先看字面尾巴，再看選取模式，最後才是英文補全／注音補全。
@@ -292,10 +295,11 @@ impl Session {
         self.delete_visible(true);
     }
 
-    /// 所有 lane 共用的刪除入口：一次只刪一個可見 rune。
+    /// 所有 lane 共用的刪除入口：一次刪一個 unit。
     ///
-    /// 先關候選窗，再依游標方向取目標 rune。字面尾巴、注音、日文、混打都
-    /// 只拿這一個位置去對應自己的狀態；沒有可刪的字元時不動作。
+    /// 游標是 rune 座標，先換成 unit index；一個 unit 可能佔多個顯示
+    /// 字元（きょ、っか、今日），刪除時整個 unit 一起消失。pending 的
+    /// 注音符号／羅馬字母本身就是 unit，所以一次只刪一個符號。
     fn delete_visible(&mut self, forward: bool) {
         self.candidate_window = false;
         self.candidate_expanded = false;
@@ -303,38 +307,49 @@ impl Session {
         self.keep_candidates = false;
         self.edit = None;
         self.highlighted = 0;
+        self.sync_units();
 
         let at = self.cursor_runes();
-        let total = self.rune_count();
-        if forward {
-            if at >= total {
+        let index = if forward {
+            if at >= self.rune_count() {
                 return;
             }
-        } else if at == 0 {
+            self.unit_index_at_rune(at)
+        } else {
+            if at == 0 {
+                return;
+            }
+            self.unit_index_at_rune(at - 1)
+        };
+        if index >= self.units.len() {
             return;
         }
-        let target = if forward { at } else { at - 1 };
-        let after = if forward { at } else { at - 1 };
-
-        let deleted = self.delete_unit_visible(target);
-        if deleted {
-            self.cursor_rune = after.min(self.rune_count());
+        let start = self.unit_start_rune(index);
+        if self.delete_unit_at(index, start) {
+            self.cursor_rune = start.min(self.rune_count());
+            self.sync_units();
         }
     }
 
-    /// 刪一個顯示字元；目標 rune 已經由游標決定，lane 只負責套用。
+    /// 刪第 `index` 個 unit；`rune` 是它在顯示字串的起點。
     ///
-    /// 注音、日文與混打都在這裡收斂：先看字面尾巴，再交給該狀態的 unit
-    /// 刪除。沒有任何「整段／文節／音節」的範圍計算。
-    fn delete_unit_visible(&mut self, rune: usize) -> bool {
+    /// 語言只決定用哪個狀態刪除，範圍一律是整個 unit。
+    fn delete_unit_at(&mut self, index: usize, rune: usize) -> bool {
         if self.delete_literal_tail_rune(rune) {
             return true;
         }
         if self.in_zh_lane() {
             return self.delete_zh_visible(rune);
         }
+        let ja = self
+            .units
+            .get(index)
+            .is_some_and(|unit| unit.lang == Lang::Ja);
+        if ja {
+            return self.delete_ja_unit_visible(index) || self.delete_ja_visible(rune);
+        }
         if self.in_ja_lane() {
-            return self.delete_ja_unit_visible(rune) || self.delete_ja_visible(rune);
+            return self.delete_ja_unit_visible(index) || self.delete_ja_visible(rune);
         }
         self.delete_mixed_visible(rune)
     }
@@ -379,8 +394,10 @@ impl Session {
     /// 一字時就等於換掉那一格。一音節多字（`台灣/ㄊㄞˊ`）無法用單一音節
     /// 按鍵表示其中一個字，改成直接移除顯示字元並固定剩下的 provenance。
     fn delete_zh_decoded_unit(&mut self, rune: usize) -> bool {
-        let (units, spans) = self.compute_units();
-        let Some(unit) = units.get(rune) else {
+        self.sync_units();
+        let index = self.unit_index_at_rune(rune);
+        let units = self.units.clone();
+        let Some(unit) = units.get(index) else {
             return false;
         };
         if unit.lang != Lang::Zh
@@ -398,7 +415,7 @@ impl Session {
         // `syllables` 的位置，只移除那一格，保留注音 lane 的後續輸入狀態。
         let syllable = units
             .iter()
-            .take(rune)
+            .take(index)
             .filter(|unit| {
                 unit.lang == Lang::Zh
                     && !matches!(
@@ -413,7 +430,7 @@ impl Session {
             return true;
         }
         let keys: String = units.iter().map(|unit| unit.keys.as_str()).collect();
-        let (start, end) = spans.get(rune).copied().unwrap_or((0, 0));
+        let (start, end) = self.unit_spans.get(index).copied().unwrap_or((0, 0));
         if start >= end || end > keys.len() || !keys.is_char_boundary(start) {
             return false;
         }
@@ -592,13 +609,12 @@ impl Session {
         deleted
     }
 
-    /// 可見字元對應的讀音單位範圍。
+    /// 可見 unit 對應的讀音單位範圍。
     ///
-    /// 由 `compute_units()` 的 provenance 決定：每個顯示字元帶著自己的
-    /// reading（`私` → `わたし`、`今` → `きょ`），把前面的 reading 長度相加
-    /// 就是它在 `romaji.units()` 的起點。不再用字數比例 `offset * units /
-    /// chars` 猜。
-    pub(super) fn ja_units_at_rune(&self, rune: usize) -> Option<(usize, usize)> {
+    /// 由 unit 的 reading 決定：一個 unit 可以涵蓋多個かな
+    /// （`私` → `わたし`、`今日` → `きょう`），把前面的 reading 長度相加
+    /// 就是它在 `romaji.units()` 的起點。
+    pub(super) fn ja_units_at_unit(&self, index: usize) -> Option<(usize, usize)> {
         // 候選窗開著時 `displayed_base()` 會換成高亮候選，不能用它重算
         // units；`self.units` 是開窗時同步好的實際畫面 provenance。
         let computed;
@@ -609,13 +625,13 @@ impl Session {
             &self.units
         };
         let mut at = 0usize;
-        for (index, unit) in units.iter().enumerate() {
+        for (unit_index, unit) in units.iter().enumerate() {
             let count = unit
                 .reading
                 .as_deref()
                 .map(|reading| reading.chars().count())
                 .unwrap_or(0);
-            if index == rune {
+            if unit_index == index {
                 return (count > 0).then_some((at, count));
             }
             at = at.saturating_add(count);
@@ -626,7 +642,9 @@ impl Session {
     /// 混合狀態下刪一個可見字元：日文 unit 先依 provenance 刪，字面再處理，
     /// 其餘從按鍵流移除對應字元。
     fn delete_mixed_visible(&mut self, rune: usize) -> bool {
-        if self.delete_ja_unit_visible(rune) {
+        self.sync_units();
+        let index = self.unit_index_at_rune(rune);
+        if self.delete_ja_unit_visible(index) {
             return true;
         }
         if self.delete_literal_rune(rune) {

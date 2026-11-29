@@ -1546,22 +1546,19 @@ mod tests {
         else {
             panic!("組字中 Delete 應回 State");
         };
-        // 一次只刪一個顯示字元：先刪掉下一個符號 ㄊ。
-        assert_eq!(preedit, "ㄨㄛˇㄞˊ");
+        // 游標一次移動一個 unit：刪掉右側的聲調符號 ˊ。
+        assert_eq!(preedit, "ㄨㄛˇㄊㄞ");
         assert_eq!(handled, Some(true), "組字中按 Delete 要明確回 handled");
 
-        // 回到開頭，再按 Delete 逐符號刪到空；每一鍵仍是 handled。
-        engine.handle(Request::Key {
-            key: Key::new(KeyCode::Home, None, false),
-        });
+        // 再按 Backspace 逐符號刪到空；每一鍵仍是 handled。
         for _ in 0..8 {
             let Response::State {
                 preedit, handled, ..
             } = engine.handle(Request::Key {
-                key: Key::new(KeyCode::Delete, None, false),
+                key: Key::new(KeyCode::Backspace, None, false),
             })
             else {
-                panic!("組字中 Delete 應回 State");
+                panic!("組字中 Backspace 應回 State");
             };
             assert_eq!(handled, Some(true), "刪除顯示字元的每一鍵都是 handled");
             if preedit.is_empty() {

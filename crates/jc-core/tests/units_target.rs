@@ -55,14 +55,11 @@ fn candidates(session: &Session) -> Vec<String> {
         .collect()
 }
 
-/// 促音：兩個 lane 的 units 與同一組 keys 的候選都要相同。
+/// 促音＋後面的假名是一個 unit：兩個 lane 的 units 與同一組 keys 的候選
+/// 都要相同。
 #[test]
 fn sokuon_units_and_candidates_match_across_lanes() {
-    for (input, want_surfaces, want_keys) in [
-        ("kka", ["っ", "か"], ["k", "ka"]),
-        ("tta", ["っ", "た"], ["t", "ta"]),
-        ("sshi", ["っ", "し"], ["s", "shi"]),
-    ] {
+    for (input, want_surface) in [("kka", "っか"), ("tta", "った"), ("sshi", "っし")] {
         let Some(mut ja) = ja_session(true) else {
             eprintln!("缺少 ja pack，跳過");
             return;
@@ -72,13 +69,11 @@ fn sokuon_units_and_candidates_match_across_lanes() {
         };
         type_keys(&mut ja, input);
         type_keys(&mut mixed, input);
-        assert_eq!(surfaces(&ja), want_surfaces, "{input} ja");
-        assert_eq!(surfaces(&mixed), want_surfaces, "{input} mixed");
-        assert_eq!(keys(&ja), want_keys, "{input} ja keys");
-        assert_eq!(keys(&mixed), want_keys, "{input} mixed keys");
+        assert_eq!(surfaces(&ja), [want_surface], "{input} ja");
+        assert_eq!(surfaces(&mixed), [want_surface], "{input} mixed");
+        assert_eq!(keys(&ja), [input], "{input} ja keys");
+        assert_eq!(keys(&mixed), [input], "{input} mixed keys");
 
-        ja.press(key(KeyCode::End));
-        mixed.press(key(KeyCode::End));
         ja.press(key(KeyCode::Down));
         mixed.press(key(KeyCode::Down));
         assert_eq!(
@@ -90,7 +85,7 @@ fn sokuon_units_and_candidates_match_across_lanes() {
     }
 }
 
-/// `kyou` 在兩個 lane 都是 `今日`，且逐字 keys 相同。
+/// `kyou` 在兩個 lane 都是 `今日` 一個詞典 unit，keys 是整段羅馬字。
 #[test]
 fn kyou_units_match_across_lanes() {
     let Some(mut ja) = ja_session(true) else {
@@ -103,31 +98,36 @@ fn kyou_units_match_across_lanes() {
         type_keys(session, "kyou");
         session.ja_live_idle();
         assert_eq!(session.preedit(), "今日");
-        assert_eq!(surfaces(session), ["今", "日"]);
-        assert_eq!(keys(session), ["kyo", "u"]);
+        assert_eq!(surfaces(session), ["今日"]);
+        assert_eq!(keys(session), ["kyou"]);
     }
 }
 
-/// `今日` 的 Home/End Down 都只對一個顯示字元，不是整個詞或文節。
+/// `今日は` 是兩個 unit：詞典詞 `今日` 與 `は`；游標用方向鍵逐 unit 移動，
+/// 候選只對游標所在的那一個 unit。
 #[test]
-fn multi_han_down_targets_one_display_unit() {
+fn multi_han_down_targets_one_token_unit() {
     let Some(mut s) = ja_session(true) else {
         return;
     };
     type_keys(&mut s, "kyouha");
     s.ja_live_idle();
     assert_eq!(s.preedit(), "今日は");
+    assert_eq!(surfaces(&s), ["今日", "は"]);
 
-    s.press(key(KeyCode::Home));
+    s.press(key(KeyCode::ArrowLeft));
+    s.press(key(KeyCode::ArrowLeft));
+    assert_eq!(s.snapshot().cursor_rune, 0);
     let home = s.press(key(KeyCode::Down));
-    assert_eq!(home.candidates[0].surface, "今", "Home 只對 今");
-    assert_eq!(s.candidate_target(), Some((0, 1, "kyo".to_string())));
+    assert_eq!(home.candidates[0].surface, "今日", "游標在 今日");
+    assert_eq!(s.candidate_target(), Some((0, 2, "kyou".to_string())));
     s.press(key(KeyCode::Escape));
 
-    let end = s.press(key(KeyCode::End));
-    assert_eq!(end.cursor_rune, 3);
+    s.press(key(KeyCode::ArrowRight));
+    s.press(key(KeyCode::ArrowRight));
+    assert_eq!(s.snapshot().cursor_rune, 3);
     s.press(key(KeyCode::Down));
-    assert_eq!(s.candidates()[0].surface, "は", "End 只對 は");
+    assert_eq!(s.candidates()[0].surface, "は", "游標在 は");
     assert_eq!(s.candidate_target(), Some((2, 1, "ha".to_string())));
 }
 
@@ -160,7 +160,8 @@ fn multi_char_zh_syllable_is_one_unit_at_a_time() {
     assert_eq!(s.preedit(), "台灣");
     assert_eq!(surfaces(&s), ["台", "灣"]);
     assert!(s.units().iter().all(|unit| !unit.keys.is_empty()));
-    s.press(key(KeyCode::Home));
+    s.press(key(KeyCode::ArrowLeft));
+    s.press(key(KeyCode::ArrowLeft));
     let snap = s.press(key(KeyCode::Delete));
     assert_eq!(snap.preedit, "灣", "只刪一個顯示字元");
     assert_eq!(surfaces(&s), ["灣"]);
@@ -174,8 +175,10 @@ fn cross_syllable_cursor_targets_adjacent_zhuyin() {
     let mut s = Session::new(SessionConfig::new(Mode::Mixed));
     type_keys(&mut s, "iji3");
     assert_eq!(s.preedit(), "ㄛㄨㄛˇ");
-    s.press(key(KeyCode::Home));
-    s.press(key(KeyCode::ArrowRight));
+    // 4 個注音 unit，游標從結尾往左 3 次停在 ㄨ（rune 1）。
+    s.press(key(KeyCode::ArrowLeft));
+    s.press(key(KeyCode::ArrowLeft));
+    s.press(key(KeyCode::ArrowLeft));
     s.press(key(KeyCode::Down));
     assert_eq!(s.candidate_target().map(|t| (t.0, t.1)), Some((1, 3)));
     assert_eq!(s.candidates()[0].surface, "ㄨㄛˇ");
@@ -211,7 +214,6 @@ fn english_tab_stays_whole_run_but_down_targets_letter() {
     assert_eq!(s.candidate_target().map(|t| t.1), Some(5));
 
     s.press(key(KeyCode::Escape));
-    s.press(key(KeyCode::End));
     s.press(key(KeyCode::Down));
     assert_eq!(s.candidate_target().map(|t| (t.0, t.1)), Some((4, 1)));
     assert_eq!(s.candidates()[0].surface, "p", "↓ 只對最後一個字母");
