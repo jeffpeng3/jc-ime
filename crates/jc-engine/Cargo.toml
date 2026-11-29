@@ -23,6 +23,8 @@ sha2 = "0.10"
 
 [dev-dependencies]
 jc-testdata = { path = "../jc-testdata" }
+# 測試要產生最小的 unigram-only `lm.bin` 驗證舊格式會被拒絕。
+jc-data = { path = "../jc-data", features = ["testutil"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

@@ -107,9 +107,11 @@ CI 的 `linux`／`windows` job 也下載這同一份資料包，但只讀公開 
 `JC_DATA_BUNDLE_URL`／`JC_DATA_BUNDLE_SHA256`（不讀 secret、也不吃 workflow_dispatch
 輸入）。因為是公開 variable，fork PR 也讀得到；兩個值任一為空或 SHA 不符就讓 CI
 失敗，不會退回沒有資料的降級環境。CI 把找到的資料根目錄寫進 `JC_IMEDATA`，同時
-寫進測試用的 `JC_TESTDATA`（`0c-testdata/` 也在資料包裡，沒設 `JC_TESTDATA` 時
-golden／fuzzy／engine 資料測試會靜默跳過），並在 log 印出根目錄與 manifest 的
-`version` 供核對。
+寫進測試用的 `JC_TESTDATA`（`0c-testdata/`、`build-zh-bigram/manifest.json` 與
+`ja-src/` 也在資料包裡，沒設 `JC_TESTDATA` 或漏了其中一個，資料測試會失敗或靜默
+跳過），並在 log 印出根目錄與 manifest 的 `version` 供核對。`linux` job 用
+`scripts/verify-data-bundle-tests.sh` 在解開後的目錄上跑全量 nextest，順便驗
+bundle 自足。
 
 解開後接近 1GB，因此 `linux`、`windows`、`build-windows` 三個 job 都用
 `actions/cache` 快取 `${{ runner.temp }}/jc-ime-data`，key 直接綁
@@ -551,7 +553,8 @@ workflow，只產 artifact。
 release workflow 只能證明「建置與打包成功」，下面這些要在第一次 tag 前確認：
 
 - [ ] `JC_DATA_BUNDLE_URL` 已設定，且資料包的產品資料只含 `shipped: true` 的檔案
-      （另含不列 manifest 的測試資料 `0c-testdata/`，CI 靠它跑資料測試）。
+      （另含不列 manifest 的測試資料 `0c-testdata/`、`build-zh-bigram/manifest.json`
+      與 `ja-src/`，CI 靠它們跑資料測試）。
 - [ ] `JC_DATA_BUNDLE_SHA256` 已設成公開 repo variable，值與 `scripts/data-bundle.sh`
       印出的 SHA-256 相同；手動觸發時 log 沒有「跳過資料包雜湊檢查」警告。
 - [ ] 資料包 `manifest.json` 包含 Jinen tokenizer

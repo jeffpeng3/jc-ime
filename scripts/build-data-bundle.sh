@@ -18,6 +18,18 @@
 # 保留原路徑（而不是另開 testdata/）是為了讓解開後的資料根目錄直接能當
 # JC_TESTDATA 用，不必再搬一層。
 #
+# 另外把測試會直接讀、但不在 shipped 清單的檔案原路徑放進 bundle（約 90 KB）：
+#   build-zh-bigram/manifest.json  注音 bigram 資料包的 manifest；
+#                                  jc_data::zh::Manifest 用它驗 lexicon.bin 的
+#                                  size／SHA-256，測試沒有它就直接失敗
+#   ja-src/                        日文策展詞典來源（connection.tsv、
+#                                  lexicon/words.tsv、symbols/…）
+# 少了這兩個，第一次真的跑資料測試的 CI 會紅（run 46264317161 的 7 條）。
+# 出貨成本可以忽略，因此跟 0c-testdata/ 走同一條「測試支援」路徑：只放進 tar，
+# 不列進根 manifest。build-zh-bigram/manifest.json 是整包 bigram 的索引，
+# 不是引擎啟動時驗證的路徑（ZhLm::open 驗檔內 magic／CRC32），所以不需要
+# 把整個 build-zh-bigram/ 收進來。
+#
 # 為什麼 bigram 不用同目錄 manifest.json：引擎用 `ZhLm::open` 直接讀
 # build-zh-bigram/lm.bin，驗證檔內 magic、版本、CRC32 與索引版面；這個檔案
 # 沒有與 lexicon 共用的 manifest 驗證。root manifest.json 由本腳本產生，
@@ -38,7 +50,7 @@ export LC_ALL=C
 export TZ=UTC
 
 usage() {
-    sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "${BASH_SOURCE[0]}"
 }
 
 if [[ ${1:-} == -h || ${1:-} == --help ]]; then
@@ -201,13 +213,53 @@ for source in sorted(p for p in testdata.rglob("*") if p.is_file()):
     os.symlink(source.resolve(), target)
     testdata_rows.append((str(relative), source.stat().st_size))
 
-paths = ["manifest.json"] + [row[0] for row in rows] + [row[0] for row in testdata_rows]
+# 測試直接讀、但不在 shipped 清單的資料。跟 0c-testdata/ 一樣只放進 tar，
+# 不列根 manifest：這些是測試支援檔，不是引擎啟動時要驗的產品資料。
+support = []
+bigram_manifest = root / "build-zh-bigram" / "manifest.json"
+if not bigram_manifest.is_file():
+    raise SystemExit(
+        f"缺少 build-zh-bigram/manifest.json：{bigram_manifest}；"
+        "jc_data::zh::Manifest 讀它驗 lexicon.bin，資料測試會失敗"
+    )
+support.append((PurePosixPath("build-zh-bigram/manifest.json"), bigram_manifest))
+
+ja_src = root / "ja-src"
+if not ja_src.is_dir():
+    raise SystemExit(f"缺少 ja-src/：{ja_src}；日文策展詞典的測試會失敗")
+for required in ("lexicon/words.tsv", "connection.tsv"):
+    if not (ja_src / required).is_file():
+        raise SystemExit(f"缺少 ja-src/{required}：{ja_src / required}")
+for source in sorted(p for p in ja_src.rglob("*") if p.is_file()):
+    relative = PurePosixPath("ja-src") / PurePosixPath(
+        source.relative_to(ja_src).as_posix()
+    )
+    support.append((relative, source))
+
+support_rows = []
+for relative, source in support:
+    target = stage / Path(*relative.parts)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(source.resolve(), target)
+    support_rows.append((str(relative), source.stat().st_size))
+
+paths = (
+    ["manifest.json"]
+    + [row[0] for row in rows]
+    + [row[0] for row in testdata_rows]
+    + [row[0] for row in support_rows]
+)
 list_path.write_text("\n".join(paths) + "\n", encoding="utf-8")
 
-print(f"隨附檔案：{len(rows)} 個，另加 manifest.json 與 {len(testdata_rows)} 個測試資料檔")
+print(
+    f"隨附檔案：{len(rows)} 個，另加 manifest.json、"
+    f"{len(testdata_rows)} 個測試資料檔與 {len(support_rows)} 個測試支援檔"
+)
 for path, size in rows:
     print(f"  {path}\t{size:,} bytes")
 for path, size in testdata_rows:
+    print(f"  {path}\t{size:,} bytes")
+for path, size in support_rows:
     print(f"  {path}\t{size:,} bytes")
 PY
 

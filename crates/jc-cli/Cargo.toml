@@ -20,3 +20,7 @@ thiserror.workspace = true
 sha2 = "0.10"
 # 下載模型用的同步 HTTP 客戶端；預設帶 rustls 與 webpki 根憑證。
 ureq = { version = "3.3", default-features = false, features = ["rustls", "gzip"] }
+
+[dev-dependencies]
+# 測試要產生最小的 unigram-only `lm.bin` 驗證舊格式會被拒絕。
+jc-data = { path = "../jc-data", features = ["testutil"] }

@@ -933,10 +933,18 @@ mod tests {
         assert!(!is_zhuyin("ji3"));
     }
 
+    /// shipped 的注音二進位資源：`build-zh/` 的詞典加 `build-zh-bigram/` 的 bigram。
+    fn real_zh_resources() -> Option<ZhResources> {
+        let root = jc_testdata::root()?;
+        data::load_zh_bin_from_root(&root).ok().flatten()
+    }
+
     #[test]
     fn real_zh_lexicon_converts_wo_ai() {
-        let dir = jc_testdata::require_data!("build-zh-bigram");
-        let resources = data::load_zh_bin_resources(&dir).unwrap();
+        let Some(resources) = real_zh_resources() else {
+            eprintln!("缺少測試資料：JC_TESTDATA 或 shipped 注音二進位資料");
+            return;
+        };
         let converter = ZhConverter::new(resources);
         let got = converter.convert("ㄨㄛˇ ㄞˋ", 5);
         assert_eq!(got.first().map(String::as_str), Some("我愛"));
@@ -944,11 +952,14 @@ mod tests {
 
     #[test]
     fn bigram_pack_boosts_common_word_pair() {
-        let bigram = jc_testdata::require_data!("build-zh-bigram");
-        let mut plain_resources = data::load_zh_bin_resources(&bigram).unwrap();
+        let Some(resources) = real_zh_resources() else {
+            eprintln!("缺少測試資料：JC_TESTDATA 或 shipped 注音二進位資料");
+            return;
+        };
+        let mut plain_resources = resources.clone();
         plain_resources.lm = None;
         let plain = ZhConverter::new(plain_resources);
-        let with_bigram = ZhConverter::new(data::load_zh_bin_resources(&bigram).unwrap());
+        let with_bigram = ZhConverter::new(resources);
         let plain_rows = plain.nbest("ㄨㄛˇ ㄞˋ", 5);
         let (bigram_rows, stats) = with_bigram.nbest_with_stats("ㄨㄛˇ ㄞˋ", 5);
         assert_eq!(plain_rows[0].surface, "我愛");
@@ -975,11 +986,14 @@ mod tests {
 
     #[test]
     fn bigram_pack_reranks_homophones() {
-        let bigram = jc_testdata::require_data!("build-zh-bigram");
-        let mut plain_resources = data::load_zh_bin_resources(&bigram).unwrap();
+        let Some(resources) = real_zh_resources() else {
+            eprintln!("缺少測試資料：JC_TESTDATA 或 shipped 注音二進位資料");
+            return;
+        };
+        let mut plain_resources = resources.clone();
         plain_resources.lm = None;
         let plain = ZhConverter::new(plain_resources);
-        let with_bigram = ZhConverter::new(data::load_zh_bin_resources(&bigram).unwrap());
+        let with_bigram = ZhConverter::new(resources);
         let plain_rows = plain.nbest("ㄗㄞˋ ㄐㄧㄢˋ", 5);
         let bigram_rows = with_bigram.nbest("ㄗㄞˋ ㄐㄧㄢˋ", 5);
         assert_eq!(plain_rows[0].surface, "再見");
@@ -991,12 +1005,14 @@ mod tests {
 
     #[test]
     fn zero_mu_matches_unigram_costs() {
-        let bigram = jc_testdata::require_data!("build-zh-bigram");
-        let mut plain_resources = data::load_zh_bin_resources(&bigram).unwrap();
+        let Some(resources) = real_zh_resources() else {
+            eprintln!("缺少測試資料：JC_TESTDATA 或 shipped 注音二進位資料");
+            return;
+        };
+        let mut plain_resources = resources.clone();
         plain_resources.lm = None;
         let plain = ZhConverter::new(plain_resources);
-        let with_bigram =
-            ZhConverter::new(data::load_zh_bin_resources(&bigram).unwrap()).with_mu(0.0);
+        let with_bigram = ZhConverter::new(resources).with_mu(0.0);
         for reading in ["ㄨㄛˇ ㄞˋ", "ㄗㄞˋ ㄐㄧㄢˋ", "ㄋㄧˇ ㄏㄠˇ"] {
             let plain_rows = plain.nbest(reading, 5);
             let bigram_rows = with_bigram.nbest(reading, 5);

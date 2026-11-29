@@ -18,8 +18,14 @@ fn real_session(mode: Mode) -> Option<Session> {
 }
 
 fn real_session_with_lm(mode: Mode, with_lm: bool) -> Option<Session> {
-    let dir = jc_testdata::path("build-zh-bigram")?;
-    let bundle = jc_data::zh::Bundle::open(&dir).ok()?;
+    let root = jc_testdata::root()?;
+    // 出貨版面：詞典在 build-zh/、bigram 在 build-zh-bigram/。
+    if !root.join("build-zh-bigram/manifest.json").is_file() {
+        return None;
+    }
+    let bundle =
+        jc_data::zh::Bundle::open_split(root.join("build-zh"), root.join("build-zh-bigram"))
+            .expect("shipped 注音資料包要能載入");
     let lm = ZhLm::from_lm(bundle.lm);
     let mut lexicon = InMemoryLexicon::new();
     for view in bundle.lexicon.entries() {

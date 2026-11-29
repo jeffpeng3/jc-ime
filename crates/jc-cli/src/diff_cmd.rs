@@ -58,14 +58,10 @@ pub fn run(opts: &DiffOptions, out: &mut dyn Write) -> Result<(), CliError> {
     let root = data::data_root(&dir);
     let resources = match &opts.data {
         Some(path) => data::load_zh_bin_resources(path)?,
-        None => {
-            let bin = root.join("build-zh-bigram");
-            if bin.join("manifest.json").is_file() {
-                data::load_zh_bin_resources(&bin)?
-            } else {
-                data::load_zh_resources(&dir.join("golden/zh/data"))?
-            }
-        }
+        None => match data::load_zh_bin_from_root(&root)? {
+            Some(resources) => resources,
+            None => data::load_zh_resources(&dir.join("golden/zh/data"))?,
+        },
     };
     let ja = data::load_ja_decoder(&root)
         .ok()

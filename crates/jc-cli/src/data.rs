@@ -119,6 +119,23 @@ pub fn load_zh_bin_resources_with_lm(
     loader::load_zh_bin_resources_with_lm(data_dir, lm_path).map_err(to_cli)
 }
 
+/// 從資料根目錄載入 shipped 的注音二進位資源。
+///
+/// 產品把詞典放 `build-zh/`、bigram 放 `build-zh-bigram/`，不是單一目錄的
+/// 完整 pack；舊的 `build-zh-bigram/lexicon.bin` 只是本機建置產物，安裝後
+/// 不存在。根目錄沒有 `build-zh/manifest.json` 時回傳 `None`，呼叫端退回
+/// `0c-testdata/golden/zh/data` 的 TSV。
+pub fn load_zh_bin_from_root(root: &Path) -> Result<Option<ZhResources>, CliError> {
+    let lexicon_dir = root.join("build-zh");
+    if !lexicon_dir.join("manifest.json").is_file() {
+        return Ok(None);
+    }
+    let lm = root.join("build-zh-bigram").join("lm.bin");
+    let resources =
+        load_zh_bin_resources_with_lm(&lexicon_dir, lm.is_file().then_some(lm.as_path()))?;
+    Ok(Some(resources))
+}
+
 /// 解析日文 pack 路徑。
 pub fn resolve_ja_pack(root: &Path, explicit: Option<&Path>) -> Result<PathBuf, CliError> {
     loader::resolve_ja_pack(root, explicit).map_err(to_cli)
@@ -224,12 +241,27 @@ mod tests {
 
     #[test]
     fn bin_resources_load_lm_and_bigrams() {
-        let bigram = jc_testdata::require_data!("build-zh-bigram");
-        let bigram = load_zh_bin_resources(&bigram).unwrap();
+        let Some(root) = jc_testdata::root() else {
+            eprintln!("缺少測試資料：JC_TESTDATA");
+            return;
+        };
+        let bigram = load_zh_bin_from_root(&root)
+            .unwrap()
+            .expect("資料根目錄要有 shipped 的注音二進位資源");
         let bigram_lm = bigram.lm.expect("build-zh-bigram 有 lm.bin");
         assert!(bigram_lm.bigrams() > 0);
         assert!((bigram_lm.bi("我", "愛") - 0.0044).abs() < 0.001);
         assert_eq!(bigram.ctx.bigram_mu, 0.7);
+    }
+
+    /// 最小合法 unigram-only `lm.bin`。退役的 `build-zh/lm.bin` 不再出貨，
+    /// 拒絕行為改成在測試裡現做。
+    fn unigram_only_lm() -> PathBuf {
+        let bytes = jc_data::zh::testutil::encode_lm(&[("我", 0.5)], &[]);
+        let path =
+            std::env::temp_dir().join(format!("jc-cli-unigram-only-{}.bin", std::process::id()));
+        std::fs::write(&path, bytes).expect("寫入 unigram-only lm.bin");
+        path
     }
 
     #[test]
@@ -238,11 +270,13 @@ mod tests {
             eprintln!("缺少測試資料：build-zh");
             return;
         };
-        let err = load_zh_bin_resources(&plain).unwrap_err();
+        let lm = unigram_only_lm();
+        let err = load_zh_bin_resources_with_lm(&plain, Some(&lm)).unwrap_err();
         assert!(
             err.to_string().contains("bigram"),
             "unigram-only 資料包要回報必須有 bigram：{err}"
         );
+        std::fs::remove_file(lm).ok();
     }
 
     #[test]

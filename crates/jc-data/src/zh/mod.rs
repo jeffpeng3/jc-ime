@@ -10,8 +10,9 @@ pub mod format;
 pub mod lexicon;
 pub mod lm;
 
-#[cfg(test)]
-pub(crate) mod testutil;
+#[cfg(any(test, feature = "testutil"))]
+#[doc(hidden)]
+pub mod testutil;
 
 #[cfg(test)]
 mod tests;
@@ -41,7 +42,21 @@ impl Bundle {
     /// 兩個二進位檔都必須符合 manifest 的大小與 SHA-256。
     pub fn open(dir: impl AsRef<Path>) -> Result<Bundle, ZhDataError> {
         let dir = dir.as_ref();
-        let manifest = Manifest::load(dir)?;
+        Bundle::open_split(dir, dir)
+    }
+
+    /// 從分開的目錄載入詞典與語言模型。
+    ///
+    /// 出貨的資料根目錄把詞典放 `build-zh/`、bigram 放 `build-zh-bigram/`：
+    /// `manifest.json` 與 `lm.bin` 在 `bigram_dir`，`lexicon.bin` 在
+    /// `lexicon_dir`。manifest 仍同時記錄兩個檔案的 size 與 SHA-256。
+    pub fn open_split(
+        lexicon_dir: impl AsRef<Path>,
+        bigram_dir: impl AsRef<Path>,
+    ) -> Result<Bundle, ZhDataError> {
+        let lexicon_dir = lexicon_dir.as_ref();
+        let bigram_dir = bigram_dir.as_ref();
+        let manifest = Manifest::load(bigram_dir)?;
         let lexicon_info = manifest
             .file("lexicon.bin")
             .ok_or_else(|| ZhDataError::Layout("manifest 缺少 lexicon.bin 的記錄".into()))?
@@ -50,8 +65,8 @@ impl Bundle {
             .file("lm.bin")
             .ok_or_else(|| ZhDataError::Layout("manifest 缺少 lm.bin 的記錄".into()))?
             .clone();
-        let lexicon = Lexicon::open_verified(dir.join("lexicon.bin"), &lexicon_info)?;
-        let lm = Lm::open_verified(dir.join("lm.bin"), &lm_info)?;
+        let lexicon = Lexicon::open_verified(lexicon_dir.join("lexicon.bin"), &lexicon_info)?;
+        let lm = Lm::open_verified(bigram_dir.join("lm.bin"), &lm_info)?;
         Ok(Bundle {
             lexicon,
             lm,

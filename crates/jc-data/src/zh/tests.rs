@@ -1,13 +1,25 @@
 //! 真實資料包的整合測試。
 //!
 //! 資料不存在時用 `jc_testdata::require_data!` 跳過，不讓測試失敗。
+//!
+//! 出貨的資料根目錄把詞典放 `build-zh/`、bigram 放 `build-zh-bigram/`，
+//! 不是單一目錄的完整 pack；需要 `Bundle` 的測試用 [`Bundle::open_split`]
+//! 讀同一個根目錄的兩邊。`build-zh/lm.bin` 已退役、不在資料包裡，
+//! unigram-only 的拒絕行為用測試自己產生的最小 `lm.bin` 重現。
 
 use super::*;
 
+/// 資料根目錄下的 shipped 注音 pack，分成詞典與 bigram 兩個目錄。
+fn shipped_pack() -> Option<Bundle> {
+    let root = jc_testdata::root()?;
+    Bundle::open_split(root.join("build-zh"), root.join("build-zh-bigram")).ok()
+}
+
 #[test]
 fn real_bigram_pack_matches_manifest() {
-    let dir = jc_testdata::require_data!("build-zh-bigram");
-    let bundle = Bundle::open(&dir).unwrap();
+    // 缺資料時跳過；資料在但格式不對時這裡的 unwrap 會讓測試紅。
+    jc_testdata::require_data!("build-zh-bigram");
+    let bundle = shipped_pack().expect("shipped 注音資料包要能載入");
     assert_eq!(bundle.lexicon.len(), 271_170);
     assert_eq!(bundle.lexicon.longest_word(), 16);
     assert_eq!(bundle.lm.words(), 238_021);
@@ -49,8 +61,8 @@ fn real_lm_unigram_matches_known_words() {
 
 #[test]
 fn real_bigram_pack_exposes_bigrams() {
-    let dir = jc_testdata::require_data!("build-zh-bigram");
-    let bundle = Bundle::open(&dir).unwrap();
+    jc_testdata::require_data!("build-zh-bigram");
+    let bundle = shipped_pack().expect("shipped 注音資料包要能載入");
     assert_eq!(bundle.lm.words(), 238_021);
     assert_eq!(bundle.lm.bigrams(), 7_028_326);
     assert!(bundle.lm.bi("我", "愛") > 0.0);
@@ -61,17 +73,50 @@ fn real_bigram_pack_exposes_bigrams() {
 
 #[test]
 fn unigram_only_pack_is_rejected() {
+    use crate::zh::format::sha256_hex;
+    use crate::zh::testutil::encode_lm;
+
     let dir = jc_testdata::require_data!("build-zh");
-    let err = Lm::open(dir.join("lm.bin"))
+    // 退役的 unigram-only `lm.bin` 不再出貨，用最小的合法檔重現。
+    let lm_bytes = encode_lm(&[("我", 0.5)], &[]);
+    let lexicon_bytes = std::fs::read(dir.join("lexicon.bin")).unwrap();
+    let work = std::env::temp_dir().join(format!("jc-data-zh-unigram-only-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("lm.bin"), &lm_bytes).unwrap();
+    let manifest = serde_json::json!({
+        "format": 1,
+        "files": {
+            "lexicon.bin": {
+                "sha256": sha256_hex(&lexicon_bytes),
+                "size": lexicon_bytes.len(),
+            },
+            "lm.bin": {
+                "sha256": sha256_hex(&lm_bytes),
+                "size": lm_bytes.len(),
+            },
+        },
+    });
+    std::fs::write(
+        work.join("manifest.json"),
+        serde_json::to_vec_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+
+    let err = Lm::open(work.join("lm.bin"))
         .err()
         .expect("unigram-only 應被拒絕");
     assert!(
         err.to_string().contains("bigram"),
         "unigram-only lm.bin 要回報必須有 bigram：{err}"
     );
-    let err = Bundle::open(&dir).err().expect("unigram-only 應被拒絕");
+    assert!(matches!(err, ZhDataError::MissingBigram), "{err:?}");
+    let err = Bundle::open_split(&dir, &work)
+        .err()
+        .expect("unigram-only 應被拒絕");
     assert!(
         err.to_string().contains("bigram"),
-        "Bundle::open 也要拒絕 unigram-only 資料包：{err}"
+        "Bundle::open_split 也要拒絕 unigram-only 資料包：{err}"
     );
+    std::fs::remove_dir_all(&work).unwrap();
 }

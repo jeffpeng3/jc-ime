@@ -8,24 +8,24 @@ use std::collections::{BTreeSet, HashMap};
 use super::format::{LEXICON_MAGIC, LEXICON_VERSION, LM_MAGIC, LM_VERSION};
 
 /// 依序寫入區段的建構器。
-pub(crate) struct Builder {
+pub struct Builder {
     buf: Vec<u8>,
 }
 
 impl Builder {
-    pub(crate) fn new(magic: &[u8], version: u32) -> Builder {
+    pub fn new(magic: &[u8], version: u32) -> Builder {
         let mut builder = Builder { buf: Vec::new() };
         builder.buf.extend_from_slice(magic);
         builder.u32(version);
         builder
     }
 
-    pub(crate) fn u32(&mut self, value: u32) -> &mut Builder {
+    pub fn u32(&mut self, value: u32) -> &mut Builder {
         self.buf.extend_from_slice(&value.to_le_bytes());
         self
     }
 
-    pub(crate) fn u16s(&mut self, values: &[u16]) -> &mut Builder {
+    pub fn u16s(&mut self, values: &[u16]) -> &mut Builder {
         self.u32(values.len() as u32);
         for value in values {
             self.buf.extend_from_slice(&value.to_le_bytes());
@@ -33,7 +33,7 @@ impl Builder {
         self
     }
 
-    pub(crate) fn u32s(&mut self, values: &[u32]) -> &mut Builder {
+    pub fn u32s(&mut self, values: &[u32]) -> &mut Builder {
         self.u32(values.len() as u32);
         for value in values {
             self.buf.extend_from_slice(&value.to_le_bytes());
@@ -41,7 +41,7 @@ impl Builder {
         self
     }
 
-    pub(crate) fn f32s(&mut self, values: &[f32]) -> &mut Builder {
+    pub fn f32s(&mut self, values: &[f32]) -> &mut Builder {
         self.u32(values.len() as u32);
         for value in values {
             self.buf.extend_from_slice(&value.to_le_bytes());
@@ -49,19 +49,19 @@ impl Builder {
         self
     }
 
-    pub(crate) fn bytes(&mut self, values: &[u8]) -> &mut Builder {
+    pub fn bytes(&mut self, values: &[u8]) -> &mut Builder {
         self.u32(values.len() as u32);
         self.buf.extend_from_slice(values);
         self
     }
 
-    pub(crate) fn string(&mut self, value: &str) -> &mut Builder {
+    pub fn string(&mut self, value: &str) -> &mut Builder {
         self.u32(value.len() as u32);
         self.buf.extend_from_slice(value.as_bytes());
         self
     }
 
-    pub(crate) fn finish(&self) -> Vec<u8> {
+    pub fn finish(&self) -> Vec<u8> {
         let mut out = self.buf.clone();
         out.extend_from_slice(&crc32fast::hash(&self.buf).to_le_bytes());
         out
@@ -70,7 +70,7 @@ impl Builder {
 
 /// 一筆測試詞條。
 #[derive(Debug, Clone)]
-pub(crate) struct Sample {
+pub struct Sample {
     surface: String,
     reading: Vec<String>,
     prw: f32,
@@ -78,11 +78,11 @@ pub(crate) struct Sample {
 }
 
 impl Sample {
-    pub(crate) fn new(surface: &str, reading: &[&str], prw: f32) -> Sample {
+    pub fn new(surface: &str, reading: &[&str], prw: f32) -> Sample {
         Sample::flags(surface, reading, prw, 0)
     }
 
-    pub(crate) fn flags(surface: &str, reading: &[&str], prw: f32, flags: u8) -> Sample {
+    pub fn flags(surface: &str, reading: &[&str], prw: f32, flags: u8) -> Sample {
         Sample {
             surface: surface.to_string(),
             reading: reading.iter().map(|unit| unit.to_string()).collect(),
@@ -93,7 +93,7 @@ impl Sample {
 }
 
 /// 產生 `lexicon.bin`。
-pub(crate) fn encode_lexicon(samples: &[Sample]) -> Vec<u8> {
+pub fn encode_lexicon(samples: &[Sample]) -> Vec<u8> {
     let mut unit_set = BTreeSet::new();
     for sample in samples {
         assert!(!sample.reading.is_empty(), "測試詞條的讀音不可為空");
@@ -198,7 +198,7 @@ pub(crate) fn encode_lexicon(samples: &[Sample]) -> Vec<u8> {
 }
 
 /// 產生 `lm.bin`；詞必須已依字串排序。
-pub(crate) fn encode_lm(uni: &[(&str, f64)], bi: &[(&str, &str, f64)]) -> Vec<u8> {
+pub fn encode_lm(uni: &[(&str, f64)], bi: &[(&str, &str, f64)]) -> Vec<u8> {
     let words: Vec<&str> = uni.iter().map(|(word, _)| *word).collect();
     let mut strs = String::new();
     let mut off = Vec::new();

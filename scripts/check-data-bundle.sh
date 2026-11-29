@@ -12,6 +12,8 @@
 # 檢查項目：
 #   - build-zh/lexicon.bin、build-zh/manifest.json 存在
 #   - build-zh-bigram/lm.bin 存在（bigram 語言模型）
+#   - build-zh-bigram/manifest.json 存在（測試用 jc_data::zh::Manifest 驗 lexicon）
+#   - ja-src/lexicon/words.tsv、ja-src/connection.tsv 存在（日文策展詞典測試）
 #   - build-zh/lm.bin 不存在（unigram 已退役）
 #   - english/words.bin、english/manifest.json、english/NOTICE.txt 存在
 #   - 根 manifest.json 的每個 shipped: true 檔案都存在、size 相符
@@ -25,7 +27,7 @@ set -euo pipefail
 export LC_ALL=C
 
 usage() {
-    sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "${BASH_SOURCE[0]}"
 }
 
 if [[ ${1:-} == -h || ${1:-} == --help ]]; then
@@ -114,6 +116,9 @@ for relative in \
     build-zh/lexicon.bin \
     build-zh/manifest.json \
     build-zh-bigram/lm.bin \
+    build-zh-bigram/manifest.json \
+    ja-src/lexicon/words.tsv \
+    ja-src/connection.tsv \
     english/words.bin \
     english/manifest.json \
     english/NOTICE.txt \

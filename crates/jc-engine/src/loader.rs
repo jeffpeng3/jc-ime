@@ -1079,12 +1079,27 @@ mod tests {
 
     #[test]
     fn bin_resources_load_lm_and_bigrams() {
-        let bigram = jc_testdata::require_data!(ZH_BIGRAM_DIR);
-        let bigram = load_zh_bin_resources(&bigram).unwrap();
+        let bigram_dir = jc_testdata::require_data!(ZH_BIGRAM_DIR);
+        let root = bigram_dir.parent().expect("build-zh-bigram 在資料根目錄下");
+        // 出貨版面：詞典在 build-zh/，bigram 在 build-zh-bigram/。
+        let bigram = load_zh_bin_resources_with_lm(
+            &root.join(ZH_DIR),
+            Some(&root.join(ZH_BIGRAM_DIR).join("lm.bin")),
+        )
+        .unwrap();
         let bigram_lm = bigram.lm.expect("build-zh-bigram 有 lm.bin");
         assert!(bigram_lm.bigrams() > 0);
         assert!((bigram_lm.bi("我", "愛") - 0.0044).abs() < 0.001);
         assert_eq!(bigram.ctx.bigram_mu, 0.7);
+    }
+
+    /// 最小合法 unigram-only `lm.bin`；退役檔案不再出貨，測試自己產生。
+    fn unigram_only_lm() -> std::path::PathBuf {
+        let bytes = jc_data::zh::testutil::encode_lm(&[("我", 0.5)], &[]);
+        let path =
+            std::env::temp_dir().join(format!("jc-engine-unigram-only-{}.bin", std::process::id()));
+        std::fs::write(&path, bytes).expect("寫入 unigram-only lm.bin");
+        path
     }
 
     #[test]
@@ -1093,11 +1108,13 @@ mod tests {
             eprintln!("缺少測試資料：{ZH_DIR}");
             return;
         };
-        let err = load_zh_bin_resources(&plain).unwrap_err();
+        let lm = unigram_only_lm();
+        let err = load_zh_bin_resources_with_lm(&plain, Some(&lm)).unwrap_err();
         assert!(
             err.to_string().contains("bigram"),
             "unigram-only 資料包要回報必須有 bigram：{err}"
         );
+        std::fs::remove_file(lm).ok();
         // 詞典本身仍可單獨載入，供 bigram 缺席時降級。
         let lexicon_only = load_zh_bin_lexicon_resources(&plain).unwrap();
         assert!(lexicon_only.lm.is_none());

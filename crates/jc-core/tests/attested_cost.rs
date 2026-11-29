@@ -21,8 +21,16 @@ fn fixture() -> Option<&'static Fixture> {
     static FIXTURE: OnceLock<Option<Fixture>> = OnceLock::new();
     FIXTURE
         .get_or_init(|| {
-            let dir = jc_testdata::path("build-zh-bigram")?;
-            let bundle = jc_data::zh::Bundle::open(&dir).ok()?;
+            let root = jc_testdata::root()?;
+            // 出貨版面：詞典在 build-zh/、bigram 在 build-zh-bigram/。
+            if !root.join("build-zh-bigram/manifest.json").is_file() {
+                return None;
+            }
+            let bundle = jc_data::zh::Bundle::open_split(
+                root.join("build-zh"),
+                root.join("build-zh-bigram"),
+            )
+            .expect("shipped 注音資料包要能載入");
             let lm = ZhLm::from_lm(bundle.lm);
             let mut lexicon = InMemoryLexicon::new();
             for view in bundle.lexicon.entries() {

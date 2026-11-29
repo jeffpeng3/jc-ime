@@ -235,8 +235,9 @@ scripts/build-data-bundle.sh /mnt/work/jc/jc-ime-data \
 腳本會依 `jc-data` catalog 的 `shipped: true` 產生根 `manifest.json`（路徑、
 大小、SHA-256、角色、授權），把檔案放進暫存目錄後用 `tar --zstd` 打包，並
 輸出 `<檔名>.sha256`。同一份資料與 `SOURCE_DATE_EPOCH` 會得到相同的
-manifest 時間與 tar mtime。資料包另外帶測試資料 `0c-testdata/`（原路徑，
-不列進根 manifest）；CI 解開後直接把資料根目錄設成 `JC_TESTDATA`。
+manifest 時間與 tar mtime。資料包另外帶測試資料 `0c-testdata/` 與測試支援檔
+`build-zh-bigram/manifest.json`、`ja-src/`（原路徑，不列進根 manifest）；CI
+解開後直接把資料根目錄設成 `JC_TESTDATA`。
 
 必要檔案：
 
@@ -245,14 +246,26 @@ manifest 時間與 tar mtime。資料包另外帶測試資料 `0c-testdata/`（�
 | `build-zh/lexicon.bin` | 注音詞典 |
 | `build-zh/manifest.json` | 詞典的 size／SHA-256 驗證；`load_zh_bin_lexicon` 會讀 |
 | `build-zh-bigram/lm.bin` | bigram 語言模型；`ZhLm::open` 只驗檔內 magic、版本、CRC32 與版面，不需要同目錄 manifest |
+| `build-zh-bigram/manifest.json` | bigram 資料包的索引；測試用 `jc_data::zh::Manifest` 驗 `lexicon.bin` 的 size／SHA-256，引擎本身不讀 |
 | `english/words.bin`、`english/manifest.json`、`english/NOTICE.txt` | 英文詞表；三者缺一就退回內建原型 |
 | `packs/ja-lexicon-mozc-v2.pack` | 日文詞典 |
 | `models/manifest.json`、`models/zh-select/*` | zh-select 模型集合與 runtime manifest |
 | `models/external/jinen-v2-small/*.gguf`、`models/quant/jinen-v2-xsmall/tokenizer.json` | 日文神經模型與 tokenizer |
+| `ja-src/` | 日文策展詞典來源；測試直接讀 `connection.tsv`、`lexicon/words.tsv` 與 `symbols/` |
 
-資料包不含 `build-zh/lm.bin`，也不含 `build-zh-bigram/manifest.json`：前者已
-退役，後者不是 loader 驗證路徑的一部分。根 `manifest.json` 會列出實際收進
-資料包的檔案，引擎啟動時用 `check_data_manifest` 做存在與大小檢查。
+資料包不含 `build-zh/lm.bin`：unigram-only 已退役，注音只帶
+`build-zh-bigram/lm.bin`。`build-zh-bigram/manifest.json` 與 `ja-src/` 是測試
+支援檔，跟著 `0c-testdata/` 一起放進 tar，但不列進根 `manifest.json`：它們不是
+引擎啟動驗證的路徑，少了會讓資料測試失敗而不是讓安裝壞掉。根 `manifest.json`
+列出實際出貨的檔案，引擎啟動時用 `check_data_manifest` 做存在與大小檢查。
+
+建完資料包後，用解開後的目錄跑一次全量測試，確認 bundle 自足：
+
+```sh
+scripts/verify-data-bundle-tests.sh /tmp/opencode/jc-ime-data-0125.tar.zst
+```
+
+CI 的 `linux` job 就是對解開後的資料根目錄跑這支腳本；缺檔會在資料測試紅。
 
 
 Funmula 的 `zh-select` 依 `legal\licenses\MIT-Funmula.txt` 可散布，安裝包從 ONNX 轉好

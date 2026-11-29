@@ -324,8 +324,12 @@ jobs:
           cargo check --workspace --all-targets
           --exclude jc-cli --exclude jc-settings-ui
           --target x86_64-pc-windows-msvc
-      - name: Test（nextest）
-        run: cargo nextest run --workspace
+      - name: Test（nextest，解開後的資料包）
+        # 直接拿解開後的資料根目錄當 JC_TESTDATA 跑全量，順便證明 bundle
+        # 自己就自足。少了測試會讀的檔案（例如
+        # build-zh-bigram/manifest.json、ja-src/lexicon/words.tsv）在這裡紅，
+        # 不會等測試 skip 完才發現。
+        run: bash scripts/verify-data-bundle-tests.sh "${JC_IMEDATA}"
       # nextest 不跑 doctest，另一行補齊。兩步都失敗即紅。
       - name: Doctest
         run: cargo test --workspace --doc
@@ -583,6 +587,22 @@ jobs:
       - name: 檢查資料包內容
         shell: bash
         run: bash scripts/check-data-bundle.sh "$(cygpath -u "${JC_IMEDATA}")"
+      # Windows 沿用同一份解開後的資料根目錄；測試只讀 JC_TESTDATA，
+      # 空白或指到錯的位置就會整批 skip，所以在跑測試前先確認。
+      - name: 確認測試資料根目錄
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:JC_TESTDATA)) {
+            throw 'JC_TESTDATA 為空；Windows 測試不能在沒有資料的環境跑。'
+          }
+          foreach ($rel in @('manifest.json', 'build-zh-bigram\manifest.json', 'ja-src\lexicon\words.tsv')) {
+            $path = Join-Path $env:JC_TESTDATA $rel
+            if (-not (Test-Path $path)) {
+              throw "JC_TESTDATA 缺少 $rel：$path"
+            }
+          }
+          Write-Host "JC_TESTDATA=$env:JC_TESTDATA"
       # 只跑 test（debug）。release 建置由下面的 build-windows job 並行處理，
       # 不必等測試結束才起步。
       #
