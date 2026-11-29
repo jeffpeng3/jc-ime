@@ -1207,8 +1207,8 @@ fn test_sort_surface_entries_stable() {
 fn sample_manifest(pack: &Pack) -> Manifest {
     Manifest {
         schema: super::MANIFEST_SCHEMA.to_owned(),
-        lexicon: "public-core".to_owned(),
-        target: "public-core-pack".to_owned(),
+        lexicon: "synthetic".to_owned(),
+        target: "synthetic-pack".to_owned(),
         pack_format: super::PackFormat {
             name: "0c-jadic".to_owned(),
             version: pack.format_version() as i64,
@@ -1225,7 +1225,7 @@ fn sample_manifest(pack: &Pack) -> Manifest {
         },
         outputs: super::ManifestOutputs {
             pack: super::ManifestPack {
-                path: "ja-lexicon-public-core.pack".to_owned(),
+                path: "synthetic-pack.pack".to_owned(),
                 bytes: pack.bytes() as i64,
                 sha256: pack.file_sha256(),
                 payload_sha256: pack.payload_sha256(),
@@ -1464,8 +1464,8 @@ fn test_load_manifest_records_file_hash() {
         "manifest_load",
         br#"{
           "schema": "0c-lexicon-manifest/1",
-          "lexicon": "public-core",
-          "target": "public-core-pack",
+          "lexicon": "synthetic",
+          "target": "synthetic-pack",
           "pack_format": {"name": "0c-jadic", "version": 1},
           "reading_script": "hiragana",
           "counts": {"entries": 5, "surfaces": 4, "pos": 2, "conj_types": 2, "conj_forms": 2},
@@ -1474,7 +1474,7 @@ fn test_load_manifest_records_file_hash() {
     );
     let manifest = Manifest::load(&path).expect("載入 manifest");
     assert_eq!(manifest.file_sha256.len(), 64);
-    assert_eq!(manifest.lexicon, "public-core");
+    assert_eq!(manifest.lexicon, "synthetic");
     assert_eq!(manifest.counts.entries, 5);
     manifest.verify_file(&path).expect("manifest 雜湊應相符");
 

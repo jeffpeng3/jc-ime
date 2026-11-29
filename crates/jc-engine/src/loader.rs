@@ -35,9 +35,6 @@ pub const ZH_BIGRAM_DIR: &str = "build-zh-bigram";
 /// 預設的日文詞典 pack（含 Mozc context 連接矩陣的 v2）。
 pub const DEFAULT_JA_PACK: &str = "packs/ja-lexicon-mozc-v2.pack";
 
-/// 找不到 v2 時退回的 v1 pack（只有詞性連接成本）。
-pub const FALLBACK_JA_PACK: &str = "packs/ja-lexicon-public-core.pack";
-
 /// 預設的 Jinen small GGUF（相對於資料根目錄）。
 pub const JA_NEURAL_GGUF: &str = "models/external/jinen-v2-small/jinen-v2-small-Q4_K_M.gguf";
 
@@ -377,8 +374,8 @@ impl JaWordSource for TsvWordSource {
 
 /// 解析日文 pack 路徑。
 ///
-/// 順序：`explicit`、`JC_JA_PACK`、資料根目錄的 [`DEFAULT_JA_PACK`]、
-/// [`FALLBACK_JA_PACK`]。都沒有時回傳帶路徑的錯誤。
+/// 順序：`explicit`、`JC_JA_PACK`、資料根目錄的 [`DEFAULT_JA_PACK`]。
+/// 都沒有時回傳帶期望路徑的錯誤。
 pub fn resolve_ja_pack(root: &Path, explicit: Option<&Path>) -> Result<PathBuf, LoadError> {
     if let Some(path) = explicit {
         return Ok(path.to_path_buf());
@@ -388,16 +385,13 @@ pub fn resolve_ja_pack(root: &Path, explicit: Option<&Path>) -> Result<PathBuf, 
             return Ok(PathBuf::from(value));
         }
     }
-    for relative in [DEFAULT_JA_PACK, FALLBACK_JA_PACK] {
-        let candidate = root.join(relative);
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
+    let candidate = root.join(DEFAULT_JA_PACK);
+    if candidate.is_file() {
+        return Ok(candidate);
     }
     Err(LoadError(format!(
-        "找不到日文 pack：{} 或 {}；可用 --pack 指定",
-        root.join(DEFAULT_JA_PACK).display(),
-        root.join(FALLBACK_JA_PACK).display()
+        "找不到日文 pack：{}；可用 --pack 指定",
+        candidate.display()
     )))
 }
 
@@ -895,7 +889,7 @@ pub enum EngineDataError {
     /// 日文詞典 pack 不存在。
     #[error("缺少日文詞典：{message}")]
     MissingJaPack {
-        /// [`resolve_ja_pack`] 的錯誤訊息，含兩個候選路徑。
+        /// [`resolve_ja_pack`] 的錯誤訊息，含期望的 pack 路徑。
         message: String,
     },
     /// 檔案存在但讀取失敗。

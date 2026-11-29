@@ -15,7 +15,7 @@ use jc_engine::loader::LoadError;
 
 use crate::cli::CliError;
 
-pub use jc_engine::loader::{TsvWordSource, ZhResources, DEFAULT_JA_PACK, FALLBACK_JA_PACK};
+pub use jc_engine::loader::{TsvWordSource, ZhResources, DEFAULT_JA_PACK};
 
 /// 沒有指定 `--testdata` 時使用的 `0c-testdata` 目錄。
 pub const DEFAULT_TESTDATA: &str = "/mnt/work/jc/jc-ime-data/0c-testdata";
