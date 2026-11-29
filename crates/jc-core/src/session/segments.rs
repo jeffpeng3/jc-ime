@@ -725,7 +725,7 @@ impl Session {
 }
 
 /// 把 rune 位置換成 UTF-8 位元組位置；超出長度時回傳字串長度。
-fn byte_at_rune(text: &str, pos: usize) -> usize {
+pub(super) fn byte_at_rune(text: &str, pos: usize) -> usize {
     text.char_indices()
         .nth(pos)
         .map(|(byte, _)| byte)

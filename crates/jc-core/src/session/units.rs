@@ -194,7 +194,7 @@ impl Session {
                 .chars()
                 .enumerate()
                 .map(|(offset, ch)| Built {
-                    rune: literal_at + offset,
+                    rune: offset,
                     unit: DisplayUnit::new(
                         ch.to_string(),
                         ch.to_string(),
@@ -232,7 +232,7 @@ impl Session {
                 .chars()
                 .enumerate()
                 .map(|(offset, ch)| Built {
-                    rune: at + offset,
+                    rune: offset,
                     unit: DisplayUnit::new(
                         ch.to_string(),
                         ch.to_string(),
@@ -259,10 +259,28 @@ impl Session {
         };
         let typed = self.ascii.typed();
         let comp = self.composition.segments();
+        // `composition` 的 span 是「base + literal + pending」的 rune 座標；
+        // `base` 不含字面，字面之後的片段要扣回字面寬度。字面本身的片段
+        // 由 `build_units` 另外插入，這裡跳過才不會算兩次。
+        let literal_at = rune_offset_ascii(base, self.literal_offset);
+        let literal_width = self.literal.chars().count();
+        let literal_span = literal_at..literal_at + literal_width;
         let mut ja_unit_at = 0usize;
         let mut zh_unit_at = 0usize;
         for (index, segment) in comp.iter().enumerate() {
-            let surface = rune_slice(base, segment.span.start, segment.span.end);
+            if literal_width > 0 && segment.span == literal_span {
+                continue;
+            }
+            let (span_start, span_end) =
+                if literal_width > 0 && segment.span.start >= literal_span.end {
+                    (
+                        segment.span.start - literal_width,
+                        segment.span.end - literal_width,
+                    )
+                } else {
+                    (segment.span.start, segment.span.end)
+                };
+            let surface = rune_slice(base, span_start, span_end);
             if surface.is_empty() {
                 continue;
             }
@@ -300,7 +318,7 @@ impl Session {
             let units = split_segment_units(&surface, segment, &raw);
             for (offset, unit) in units.into_iter().enumerate() {
                 out.push(Built {
-                    rune: segment.span.start + offset,
+                    rune: span_start + offset,
                     unit,
                     typed: unit_span(typed_span, &surface, offset, typed),
                 });
@@ -517,6 +535,9 @@ fn insert_built(mut built: Vec<Built>, at: usize, items: Vec<Built>) -> Vec<Buil
         item.rune += at;
         item
     }));
+    // 插入點在片段中間時，append 的項目 rune 會比既有項目小；排序才保證
+    // `compute_units` 逐 index 對 surface 時看到畫面順序。
+    built.sort_by_key(|item| item.rune);
     built
 }
 

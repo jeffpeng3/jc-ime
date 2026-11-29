@@ -2488,13 +2488,28 @@ impl Session {
             self.segments = Self::segments_of(&segs, Lang::Zh, Script::Bopomofo);
             segs
         };
+        // 字面插在音節格 `literal_anchor`。用片段路徑把音節格換成
+        // 顯示字串的 byte 位置；不能拿 `segments[anchor-1].end`，因為新音節
+        // 插在字面之後時，`anchor-1` 指的可能是新的那一段，字面就會被推到
+        // 整段結尾（`你好aa你好` 變成 `你好你好aa`）。
         self.literal_offset = if self.literal_anchor == 0 {
             0
         } else {
-            self.segments
-                .get(self.literal_anchor - 1)
-                .map(|segment| segment.end)
-                .unwrap_or(self.base.len())
+            let mut byte = 0usize;
+            let mut at = None;
+            for segment in &display_segments {
+                if self.literal_anchor <= segment.start {
+                    at = Some(byte);
+                    break;
+                }
+                if self.literal_anchor < segment.end {
+                    let offset = self.literal_anchor - segment.start;
+                    at = Some(byte + super::segments::byte_at_rune(&segment.word, offset));
+                    break;
+                }
+                byte += segment.word.len();
+            }
+            at.unwrap_or(self.base.len()).min(self.base.len())
         };
         self.last_hypotheses = hypotheses.clone();
         let mixed_lane = self.zh_lane;
