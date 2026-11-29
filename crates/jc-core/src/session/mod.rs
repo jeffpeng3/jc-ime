@@ -452,12 +452,21 @@ pub struct Session {
     /// [`Self::MIXED_CURSOR_END`] 代表結尾；打字時一律回到結尾，方向鍵與刪除
     /// 才會把游標停在字元之間。候選固定作用在游標右側的那一個字元。
     pub(super) cursor_rune: usize,
+    /// 游標是否停在未完成注音的區塊內；值是區塊內的 rune 位移。
+    ///
+    /// 只佔 `0..=pending`；`None` 表示游標在一般字串位置。注音 lane 的
+    /// 游標平常記在穩定字串（`cursor_rune`），未完成注音固定接在它後面，
+    /// 所以游標進到注音符號之間時要用這個位移另外表示，才能在那裡插入與
+    /// 刪除，而不是一律落到整段結尾。
+    pub(super) pending_cursor: Option<usize>,
     /// 顯示字元的 provenance；`units.surface` 串接等於目前 `preedit`。
     pub(super) units: Vec<DisplayUnit>,
     /// 與 [`Session::units`] 平行：每個字元在 `AsciiInput::typed()` 的位元組範圍。
     pub(super) unit_spans: Vec<(usize, usize)>,
     /// 刪除後固定下來的 provenance；畫面變了才清掉。
     pub(super) unit_override: Option<units::UnitSnapshot>,
+    /// 刪除單一 unit 後要保留的其餘 unit；下一次注音重建套用一次。
+    pub(super) unit_pin: Option<units::UnitSnapshot>,
     /// 候選窗是否已展開成四欄；第一次按 → 展開，Esc 或重新開窗時重設。
     pub(super) candidate_expanded: bool,
     /// 這一次開啟的候選窗要作用在哪裡；`None` 時沿用舊的片段／音節路徑。
@@ -689,9 +698,11 @@ impl Session {
             syllables: Vec::new(),
             zh_syllable_keys: Vec::new(),
             cursor_rune: Self::MIXED_CURSOR_END,
+            pending_cursor: None,
             units: Vec::new(),
             unit_spans: Vec::new(),
             unit_override: None,
+            unit_pin: None,
             candidate_expanded: false,
             mixed_target: None,
             mixed_choices: Vec::new(),

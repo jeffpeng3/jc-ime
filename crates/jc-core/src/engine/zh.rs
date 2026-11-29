@@ -26,7 +26,15 @@ pub(crate) fn starts_key(keyboard: Keyboard, ch: char) -> bool {
         return class != Class::Tone;
     }
     // 鍵盤上的標點（`, . / ; -`）雖然也是注音鍵，單獨按下時是字面
-    // 標點，不自動開始一個注音音節。
+    // 標點，不自動開始一個注音音節。`-` 是唯一的例外：它是 ㄦ 的
+    // 注音鍵，標準排列沒有把 `-` 當標點，單獨按下就該開始一個音節。
+    if ch == '-'
+        && keyboard
+            .symbol(ch)
+            .is_some_and(|symbol| class_of(symbol) != Class::Tone)
+    {
+        return true;
+    }
     keyboard.symbol(ch).is_some_and(|symbol| {
         class_of(symbol) != Class::Tone && (ch.is_ascii_alphabetic() || ch.is_ascii_digit())
     })

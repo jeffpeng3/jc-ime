@@ -325,8 +325,20 @@ impl Session {
             return;
         }
         let start = self.unit_start_rune(index);
+        let pending_start = self.zh_pending_start_rune();
+        let pending_len = self.pending.chars().count();
+        let in_pending = self.in_zh_lane()
+            && pending_len > 0
+            && start >= pending_start
+            && start < pending_start + pending_len;
         if self.delete_unit_at(index, start) {
-            self.cursor_rune = start.min(self.rune_count());
+            if in_pending {
+                self.pending_cursor =
+                    Some((start - pending_start).min(self.pending.chars().count()));
+            } else {
+                self.pending_cursor = None;
+                self.cursor_rune = start.min(self.rune_count());
+            }
             self.sync_units();
         }
     }
@@ -426,8 +438,21 @@ impl Session {
                     )
             })
             .count();
-        if syllable < self.syllables.len() && self.remove_syllable(syllable) {
-            return true;
+        if syllable < self.syllables.len() {
+            // 刪掉一個 unit 只影響它自己：其餘 unit 先用目前的字面與 keys
+            // 固定，重建才不會因為詞頻重新選字（`徵召` 刪 `徵` 不該變成
+            // `照`）。這不是 User 標記，下一次真正改讀音就失效。
+            let desired: Vec<DisplayUnit> = units
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| *at != index)
+                .map(|(_, unit)| unit.clone())
+                .collect();
+            if self.remove_syllable(syllable) {
+                let spans = super::units::key_spans(&desired);
+                self.unit_pin = Some((desired, spans));
+                return true;
+            }
         }
         let keys: String = units.iter().map(|unit| unit.keys.as_str()).collect();
         let (start, end) = self.unit_spans.get(index).copied().unwrap_or((0, 0));
@@ -523,12 +548,7 @@ impl Session {
         if pending == 0 {
             return 0;
         }
-        let base = self.base_rune_count();
-        if self.cursor_rune == Self::MIXED_CURSOR_END || self.cursor_rune >= base {
-            base
-        } else {
-            self.cursor_runes().saturating_sub(pending)
-        }
+        self.zh_pending_start_rune()
     }
 
     /// 未完成注音的第 `display_index` 個顯示符號是哪一個按鍵打出來的。

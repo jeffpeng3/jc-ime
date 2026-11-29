@@ -560,7 +560,7 @@ impl Session {
     }
 }
 
-fn key_spans(units: &[DisplayUnit]) -> Vec<(usize, usize)> {
+pub(super) fn key_spans(units: &[DisplayUnit]) -> Vec<(usize, usize)> {
     let mut at = 0usize;
     units
         .iter()

@@ -143,6 +143,7 @@ impl Session {
     /// 介面名稱沿用文件裡的 `from_lane_cursor`；它是就地更新，不建立新值。
     #[allow(clippy::wrong_self_convention)]
     pub(super) fn from_lane_cursor(&mut self, cursor: LaneCursor) {
+        self.pending_cursor = None;
         match cursor {
             LaneCursor::Cell(cell) => self.cursor_rune = self.zh_rune_at_cell(cell),
             LaneCursor::Byte(byte) => {
@@ -177,10 +178,14 @@ impl Session {
     /// 注音 lane 的未完成注音插在游標位置，對外游標算在它後面；內部
     /// [`Session::cursor_rune`] 只記穩定字串的邊界，暫存注音增減不會讓游標漂移。
     pub(super) fn cursor_runes(&self) -> usize {
-        if self.cursor_rune == Self::MIXED_CURSOR_END {
+        if self.cursor_rune == Self::MIXED_CURSOR_END && self.pending_cursor.is_none() {
             return self.rune_count();
         }
         if self.in_zh_lane() {
+            if let Some(offset) = self.pending_cursor {
+                let start = self.zh_pending_start_rune();
+                return (start + offset).min(self.rune_count());
+            }
             let base = self.base_rune_count();
             let raw = self.cursor_rune.min(base);
             if raw >= base {
@@ -199,10 +204,12 @@ impl Session {
         if self.in_zh_lane() {
             let cells = self.syllables.len();
             if self.cursor_rune == Self::MIXED_CURSOR_END
-                || self.cursor_runes() >= self.rune_count()
+                || (self.pending_cursor.is_none() && self.cursor_runes() >= self.rune_count())
             {
                 return cells;
             }
+            // 音節格由注音依附的穩定字串位置決定；不能直接用含注音的
+            // `cursor_runes()`，否則會落到下一個音節格。
             let target = self.cursor_rune.min(self.base_rune_count());
             let mut best = 0;
             for cell in 0..=cells {
@@ -216,6 +223,22 @@ impl Session {
         } else {
             self.cursor_runes()
         }
+    }
+
+    /// 未完成注音在顯示字串中的 rune 起點。
+    ///
+    /// 與 [`Session::composed_text`] 的插入規則一致：游標在穩定字串結尾
+    /// 時接在後面，否則插在游標所在的音節格；游標在注音區塊內時仍用
+    /// 它依附的音節格。
+    pub(super) fn zh_pending_start_rune(&self) -> usize {
+        let base = self.base_rune_count();
+        if self.zh_cell() >= self.syllables.len() {
+            return base;
+        }
+        let display = self.insert_literal(&self.displayed_base());
+        self.cell_byte(&display, self.zh_cell())
+            .map(|byte| crate::output::rune_offset(&display, byte))
+            .unwrap_or(base)
     }
 
     /// 把注音 lane 的游標設到音節格 `cell`。

@@ -239,6 +239,7 @@ impl Session {
     /// `shiftLocks(at, +1)`。
     pub(super) fn insert_syllable(&mut self, at: usize, syllable: Syllable, keys: String) {
         let at = at.min(self.syllables.len());
+        self.pending_cursor = None;
         // 先取插入點在目前顯示字串的 rune 位置，再把新音節佔用的 rune 數加上去；
         // 游標 canonical 只有這一份，重建後不必再猜結尾。
         let start = self.zh_rune_at_cell(at);
@@ -619,7 +620,18 @@ impl Session {
     fn press_zh_char(&mut self, ch: char, caps: bool) {
         match self.zh.press(Key::char(ch, false)) {
             crate::zh::input::ZhInputEvent::Consumed => {
+                let inside = self.pending_cursor.is_some();
                 self.record_zh_pending_key(ch, caps);
+                // 游標停在注音區塊內時，新符號依正規順序落在它的類別位置；
+                // 游標跟著移到新符號後面，不會跳到整段結尾。
+                if inside {
+                    if let Some(symbol) = self.zh.keyboard().symbol(ch) {
+                        if let Some(at) = self.zh.pending().chars().position(|item| item == symbol)
+                        {
+                            self.pending_cursor = Some(at + 1);
+                        }
+                    }
+                }
             }
             crate::zh::input::ZhInputEvent::SyllableComplete(syllable) => {
                 // 音節完成後搬進工作階段自己的音節清單，才能在中間插字。
@@ -730,7 +742,8 @@ impl Session {
             return true;
         }
         // 標點鍵（`, . / ; -`）只有在延續目前未完成的音節時才是韻母。
-        if ch.is_ascii_punctuation() {
+        // `-` 是 ㄦ 的注音鍵，不當標點；其他鍵維持原本的字面語意。
+        if ch.is_ascii_punctuation() && ch != '-' {
             return !self.zh.pending().is_empty();
         }
         let mut keys = self.zh_pending_keys.clone();
@@ -797,60 +810,6 @@ impl Session {
         self.ascii.replay_caps(&keys, caps, &self.lexicon);
         self.cursor_rune = Self::MIXED_CURSOR_END;
         self.rebuild();
-    }
-
-    /// 把未完成的注音凍結成原始按鍵字面，再交回混打管線。
-    ///
-    /// 游標離開待定音節時用。原始按鍵記在 `literal_spans`，混打規劃不會再
-    /// 把它讀成日文或英文；已完成的音節照常重播。回傳凍結前已完成音節的
-    /// rune 數，讓呼叫端把游標放到待定尾巴的左緣。
-    pub(super) fn freeze_pending_zhuyin_for_mixed(&mut self) -> usize {
-        let mut keys = self.zh_keys_for_range(0, self.syllables.len());
-        let completed_runes: usize = self
-            .syllables
-            .iter()
-            .map(|syllable| self.decode_syllable(syllable).chars().count())
-            .sum();
-        let pending_start = keys.len();
-        let pending = std::mem::take(&mut self.zh_pending_keys);
-        let _pending_caps = std::mem::take(&mut self.zh_pending_caps);
-        keys.push_str(&pending);
-        keys.push_str(&self.literal);
-        keys.push_str(&self.literal_tail);
-        self.zh.reset();
-        self.zh_lane = false;
-        self.zh_space_closed = false;
-        self.syllables.clear();
-        self.zh_syllable_keys.clear();
-        self.locks.clear();
-        self.composition.clear();
-        self.edit = None;
-        self.keep_candidates = false;
-        self.highlighted = 0;
-        self.candidate_window = false;
-        self.navigating = false;
-        self.segment_manual = None;
-        self.last_hypotheses.clear();
-        self.pending.clear();
-        self.base.clear();
-        self.segments.clear();
-        self.literal.clear();
-        self.literal_anchor = 0;
-        self.literal_offset = 0;
-        self.literal_tail.clear();
-        self.pending_tone = None;
-        self.ascii.replay(&keys, &self.lexicon);
-        self.literal_spans.clear();
-        if !pending.is_empty() {
-            let end = pending_start + pending.len();
-            if end <= self.ascii.typed().len() {
-                self.literal_spans
-                    .push(LiteralSpan::new(pending_start, end));
-            }
-        }
-        self.cursor_rune = Self::MIXED_CURSOR_END;
-        self.rebuild();
-        completed_runes
     }
 
     /// 把純注音組字整段交回混打管線，不附加額外按鍵。
@@ -1830,11 +1789,10 @@ impl Session {
             self.move_column(delta);
             return;
         }
-        // 注音還沒打完就移動游標：待定音節先凍結成原始按鍵字面，再照
-        // unit 邊界移動。pending 的每個符號本身就是一個 unit。
+        // 注音還沒打完就移動游標：保留注音符號，游標可以直接停在符號
+        // 之間；新按鍵與 Backspace 都以游標位置為準，不退成原始按鍵。
         if self.in_zh_lane() && (!self.zh_pending_keys.is_empty() || !self.zh.pending().is_empty())
         {
-            self.freeze_pending_zhuyin_for_mixed();
             self.move_cursor_by_units(delta);
             return;
         }
@@ -1889,11 +1847,29 @@ impl Session {
         if rune == at {
             return false;
         }
-        self.cursor_rune = if target >= count {
-            Self::MIXED_CURSOR_END
+        // 未完成注音的每個符號也是 unit；游標落在這一段內時記成區塊內
+        // 位移，畫面與後續插入／刪除都以同一個位置為準。
+        if self.in_zh_lane() && !self.pending.is_empty() {
+            let start = self.zh_pending_start_rune();
+            let len = self.pending.chars().count();
+            if rune >= start && rune <= start + len {
+                self.pending_cursor = Some(rune - start);
+            } else {
+                self.pending_cursor = None;
+                self.cursor_rune = if target >= count {
+                    Self::MIXED_CURSOR_END
+                } else {
+                    rune
+                };
+            }
         } else {
-            rune
-        };
+            self.pending_cursor = None;
+            self.cursor_rune = if target >= count {
+                Self::MIXED_CURSOR_END
+            } else {
+                rune
+            };
+        }
         self.candidate_window = false;
         self.candidate_expanded = false;
         self.navigating = false;
@@ -2389,6 +2365,12 @@ impl Session {
     pub(super) fn rebuild(&mut self) {
         #[cfg(test)]
         crate::engine::probe::note_rebuild();
+        // 未完成注音的游標只屬於注音 lane；離開 lane 後不能再留著，
+        // 否則重建會把游標指向不存在的注音區塊。
+        if !self.in_zh_lane() {
+            self.pending_cursor = None;
+            self.unit_pin = None;
+        }
         if !self.candidate_window {
             self.mixed_target = None;
             self.mixed_choices.clear();
@@ -2484,8 +2466,14 @@ impl Session {
 
     pub(super) fn rebuild_zh(&mut self) {
         self.pending = self.zh.pending();
+        if self.pending.is_empty() {
+            self.pending_cursor = None;
+        } else if let Some(offset) = self.pending_cursor {
+            self.pending_cursor = Some(offset.min(self.pending.chars().count()));
+        }
         let syllables = self.syllables.to_vec();
         if syllables.is_empty() {
+            self.unit_pin = None;
             self.sync_composition_zh(&[], &[]);
             return;
         }
@@ -2495,6 +2483,7 @@ impl Session {
         // 過期的標記在推導時自然被丟掉。
         self.sync_zh_locks();
         let Ok(lattice) = Lattice::build(&units, &self.lexicon, &self.ctx) else {
+            self.unit_pin = None;
             self.base = units.join("");
             self.sync_composition_zh(&readings, &[]);
             return;
@@ -2508,7 +2497,7 @@ impl Session {
         let (hypotheses, _) = decoder.nbest(&lattice, &self.locks, false, self.max_candidates());
         let mut hypotheses = self.rank_zh_hypotheses(hypotheses, &reading);
         Self::prefer_dictionary_hypothesis(&mut hypotheses, &literal);
-        let display_segments = if let Some(best) = hypotheses.first() {
+        let mut display_segments = if let Some(best) = hypotheses.first() {
             self.base = best.text.clone();
             self.segments = Self::segments_of(&best.segments, Lang::Zh, Script::Bopomofo);
             best.segments.clone()
@@ -2520,6 +2509,22 @@ impl Session {
             self.segments = Self::segments_of(&segs, Lang::Zh, Script::Bopomofo);
             segs
         };
+        // 刪除一個 unit 後，其餘 unit 的字面與 keys 不變；只有按鍵流仍
+        // 完全相同時才套用，下一次真正改讀音就自然失效。
+        if let Some((pin_units, pin_spans)) = self.unit_pin.take() {
+            let pin_keys: String = pin_units.iter().map(|unit| unit.keys.as_str()).collect();
+            let keys = self.zh_keys_for_range(0, self.syllables.len());
+            if !pin_keys.is_empty() && pin_keys == keys {
+                self.base = pin_units.iter().map(|unit| unit.surface.as_str()).collect();
+                self.segments = vec![Segment::new(0, self.base.len(), Lang::Zh, Script::Bopomofo)];
+                display_segments = vec![crate::decode::Seg::new(
+                    self.base.clone(),
+                    0,
+                    self.syllables.len(),
+                )];
+                self.unit_override = Some((pin_units, pin_spans));
+            }
+        }
         // 字面插在音節格 `literal_anchor`。用片段路徑把音節格換成
         // 顯示字串的 byte 位置；不能拿 `segments[anchor-1].end`，因為新音節
         // 插在字面之後時，`anchor-1` 指的可能是新的那一段，字面就會被推到

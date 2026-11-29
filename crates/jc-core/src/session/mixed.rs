@@ -4754,12 +4754,12 @@ mod tests {
     }
 
     #[test]
-    fn test_pending_syllable_degrades_to_raw_keys_on_cursor_move() {
+    fn test_pending_syllable_stays_zhuyin_on_cursor_move() {
         let mut s = pending_session();
         mixed_type(&mut s, "ji");
         assert_eq!(s.snapshot().preedit, "ㄨㄛ");
         let snap = s.press(Key::new(KeyCode::ArrowLeft, None, false));
-        assert_eq!(snap.preedit, "ji", "待定音節要凍結成原始按鍵");
+        assert_eq!(snap.preedit, "ㄨㄛ", "游標進到待定音節不能退成原始按鍵");
         assert_eq!(snap.cursor_rune, 1, "游標停在 pending 的兩個 unit 之間");
         assert!(
             snap.segments.iter().all(|segment| segment.mode != Lang::Ja),
@@ -4769,12 +4769,12 @@ mod tests {
     }
 
     #[test]
-    fn test_pending_syllable_degrades_for_su() {
+    fn test_pending_syllable_stays_zhuyin_for_su_on_cursor_move() {
         let mut s = pending_session();
         mixed_type(&mut s, "su");
         assert_eq!(s.snapshot().preedit, "ㄋㄧ");
         let snap = s.press(Key::new(KeyCode::ArrowLeft, None, false));
-        assert_eq!(snap.preedit, "su", "`su` 要留在原始按鍵");
+        assert_eq!(snap.preedit, "ㄋㄧ", "`su` 仍是注音，不退成原始按鍵");
         assert_eq!(snap.cursor_rune, 1, "游標停在 pending 的兩個 unit 之間");
         assert!(
             snap.segments.iter().all(|segment| segment.mode != Lang::Ja),
@@ -4784,18 +4784,18 @@ mod tests {
     }
 
     #[test]
-    fn test_pending_tail_degrades_after_completed_syllable() {
+    fn test_pending_tail_stays_after_completed_syllable_on_cursor_move() {
         let mut s = pending_session();
         mixed_type(&mut s, "w96j");
         assert_eq!(s.snapshot().preedit, "台ㄨ");
         let snap = s.press(Key::new(KeyCode::ArrowLeft, None, false));
-        assert_eq!(snap.preedit, "台j", "已完成的台保留，尾巴 j 凍結成字面");
-        assert_eq!(snap.cursor_rune, 1, "游標停在凍結尾巴的左緣");
+        assert_eq!(snap.preedit, "台ㄨ", "已完成的台保留，尾巴仍是注音");
+        assert_eq!(snap.cursor_rune, 1, "游標停在待定尾巴的左緣");
     }
 
     #[test]
     fn test_cursor_move_does_not_create_japanese_reading() {
-        for (keys, want) in [("ji", "ji"), ("su", "su")] {
+        for (keys, want) in [("ji", "ㄨㄛ"), ("su", "ㄋㄧ")] {
             let mut s = pending_session();
             mixed_type(&mut s, keys);
             let snap = s.press(Key::new(KeyCode::ArrowLeft, None, false));

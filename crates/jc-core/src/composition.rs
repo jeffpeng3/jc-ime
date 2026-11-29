@@ -746,6 +746,13 @@ impl Composition {
 
     fn rematch_marks(&mut self) {
         let marks = std::mem::take(&mut self.users);
+        // 標記是讀音單位座標；新片段可能把多個單位收在同一個詞裡
+        // （`徵兆` 兩單位一段）。先依標記邊界切開片段，`reading_in`
+        // 才能在同一段裡讀出單一單位的讀音，選字結果不會被下一次
+        // 重建丟掉。
+        for mark in &marks {
+            self.ensure_unit_boundaries(mark.lang, mark.start, mark.units);
+        }
         let axes = self.unit_axes();
         let mut kept = Vec::new();
         for mark in marks {
