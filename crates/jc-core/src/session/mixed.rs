@@ -1520,13 +1520,19 @@ impl Session {
 
     /// 日文 target 的解碼器讀音。
     ///
-    /// 優先由 keys 還原，確保同一個 unit 不論在哪個 lane 都拿到同一組候選。
-    /// 小書きかな（`ょ` 的 keys 是 `yo`）還原後字形不同時，才用 unit 的
-    /// 讀音修正。
+    /// 一律以 unit 的 keys 還原出的かな為準，確保同一個 unit 不論在哪個
+    /// lane、畫面是平假名還是片假名都拿到同一組候選。小書きかな（`ょ` 的
+    /// keys 是 `yo`）還原後字形不同時，才用 unit 的讀音修正。
     fn ja_decoder_reading(target: &MixedTarget) -> Option<String> {
         let derived = Self::ja_keys_kana(&target.raw);
         match (derived, target.reading.clone()) {
-            (Some(keys_kana), Some(reading)) if keys_kana == reading => Some(keys_kana),
+            (Some(keys_kana), Some(reading)) => {
+                if keys_kana == crate::ja::rewrite::to_hiragana(&reading) {
+                    Some(keys_kana)
+                } else {
+                    Some(reading)
+                }
+            }
             (Some(keys_kana), None) => Some(keys_kana),
             (_, reading) => reading,
         }
@@ -5091,6 +5097,44 @@ mod tests {
         assert_eq!(snap.candidates[0].surface, "i", "尾端目標是 i");
         assert!(list.contains(&"ｉ"), "全形變體仍在 {list:?}");
         assert!(!list.contains(&"ㄨㄛ"), "不該回到整個音節：{list:?}");
+    }
+
+    /// 候選讀音一律由 unit.keys 還原，不是 unit 的顯示讀音。
+    ///
+    /// 畫面是 `ワタ` 時 unit reading 即使被帶成 `タ`，keys `ta` 仍要查
+    /// `た` 的候選；平假名不能因為顯示字形而消失。
+    #[test]
+    fn test_ja_decoder_reading_comes_from_keys_not_display() {
+        let target = MixedTarget {
+            typed: (0, 2),
+            raw: "ta".into(),
+            raw_toneless: "ta".into(),
+            tone_key: None,
+            rune_start: 0,
+            rune_len: 1,
+            syllable: None,
+            reading: Some("タ".into()),
+            ja: true,
+            zhuyin: false,
+        };
+        assert_eq!(
+            Session::ja_decoder_reading(&target).as_deref(),
+            Some("た"),
+            "候選讀音要由 keys 的 ta 還原成 た"
+        );
+
+        // 小書きかなは keys 還原後字形不同，保留 unit 讀音。
+        let small = MixedTarget {
+            reading: Some("ょ".into()),
+            raw: "yo".into(),
+            raw_toneless: "yo".into(),
+            ..target
+        };
+        assert_eq!(
+            Session::ja_decoder_reading(&small).as_deref(),
+            Some("ょ"),
+            "小書きかな要用 unit 讀音修正"
+        );
     }
 
     /// `わたし|`：↓ 只對最後一個かな，不列整串。

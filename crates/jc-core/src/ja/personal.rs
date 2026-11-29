@@ -1096,6 +1096,33 @@ fn clause_reading(clause: &JaClause) -> Sequence {
     seq
 }
 
+/// 讀音是否全為平假名（長音符與踊り字視為かな）。
+fn hiragana_reading(seq: &[Unit]) -> bool {
+    !seq.is_empty()
+        && seq.iter().all(|unit| {
+            unit.as_str().chars().all(|ch| {
+                matches!(ch, 'ー' | 'ゝ' | 'ゞ')
+                    || ('\u{3041}'..='\u{3096}').contains(&ch)
+                    || ('\u{309d}'..='\u{309f}').contains(&ch)
+            })
+        })
+}
+
+/// 詞面是否全為片假名（全角、半角、長音符與踊り字）。
+fn katakana_surface(surface: &str) -> bool {
+    let mut seen = false;
+    for ch in surface.chars() {
+        match ch {
+            'ー' | 'ゝ' | 'ゞ' => {}
+            '\u{30a1}'..='\u{30fa}' | '\u{30fd}'..='\u{30ff}' | '\u{ff66}'..='\u{ff9d}' => {
+                seen = true;
+            }
+            _ => return false,
+        }
+    }
+    seen
+}
+
 fn segment_surfaces(clause: &JaClause) -> Vec<String> {
     clause
         .segments
@@ -1175,9 +1202,17 @@ impl<'a> UnifiedLearning<'a> {
     }
 
     /// 某個文節在指定前文下的學習加成。
+    ///
+    /// 平假名讀音配片假名詞面（`わた` → `ワタ`）不給加成。使用者可能是
+    /// 手動切過一次片假名，但這不該變成之後每一次 `wata` 的預設；片假名
+    /// 仍留在候選裡，只是不能靠學習壓過平假名首選。其他詞面照原本加成；
+    /// 外來語的統計排序不受這條規則影響。
     pub fn clause_bonus(&self, clause: &JaClause, left: &str) -> f64 {
         let seq = clause_reading(clause);
         if seq.is_empty() || clause.surface.is_empty() {
+            return 0.0;
+        }
+        if hiragana_reading(&seq) && katakana_surface(&clause.surface) {
             return 0.0;
         }
         let reading = reading::key(&seq);
@@ -2409,6 +2444,44 @@ mod tests {
         ];
         learning.rank_results(&mut results, "");
         assert_eq!(results[0].surface(), "今日");
+    }
+
+    /// 學過的片假名詞面不能變成平假名讀音的預設。
+    #[test]
+    fn test_unified_katakana_preference_does_not_override_hiragana_default() {
+        let mut store = PersonalStore::new();
+        let plain = clause("わた", "わた", 577);
+        let kata = clause("わた", "ワタ", 1_851);
+        for _ in 0..40 {
+            learn_unified(
+                &mut store,
+                std::slice::from_ref(&kata),
+                "",
+                UNIFIED_MANUAL_WEIGHT,
+                10,
+            );
+        }
+        let learning = UnifiedLearning::new(&store);
+        assert_eq!(
+            learning.clause_bonus(&kata, ""),
+            0.0,
+            "平假名讀音的片假名詞面不得套用學習加成"
+        );
+
+        let mut results = vec![
+            JaResult {
+                clauses: vec![plain],
+                cost: 0.577,
+                score: -0.577,
+            },
+            JaResult {
+                clauses: vec![kata],
+                cost: 1.851,
+                score: -1.851,
+            },
+        ];
+        learning.rank_results(&mut results, "");
+        assert_eq!(results[0].surface(), "わた", "預設仍是平假名");
     }
 
     #[test]
