@@ -18,7 +18,9 @@ use jc_core::ja::rerank::NeuralReranker;
 use jc_core::lattice::{InMemoryLexicon, LexEntry};
 use jc_core::mixed::{English, ENGLISH_PACK_SUBDIR};
 use jc_core::score::{BigramLm, ScoreContext, ZhLm};
-use jc_core::session::neural::{NeuralEngine, NeuralError, NeuralRequest, NeuralRuntime};
+use jc_core::session::neural::{
+    NeuralEngine, NeuralError, NeuralRequest, NeuralRuntime, INTERACTIVE_TIMEOUT_MS,
+};
 use jc_core::session::SessionConfig;
 use jc_core::Mode;
 use jc_data::manifest::{CheckStatus, DataManifest, DataRole, VerifyLevel, MANIFEST_FILE};
@@ -751,6 +753,10 @@ impl EngineData {
         config.english = self.english.clone();
         config.ja = Some(Arc::clone(&self.ja));
         config.ja_neural.runtime = self.ja_neural.clone();
+        // 引擎服務與外殼走互動路徑：逐鍵 press 與停頓補正最多等 60ms，
+        // 超過就沿用統計結果。CLI 評測／批次自行建立 NeuralConfig，維持
+        // 預設的 180ms。
+        config.ja_neural.timeout_ms = INTERACTIVE_TIMEOUT_MS;
         config.simplified = self.zhconv.clone();
         config
     }
@@ -1219,6 +1225,10 @@ mod tests {
         let config = data.session_config(Mode::Mixed);
         assert!(config.ja_live.enabled, "引擎預設要開 ja_live");
         assert!(config.ja.is_some(), "引擎路徑要有日文解碼器");
+        assert_eq!(
+            config.ja_neural.timeout_ms, INTERACTIVE_TIMEOUT_MS,
+            "互動路徑的神經等待上限要是 60ms"
+        );
 
         let preedit = |keys: &str| {
             let mut session = jc_core::session::Session::new(data.session_config(Mode::Mixed));

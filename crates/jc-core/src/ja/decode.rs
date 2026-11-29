@@ -312,6 +312,20 @@ pub trait JaWordSource: Send + Sync {
     /// 回傳讀音以 `reading` 開頭的詞條，含完全相等者。
     fn prefixed<'a>(&'a self, reading: &[char]) -> Vec<JaEntry<'a>>;
 
+    /// 是否有任何詞條的讀音可以從 `reading` 的起點開始，含完全相等者。
+    ///
+    /// 逐鍵早退只在乎「這裡還拼不拼得出詞」，不需要列出全部詞條。判斷比
+    /// 「整段讀音是不是某個詞的前綴」寬：尾巴可能已含助詞或前一個詞，
+    /// 只要起點有詞能接就算有候選。預設實作走 [`JaWordSource::matches`]。
+    fn has_word_at_start(&self, reading: &[char]) -> bool {
+        if reading.is_empty() {
+            return false;
+        }
+        let mut found = false;
+        self.matches(reading, 0, &mut |_| found = true);
+        found
+    }
+
     /// 詞性字串對應的 POS id；沒有 POS 表的來源回傳 `None`。
     fn pos_id(&self, _pos: &str) -> Option<u32> {
         None
@@ -539,6 +553,26 @@ impl JaWordSource for JaDictionary {
                 .then_with(|| a.reading.cmp(&b.reading))
         });
         out
+    }
+
+    fn has_word_at_start(&self, reading: &[char]) -> bool {
+        if reading.is_empty() {
+            return false;
+        }
+        let last = self.longest.min(reading.len());
+        for end in 1..=last {
+            let prefix = &reading[..end];
+            let start = self.lower_bound(prefix);
+            if self.by_reading.get(start).is_some_and(|&id| {
+                self.reading_of(id)
+                    .chars()
+                    .take(end)
+                    .eq(prefix.iter().copied())
+            }) {
+                return true;
+            }
+        }
+        false
     }
 
     fn pos_id(&self, pos: &str) -> Option<u32> {
@@ -2270,6 +2304,17 @@ mod tests {
 
     fn test_decoder() -> JaDecoder {
         JaDecoder::new(test_source())
+    }
+
+    /// 單假名詞與助詞也算「起點有詞」，短讀音不能被誤判成拼不出來。
+    #[test]
+    fn test_has_word_at_start_includes_single_kana() {
+        let source = test_source();
+        assert!(source.has_word_at_start(&units("を")));
+        assert!(source.has_word_at_start(&units("きょう")));
+        assert!(source.has_word_at_start(&units("きょうは")));
+        assert!(!source.has_word_at_start(&units("ぬぬ")));
+        assert!(!source.has_word_at_start(&[]));
     }
 
     /// 平均候選數與 eval 共用同一份統計；同讀音詞面去重後才計數。

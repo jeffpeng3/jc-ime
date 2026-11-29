@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
 use thiserror::Error;
@@ -33,6 +33,11 @@ pub const DEFAULT_MIN_MEAN_CANDIDATES: f32 = 5.98;
 
 /// 預設的推論預算，對齊 Mozkey 的互動上限。
 pub const DEFAULT_TIMEOUT_MS: u64 = 180;
+
+/// 互動路徑的推論預算；`Session::press` 與停頓補正最多等這麼久。
+///
+/// 非互動的 CLI 評測與批次仍用 [`DEFAULT_TIMEOUT_MS`]。
+pub const INTERACTIVE_TIMEOUT_MS: u64 = 60;
 
 /// 左文脈預設取幾個字元。
 pub const DEFAULT_LEFT_CONTEXT_CHARS: usize = 24;
@@ -589,6 +594,9 @@ impl NeuralStatsSnapshot {
     }
 }
 
+/// 推論逾時只記錄一次，避免逐鍵輸入時每次逾時都洗版。
+static TIMEOUT_LOGGED: Once = Once::new();
+
 /// 依設定決定是否呼叫模型，並套用五條驗證。
 ///
 /// 這個函式不修改任何統計結果；呼叫端只在拿到
@@ -644,7 +652,15 @@ pub fn maybe_convert(config: &NeuralConfig, input: &NeuralInput<'_>) -> NeuralDe
                 NeuralDecision::Rejected(reason)
             }
         },
-        Err(NeuralError::Timeout) => NeuralDecision::Timeout,
+        Err(NeuralError::Timeout) => {
+            TIMEOUT_LOGGED.call_once(|| {
+                log::warn!(
+                    "Jinen 推論超過 {} ms 上限，沿用統計結果",
+                    timeout.as_millis()
+                );
+            });
+            NeuralDecision::Timeout
+        }
         Err(err) => {
             log::debug!("Jinen 推論失敗，沿用統計結果：{err}");
             NeuralDecision::Unavailable
@@ -901,6 +917,14 @@ mod tests {
         assert_eq!(quality.min_mean_candidates, 0.0);
     }
 
+    /// 非互動維持 180ms；互動路徑另外用 60ms 上限。
+    #[test]
+    fn test_non_interactive_timeout_stays_180ms() {
+        assert_eq!(DEFAULT_TIMEOUT_MS, 180);
+        assert_eq!(INTERACTIVE_TIMEOUT_MS, 60);
+        assert_eq!(NeuralConfig::default().timeout_ms, DEFAULT_TIMEOUT_MS);
+    }
+
     /// 門檻以上不呼叫模型。
     #[test]
     fn test_gap_threshold_skips_engine() {
@@ -1018,6 +1042,32 @@ mod tests {
         };
         let decision = maybe_convert(&config, &input("きょう", "", "今日"));
         assert_eq!(decision, NeuralDecision::Timeout);
+        assert_eq!(config.runtime.unwrap().stats().timeouts, 1);
+    }
+
+    /// 互動上限 60ms：模型較慢時保留統計結果，不讓逐鍵等待拖長。
+    #[test]
+    fn test_interactive_timeout_caps_live_wait() {
+        struct Slow;
+        impl NeuralEngine for Slow {
+            fn convert(&mut self, _request: &NeuralRequest) -> Result<String, NeuralError> {
+                std::thread::sleep(Duration::from_millis(200));
+                Ok("京".to_string())
+            }
+        }
+        let config = NeuralConfig {
+            timeout_ms: INTERACTIVE_TIMEOUT_MS,
+            runtime: Some(Arc::new(NeuralRuntime::spawn(Box::new(Slow)))),
+            ..NeuralConfig::default()
+        };
+        let started = std::time::Instant::now();
+        let decision = maybe_convert(&config, &input("きょう", "", "今日"));
+        let elapsed = started.elapsed();
+        assert_eq!(decision, NeuralDecision::Timeout);
+        assert!(
+            elapsed < Duration::from_millis(150),
+            "互動等待 {elapsed:?} 超過 60ms 上限太多"
+        );
         assert_eq!(config.runtime.unwrap().stats().timeouts, 1);
     }
 

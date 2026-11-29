@@ -1290,6 +1290,14 @@ impl Session {
         self.live.as_ref().is_some_and(LiveController::enabled)
     }
 
+    /// 逐字変換的累計統計；功能關閉時為 `None`。
+    ///
+    /// `conversions` 是實際呼叫轉換器的次數，`neural_requests` 是送進
+    /// 神經採用器的請求數。外殼與量測用同一份計數。
+    pub fn ja_live_stats(&self) -> Option<live::Stats> {
+        self.live.as_ref().map(LiveController::stats)
+    }
+
     /// debounce 是否還在等待；外殼據此安排計時器。
     pub fn ja_live_pending(&self) -> bool {
         self.live

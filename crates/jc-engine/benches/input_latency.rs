@@ -147,6 +147,13 @@ fn session(data: &jc_engine::loader::EngineData) -> Session {
     Session::new(config)
 }
 
+/// 日文量測用 session；`ja_only` 讓 A/B/C 組確定走日文 lane。
+fn ja_session(data: &jc_engine::loader::EngineData, ja_only: bool) -> Session {
+    let mut config = data.session_config(Mode::Mixed);
+    config.ja_only = ja_only;
+    Session::new(config)
+}
+
 /// 逐鍵打完整句；把樣本寫進 `per_key`／`whole`，回傳最後 preedit。
 fn type_sentence(
     data: &jc_engine::loader::EngineData,
@@ -209,7 +216,13 @@ fn type_sentence_with_selection(
 }
 
 fn main() {
-    measure_full_sentence_latency();
+    let ja_only = std::env::var("JC_BENCH_JA_ONLY")
+        .map(|value| value != "0")
+        .unwrap_or(false);
+    if !ja_only {
+        measure_full_sentence_latency();
+    }
+    measure_ja_prefix_latency();
 }
 
 fn measure_full_sentence_latency() {
@@ -335,4 +348,120 @@ fn measure_full_sentence_latency() {
         "zh 每鍵平均（press+choose）: {:.3}ms",
         ms(summary.total) / summary.count.max(1) as f64
     );
+}
+
+/// 一個日文量測組的結果。
+struct JaGroup {
+    label: &'static str,
+    keys: String,
+    press: Summary,
+    idle: Summary,
+    total: Summary,
+    conversions: usize,
+    neural_requests: usize,
+    neural_calls: u64,
+    preedit: String,
+}
+
+fn run_ja_group(
+    data: &jc_engine::loader::EngineData,
+    label: &'static str,
+    keys: &str,
+    ja_only: bool,
+    repeats: usize,
+) -> JaGroup {
+    let mut press_samples = Samples::default();
+    let mut idle_samples = Samples::default();
+    let mut total_samples = Samples::default();
+    let mut conversions = 0usize;
+    let mut neural_requests = 0usize;
+    let mut neural_calls = 0u64;
+    let mut last_preedit = String::new();
+    for _ in 0..repeats {
+        let mut s = ja_session(data, ja_only);
+        let started_all = Instant::now();
+        for ch in keys.chars() {
+            let started = Instant::now();
+            let snapshot = s.press(Key::char(ch, false));
+            press_samples.push(started.elapsed());
+            last_preedit = snapshot.preedit;
+        }
+        let started = Instant::now();
+        s.ja_live_idle();
+        idle_samples.push(started.elapsed());
+        total_samples.push(started_all.elapsed());
+        if let Some(stats) = s.ja_live_stats() {
+            conversions += stats.conversions;
+            neural_requests += stats.neural_requests;
+        }
+        if let Some(stats) = s.ja_neural_stats() {
+            neural_calls += stats.calls();
+        }
+    }
+    JaGroup {
+        label,
+        keys: keys.to_string(),
+        press: press_samples.summary(),
+        idle: idle_samples.summary(),
+        total: total_samples.summary(),
+        conversions,
+        neural_requests,
+        neural_calls,
+        preedit: last_preedit,
+    }
+}
+
+fn measure_ja_prefix_latency() {
+    let Some(root) = jc_testdata::root() else {
+        eprintln!("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let data = jc_engine::loader::load_engine_data(&root).expect("載入引擎資料");
+    let repeats = repeats("JC_BENCH_JA_REPEATS", 25);
+    let zh_keys_prefix = zh_keys("ㄐㄧㄣ ㄊㄧㄢ");
+    let zh_keys_suffix = zh_keys("ㄏㄣˇ ㄏㄠˇ");
+    let mixed = format!("{zh_keys_prefix}nihongo{zh_keys_suffix}");
+    let groups = [
+        (
+            "A 正常日文",
+            "nihongonobunshouwonyuuryokusimasu".to_string(),
+            true,
+        ),
+        ("B 拼不出詞", "zzzzqqqqxxxx".to_string(), false),
+        ("B2 無詞前綴", "xyaxyaxya".to_string(), true),
+        ("C 外來語人名", "ko-hi-tanaka".to_string(), true),
+        ("D 混打", mixed, false),
+    ];
+    let mut reports = Vec::new();
+    for (label, keys, ja_only) in groups {
+        let report = run_ja_group(&data, label, &keys, ja_only, repeats);
+        println!(
+            "[ja {label}] n={repeats} 鍵數={} 轉換={} neural_requests={} neural_calls={} preedit={:?}",
+            report.keys.chars().count(),
+            report.conversions,
+            report.neural_requests,
+            report.neural_calls,
+            report.preedit
+        );
+        print_summary("  press", &report.press);
+        print_summary("  idle", &report.idle);
+        print_summary("  整組", &report.total);
+        reports.push(report);
+    }
+
+    println!("\n== 日文前綴早退摘要 ==");
+    for report in &reports {
+        println!(
+            "{}: press p50={:.3}ms p95={:.3}ms max={:.3}ms idle p50={:.3}ms p95={:.3}ms max={:.3}ms 轉換={} neural={}",
+            report.label,
+            ms(report.press.p50),
+            ms(report.press.p95),
+            ms(report.press.max),
+            ms(report.idle.p50),
+            ms(report.idle.p95),
+            ms(report.idle.max),
+            report.conversions,
+            report.neural_requests
+        );
+    }
 }

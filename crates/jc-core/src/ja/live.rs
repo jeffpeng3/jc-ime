@@ -133,6 +133,15 @@ pub trait Converter {
     fn is_complete_word(&self, _reading: &str) -> bool {
         false
     }
+
+    /// 是否有任何詞條的讀音可以從 `reading` 的起點開始。
+    ///
+    /// 逐鍵早退用：回傳 `false` 代表這段讀音起點拼不出任何詞，呼叫端保留
+    /// 假名、不建 lattice、也不呼叫神經轉換。預設沒有詞典，一律回傳
+    /// `true`，讓只實作 `convert` 的轉換器維持原本行為。
+    fn has_word_at_start(&self, _reading: &str) -> bool {
+        true
+    }
 }
 
 /// 統計轉換結果與門檻訊號。
@@ -243,6 +252,14 @@ impl Converter for JaDecoder {
             found |= word.end == total;
         });
         found
+    }
+
+    fn has_word_at_start(&self, reading: &str) -> bool {
+        let units: Vec<char> = reading.chars().collect();
+        if units.is_empty() {
+            return false;
+        }
+        self.source().has_word_at_start(&units)
     }
 }
 
@@ -1349,6 +1366,9 @@ impl Controller {
     }
 
     fn should_convert(&self) -> bool {
+        if !self.tail_has_word_start(self.seq.len()) {
+            return false;
+        }
         match self.cfg.trigger {
             Trigger::EveryKey => true,
             Trigger::Auto(trigger) => {
@@ -1359,6 +1379,19 @@ impl Controller {
                 reached_min_units || (trigger.boundary && self.is_boundary())
             }
         }
+    }
+
+    /// 尚未鎖定的尾巴是否還有任何詞典詞條能從起點接下去。
+    ///
+    /// 這是逐鍵早退的核心判斷：只看讀音起點有沒有詞能接，不是「整段是不是
+    /// 完整詞」。沒有候選時保留假名，不建 lattice、不跑神經。
+    fn tail_has_word_start(&self, end: usize) -> bool {
+        if end <= self.cut || self.cut >= self.seq.len() {
+            return true;
+        }
+        let end = end.min(self.seq.len());
+        let reading: String = self.seq[self.cut..end].iter().map(Unit::as_str).collect();
+        reading.is_empty() || self.conv.has_word_at_start(&reading)
     }
 
     /// 目前尚未鎖定的讀音是否到達一個自然的斷點。
@@ -1374,6 +1407,9 @@ impl Controller {
     }
 
     fn convert(&mut self) -> Plan {
+        if !self.tail_has_word_start(self.seq.len()) {
+            return self.preview_plan();
+        }
         let legacy = matches!(self.cfg.trigger, Trigger::EveryKey)
             && self.cfg.neural_scope == NeuralScope::WholeTail
             && self.cfg.neural_timing == NeuralTiming::Inline;
@@ -1695,6 +1731,12 @@ impl Controller {
         if added < 2 && tail_units < 2 {
             return self.append_preview(total);
         }
+        // 拼不出任何詞的讀音直接留在かな：不建 lattice、不呼叫轉換器，
+        // 神經轉換自然也不會被觸發。前綴查詢含單假名詞與助詞，看到 `わ`
+        // 這種還可以長成 `わたし` 的讀音不會誤判。
+        if !self.tail_has_word_start(total) {
+            return self.append_preview(total);
+        }
         let started = self.now();
         let converted = self.convert_suffix(self.cut, total, false);
         let elapsed = self.now().saturating_duration_since(started);
@@ -1831,6 +1873,11 @@ impl Controller {
         if self.cut >= total {
             return self.preview_plan();
         }
+        // 停頓補正同樣先問詞典：整段尾巴拼不出任何詞時保留かな，不跑
+        // 統計解碼，也不排神經補正。
+        if !self.tail_has_word_start(total) {
+            return self.preview_plan();
+        }
         let started = self.now();
         let converted = self.convert_suffix(self.cut, total, true);
         let elapsed = self.now().saturating_duration_since(started);
@@ -1920,6 +1967,9 @@ impl Controller {
             return self.preview_plan();
         }
         let reading: String = suffix.iter().map(Unit::as_str).collect();
+        if !self.conv.has_word_at_start(&reading) {
+            return self.preview_plan();
+        }
         let mut ctx = self.ctx.clone();
         ctx.left = format!("{}{}", self.cache.text(), ctx.left);
         let started = self.now();
@@ -2194,6 +2244,9 @@ impl Controller {
             return None;
         }
         let units = self.tail[..end].iter().map(clause_units).sum();
+        if !self.conv.has_word_at_start(&reading) {
+            return None;
+        }
         let mut left = self.ctx.left.clone();
         left.push_str(&self.locked_text());
         let right = self.ctx.right.clone();
@@ -2229,6 +2282,9 @@ impl Controller {
         let clause = self.tail.last()?;
         let reading = clause_reading(clause);
         if reading.is_empty() {
+            return None;
+        }
+        if !self.conv.has_word_at_start(&reading) {
             return None;
         }
         let mut left = self.ctx.left.clone();
@@ -2508,6 +2564,8 @@ fn ends_with_particle(reading: &str) -> bool {
 mod tests {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
+
+    use crate::ja::lexicon::JaEntry;
 
     use super::*;
 
@@ -3313,5 +3371,171 @@ mod tests {
         assert!(controller.transform_clause(0, KanaTransform::Katakana));
         assert_eq!(controller.clause_spans()[0].surface, "アイ");
         assert_eq!(controller.clause_spans()[1].surface, "[う]");
+    }
+
+    /// 只含指定詞條的讀音索引；測試逐鍵前綴查詢用。
+    struct FixedSource {
+        entries: Vec<JaEntry<'static>>,
+        longest: usize,
+    }
+
+    impl FixedSource {
+        fn new(entries: Vec<JaEntry<'static>>) -> Self {
+            let longest = entries
+                .iter()
+                .map(|entry| entry.reading.chars().count())
+                .max()
+                .unwrap_or(0);
+            Self { entries, longest }
+        }
+    }
+
+    impl crate::ja::decode::JaWordSource for FixedSource {
+        fn longest_reading_units(&self) -> usize {
+            self.longest
+        }
+
+        fn matches<'a>(
+            &'a self,
+            reading: &[char],
+            start: usize,
+            out: &mut dyn FnMut(crate::ja::decode::JaWordMatch<'a>),
+        ) {
+            for entry in &self.entries {
+                let word: Vec<char> = entry.reading.chars().collect();
+                let end = start + word.len();
+                if end > reading.len() || reading[start..end] != word[..] {
+                    continue;
+                }
+                out(crate::ja::decode::JaWordMatch {
+                    end,
+                    entry: entry.clone(),
+                    left_id: None,
+                    right_id: None,
+                });
+            }
+        }
+
+        fn exact<'a>(&'a self, reading: &[char]) -> Vec<JaEntry<'a>> {
+            self.entries
+                .iter()
+                .filter(|entry| entry.reading.chars().eq(reading.iter().copied()))
+                .cloned()
+                .collect()
+        }
+
+        fn prefixed<'a>(&'a self, reading: &[char]) -> Vec<JaEntry<'a>> {
+            self.entries
+                .iter()
+                .filter(|entry| {
+                    let word: Vec<char> = entry.reading.chars().collect();
+                    word.len() >= reading.len() && word[..reading.len()] == *reading
+                })
+                .cloned()
+                .collect()
+        }
+    }
+
+    fn fixed_entry(surface: &'static str, reading: &'static str) -> JaEntry<'static> {
+        JaEntry {
+            surface: surface.into(),
+            reading: reading.into(),
+            pos: "名詞,普通名詞,一般,*".into(),
+            conj_type: "*".into(),
+            conj_form: "*".into(),
+            cost: 1_000,
+            split: crate::ja::lexicon::Split::C,
+        }
+    }
+
+    fn prefix_decoder() -> crate::ja::decode::JaDecoder {
+        crate::ja::decode::JaDecoder::new(std::sync::Arc::new(FixedSource::new(vec![
+            fixed_entry("今日", "きょう"),
+            fixed_entry("のに", "のに"),
+        ])))
+    }
+
+    struct CountingGate {
+        calls: Rc<Cell<usize>>,
+    }
+
+    impl NeuralGate for CountingGate {
+        fn adopt(&self, _request: &GateRequest<'_>) -> Option<String> {
+            self.calls.set(self.calls.get() + 1);
+            Some("神經".to_string())
+        }
+    }
+
+    fn prefix_config(clock: &FakeClock) -> Config {
+        Config {
+            enabled: true,
+            idle_delay: Duration::ZERO,
+            deferred_sentence: true,
+            clock: Some(clock.closure()),
+            ..Config::default()
+        }
+    }
+
+    /// 拼不出任何詞的讀音：不轉換、不建 lattice，畫面保留假名。
+    ///
+    /// 在沒有前綴早退的版本，這裡會呼叫轉換器至少一次。
+    #[test]
+    fn test_no_word_prefix_keeps_kana_without_conversion() {
+        let clock = FakeClock::new();
+        let mut controller = Controller::new(prefix_decoder(), prefix_config(&clock));
+        let plan = controller.input(&units("ぬぬぬ"), &JaContext::default());
+        assert_eq!(
+            result_text(plan.result.as_ref().expect("要有畫面結果")),
+            "ぬぬぬ",
+            "拼不出詞時應保留假名"
+        );
+        assert_eq!(
+            controller.stats().conversions,
+            0,
+            "沒有詞典前綴時不得建 lattice 或呼叫轉換器"
+        );
+        clock.advance(Duration::from_millis(10));
+        let (idle, _) = controller.tick();
+        assert_eq!(
+            result_text(idle.result.as_ref().expect("停頓後仍有畫面")),
+            "ぬぬぬ"
+        );
+        assert_eq!(
+            controller.stats().conversions,
+            0,
+            "停頓補正也不得轉換拼不出詞的讀音"
+        );
+    }
+
+    /// 拼不出任何詞時連神經補正都不能排；有候選才允許呼叫。
+    ///
+    /// 在沒有前綴早退的版本，停頓補正會呼叫神經採用器。
+    #[test]
+    fn test_no_word_prefix_skips_neural_correction() {
+        let clock = FakeClock::new();
+        let calls = Rc::new(Cell::new(0));
+        let mut cfg = prefix_config(&clock);
+        cfg.neural = Some(Rc::new(CountingGate {
+            calls: calls.clone(),
+        }));
+        let mut controller = Controller::new(prefix_decoder(), cfg);
+        controller.input(&units("ぬぬぬ"), &JaContext::default());
+        clock.advance(Duration::from_millis(10));
+        controller.tick();
+        assert_eq!(controller.stats().conversions, 0);
+        assert_eq!(calls.get(), 0, "沒有詞典候選時不得送神經轉換");
+        assert_eq!(controller.stats().neural_requests, 0);
+    }
+
+    /// 單假名助詞也是合法前綴，不能因為短讀音就誤判成拼不出詞。
+    #[test]
+    fn test_single_kana_particle_prefix_is_not_early_exit() {
+        let clock = FakeClock::new();
+        let mut controller = Controller::new(prefix_decoder(), prefix_config(&clock));
+        let plan = controller.input(&units("のに"), &JaContext::default());
+        assert!(
+            controller.stats().conversions > 0,
+            "有詞典前綴時仍要轉換：{plan:?}"
+        );
     }
 }
