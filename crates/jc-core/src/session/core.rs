@@ -2146,11 +2146,21 @@ impl Session {
         let Some(candidate) = self.candidates.get(self.highlighted).cloned() else {
             return;
         };
-        if self.personal.is_vocab(&candidate.surface) {
+        let changed = if self.personal.is_vocab(&candidate.surface) {
             self.personal.remove_vocab(&candidate.surface);
             self.refresh_lexicon();
+            true
         } else if self.personal.is_learned(&candidate.surface) {
-            self.personal.forget(&candidate.surface);
+            self.personal.forget(&candidate.surface)
+        } else {
+            false
+        };
+        if changed {
+            // `rebuild()` 在候選窗開著且 `mixed_target` 還在時會直接 return；
+            // 清掉逐字元 target，畫面與清單才會立刻反映忘記後的排序。
+            self.mixed_target = None;
+            self.mixed_choices.clear();
+            self.candidate_expanded = false;
         }
         self.highlighted = 0;
     }

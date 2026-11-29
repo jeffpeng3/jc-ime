@@ -2014,6 +2014,56 @@ mod tests {
     }
 
     #[test]
+    fn test_forget_candidate_rebuilds_learned_window() {
+        let mut lex = InMemoryLexicon::new();
+        lex.push(LexEntry::new("景", "ㄐㄧㄥˇ", 0, 0));
+        lex.push(LexEntry::new("井", "ㄐㄧㄥˇ", 5, 0));
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.zh_lexicon = Some(std::sync::Arc::new(lex));
+        let mut s = Session::new(config);
+
+        // 手選井，讓它變成第一群；送出後重打同一個讀音。
+        type_syllable(&mut s, "ㄐㄧㄥˇ");
+        s.press(Key::new(KeyCode::Down, None, false));
+        highlight_surface(&mut s, "井");
+        s.press(Key::new(KeyCode::Enter, None, false));
+        s.press(Key::new(KeyCode::Enter, None, false));
+        assert_eq!(s.commit(), "井");
+
+        type_syllable(&mut s, "ㄐㄧㄥˇ");
+        let opened = s.press(Key::new(KeyCode::Down, None, false));
+        assert_eq!(opened.candidates[0].surface, "井", "學到的井排第一");
+
+        // ShiftDelete 忘記井之後，畫面與清單要立刻回到系統詞頻。
+        let forgotten = s.press(Key::new(KeyCode::Delete, None, true));
+        assert_eq!(forgotten.preedit, "景", "忘記後 preedit 立即重畫");
+        assert_eq!(
+            forgotten.candidates[0].surface, "景",
+            "忘記的井要移出第一群"
+        );
+    }
+
+    #[test]
+    fn test_fuzzy_candidates_survive_cursor_window() {
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.zh_lexicon = Some(std::sync::Arc::new(lexicon()));
+        config.fuzzy_pairs = vec![('ㄗ', 'ㄓ')];
+        let mut s = Session::new(config);
+        type_syllable(&mut s, "ㄗㄨㄥ");
+        let opened = s.press(Key::new(KeyCode::Down, None, false));
+        let surfaces: Vec<&str> = opened
+            .candidates
+            .iter()
+            .map(|candidate| candidate.surface.as_str())
+            .collect();
+        assert_eq!(
+            &surfaces[..3],
+            ["宗", "yj/ ", "中"],
+            "↓ 的逐字元候選窗也要帶入模糊音，位置與未開窗清單一致"
+        );
+    }
+
+    #[test]
     fn test_learning_enabled_by_default_changes_first_candidate() {
         let mut lex = InMemoryLexicon::new();
         lex.push(LexEntry::new("我", "ㄨㄛˇ", 0, 0));

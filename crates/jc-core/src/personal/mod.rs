@@ -839,6 +839,12 @@ impl Store {
         self.phrase_order.retain(|item| item != word);
         self.uni.remove(word);
         self.uses.remove(word);
+        // 手選釘選也要一起清掉；`rank_key` 的 pinned 包含 `is_picked`，
+        // 只移除 uni／phrases 會讓「忘記」過的詞繼續排在第一群。
+        self.picked.retain(|_, words| {
+            words.retain(|item| item != word);
+            !words.is_empty()
+        });
     }
 
     /// 依個人權重重排 N-best 路徑。

@@ -119,6 +119,9 @@ pub fn zh_golden(options: GoldenOptions, out: &mut dyn Write) -> Result<(), CliE
         apply_options(&mut config, &case.options, paging, converter.as_ref());
         apply_seed(&mut config, case.seed.as_ref());
         let mut session = Session::new(config);
+        // converter 只是資料依賴；真正要不要轉由 session 的輸出旗標決定。
+        // 正式引擎也在建立 session 後才依設定打開。
+        session.set_output_simplified(case.options.simplified);
         let started = Instant::now();
         let outcome = drive_case(&mut session, &case.actions);
         let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -862,8 +865,9 @@ fn byte_of_rune(text: &str, n: usize) -> usize {
 
 /// 把 golden 案例的引擎選項套進 session 設定。
 ///
-/// 只涵蓋 `jc-core` 已實作的選項；尚未接線的（簡繁轉換、混合輸入、
-/// 英文補完、補全門檻）留在分類表說明。
+/// 涵蓋 `jc-core` 已實作的選項；簡繁轉換除了掛上 converter，還要在
+/// [`Session::new`] 之後開 `output_simplified`，送出時才會真的轉簡體。
+/// 英文補完與補全門檻仍留在分類表說明。
 fn apply_options(
     config: &mut SessionConfig,
     options: &jc_eval::GoldenOptions,
@@ -1234,8 +1238,10 @@ fn named_key(name: &str) -> Result<Option<Key>, String> {
         }
         "Tab" => KeyCode::Tab,
         "Space" => KeyCode::Space,
-        "Left" | "Up" => KeyCode::ArrowLeft,
-        "Right" | "Down" => KeyCode::ArrowRight,
+        "Left" => KeyCode::ArrowLeft,
+        "Right" => KeyCode::ArrowRight,
+        "Up" => KeyCode::Up,
+        "Down" => KeyCode::Down,
         "Ctrl+," => {
             return Ok(Some(
                 Key::new(KeyCode::Char(','), Some(','), false).with_ctrl(),
@@ -1254,9 +1260,9 @@ fn named_key(name: &str) -> Result<Option<Key>, String> {
 
 /// Go 參考實作的候選頁面大小。
 ///
-/// 題庫的 `page` 動作是照 Go 版錄的，當時一頁 10 項。產品分頁已固定 9 項
-/// （`jc_core::session::PAGE_SIZE`），這裡只把題庫頁碼換算成候選索引，讓
-/// golden 維持原本「第二頁第 2 項」的語意；不是產品頁邊界。
+/// 題庫的 `page` 動作是照 Go 版錄的，當時一頁 10 項。產品現在也是每頁
+/// [`jc_core::session::PAGE_SIZE`] 項（目前 10），這裡只把題庫頁碼換算成
+/// 候選索引，讓 golden 維持原本「第二頁第 2 項」的語意。
 const GOLDEN_PAGE_SIZE: usize = 10;
 
 fn apply_request(session: &mut Session, request: &serde_json::Value) -> Result<(), String> {
@@ -1360,7 +1366,23 @@ mod tests {
         );
         assert_eq!(
             named_key("Down").unwrap().map(|key| key.code),
+            Some(KeyCode::Down)
+        );
+        assert_eq!(
+            named_key("Up").unwrap().map(|key| key.code),
+            Some(KeyCode::Up)
+        );
+        assert_eq!(
+            named_key("Left").unwrap().map(|key| key.code),
+            Some(KeyCode::ArrowLeft)
+        );
+        assert_eq!(
+            named_key("Right").unwrap().map(|key| key.code),
             Some(KeyCode::ArrowRight)
+        );
+        assert_eq!(
+            named_key("3").unwrap().map(|key| key.code),
+            Some(KeyCode::Char('3'))
         );
         assert_eq!(
             named_key("<").unwrap().map(|key| key.code),
@@ -1428,11 +1450,14 @@ mod tests {
         )
         .unwrap();
         let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("zh-golden"), "{text}");
-        assert!(text.contains("通過"), "{text}");
         assert!(
-            text.lines().any(|line| line.contains("45")),
-            "45 個案例都要跑到：\n{text}"
+            text.lines()
+                .any(|line| line.split_whitespace().next() == Some("zh-golden")),
+            "要有 zh-golden 的統計列：\n{text}"
+        );
+        assert!(
+            text.lines().any(|line| line == "通過 45/45"),
+            "45 個案例都要通過：\n{text}"
         );
     }
 

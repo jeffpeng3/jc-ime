@@ -1974,7 +1974,38 @@ impl Session {
                 },
             ));
         }
-        for candidate in self.zh_syllable_candidates(reading) {
+        // 模糊音跟未開窗的清單一致：目前值、原始輸入之後接推薦。逐字元
+        // 候選窗過去只跑主讀音解碼，↓ 改成逐字元 target 後近音候選消失；
+        // 這裡補回來，位置與未開窗清單相同。
+        let syllable_candidates = self.zh_syllable_candidates(reading);
+        let readings: Vec<String> = reading.split_whitespace().map(str::to_string).collect();
+        for candidate in self.fuzzy_candidates(&readings) {
+            if candidate.surface == current
+                || candidate.surface == raw
+                || syllable_candidates
+                    .iter()
+                    .any(|item| item.surface == candidate.surface)
+                || out
+                    .iter()
+                    .any(|(item, _)| item.surface == candidate.surface)
+            {
+                continue;
+            }
+            out.push((
+                candidate.clone(),
+                CandidateAction {
+                    insert: candidate.surface.clone(),
+                    leftover: String::new(),
+                    // 模糊音的詞面不在原讀音的詞格裡，用鎖定會找不到邊；
+                    // 照前身行為把候選當字面直接換上。
+                    force_literal: true,
+                    cursor: ChoiceCursor::AfterInsert,
+                    syllable_edit: None,
+                    ..CandidateAction::default()
+                },
+            ));
+        }
+        for candidate in syllable_candidates {
             // [0] 目前值與 [1] 原始輸入已經佔用前兩項；推薦段不再重複
             // 這兩個字面，但其餘重複（包含中間位置）保持原樣。
             if candidate.surface == current || candidate.surface == raw {

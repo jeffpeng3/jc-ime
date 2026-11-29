@@ -156,6 +156,23 @@ fn test_forget_removes_evidence_and_passive_cannot_restore() {
 }
 
 #[test]
+fn test_forget_clears_manual_pick_pin() {
+    let mut store = Store::new();
+    store.note_manual("井", "ㄐㄧㄥˇ", 1);
+    assert!(store.is_picked("ㄐㄧㄥˇ", "井"));
+    assert_eq!(
+        store.rank_key("井", "ㄐㄧㄥˇ", 10).0,
+        0,
+        "手選單字釘在第一群"
+    );
+
+    assert!(store.forget("井"));
+
+    assert!(!store.is_picked("ㄐㄧㄥˇ", "井"), "forget 要清掉 picked");
+    assert_eq!(store.rank_key("井", "ㄐㄧㄥˇ", 10).0, 1, "忘記後不再釘選");
+}
+
+#[test]
 fn test_decay_retains_personal_phrase_and_reading() {
     let mut m = model();
     let c = commit(
