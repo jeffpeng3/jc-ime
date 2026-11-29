@@ -380,6 +380,9 @@ pub(crate) struct CandidateAction {
     pub(crate) target: Option<MixedTarget>,
     /// 插進按鍵流的字面。
     pub(crate) insert: String,
+    /// 候選字自己的讀音按鍵；模糊音等詞面與按鍵不對應時，套用要換成
+    /// 這串 ASCII，而不是把字面塞進按鍵流。
+    pub(crate) insert_keys: Option<String>,
     /// 插在字面後面、仍屬於原本音節的尾巴（例如 `ji3` 的 `3`）。
     pub(crate) leftover: String,
     /// 插入的是不是會被管線重新解讀的 ASCII 字面。

@@ -379,15 +379,24 @@ impl Session {
                 zh_unit_at = zh_unit_at.saturating_add(segment.units);
             }
             let units = split_segment_units(&surface, segment, &raw);
+            // かな與漢字的 unit 比顯示 rune 寬：keys 串接等於 raw 時直接依
+            // keys 長度切按鍵範圍。用顯示字元比例切會把 `ko-bi-` 的
+            // `ー` 算成 `4..6`，刪到下一個 unit 就切在 UTF-8 中間。
+            let keys_join: String = units.iter().map(|unit| unit.keys.as_str()).collect();
+            let exact_keys = !raw.is_empty() && keys_join == raw;
+            let mut key_at = typed_span.0;
             let mut rune = span_start;
             let mut offset = 0usize;
             for unit in units {
                 let width = unit.surface.chars().count().max(1);
-                out.push(Built {
-                    rune,
-                    typed: unit_span(typed_span, &surface, offset, typed),
-                    unit,
-                });
+                let typed = if exact_keys {
+                    let start = key_at;
+                    key_at += unit.keys.len();
+                    (start, key_at)
+                } else {
+                    unit_span(typed_span, &surface, offset, typed)
+                };
+                out.push(Built { rune, typed, unit });
                 rune += width;
                 offset += width;
             }

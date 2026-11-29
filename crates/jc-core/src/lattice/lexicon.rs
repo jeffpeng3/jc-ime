@@ -79,6 +79,15 @@ pub trait Lexicon {
     fn cheapest_reading_cost(&self, _surface: &str) -> Option<i32> {
         None
     }
+
+    /// 詞面在詞典裡的讀音；同一詞面多個讀音時取成本最低的一筆。
+    ///
+    /// 候選窗要顯示候選字自己的讀音，例如模糊音的「遭」是 `ㄗㄠˋ`，不是
+    /// 使用者原本打的 `ㄓㄠˋ`。實作沒有詞面索引時回 `None`，呼叫端才退回
+    /// 輸入讀音。
+    fn surface_reading(&self, _surface: &str) -> Option<&str> {
+        None
+    }
 }
 
 /// `Arc<T>` 也是 `Lexicon`：讓呼叫端可以傳 `&self.lexicon`，不必到處寫 `&*`。
@@ -99,6 +108,10 @@ impl<T: Lexicon + ?Sized> Lexicon for std::sync::Arc<T> {
 
     fn cheapest_reading_cost(&self, surface: &str) -> Option<i32> {
         (**self).cheapest_reading_cost(surface)
+    }
+
+    fn surface_reading(&self, surface: &str) -> Option<&str> {
+        (**self).surface_reading(surface)
     }
 }
 
@@ -231,6 +244,16 @@ impl Lexicon for InMemoryLexicon {
         self.by_surface
             .get(surface)
             .and_then(|indices| indices.iter().map(|&index| self.all[index].cost).min())
+    }
+
+    fn surface_reading(&self, surface: &str) -> Option<&str> {
+        self.by_surface.get(surface).and_then(|indices| {
+            indices
+                .iter()
+                .map(|&index| &self.all[index])
+                .min_by_key(|entry| entry.cost)
+                .map(|entry| entry.reading.as_str())
+        })
     }
 }
 

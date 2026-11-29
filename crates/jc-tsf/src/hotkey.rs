@@ -20,6 +20,7 @@
 //! 也測；Win32 的執行緒、視窗與 `RegisterHotKey` 只在 Windows 編譯。
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -58,6 +59,68 @@ const VK_OEM_7: u32 = 0xde;
 
 /// 設定檔的變更戳記：修改時間（奈秒）與檔案大小。
 pub type Stamp = (u64, u64);
+
+/// 全域快捷鍵目前的註冊狀態；熱鍵執行緒寫、TSF key sink 讀。
+///
+/// `RegisterHotKey` 失敗（最常見是微軟注音先佔用 `Ctrl+Alt+,`）時，系統
+/// 不會送 `WM_HOTKEY`，只能靠 key sink 比對同一份設定 chord。
+#[derive(Debug, Default)]
+pub struct RegistrationStatus {
+    registered: BTreeSet<String>,
+    failures: BTreeMap<String, String>,
+}
+
+impl RegistrationStatus {
+    /// 這個 chord 是否已由 `RegisterHotKey` 成功攔截。
+    pub fn is_registered(&self, chord: &str) -> bool {
+        self.registered.contains(chord)
+    }
+
+    /// 這個 chord 上次註冊失敗的原因。
+    pub fn failure(&self, chord: &str) -> Option<&str> {
+        self.failures.get(chord).map(String::as_str)
+    }
+
+    fn set_registered(&mut self, chord: &str) {
+        self.failures.remove(chord);
+        self.registered.insert(chord.to_string());
+    }
+
+    fn set_failed(&mut self, chord: &str, reason: String) {
+        self.registered.remove(chord);
+        self.failures.insert(chord.to_string(), reason);
+    }
+
+    fn clear(&mut self, chord: &str) {
+        self.registered.remove(chord);
+        self.failures.remove(chord);
+    }
+}
+
+/// 行程共用的註冊狀態。TSF 的 UI 執行緒與熱鍵執行緒都看同一份。
+pub fn shared_status() -> std::sync::Arc<std::sync::Mutex<RegistrationStatus>> {
+    static STATUS: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<RegistrationStatus>>> =
+        std::sync::OnceLock::new();
+    STATUS
+        .get_or_init(|| std::sync::Arc::new(std::sync::Mutex::new(RegistrationStatus::default())))
+        .clone()
+}
+
+/// key sink 是否要接手這個 chord。
+///
+/// 已由 `RegisterHotKey` 攔截的組合回 `None`，避免同一鍵送兩次；註冊失敗
+/// 或還沒註冊時才用 settings 的本地 chord 表比對。回傳 action 名稱給日誌。
+pub fn sink_action(keybinds: &Keybinds, chord: &str, global_registered: bool) -> Option<String> {
+    if global_registered {
+        return None;
+    }
+    let wanted: Chord = Chord::parse(chord).ok()?;
+    keybinds
+        .chords()
+        .ok()?
+        .get(&wanted)
+        .map(|action| (*action).to_string())
+}
 
 /// chord 轉成 Win32 註冊資料時的錯誤。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -392,18 +455,43 @@ pub trait Sink {
 ///
 /// 不碰 Win32 也不讀檔，只維護「計畫」與「已註冊」。Windows 的熱鍵執行緒
 /// 與 Linux 測試走同一段決策，差別只在 [`Sink`] 的實作。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Machine {
     enabled: bool,
     plan: Vec<Hotkey>,
     /// (id, plan 索引)。
     registered: Vec<(i32, usize)>,
+    /// 成功／失敗的 chord，供 key sink 決策。
+    status: std::sync::Arc<std::sync::Mutex<RegistrationStatus>>,
+}
+
+impl Default for Machine {
+    fn default() -> Self {
+        Self::with_status(std::sync::Arc::new(std::sync::Mutex::new(
+            RegistrationStatus::default(),
+        )))
+    }
 }
 
 impl Machine {
     /// 空的決策器：尚未啟用、沒有計畫。
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 使用指定的共享註冊狀態；Windows 熱鍵執行緒用 [`shared_status`]。
+    pub fn with_status(status: std::sync::Arc<std::sync::Mutex<RegistrationStatus>>) -> Self {
+        Self {
+            enabled: false,
+            plan: Vec::new(),
+            registered: Vec::new(),
+            status,
+        }
+    }
+
+    /// 與這個決策器共用的註冊狀態。
+    pub fn status(&self) -> std::sync::Arc<std::sync::Mutex<RegistrationStatus>> {
+        self.status.clone()
     }
 
     /// 是否處於前景（只有前景才註冊）。
@@ -451,23 +539,47 @@ impl Machine {
             return;
         }
         let Self {
-            plan, registered, ..
+            plan,
+            registered,
+            status,
+            ..
         } = self;
         for (index, hotkey) in plan.iter().enumerate() {
             let id = ID_BASE + index as i32;
             if registered.iter().any(|(entry, _)| *entry == id) {
                 continue;
             }
-            if sink.register(id, hotkey).is_ok() {
-                registered.push((id, index));
+            match sink.register(id, hotkey) {
+                Ok(()) => {
+                    status
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .set_registered(&hotkey.chord);
+                    registered.push((id, index));
+                }
+                Err(reason) => status
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .set_failed(&hotkey.chord, reason),
             }
         }
     }
 
     /// 全部反註冊，清空已註冊清單。
     pub fn unregister_all(&mut self, sink: &mut dyn Sink) {
-        let Self { registered, .. } = self;
-        for (id, _) in registered.drain(..) {
+        let Self {
+            plan,
+            registered,
+            status,
+            ..
+        } = self;
+        for (id, index) in registered.drain(..) {
+            if let Some(hotkey) = plan.get(index) {
+                status
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clear(&hotkey.chord);
+            }
             sink.unregister(id);
         }
     }
@@ -599,16 +711,19 @@ mod win {
                     Ok(())
                 }
                 Err(error) => {
+                    let code = error.code().0 as u32;
+                    let meaning = if code == 0x8007_0581 {
+                        "快速鍵已被其他程式登錄（ERROR_HOTKEY_ALREADY_REGISTERED）"
+                    } else {
+                        "RegisterHotKey 失敗"
+                    };
                     let reason = format!(
-                        "{}（{} vk={:#04x}）：{error}（HRESULT {:#010x}）",
-                        hotkey.chord,
-                        hotkey.action,
-                        hotkey.vk,
-                        error.code().0 as u32
+                        "{}（{} vk={:#04x}）：{meaning}；{error}（HRESULT {code:#010x}）",
+                        hotkey.chord, hotkey.action, hotkey.vk
                     );
                     if self.failures.insert(hotkey.chord.clone()) {
                         log::log(&format!(
-                            "hotkey 註冊失敗（可能被其他程式占用或系統保留）：{reason}"
+                            "hotkey 註冊失敗，改用 TSF key sink 比對：{reason}"
                         ));
                     }
                     Err(reason)
@@ -796,7 +911,7 @@ mod win {
                 }
             };
             let state = Box::new(ThreadState {
-                machine: Machine::new(),
+                machine: Machine::with_status(super::shared_status()),
                 sink: WinSink {
                     hwnd,
                     target: HWND(target as *mut c_void),
@@ -1419,6 +1534,43 @@ mod tests {
         assert_eq!(sink.pressed, vec!["ctrl+alt+.".to_string()]);
         assert!(!machine.hotkey(&mut sink, ID_BASE + 9));
         assert_eq!(sink.pressed.len(), 1);
+    }
+
+    #[test]
+    fn failed_registration_falls_back_to_sink_chord_table() {
+        let keybinds = Keybinds::default();
+        let status = std::sync::Arc::new(std::sync::Mutex::new(RegistrationStatus::default()));
+        let mut machine = Machine::with_status(status.clone());
+        let mut sink = FakeSink {
+            fail: vec![ID_BASE],
+            ..Default::default()
+        };
+        machine.apply(&mut sink, default_plan());
+        machine.enable(&mut sink);
+        let registered = status.lock().expect("status").is_registered("ctrl+alt+,");
+        assert!(!registered, "註冊失敗不能標成 global");
+        assert_eq!(
+            sink_action(&keybinds, "ctrl+alt+,", registered).as_deref(),
+            Some("symbol_menu"),
+            "global 失敗時 sink 要命中同一份 settings chord"
+        );
+    }
+
+    #[test]
+    fn successful_registration_keeps_sink_out_of_the_chord() {
+        let keybinds = Keybinds::default();
+        let status = std::sync::Arc::new(std::sync::Mutex::new(RegistrationStatus::default()));
+        let mut machine = Machine::with_status(status.clone());
+        let mut sink = FakeSink::default();
+        machine.apply(&mut sink, default_plan());
+        machine.enable(&mut sink);
+        let registered = status.lock().expect("status").is_registered("ctrl+alt+,");
+        assert!(registered);
+        assert_eq!(
+            sink_action(&keybinds, "ctrl+alt+,", registered),
+            None,
+            "已由 RegisterHotKey 攔截時 sink 不得再送一次"
+        );
     }
 
     #[test]

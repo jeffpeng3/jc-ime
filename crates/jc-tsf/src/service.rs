@@ -23,6 +23,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use jc_settings::keybinds::Keybinds;
 use serde_json::json;
 use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
@@ -326,6 +327,8 @@ struct State {
     callback: Option<candidate::CandidateWindow>,
     /// 全域快捷鍵的 message-only window（Activate 建立、Deactivate 拆除）。
     hotkey: Option<Box<crate::hotkey::HotkeyWindow>>,
+    /// settings 的 chord 表；`RegisterHotKey` 失敗時 key sink 用同一份表比對。
+    keybinds: Keybinds,
     /// 候選窗訊息用戶端，持有 UI-less 宿主的候選清單元件。
     ui: ui::UiClient,
     revision: u32,
@@ -455,6 +458,7 @@ impl TextService {
                 activate_flags: 0,
                 callback: None,
                 hotkey: None,
+                keybinds: Keybinds::default(),
                 ui: ui::UiClient::new(),
                 revision: 0,
                 selection: None,
@@ -1342,11 +1346,22 @@ impl TextService_Impl {
         }
     }
 
+    /// 重新讀 settings 的 `[keybinds]`；key sink fallback 用同一份設定。
+    fn refresh_keybinds(&self) {
+        let keybinds = crate::hotkey::settings_path()
+            .map(|path| crate::hotkey::read_keybinds(&path))
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        self.state.borrow_mut().keybinds = keybinds;
+    }
+
     /// 這個服務取得前景：建立（必要時）並啟用全域快捷鍵視窗。
     fn enable_hotkeys(&self) {
         if !self.activated.get() {
             return;
         }
+        // 熱鍵可能在設定改過後失敗或成功；每次取得前景都重讀一次本地表。
+        self.refresh_keybinds();
         if !self.create_hotkey_window() {
             return;
         }
@@ -1986,14 +2001,48 @@ impl TextService_Impl {
     /// 這一鍵是否命中目前綁定；先做最多 5 秒一次的 bindings 更新。
     ///
     /// 只回傳 chord，不在這裡送按鍵；送給引擎是 `OnKeyDown` 的事。
+    ///
+    /// `RegisterHotKey` 成功的組合由系統攔下並送 `WM_HOTKEY`，這裡必須放行
+    /// （回 `None`）避免送兩次。註冊失敗（例如微軟注音先佔用
+    /// `Ctrl+Alt+,`，0x80070581）時，系統永遠不會送 `WM_HOTKEY`，改用
+    /// settings 的本地 chord 表在 key sink 命中。
     fn bound_chord(&self, vk: u32, lparam: isize) -> Option<String> {
         // 修飾鍵本身沒有 chord。先擋掉再問 bindings：Shift／Ctrl 的按下與放開
         // 不能觸發每 5 秒一次的 health，否則引擎慢一次就把整個 session 判成掛掉。
         if keys::is_modifier(vk) {
             return None;
         }
-        self.state.borrow_mut().session.maybe_refresh_bindings();
         let chord = keys::chord(vk, lparam)?;
+        let global = crate::hotkey::shared_status()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_registered(&chord);
+        if global {
+            zlog!(
+                "bound_chord vk={}({}) chord={} 路由=global（sink 不重送）",
+                vk,
+                vk_label(vk),
+                chord
+            );
+            return None;
+        }
+        let action = {
+            let st = self.state.borrow();
+            crate::hotkey::sink_action(&st.keybinds, &chord, false)
+        };
+        if let Some(action) = action {
+            zlog!(
+                "bound_chord vk={}({}) chord={} 路由=sink action={}",
+                vk,
+                vk_label(vk),
+                chord,
+                action
+            );
+            return Some(chord);
+        }
+        // 舊路徑：引擎 health 回報的 bindings。本地表讀不到或設定版本還沒
+        // 同步時仍可命中；已註冊 global 的組合已在上方放行。
+        self.state.borrow_mut().session.maybe_refresh_bindings();
         let binding = self
             .state
             .borrow()
@@ -2001,7 +2050,7 @@ impl TextService_Impl {
             .binding_for(&chord)
             .map(str::to_string);
         zlog!(
-            "bound_chord vk={}({}) chord={} binding={:?}",
+            "bound_chord vk={}({}) chord={} 路由=sink-engine binding={:?}",
             vk,
             vk_label(vk),
             chord,

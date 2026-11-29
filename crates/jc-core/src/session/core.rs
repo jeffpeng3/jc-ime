@@ -8,6 +8,7 @@ use super::candidate_set::{AssemblyOptions, CandidateSet, SurfaceMatch};
 use super::*;
 use crate::engine::LanguageEngine;
 use crate::ja::decode::mean_candidates;
+use crate::lattice::Lexicon;
 use crate::score::BigramLm;
 
 /// 「常用」候選標示的系統詞頻門檻，對照上游 `commonLabelProbability`。
@@ -386,12 +387,14 @@ impl Session {
             self.space();
             return;
         }
-        // 注音 lane 按過空白：現在才把已完成音節交回混打管線。立刻交回會讓
-        // 注音候選清單消失，所以延到還有輸入時處理。空白本身要留著，不能
-        // 被當成音節分隔（`ji3 hello` 曾變成 `我he lぉ`）。
+        // 注音 lane 按過空白：短組字照舊整段交回混打，讓 `我 hello` 的
+        // 英文能接手。長句（3 個以上完成音節）先留在注音 lane；整段重播
+        // 會被混打的長英文 run 規則凍結，前面中文就變成 raw（R14）。
         if self.zh_lane && self.zh_space_closed {
             self.zh_space_closed = false;
-            self.flush_zh_lane_for_mixed();
+            if self.syllables.len() < 3 {
+                self.flush_zh_lane_for_mixed();
+            }
         }
         // 選取模式中 j／k 換前後一個候選；其他時候 j／k 仍是注音鍵。
         if self.in_zh_lane()
@@ -585,6 +588,18 @@ impl Session {
     /// 注音 lane 的既有實作；打不成注音時整段交回混打管線。
     fn press_char_zh(&mut self, ch: char, caps: bool) {
         if self.zh_lane {
+            // 直接送來的漢字或不是注音鍵的標點（`?`、括號等）是他方輸入
+            // 法／Shift 字面的結果；接在目前組字後面即可。以前會走「打不成
+            // 注音」的整段重播，把已完成的長句全部退成原始按鍵
+            // （R10／R11／R14／R15）。
+            if is_han(ch)
+                || (ch.is_ascii()
+                    && !ch.is_ascii_alphanumeric()
+                    && self.zh.keyboard().symbol(ch).is_none())
+            {
+                self.push_literal(&ch.to_string());
+                return;
+            }
             if self.mixed_zh_lane_continues(ch) {
                 self.press_zh_char(ch, caps);
             } else {
@@ -751,7 +766,22 @@ impl Session {
         if crate::mixed::prototype().has(&keys) {
             return false;
         }
-        if super::mixed::compose_keys(&keys).is_none() {
+        // 同一類別重打（`j1u` 的第二個介音）在注音狀態機是「取代上一個
+        // 同類鍵」，不是英文。只有「介音被再一次介音取代」且整串混有
+        // 數字／標點注音鍵時才留在注音 lane；其他同類別重複（`j0w9`、
+        // `hello` 的 `he`、純數字）仍照原規則交回混打。長句中途的 `j`
+        // 誤鍵才不會把前面中文打成 raw（R11／R14）。
+        let keyboard = self.zh.keyboard();
+        let new_class = keyboard.symbol(ch).map(crate::zh::syllable::class_of);
+        let duplicate_medial = new_class == Some(crate::zh::syllable::Class::Medial)
+            && self
+                .zh_pending_keys
+                .chars()
+                .any(|key| keyboard.symbol(key).map(crate::zh::syllable::class_of) == new_class);
+        let has_alpha = keys.chars().any(|ch| ch.is_ascii_alphabetic());
+        let has_non_alpha = keys.chars().any(|ch| !ch.is_ascii_alphabetic());
+        let keep_duplicate_medial = duplicate_medial && has_alpha && has_non_alpha;
+        if !keep_duplicate_medial && super::mixed::compose_keys(&keys).is_none() {
             return false;
         }
         // 已經有完成的字、而且正在開新音節時，`,`、`.`、`/` 視為標點，
@@ -2854,9 +2884,17 @@ impl Session {
                 continue;
             }
             seen.push(text.clone());
+            // 候選窗顯示候選字自己的讀音。模糊音的詞面不在原讀音的詞格
+            // 裡，不能沿用 `original`；詞典沒有詞面索引時才退回輸入讀音，
+            // 並在附註加 `?` 表示不是詞典讀音。
+            let reading = self
+                .lexicon
+                .surface_reading(&text)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{original}?"));
             out.push(Candidate::new(
                 text,
-                original.clone(),
+                reading,
                 cost,
                 CandidateSource::Lexicon,
             ));

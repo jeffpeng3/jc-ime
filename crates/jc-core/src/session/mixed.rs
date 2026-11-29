@@ -150,11 +150,44 @@ fn last_long_printable_run(text: &str) -> Option<(usize, usize)> {
         while index < bytes.len() && bytes[index].is_ascii_graphic() {
             index += 1;
         }
-        if index - start >= LONG_LITERAL_RUN {
+        if index - start >= LONG_LITERAL_RUN && !looks_like_zh_run(&text[start..index]) {
             found = Some((start, index));
         }
     }
     found
+}
+
+/// 長按鍵 run 是否其實是注音鍵序。
+///
+/// 完成一個注音音節一定要按聲調鍵（`3`／`4`／`6`／`7`，或空白的一聲）。
+/// 含聲調鍵的長 run 交給完整規劃，不能當成長英文凍結成字面；`bj4u.3g6`
+/// 這類十幾個字的注音串才不會在空白後被整段打回原始按鍵（R14）。
+fn looks_like_zh_run(run: &str) -> bool {
+    let keyboard = Keyboard::standard();
+    let mut has_tone = false;
+    let mut tones = 0usize;
+    let mut alpha_run = 0usize;
+    let mut max_alpha_run = 0usize;
+    for ch in run.chars() {
+        if ch.is_ascii_alphabetic() {
+            alpha_run += 1;
+            max_alpha_run = max_alpha_run.max(alpha_run);
+        } else {
+            alpha_run = 0;
+        }
+        let Some(symbol) = keyboard.symbol(ch) else {
+            // 不是注音鍵的圖形字元（`'`、`@` 等）讓上層照原規則處理。
+            return false;
+        };
+        if class_of(symbol) == Class::Tone {
+            has_tone = true;
+            tones += 1;
+        }
+    }
+    // 長英文 run 尾端剛好有 `ji3su3` 這類注音鏈時，仍要讓前段凍結成
+    // 字面（`z…zji3su3`）；只有整串真的像注音詞（多個聲調、沒有長字母
+    // 前綴）才跳過長 run 凍結。
+    has_tone && tones >= 2 && max_alpha_run < LONG_LITERAL_RUN / 2
 }
 
 /// 位置 `at` 所屬的可列印 ASCII run。
@@ -2018,14 +2051,17 @@ impl Session {
             {
                 continue;
             }
+            let insert_keys = zh_keys_from_reading(&candidate.reading);
             out.push((
                 candidate.clone(),
                 CandidateAction {
                     insert: candidate.surface.clone(),
+                    // 模糊音候選有詞典讀音時，套用要換成它自己的 ASCII
+                    // 按鍵（`遭` → `yl4`），不能把字面塞進按鍵流讓 keys
+                    // 變成非 ASCII。沒有讀音時才退回原本的字面凍結。
+                    force_literal: insert_keys.is_none(),
+                    insert_keys,
                     leftover: String::new(),
-                    // 模糊音的詞面不在原讀音的詞格裡，用鎖定會找不到邊；
-                    // 照前身行為把候選當字面直接換上。
-                    force_literal: true,
                     cursor: ChoiceCursor::AfterInsert,
                     syllable_edit: None,
                     ..CandidateAction::default()
@@ -2238,14 +2274,22 @@ impl Session {
         if keys.get(start..end) != Some(target.raw.as_str()) {
             return false;
         }
-        let mut next = String::with_capacity(keys.len() + action.insert.len());
+        let insert_text = action.insert_keys.as_deref().unwrap_or(&action.insert);
+        let mut next = String::with_capacity(keys.len() + insert_text.len());
         next.push_str(&keys[..start]);
-        next.push_str(&action.insert);
+        next.push_str(insert_text);
         next.push_str(&action.leftover);
         next.push_str(&keys[end..]);
         let rune_start = target.rune_start;
-        let reading = target.reading.clone();
-        let insert_end = start + action.insert.len() + action.leftover.len();
+        let reading = if action.insert_keys.is_some() {
+            self.candidates
+                .get(action.index)
+                .map(|candidate| candidate.reading.clone())
+                .or_else(|| target.reading.clone())
+        } else {
+            target.reading.clone()
+        };
+        let insert_end = start + insert_text.len() + action.leftover.len();
 
         self.zh.reset();
         self.zh_lane = false;
@@ -2276,7 +2320,7 @@ impl Session {
         self.ascii.replay(&next, &self.lexicon);
         self.literal_spans.clear();
         if action.force_literal {
-            match reading {
+            match reading.as_deref() {
                 Some(reading) => self
                     .literal_spans
                     .push(LiteralSpan::with_reading(start, insert_end, reading)),
@@ -2284,6 +2328,28 @@ impl Session {
             }
         }
         self.rebuild();
+        // 模糊音候選用候選字自己的讀音按鍵重播；解碼器可能挑到同音的另
+        // 一個字，這裡把 target 固定回使用者選的字面，keys 仍是那串
+        // ASCII 讀音，下一次 ↓ 才有同音字可選。
+        if action.insert_keys.is_some() {
+            let index = self.unit_index_at_rune(rune_start);
+            let mut units = self.units.clone();
+            if let Some(unit) = units.get_mut(index) {
+                if unit.surface.chars().count() == action.insert.chars().count() {
+                    unit.surface = action.insert.clone();
+                    unit.keys = insert_text.to_string();
+                    unit.reading = reading.clone();
+                    unit.lang = Lang::Zh;
+                    unit.owner = crate::composition::Owner::Auto;
+                    unit.meta = if action.insert.chars().any(is_han) {
+                        DisplayUnitMeta::Han
+                    } else {
+                        DisplayUnitMeta::Zh
+                    };
+                    self.override_units(units);
+                }
+            }
+        }
         let len = self.composed_text().chars().count();
         let cursor = match action.cursor {
             ChoiceCursor::Start => rune_start,
@@ -3439,6 +3505,25 @@ fn push_decomposition(
             }
         }
     }
+}
+
+/// 把注音讀音還原成原始按鍵。
+///
+/// 讀音必須全是注音符號；模糊音候選要換成自己的 ASCII 按鍵。
+fn zh_keys_from_reading(reading: &str) -> Option<String> {
+    if reading.is_empty()
+        || !reading
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .all(|ch| class_of(ch) != Class::None)
+    {
+        return None;
+    }
+    let mut keys = String::new();
+    for syllable in parse_reading(reading) {
+        keys.push_str(&Keyboard::standard().keys(&syllable).ok()?);
+    }
+    (!keys.is_empty() && keys.is_ascii()).then_some(keys)
 }
 
 /// 把注音字面還原成原始按鍵。
