@@ -10,6 +10,7 @@
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::TextServices::{
     ITfContext, ITfEditSession, ITfEditSession_Impl, ITfKeyEventSink, TF_ES_ASYNCDONTCARE,
     TF_ES_READWRITE,
@@ -186,6 +187,29 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 unsafe fn service_at(hwnd: HWND) -> Option<&'static TextService_Impl> {
     let ptr = window_userdata(hwnd) as *const TextService_Impl;
     ptr.as_ref()
+}
+
+/// 前景執行緒的鍵盤焦點視窗；讀不到時退回本執行緒的 `GetFocus`。
+///
+/// 熱鍵轉送視窗在宿主的 UI 執行緒，`GetFocus` 是同一條執行緒的焦點，
+/// 可當列舉文件管理員時的比對目標。
+pub(crate) fn foreground_focus_window() -> Option<HWND> {
+    unsafe {
+        let foreground = GetForegroundWindow();
+        if foreground.is_invalid() {
+            return None;
+        }
+        let thread = GetWindowThreadProcessId(foreground, None);
+        let mut info = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        if GetGUIThreadInfo(thread, &mut info).is_ok() && !info.hwndFocus.0.is_null() {
+            return Some(info.hwndFocus);
+        }
+        let focus = GetFocus();
+        (!focus.is_invalid()).then_some(focus)
+    }
 }
 
 /// 前景視窗屬於本行程，或前景執行緒的鍵盤焦點在本行程（WebView2，#144）。

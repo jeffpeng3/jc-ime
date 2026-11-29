@@ -16,6 +16,9 @@ pub mod route;
 /// 快捷鍵 chord 的正規化（Linux 也編、也測）。
 pub mod chord;
 
+/// 熱鍵取得焦點文件的決策（Linux 也編、也測）。
+pub mod hotkey_focus;
+
 /// 全域快捷鍵：設定 → `RegisterHotKey` → engine `Request::Key`。
 ///
 /// chord 解析與註冊清單在 Linux 也編、也測；訊息視窗只在 Windows 編譯。

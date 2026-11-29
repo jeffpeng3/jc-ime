@@ -41,7 +41,7 @@ use windows::Win32::UI::TextServices::{
     TF_TMAE_CONSOLE, TF_TMAE_SECUREMODE, TF_TMAE_UIELEMENTENABLEDONLY, TF_TMF_IMMERSIVEMODE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, MB_OK,
+    GetForegroundWindow, GetWindowThreadProcessId, IsChild, MB_OK,
 };
 use windows_core::{implement, ComObject, IUnknownImpl, Interface, Ref, BOOL, GUID};
 
@@ -51,6 +51,7 @@ use crate::caret;
 use crate::cuas::{Cuas, Win32Cuas};
 use crate::displayattr::{AttributeEnum, InputAttribute, KINDS};
 use crate::edit;
+use crate::hotkey_focus;
 use crate::keys;
 use crate::langbar;
 use crate::log::{self, zdebug, zlog};
@@ -290,6 +291,9 @@ pub struct TextService {
 
 struct State {
     thread_mgr: Option<ITfThreadMgr>,
+    /// `ITfThreadMgrEventSink::OnSetFocus` 留下的焦點文件；失焦或 Deactivate 清掉。
+    /// 熱鍵當下 `GetFocus` 回空時用它，避免對舊文件開選單。
+    focused_doc: Option<ITfDocumentMgr>,
     client_id: u32,
     thread_mgr_cookie: u32,
     composition: Option<ITfComposition>,
@@ -426,6 +430,7 @@ impl TextService {
         TextService {
             state: RefCell::new(State {
                 thread_mgr: None,
+                focused_doc: None,
                 client_id: 0,
                 thread_mgr_cookie: TF_INVALID_COOKIE,
                 composition: None,
@@ -553,6 +558,7 @@ impl TextService_Impl {
         st.left_from = None;
         st.selection = None;
         st.eaten.clear();
+        st.focused_doc = None;
         // 讓還在飛的非同步重查作廢。
         st.revision = st.revision.wrapping_add(1).max(1);
         // pending commit 與引擎端組字狀態：關掉 session，保留 IPC client。
@@ -565,10 +571,76 @@ impl TextService_Impl {
         log::log("panic 後已重設組字狀態");
     }
 
+    /// 目前 thread focus 的文件管理員；沒有 thread manager 或沒有焦點回 `None`。
+    fn focus_document(&self) -> Option<ITfDocumentMgr> {
+        let tm = self.state.borrow().thread_mgr.clone()?;
+        unsafe { tm.GetFocus().ok() }
+    }
+
     /// 焦點內的最上層 context。
     fn focused_context(&self) -> Option<ITfContext> {
-        let tm = self.state.borrow().thread_mgr.clone()?;
-        unsafe { tm.GetFocus().ok()?.GetTop().ok() }
+        unsafe { self.focus_document()?.GetTop().ok() }
+    }
+
+    /// `GetFocus` 沒有文件時，列舉這條執行緒的文件管理員，挑 view 對得上
+    /// 前景鍵盤焦點視窗的那一個。回傳文件與它的最上層 context；找不到回
+    /// `None`，由呼叫端記「宿主沒有 focus」。
+    fn context_by_foreground_window(
+        &self,
+        tm: &ITfThreadMgr,
+    ) -> Option<(ITfDocumentMgr, ITfContext)> {
+        let Some(window) = candidate::foreground_focus_window() else {
+            zlog!("hotkey 列舉文件：讀不到前景焦點視窗");
+            return None;
+        };
+        unsafe {
+            let docs = match tm.EnumDocumentMgrs() {
+                Ok(docs) => docs,
+                Err(error) => {
+                    zlog!("hotkey 列舉文件：EnumDocumentMgrs 失敗：{error}");
+                    return None;
+                }
+            };
+            let mut checked = 0usize;
+            let mut buffer = [None; 1];
+            loop {
+                let mut fetched = 0u32;
+                if docs.Next(&mut buffer, &mut fetched).is_err() || fetched == 0 {
+                    break;
+                }
+                let Some(doc) = buffer[0].take() else {
+                    continue;
+                };
+                checked += 1;
+                let Ok(top) = doc.GetTop() else {
+                    continue;
+                };
+                let Ok(view) = top.GetActiveView() else {
+                    continue;
+                };
+                let Ok(view_window) = view.GetWnd() else {
+                    continue;
+                };
+                if view_window.is_invalid() {
+                    continue;
+                }
+                if view_window == window
+                    || IsChild(view_window, window).as_bool()
+                    || IsChild(window, view_window).as_bool()
+                {
+                    zlog!(
+                        "hotkey 列舉文件：第 {checked} 個文件的 view 對上前景焦點視窗 {:#x}",
+                        window.0 as usize
+                    );
+                    return Some((doc, top));
+                }
+            }
+            zlog!(
+                "hotkey 列舉文件：檢查 {checked} 個文件，都沒有對上前景焦點視窗 {:#x}",
+                window.0 as usize
+            );
+            None
+        }
     }
 
     /// 把快照套用到 context：更新組字區／提交。回傳是否吞掉按鍵。
@@ -1253,7 +1325,8 @@ impl TextService_Impl {
     ///
     /// 正常路徑是轉送視窗收到 `WM_FORWARD_HOTKEY` 就呼叫 [`Self::hotkey_pressed`]；
     /// 宿主沒有在 UI 執行緒跑訊息迴圈時，轉送訊息不會派送，這裡在每次按鍵與
-    /// 焦點入口補上，讓熱鍵至少在下一個 TSF 事件生效。
+    /// 焦點入口補上，讓熱鍵至少在下一個 TSF 事件生效。狀態被借用而沒處理的
+    /// 熱鍵排回佇列，下一個入口再試。
     fn drain_hotkeys(&self) {
         let pending = match self.state.try_borrow() {
             Ok(st) => st
@@ -1264,7 +1337,19 @@ impl TextService_Impl {
             Err(_) => return,
         };
         for hotkey in pending {
-            self.hotkey_pressed(&hotkey);
+            if !self.hotkey_pressed(&hotkey) {
+                continue;
+            }
+            if let Ok(st) = self.state.try_borrow() {
+                if let Some(window) = st.hotkey.as_ref() {
+                    window.requeue(hotkey);
+                }
+            } else {
+                log::log(&format!(
+                    "hotkey：狀態忙碌且無法排回佇列，忽略 {}",
+                    hotkey.chord
+                ));
+            }
         }
     }
 
@@ -1272,42 +1357,137 @@ impl TextService_Impl {
     ///
     /// 熱鍵由系統直接送進訊息佇列，不會經過 key sink；隱私與安全模式的判斷
     /// 要在這裡補上。欄位被擋下時組合鍵已經被系統吃掉，只記日誌不送 engine。
-    pub(crate) fn hotkey_pressed(&self, hotkey: &crate::hotkey::Hotkey) {
-        // 宿主可能在按鍵處理中幫我們跑訊息迴圈；狀態正被借用時不要重入。
-        if self.state.try_borrow_mut().is_err() {
-            log::log(&format!("hotkey：狀態忙碌，忽略 {}", hotkey.chord));
-            return;
-        }
-        // 熱鍵由系統送進背景行程的訊息佇列；前景不是自己時不能對舊文件開選單。
-        if !candidate::foreground_belongs_to(std::process::id()) {
-            log::log(&format!("hotkey：前景不屬於本行程，忽略 {}", hotkey.chord));
-            return;
-        }
+    ///
+    /// 回傳 `true` 表示狀態正被外層借用、這一鍵還沒處理，呼叫端要排回佇列
+    /// 在下一個入口重試。
+    pub(crate) fn hotkey_pressed(&self, hotkey: &crate::hotkey::Hotkey) -> bool {
         zlog!(
             "hotkey 觸發 {} {} vk={:#04x}",
             hotkey.action,
             hotkey.chord,
             hotkey.vk
         );
-        let (secure, client, ui_less) = {
+        // 熱鍵由系統送進背景行程的訊息佇列；前景不是自己時不能對舊文件開選單。
+        let foreground = candidate::foreground_belongs_to(std::process::id());
+        let (foreground_window, owner) = unsafe {
+            let window = GetForegroundWindow();
+            let mut owner = 0;
+            GetWindowThreadProcessId(window, Some(&mut owner));
+            (window, owner)
+        };
+        zlog!(
+            "hotkey 前景：hwnd={:#x} owner={} 本行程={foreground}",
+            foreground_window.0 as usize,
+            owner
+        );
+        if !foreground {
+            log::log(&format!("hotkey：前景不屬於本行程，忽略 {}", hotkey.chord));
+            return false;
+        }
+        // 宿主可能在按鍵處理中幫我們跑訊息迴圈；狀態正被借用時不要重入。
+        if self.state.try_borrow_mut().is_err() {
+            log::log(&format!("hotkey：狀態忙碌，排回佇列 {}", hotkey.chord));
+            return hotkey_focus::decide(true, true, false, false, false).retry();
+        }
+        let (secure, client, ui_less, cached_doc, tm) = {
             let st = self.state.borrow();
-            (st.secure, st.client_id, st.ui_less)
+            (
+                st.secure,
+                st.client_id,
+                st.ui_less,
+                st.focused_doc.clone(),
+                st.thread_mgr.clone(),
+            )
         };
         if secure {
             log::log(&format!("hotkey：安全模式不處理 {}", hotkey.chord));
-            return;
+            return false;
         }
-        let Some(ctx) = self.focused_context() else {
-            log::log(&format!("hotkey：沒有焦點文件，忽略 {}", hotkey.chord));
-            return;
+        // 0.1.33 失焦時清掉 thread focus，回到前景後 GetFocus 可能是空的。
+        // 先重取一次，拿到就順手更新事件快取；快取只當 GetFocus 回空時的後備。
+        let get_focus_doc = tm.as_ref().and_then(|tm| unsafe { tm.GetFocus().ok() });
+        zlog!(
+            "hotkey 焦點：GetFocus {} doc",
+            if get_focus_doc.is_some() {
+                "有"
+            } else {
+                "沒有"
+            }
+        );
+        if let Some(doc) = get_focus_doc.as_ref() {
+            self.state.borrow_mut().focused_doc = Some(doc.clone());
+        }
+        let get_focus_ctx = get_focus_doc
+            .as_ref()
+            .and_then(|doc| unsafe { doc.GetTop().ok() });
+        let cached_ctx = cached_doc
+            .as_ref()
+            .and_then(|doc| unsafe { doc.GetTop().ok() });
+        if get_focus_doc.is_some() && get_focus_ctx.is_none() {
+            zlog!("hotkey 焦點：GetFocus 有 doc 但 GetTop 失敗");
+        }
+        if cached_doc.is_some() && cached_ctx.is_none() {
+            zlog!("hotkey 焦點：快取有 doc 但 GetTop 失敗");
+        }
+        let enumerated = if get_focus_ctx.is_none() && cached_ctx.is_none() {
+            tm.as_ref()
+                .and_then(|tm| self.context_by_foreground_window(tm))
+        } else {
+            None
         };
+        // 列舉找到的文件也寫回快取：同一個焦點下一個熱鍵不必再列舉一次。
+        if let Some((doc, _)) = enumerated.as_ref() {
+            self.state.borrow_mut().focused_doc = Some(doc.clone());
+        }
+        let enumerated_ctx = enumerated.map(|(_, ctx)| ctx);
+        let decision = hotkey_focus::decide(
+            true,
+            false,
+            get_focus_ctx.is_some(),
+            cached_ctx.is_some(),
+            enumerated_ctx.is_some(),
+        );
+        let source = match decision {
+            hotkey_focus::FocusDecision::Use(source) => source,
+            hotkey_focus::FocusDecision::NoFocus => {
+                log::log(&format!(
+                    "hotkey：前景屬於本行程，但快取、GetFocus、列舉文件都沒有焦點 doc，忽略 {}",
+                    hotkey.chord
+                ));
+                return false;
+            }
+            hotkey_focus::FocusDecision::NotForeground => {
+                log::log(&format!("hotkey：前景不屬於本行程，忽略 {}", hotkey.chord));
+                return false;
+            }
+            hotkey_focus::FocusDecision::Busy => return true,
+        };
+        let ctx = match source {
+            hotkey_focus::FocusSource::GetFocus => get_focus_ctx,
+            hotkey_focus::FocusSource::Cache => cached_ctx,
+            hotkey_focus::FocusSource::Enumerate => enumerated_ctx,
+        };
+        let Some(ctx) = ctx else {
+            log::log(&format!(
+                "hotkey：焦點來源 {} 有 doc 但取不到 context，忽略 {}",
+                source.label(),
+                hotkey.chord
+            ));
+            return false;
+        };
+        zlog!("hotkey 焦點：使用 {} 的 doc", source.label());
         if !privacy::hotkey_allowed(Some(&ctx), client, ui_less) {
             log::log(&format!("hotkey：目前欄位阻擋 {}", hotkey.chord));
-            return;
+            return false;
         }
         let key = hotkey.to_key();
         let eaten = self.handle_chord(Some(&ctx), &key);
-        zlog!("hotkey 完成 {} eaten={eaten}", hotkey.chord);
+        zlog!(
+            "hotkey 完成 {} eaten={eaten} source={}",
+            hotkey.chord,
+            source.label()
+        );
+        false
     }
 
     /// 把字面文字送進引擎的 `literal` op，不重新規劃前面的注音。
@@ -2214,6 +2394,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 st.ui.shutdown();
                 st.completing = None;
                 st.pending_repost = None;
+                st.focused_doc = None;
                 st.composition = None;
                 st.composing = false;
                 st.menu_open = false;
@@ -2300,6 +2481,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 {
                     let mut st = self.state.borrow_mut();
+                    st.focused_doc = None;
                     st.right_shift = keys::ShiftTap::default();
                     st.left_shift = keys::ShiftTap::default();
                     st.selection = None;
@@ -2782,6 +2964,8 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
         previous: Ref<ITfDocumentMgr>,
     ) -> windows_core::Result<()> {
         crate::guarded("OnSetFocus", || {
+            // 熱鍵當下 GetFocus 可能回空；留一份文件給它當後備。
+            self.state.borrow_mut().focused_doc = focus.as_ref().cloned();
             let previous = previous.as_ref().and_then(|d| unsafe { d.GetTop().ok() });
             // 焦點離開舊 context：清掉它的 cache，並讓它的非同步 probe 結果過期。
             if let Some(ctx) = previous.as_ref() {

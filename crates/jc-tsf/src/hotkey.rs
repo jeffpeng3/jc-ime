@@ -1032,6 +1032,15 @@ mod win {
             queue.drain(..).collect()
         }
 
+        /// 狀態忙碌而沒處理的熱鍵排回佇列；下一次轉送或按鍵入口再試。
+        pub fn requeue(&self, hotkey: Hotkey) {
+            let mut queue = self
+                .queue
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            queue.push_back(hotkey);
+        }
+
         fn post(&self, message: u32, what: &str) {
             if let Err(error) =
                 unsafe { PostMessageW(Some(self.hwnd), message, WPARAM(0), LPARAM(0)) }
@@ -1087,7 +1096,14 @@ mod win {
                                 .pop_front();
                             let Some(hotkey) = next else { break };
                             if let Some(service) = ctx.service.as_ref() {
-                                service.hotkey_pressed(&hotkey);
+                                if service.hotkey_pressed(&hotkey) {
+                                    // 狀態忙碌：放回佇列前端，下一次轉送或按鍵入口再試。
+                                    ctx.queue
+                                        .lock()
+                                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                        .push_front(hotkey);
+                                    break;
+                                }
                             }
                         }
                     }
