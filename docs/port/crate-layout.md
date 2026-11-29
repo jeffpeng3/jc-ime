@@ -46,13 +46,13 @@
 | `jc-proto` | v3 訊框、請求／回應、握手、錯誤碼、候選明細；直接轉出 `jc-core` 的 `Key`、`Mode`、`Snapshot` | `jc-core`、`serde_json` | `jc-engine`、`jc-windows`、`jc-tsf`、`jc-tsf-smoke`、`jc-linux`、`jc-mac` | lib，隨 engine／TSF／doctor |
 | `jc-platform` | `InputHost`、`HostEvent`、`Clock`、`Scheduler` 契約與測試宿主 | `serde` | 沒有正常依賴者；只有自己的 `tests/contract.rs` 使用 | 否 |
 | `jc-eval` | 題庫 loader、top-1／top-5／邊界／延遲指標、`Report`、gate | `serde` | `jc-cli` | 否 |
-| `jc-testdata` | 測試資料根目錄解析、`require_data!`、缺資料跳過 | 無 | `jc-cli` 的正常依賴；`jc-core`、`jc-data`、`jc-model`、`jc-engine`、`jc-eval`、`jc-englishpack` 的 dev 依賴 | 否；但會進 `jc-cli` 的建置圖與授權清單 |
+| `jc-testdata` | 測試資料根目錄解析、`require_data!`；缺資料本機跳過，CI 嚴格模式失敗 | 無 | `jc-cli` 的正常依賴；`jc-core`、`jc-data`、`jc-model`、`jc-engine`、`jc-eval`、`jc-englishpack` 的 dev 依賴 | 否；但會進 `jc-cli` 的建置圖與授權清單 |
 | `jc-engine` | 引擎行程、請求迴圈、握手、資料與模型載入、設定、個人檔 flush、`--supervise` | `jc-core`、`jc-data`、`jc-model`、`jc-proto`、`jc-settings`、`jc-windows`、`interprocess` | `jc-cli` | `jc-engine.exe` |
 | `jc-engine-launcher` | 登入自動啟動用的無視窗啟動器；轉交原始命令列給 `jc-engine.exe` | `windows-sys`（只有 Windows target） | 無 | `jc-engine-launcher.exe` |
 | `jc-windows` | 跨平台 local socket client、握手、逾時與重連、pipe 名稱解析；Unix 也走同一份 `LocalSocket` | `jc-proto`、`interprocess`、`windows-sys` | `jc-engine`、`jc-tsf-smoke` | lib，隨 engine／doctor |
 | `jc-linux` | Unix socket client 佔位，所有入口回 `Unsupported` | `jc-proto` | 無 | 否 |
 | `jc-mac` | Unix socket／launchd client 佔位，所有入口回 `Unsupported` | `jc-proto` | 無 | 否 |
-| `jc-cli` | 開發入口：`eval`、`convert`、`bench`、`tokenize-ja`、`data`，另有多個開發 bin | `jc-core`、`jc-data`、`jc-engine`、`jc-eval`、`jc-model`、`jc-testdata` | 無 | `jc-cli.exe`；其他 bin 不進安裝包 |
+| `jc-cli` | 開發入口：`eval`、`convert`、`bench`、`tokenize ja`、`data`，另有多個開發 bin | `jc-core`、`jc-data`、`jc-engine`、`jc-eval`、`jc-model`、`jc-testdata` | 無 | `jc-cli.exe`；其他 bin 不進安裝包 |
 | `jc-jadic` | Mozc `dictionary_oss` 匯入、pack v2 與 manifest 寫出 | `serde`、`serde_json`、`sha2` | 無 | 否 |
 | `jc-englishpack` | ESDB／SCOWL 與產品詞表轉成 `0cEN` 資料包 | `jc-core` | 無 | 否 |
 | `jc-settings` | 設定與模型包的資料模型、驗證、原子寫檔；不含 UI | `jc-core`（只用 inputstyle）、`sha2` | `jc-engine`、`jc-settings-ui` | lib，隨 engine／settings-ui |
@@ -153,7 +153,7 @@ workspace 目前有 20 個成員。`docs/architecture.md` 寫 19 個，漏了
 | `jc-proto` | 是 | 訊框、JSON、握手與版本是 wrapper 與 engine 的共同契約。保留獨立 crate，但移除它對 `jc-core` 的依賴 |
 | `jc-platform` | 概念上是，目前沒有消費者 | `InputHost`、`HostEvent`、`Clock`、`Scheduler` 是平台 adapter 的共同 trait。現在 core 沒接，應決定接上或刪除，不該維持「文件說在用」 |
 | `jc-windows` | 是，名稱錯 | transport 與 client 是獨立邊界，該留；名稱改成 `jc-transport`，不要讓它冒充 Windows adapter |
-| `jc-testdata` | 是 | 測試資料定位必須留在 runtime 之外。併進 `jc-data` 會把測試路徑與缺資料跳過帶進正式資料層 |
+| `jc-testdata` | 是 | 測試資料定位必須留在 runtime 之外。併進 `jc-data` 會把測試路徑與缺資料處理帶進正式資料層 |
 
 結論：四個裡面只有 `jc-platform` 需要決定去留。`jc-proto`、`jc-transport`、
 `jc-testdata` 是三個不同生命週期的真邊界，不建議合併。`jc-proto` 與
@@ -340,15 +340,14 @@ wire 型別，不應該承擔解碼器與模型。這也是 `jc-settings-ui` 與
 
 **動機**
 
-`jc-settings` 只為了 `zh::fuzzy` 與 `inputstyle` 兩個純規則模組依賴 core，
-結果 `jc-settings-ui` 的建置圖出現 candle。把這兩個模組抽成沒有依賴的 leaf
-crate，core 與 settings 都依賴它，設定程式就能脫離推論堆疊。
+`jc-settings` 只為了 `inputstyle` 這個純規則模組依賴 core，結果
+`jc-settings-ui` 的建置圖出現 candle。把這個模組抽成沒有依賴的 leaf crate，
+core 與 settings 都依賴它，設定程式就能脫離推論堆疊。
 
 **影響檔案與 CI／installer**
 
 - 新 crate `crates/jc-input-rules` 與根 `Cargo.toml`。
-- `crates/jc-core/src/zh/fuzzy.rs`、`crates/jc-core/src/inputstyle.rs` 及其
-  測試。
+- `crates/jc-core/src/inputstyle.rs` 及其測試。
 - `crates/jc-settings/Cargo.toml`、`settings.rs`、`profiles.rs`、
   `profile_rules.rs`。
 - `Cargo.lock`、授權清單。CI 目前沒有 `cargo tree` 步驟；若要用它防止退化，
@@ -357,9 +356,8 @@ crate，core 與 settings 都依賴它，設定程式就能脫離推論堆疊。
 
 **遷移步驟**
 
-1. 建立 leaf crate，搬入 `fuzzy` 與 `inputstyle`，公開路徑保持穩定。
-2. `jc-core` 改成 re-export，既有 `jc_core::zh::fuzzy` 與
-   `jc_core::inputstyle` 先不改呼叫端。
+1. 建立 leaf crate，搬入 `inputstyle`，公開路徑保持穩定。
+2. `jc-core` 改成 re-export，既有 `jc_core::inputstyle` 先不改呼叫端。
 3. `jc-settings` 改依賴 leaf，移除 `jc-core`。
 4. 驗證 `cargo tree -p jc-settings-ui -i candle-core` 不再命中，跑 settings 與
    core 的測試。
@@ -367,8 +365,7 @@ crate，core 與 settings 都依賴它，設定程式就能脫離推論堆疊。
 
 **風險**
 
-中。規則表是行為來源，搬移時若漏掉 cfg 或測試資料會造成模糊音與輸入習慣
-預設漂移。用 re-export 保留舊路徑可以降低風險，但不要無限期保留兩份定義。
+中。規則表是行為來源，搬移時若漏掉 cfg 或測試資料會造成輸入習慣預設漂移。用 re-export 保留舊路徑可以降低風險，但不要無限期保留兩份定義。
 
 ### F. 語言 crate 對稱化：`jc-zh`／`jc-ja`／`jc-en`（合併／拆分，P3）
 

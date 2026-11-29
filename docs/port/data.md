@@ -1,7 +1,7 @@
 # 資料包：佈局、manifest 與驗證
 
 資料根目錄（`--data` 或 `JC_DATA`）是一份由 `manifest.json` 索引的檔案樹。安裝版
-的資料由 MSI／安裝器依 manifest 複製；開發時可以指向任何相容的資料根目錄。
+的資料由安裝器依 manifest 複製；開發時可以指向任何相容的資料根目錄。
 
 ## 佈局
 
@@ -11,9 +11,9 @@
   packs/ja-lexicon-mozc-v2.pack       # 日文 Mozc pack v2
   packs/ja-lexicon-mozc-v2.manifest.json
   build-zh/lexicon.bin                # 注音詞典
-  build-zh/lm.bin                     # 注音 unigram
-  build-zh/manifest.json              # Bundle::open 的驗證中繼檔
-  build-zh-bigram/lm.bin              # 選配；存在時優先載入
+  build-zh/manifest.json              # 詞典的 size／SHA-256 驗證中繼檔
+  build-zh-bigram/lm.bin              # bigram 語言模型；出貨的必要資料
+  build-zh-bigram/manifest.json       # bigram 索引；測試用，不列根 manifest
   english/words.bin
   english/manifest.json
   english/NOTICE.txt
@@ -23,6 +23,8 @@
   models/external/jinen-v2-small/jinen-v2-small-Q4_K_M.gguf
   models/quant/jinen-v2-xsmall/tokenizer.json
   opencc/*.txt                        # 簡繁轉換
+  0c-testdata/                        # 測試題庫；隨資料包出貨，不列根 manifest
+  ja-src/                             # 日文 curated 來源；測試用，不列根 manifest
 ```
 
 `settings.json`、`personal.json` 是使用者資料，不列入 manifest。模型來源、雜湊與
@@ -49,8 +51,9 @@
 目前 catalog 的檔案都標 `shipped: true`，`zh_select` 的 GGUF、vocab 與 manifest
 也隨安裝包散布。`zh_punct` 與 `ja_punct` 已移除，舊資料目錄的殘留檔不再收錄。
 
-`build-zh-bigram/lm.bin` 是選配資料：安裝版不帶，存在時引擎優先載入；檔案存在但
-載入失敗只記警告並退回 `build-zh/lm.bin` 的 unigram。
+`build-zh-bigram/lm.bin` 是出貨資料：安裝包與離線資料包都帶這一份，舊的
+unigram-only `build-zh/lm.bin` 已退役，不再出貨。引擎啟動時若 bigram 檔不存在，
+會記一次 info 並以詞典-only 啟動；檔案存在但格式壞掉則載入失敗。
 
 ## 產生與驗證
 
@@ -94,6 +97,5 @@ jc-cli data status <root> --manifest <root>/manifest.json
 
 - `status` 實際計算 SHA-256，狀態為已存在／缺少／大小不符／雜湊不符；缺少下載項
   不算錯誤。
-- 目前 catalog 的 13 個檔案全部 `shipped: true` 且沒有 `url`，所以沒有下載子命令；
-  舊的 `data download` 已移除。
-- 進度與續傳只屬於已移除的下載流程，不再有 `.part` 或 HTTP 路徑。
+- 目前 catalog 的 13 個檔案全部 `shipped: true` 且沒有 `url`，所以沒有下載流程；
+  不再有 `.part` 或 HTTP 續傳路徑。

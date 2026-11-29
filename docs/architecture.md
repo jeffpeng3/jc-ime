@@ -54,7 +54,7 @@ workspace 目前 20 個成員：`jc-core`、`jc-testdata`、`jc-data`、`jc-mode
 | `jc-platform` | `InputHost`、`HostEvent`、`Clock`、`Scheduler` 的語意契約 | 任何視窗或 OS handle |
 | `jc-engine` | 每條連線的請求迴圈、握手、資料與模型載入、把按鍵交給 `Session`、個人學習檔載入與 flush | 轉換邏輯 |
 | `jc-eval` | 題庫 loader、top-1／top-5／邊界／延遲指標、`Report`、gate | 引擎與資料載入 |
-| `jc-testdata` | 測試資料路徑解析與缺資料跳過 | 正式執行期資料 |
+| `jc-testdata` | 測試資料路徑解析；缺資料本機跳過、CI 嚴格模式失敗 | 正式執行期資料 |
 | `jc-cli` | 評測、轉換、bench 的開發入口 | 產品執行期 |
 | `jc-englishpack` | 英文詞表建置與打包 | 執行期轉換 |
 | `jc-settings` | 設定與模型包的資料模型、驗證、原子寫檔 | UI |
@@ -81,7 +81,7 @@ workspace 目前 20 個成員：`jc-core`、`jc-testdata`、`jc-data`、`jc-mode
 |---|---|
 | manifest、tokenizer、權重載入 | `jc-engine` 的 `loader.rs` |
 | 模型物件與推論 | `jc-model`（candle；ORT 只在對照後端使用） |
-| worker 執行緒、請求佇列、180 ms 逾時、舊請求丟棄 | `jc-core` 的 `session/neural.rs` |
+| worker 執行緒、請求佇列、互動 60 ms／批次 180 ms 逾時、舊請求丟棄 | `jc-core` 的 `session/neural.rs` |
 | 門檻判斷、五條輸出驗證、回退統計 | `jc-core` 的 `Session` |
 
 `SessionConfig` 只持有 `NeuralRuntime` 的 handle。引擎載入模型後注入
@@ -89,12 +89,13 @@ runtime；沒有模型時 handle 是 `None`，轉換完全走統計，不報錯�
 
 ```text
 按鍵 ──▶ Session::press
-           ├─ 統計 Viterbi（一定先算）
-           ├─ gap < 460？──否──▶ 回統計結果
-           └─ 是 ──▶ NeuralRuntime 佇列 ──▶ worker（candle）
-                        │                     │
-                        └─ 180 ms 逾時 ───────┴─▶ 回統計結果
-                                               └─ 通過驗證 ──▶ 替換
+           ├─ 讀音起點有詞？──否──▶ 保留かな（不建 lattice、不送神經）
+           └─ 是 ──▶ 統計解碼
+                        ├─ gap < 460？──否──▶ 回統計結果
+                        └─ 是 ──▶ NeuralRuntime 佇列 ──▶ worker（candle）
+                                     │                     │
+                                     └─ 60 ms 逾時 ───────┴─▶ 回統計結果
+                                                            └─ 通過驗證 ──▶ 替換
 ```
 
 ## 協定
@@ -160,7 +161,8 @@ runtime；沒有模型時 handle 是 `None`，轉換完全走統計，不報錯�
   `loader` 與 `jc-cli`；舊 `build-zh/lm.bin` 已退役，`eval zh-golden` 仍讀
   凍結 TSV。
 - `jc-settings` 由 `jc-engine` 的 `config` 讀取，啟動時轉成 `SessionConfig`；
-  執行期修改仍要重啟引擎。
+  執行期改檔由 watcher 每秒 stat 熱重載，worker 在下一次請求套用，不需要
+  重啟引擎。
 - 個人學習檔由 `jc-engine` 載入與 flush；預設 `%LOCALAPPDATA%\jc-ime\personal.json`，
   可用 `--personal-dir` 改。`personal.json` 只有 engine 可寫；不加跨行程鎖，
   寫入靠原子替換與唯一暫存名。

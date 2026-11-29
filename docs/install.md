@@ -19,7 +19,7 @@
 | Windows | Windows 10 1809 以上或 Windows 11；x64 與 32 位元程式都支援（同一個輸入法項目） |
 | 語言 | 已安裝「中文（台灣）」語言。沒有這個語言時 `RegisterProfile` 可能失敗，安裝器會回報錯誤 |
 | 權限 | 系統管理員（寫 HKLM 的 COM、CTF 機碼） |
-| 空間 | 程式數十 MiB（視建置而定），資料約 174 MiB，另加安裝暫存空間 |
+| 空間 | 程式數十 MB（視建置而定），資料約 239 MB（`shipped: true` 檔案合計 238,716,037 bytes，另加測試資料），另加安裝暫存空間 |
 
 ## 安裝
 
@@ -103,9 +103,10 @@ jc-ime-0.1.0-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=%TEMP%\
 
    引擎沒跑時，`jc 注音` 仍然可以選取，TIP 的第一個按鍵會嘗試啟動引擎；真的
    起不來時按鍵會直接放行，看起來像「打了沒反應」。
-3. 設定程式在「開始功能表 → jc 注音 → jc 注音設定」。修改後要重新啟動引擎
-   （`jc-engine.exe --stop` 後再跑上面的啟動指令，或登出再登入）才會生效；
-   引擎目前不監看 `settings.json`。
+3. 設定程式在「開始功能表 → jc 注音 → jc 注音設定」。存檔後引擎在 1 秒內
+   以 mtime 加 size 的 stat 發現變更，重讀設定並 `settings_revision` +1；
+   各 worker 在下一次請求開頭套用，不需要重啟。讀檔失敗、JSON 壞掉或 chord
+   不合法時保留舊設定，錯誤記在 `HealthInfo.settings_error`。
 
 ### 安裝診斷（doctor）
 
@@ -207,7 +208,7 @@ CLSID，這是 32 位元程式能用同一個「jc 注音」的原因。
 | `%ProgramData%\jc-ime\data\packs\ja-lexicon-mozc-v2.pack` | Mozc 日文詞典 |
 | `%ProgramData%\jc-ime\data\build-zh\lexicon.bin` | 注音詞典 |
 | `%ProgramData%\jc-ime\data\build-zh-bigram\lm.bin` | 注音 bigram 語言模型（必要資料） |
-| `%ProgramData%\jc-ime\data\models\zh-select\model.q8_0.gguf` | 注音選字模型（candle Q8_0，33.9 MiB） |
+| `%ProgramData%\jc-ime\data\models\zh-select\model.q8_0.gguf` | 注音選字模型（candle Q8_0，35.5 MB／35,515,136 bytes） |
 | `%ProgramData%\jc-ime\data\models\zh-select\vocab.json` | 注音選字詞表，選字模型載入必要檔 |
 | `%ProgramData%\jc-ime\data\english\words.bin` | 英文詞表 |
 | `%ProgramData%\jc-ime\data\models\external\jinen-v2-small\jinen-v2-small-Q4_K_M.gguf` | 日文神經模型 |
@@ -265,11 +266,20 @@ manifest 時間與 tar mtime。資料包另外帶測試資料 `0c-testdata/` 與
 scripts/verify-data-bundle-tests.sh /tmp/opencode/jc-ime-data-0125.tar.zst
 ```
 
-CI 的 `linux` job 就是對解開後的資料根目錄跑這支腳本；缺檔會在資料測試紅。
+`verify-data-bundle-tests.sh` 接受壓縮檔或已解開的目錄，先跑
+`scripts/check-data-bundle.sh` 驗 manifest 與必要檔案，再把 `JC_TESTDATA`
+指到該目錄跑 `cargo nextest run --workspace --no-fail-fast`。CI 的 `linux`
+job 就是對解開後的資料根目錄跑這支腳本，並設 `JC_REQUIRE_DATA=1`：缺資料
+直接失敗，不會像本機一樣以 `SKIP` 跳過。
+
+```sh
+# 直接驗已解開的目錄也可以
+scripts/verify-data-bundle-tests.sh /tmp/opencode/jc-ime-data-0125
+```
 
 
 Funmula 的 `zh-select` 依 `legal\licenses\MIT-Funmula.txt` 可散布，安裝包從 ONNX 轉好
-`model.q8_0.gguf`（33.9 MiB）後隨附，並帶 `vocab.json` 與兩份 model manifest。catalog
+`model.q8_0.gguf`（35.5 MB／35,515,136 bytes）後隨附，並帶 `vocab.json` 與兩份 model manifest。catalog
 不再有下載項，`zh-punct` 已於 2026-11-21 移除。引擎第一次啟動直接載入 GGUF，沒有
 背景下載或轉檔；缺檔時只警告並退回統計選字。原始 `model.onnx` 不進安裝包。
 
@@ -516,7 +526,7 @@ Linux 只能做 `.iss`、payload 與 manifest 的靜態一致性檢查，下面�
   實例。
 - 語言清單只對執行安裝與反安裝的帳號生效；由 SYSTEM 或部署工具代裝時，使用者的
   `HKCU` 不會被加到。
-- 設定變更後需要重啟引擎。
+- 設定變更由引擎每秒 stat 熱重載，不需要重啟；讀檔失敗時沿用上一次成功的設定。
 - 注音神經選字模型（Funmula `zh-select`）的 Q8_0 GGUF 隨安裝包散布；原始 ONNX 不含。
 - 候選窗已由 TSF DLL 內的 D2D／DComp 自繪，組字底線用
   `ITfDisplayAttributeProvider`；Fcitx5／macOS 外殼仍要自己畫。

@@ -2,9 +2,10 @@
 
 Windows 優先的輸入法，核心全部以 Rust 實作，平台整合由獨立 wrapper 完成。
 
-M0–M4 完成：注音 golden 45/45、模糊音 919 題、日文統計與 Jinen 神經轉換、
-Mixed 6/6、注音選字模型與個人化都已接線。M5 的引擎端與 Windows TSF 前端完成，
-x64 MSI 可安裝；M6 的設定程式與安裝器完成，更新器不做。逐項現況見
+M0–M4 完成：注音 golden 由 `jc-cli eval zh-golden` 驗收、模糊音 919 題、日文統計與
+Jinen 神經轉換、Mixed 6/6、注音選字模型與個人化都已接線。M5 的引擎端與 Windows
+TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式與安裝器完成，
+更新器不做。逐項現況見
 [`docs/status.md`](docs/status.md)。
 
 安裝與反安裝步驟見 [`docs/install.md`](docs/install.md)，版本與發佈流程見
@@ -14,16 +15,16 @@ x64 MSI 可安裝；M6 的設定程式與安裝器完成，更新器不做。逐
 
 | 能力 | 現況 |
 |---|---|
-| 注音（大千鍵盤） | 聲調選填、候選翻頁、Tab 補全、簡繁轉換、Ctrl＋標點、mixed ASCII 推斷；golden 45/45 |
-| 模糊音 | `select` 模式（`z-zh`、`c-ch`、`s-sh`、`en-eng`）；919 題 top-1 16.4%，注音 319 題 44.5% |
-| 注音選字模型 | candle Q8_0，33.9 MiB、推論 p50 9.36 ms、逐對排序一致 99.51%、golden 45/45 |
+| 注音（大千鍵盤） | 聲調選填、候選翻頁、Tab 補全、簡繁轉換、Ctrl＋標點、mixed ASCII 推斷；golden 由 `jc-cli eval zh-golden` 驗收，CI 有 gate |
+| 模糊音 | 固定全開（`z-zh`、`c-ch`、`s-sh`、`en-eng`）；919 題 top-1 16.4%，注音 319 題 44.5% |
+| 注音選字模型 | candle Q8_0，35.5 MB（35,515,136 bytes）、推論 p50 9.36 ms、逐對排序一致 99.51%；golden 由 `jc-cli eval zh-golden` 驗收，CI 有 gate |
 | 日文（羅馬字→かな→漢字） | Mozc pack v2 與 context ID 矩陣；預設 Jinen small 門檻混合，`auto` 92.2%、`quality` 93.6% |
-| 日文神經轉換 | Jinen v2 small Q4_K_M；`auto` 只在成本差與候選數達門檻時呼叫，逾時回退統計結果 |
+| 日文神經轉換 | Jinen v2 small Q4_K_M；`auto` 只在成本差與候選數達門檻時呼叫；逐鍵前綴拼不出詞就保留かな，互動等待上限 60 ms，逾時回退統計結果 |
 | Mixed 路由 | 注音／日文／英文分段、英文直通與前綴補完；`eval mixed` 6/6 |
 | 個人化 | rollback window、弱負向訊號、最短觸發長度；機制在 `jc-core`，資料可寫成 `personal.json` |
 | 引擎行程 | stdio、Unix domain socket、Windows named pipe；`--supervise` 提供單一實例與崩潰重啟 |
-| Windows TSF | x64 MSI 安裝「jc 注音」：組字、候選窗、滑鼠點選、虛線底線、`Win+Space` |
-| 設定程式 | `jc-settings-ui`（GPUI Kit）讀寫 `settings.json`，引擎啟動時讀取 |
+| Windows TSF | x64 `setup.exe` 安裝「jc 注音」：組字、候選窗、滑鼠點選、虛線底線、`Win+Space` |
+| 設定程式 | `jc-settings-ui`（GPUI Kit）讀寫 `settings.json`，引擎每秒 stat 熱重載 |
 | client crate | `jc-windows` 可連 named pipe；`jc-linux`／`jc-mac` 是佔位，回 `Unsupported` |
 | 平台 wrapper | Windows TSF 完成（x64）；Fcitx5、macOS 尚未實作 |
 
@@ -40,7 +41,7 @@ x64 MSI 可安裝；M6 的設定程式與安裝器完成，更新器不做。逐
 | `jc-engine` | 引擎行程，載入資料、模型與 `settings.json`，處理協定並把按鍵交給 `jc-core::Session`；`--supervise` 常駐 |
 | `jc-eval` | 題庫讀取、top-1／top-5／邊界／延遲指標、`Report` 與 gate |
 | `jc-testdata` | 測試資料定位（`JC_TESTDATA`、`require_data!`） |
-| `jc-cli` | 開發工具：`eval`、`convert`、`bench`、`tokenize-ja`、`data`，另有 `ja-eval` |
+| `jc-cli` | 開發工具：`eval`、`convert`、`bench`、`tokenize ja`、`data`，另有 `ja-eval` |
 | `jc-jadic` | Mozc `dictionary_oss` 匯入，產出 pack v2 與 manifest |
 | `jc-englishpack` | 英文詞表建置與打包 |
 | `jc-settings` | 設定與模型包的資料模型、驗證、原子寫檔 |
@@ -73,7 +74,7 @@ cargo run -p jc-engine --release -- --data <資料根> --supervise
 
 ## 安裝（Windows）
 
-下載 `jc-ime-<version>-x64.msi` 後雙擊，步驟與反安裝見
+下載 `jc-ime-<version>-x64-setup.exe` 後雙擊，步驟與反安裝見
 [`docs/install.md`](docs/install.md)。安裝後用 `Win+Space` 選「jc 注音」，
 設定用開始功能表的「jc 設定」。未簽章警告與其他限制見
 [`docs/release.md`](docs/release.md)。
@@ -123,8 +124,10 @@ cargo nextest run --workspace     # 單元＋整合
 cargo test --workspace --doc      # nextest 不跑 doctest
 ```
 
-需要外部資料的測試用 `jc_testdata::require_data!`，資料不存在時跳過而不是
-失敗。開發期間的內圈用 `scripts/test-plan.sh --run`（只跑受影響範圍），
+需要外部資料的測試用 `jc_testdata::require_data!`。本機未設 `JC_REQUIRE_DATA`
+時，缺資料會印 `SKIP：` 並跳過；CI 設 `JC_REQUIRE_DATA=1`，缺資料直接失敗。
+`jc-cli eval zh-golden` 未達 45/45 或案例數不是 45 時會非零 exit，CI 有這一步。
+開發期間的內圈用 `scripts/test-plan.sh --run`（只跑受影響範圍），
 細節見 [`docs/port/testing.md`](docs/port/testing.md) 與
 [`docs/blaze.md`](docs/blaze.md)。
 
@@ -140,7 +143,7 @@ cargo test --workspace --doc      # nextest 不跑 doctest
   packs/            日文 pack v2 與 manifest
   mozc-3.35.6354/   Mozc OSS dictionary_oss
   opencc/           OpenCC 1.4.2 的 tw2s 字典
-  models/           zh-select（Q8_0 33.9 MiB）、reranker、Jinen small、tokenizer
+  models/           zh-select（Q8_0 35.5 MB）、reranker、Jinen small、tokenizer
   english/、ja-src/ 英文詞表與日文 curated 來源
 ```
 

@@ -41,7 +41,6 @@ TSF 在 `Ready` 取得 bindings，取得焦點時刷新，按鍵路徑最多每 
 | `ja_live_conversion` | 舊欄位，遷移成 `ja_conversion` | 遷移用 |
 | `ja_rerank` | 日文 reranker；預設 `false` | 生效 |
 | `ja_learning` | 日文個人學習 | 生效 |
-| `fuzzy` | 已移除；模糊音四組固定全開，舊欄位讀取時忽略 | 退休 |
 | `selection_keys`、`emoji_shortcut`、`shift_symbol_halfwidth` | 候選與符號行為 | 生效 |
 | `ctrl_punctuation`、`toneless`、`cjk_latin_space`、`zhuyin_error_hint` | 注音輸入規則 | 生效 |
 | `document_context` | 個人學習是否使用文件上下文 | 生效 |
@@ -52,7 +51,6 @@ TSF 在 `Ready` 取得 bindings，取得焦點時刷新，按鍵路徑最多每 
 | `primary_language` | 沒給 `--mode` 時選日文或混打 | 生效 |
 | `start_mode`、`toggle_key`、`left_shift`、`mixed_input` | 舊欄位；中英切換已固定為單按 Shift，中文一律混打 | 舊檔相容／忽略 |
 | `esc_clear`、`advance_after_select`、`mode_memory`、`candidate_*`、`simplified_hotkey` | 屬外殼行為，核心沒有對應欄位 | 外殼 |
-| `keyboard_layout` | 已移除；注音鍵盤固定標準大千，舊欄位讀取時忽略 | 退休 |
 | `max_candidates` | 不是設定欄位；固定 `DEFAULT_MAX_CANDIDATES = 200` | 固定值 |
 
 ## 設定程式
@@ -60,8 +58,6 @@ TSF 在 `Ready` 取得 bindings，取得焦點時刷新，按鍵路徑最多每 
 `jc-settings-ui` 是 GPUI 原生視窗，讀寫全部經過 `jc-settings`。分頁與項目：
 
 - 注音：選字模型、學習、模型狀態（唯讀）。
-
-模糊音四組固定全開，不再提供設定項。
 - 日文：神經轉換模式、逐字変換、個人詞庫開關。
 - 輸入：空白鍵行為、符號／表情選單快捷鍵。
 - 資料：資料根目錄、設定檔、manifest 與模型狀態（唯讀，可重新檢查）。
@@ -71,6 +67,9 @@ TSF 在 `Ready` 取得 bindings，取得焦點時刷新，按鍵路徑最多每 
 散布的角色；缺檔顯示「需下載」。
 
 第一次啟動就建立 `settings.json`，之後每次變更立即存檔。寫入走
-`jc_settings::atomic_file`：同目錄暫存檔、`sync`、改名，不會留下半個檔案。壞檔或
-較新 schema 不覆寫。`settings.json` 的單一 writer 是設定 UI；`jc-settings` 不含
-跨行程鎖，也沒有 `settings-write.lock` 契約。
+`jc_settings::atomic_file`：在目的目錄建唯一暫存檔（檔名含 pid、奈秒時間與序號，
+以 `create_new` 避免碰撞）、寫入後 `sync_all`、`rename` 覆蓋目標，Unix 再
+fsync 父目錄；Windows 沒有目錄 fsync，改由檔案系統保證改名可見。任一步失敗
+會刪掉暫存檔，原檔保持不動。壞檔或較新 schema 不覆寫，`recover()` 會隔離
+0 byte 或損毀的檔再重建。`settings.json` 的單一 writer 是設定 UI；
+`jc-settings` 沒有跨行程鎖契約。

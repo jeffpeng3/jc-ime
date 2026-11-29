@@ -1,6 +1,6 @@
 # 日文神經轉換（Jinen）
 
-日文轉換永遠先算統計 Viterbi，這是 baseline 也是 fallback。只有成本差與平均候選
+日文轉換先查讀音起點是否有詞，再算統計解碼；統計結果是 baseline 也是 fallback。只有成本差與平均候選
 數過門檻時才把讀音送進 Jinen v2 small；輸出通過驗證才替換。模型缺席、逾時或輸出
 不合格都保留統計結果，不報錯、不阻塞輸入。
 
@@ -17,7 +17,7 @@
 | `gap_threshold` | 472.5 | `top2 - top1` 的成本差；`quality` 模式改成 460 |
 | `min_mean_candidates` | 5.98 | top-1 路徑平均候選數下限；`quality` 模式為 0 |
 | `model` | `Small` | `jinen-v2-small-Q4_K_M.gguf` |
-| `timeout_ms` | 180 | 超過就沿用統計結果 |
+| `timeout_ms` | 180（批次） | 互動路徑由引擎覆寫成 60 ms；超過就沿用統計結果 |
 | `max_context_chars.left` | 24 | 左文脈只取尾端 |
 | `max_context_chars.right` | 6 | 欄位保留；prompt 目前沒有右文脈 |
 | `correction_gap_ratio` | 0.5 | 停頓後補正使用更嚴格的門檻 |
@@ -27,9 +27,22 @@
 `NeuralRuntime` 是一個 worker 執行緒加 channel；送出後最多等 `timeout_ms`，worker
 會丟掉佇列裡的舊請求，只算最新一筆。模型只活在 worker，`Session` 可自由複製。
 
+## 前綴早退
+
+每一鍵產生かな後，先問詞典「這個讀音起點有沒有任何詞能接」：
+
+- 沒有：保留かな，不建立 lattice、不呼叫轉換器、也不排神經補正。例如拼到
+  還不成詞的尾巴時，畫面不會先跳成錯誤的漢字。
+- 有：照常跑統計解碼。前綴查詢包含單假名詞與助詞；尾巴已含助詞時仍以起點
+  判斷，所以 `わ` 這種還能長成 `わたし` 的讀音不會被誤判。
+- 同一個判斷也用在停頓補正、神經文節與候選展開；拼不出詞就不送模型。
+
+互動路徑（`Session::press` 與停頓補正）的神經等待上限是 60 ms，逾時沿用統計
+結果並只記一次 log。CLI 評測與批次維持 180 ms，避免批次結果被互動預算影響。
+
 ## 流程
 
-1. 統計 Viterbi 先產生候選與文節。
+1. 先做前綴早退；有詞才進統計解碼，產生候選與文節。
 2. 門檻：`gap < gap_threshold` 且 `mean_candidates > min_mean_candidates`。同詞面
    去重後只剩一條視為沒有備案，一定觸發。
 3. 讀音與左文脈（尾端 24 字元）送進 Jinen；半截讀音不送。
@@ -78,7 +91,7 @@ GB10、release build、8 threads、small Q5_K_M 的參考數字：
 
 逐字変換 `modern-500`：`--live` off 48.8%，`--live` auto 54.4%，quality 54.8%。
 每題累積 p95 約 313 ms；每鍵 p50 1.2 ms、p95 31 ms。逐字路徑呼叫次數是一般路徑
-的約 27 倍，少數呼叫會吃滿 180 ms。
+的約 27 倍；互動路徑少數呼叫會吃滿 60 ms，批次則是 180 ms。
 
 ## 注意
 

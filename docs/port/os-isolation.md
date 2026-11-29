@@ -72,7 +72,7 @@ Windows 上跑。加上這一步之後，Linux job 也會用 Windows 目標做�
 
 兩個 crate 排除在外，原因是它們的 C 相依需要 MSVC 的 C 編譯器與 Windows SDK：
 
-- `jc-cli`：`data download` 移除後已無 `ureq` → `rustls` → `ring` 的 C 相依；
+- `jc-cli`：下載子命令移除後已無 HTTP client → `rustls` → `ring` 的 C 相依；
   Windows 型別檢查仍暫排除，待 CI 驗證後再開。
 - `jc-settings-ui`：GPUI，資源檔要 resource compiler，另有 C 相依。
 

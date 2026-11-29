@@ -29,6 +29,24 @@ Windows 的兩個測試 job 仍跑 `cargo test --workspace`。原因是 nextest 
 Windows runner 的實機環境驗過能跑同一批測試（包含 Windows-only crate 與
 `jc-tsf-smoke`）。驗過之前不要只看「nextest 官方支援 Windows」就切。
 
+## 缺資料與 golden gate
+
+需要外部資料的測試用 `jc_testdata::require_data!`，行為依環境分兩段：
+
+| 環境 | 缺測試資料 | 輸出 |
+|---|---|---|
+| 本機未設 `JC_REQUIRE_DATA` | 跳過該測試，不讓內圈紅 | stderr 印 `SKIP：缺少測試資料：…` |
+| CI／`JC_REQUIRE_DATA=1` | 直接 panic，測試失敗 | `JC_REQUIRE_DATA=1，但缺少測試資料：…` |
+
+`JC_REQUIRE_DATA` 空字串、`0`、`false` 都視同未設定；其他值都算開啟。手寫
+`let Some(...) else` 的站點用 `jc_testdata::skip_missing!`，走同一套判定。
+刻意允許缺席的開發者 fixture 用 `report_optional_missing`，不受嚴格模式影響。
+
+CI 的 `linux` nextest 與 `test-compat` 都設 `JC_REQUIRE_DATA=1`，所以缺資料
+不會被跳過。`linux` job 另外跑 `cargo run -q -p jc-cli -- eval zh-golden` 當
+注音 golden gate：案例數必須是 45，且全部通過；未達 45/45 或案例數不是 45
+時 `jc-cli` 以非零 exit 結束，CI 就紅。
+
 ## 用法
 
 ```sh
@@ -70,6 +88,25 @@ scripts/test.sh -p jc-core -E 'test(/session::mixed/)'
   cargo test -p jc-core --doc
   cargo test -p jc-engine --doc
 ```
+
+## 延遲量測
+
+完整句輸入延遲的入口是 `crates/jc-engine/benches/input_latency.rs`：
+
+```sh
+JC_TESTDATA=/mnt/work/jc/jc-ime-data \
+  cargo bench -p jc-engine --bench input_latency
+```
+
+它走引擎的真實路徑：`load_engine_data` → `session_config(Mode::Mixed)` → 逐鍵
+`Session::press`，另外量 `choose_candidate` 與 `Enter` commit，含首句冷快取、
+逐字選字與同長度 ASCII baseline。日文前綴另跑 A 正常、B 拼不出詞、B2 無詞前綴、
+C 外來語人名、D 混打五組，印出轉換次數與 `neural_requests`。資料包不在時整組跳過。
+
+`bench` profile 繼承 `release`。只有 release／bench 的數字有意義；debug 建置的
+延遲不能拿來比較，也不該寫進文件。要改樣本數用 `JC_BENCH_REPEATS`（預設 50）
+與 `JC_BENCH_SELECT_REPEATS`（預設 10）；日文前綴用 `JC_BENCH_JA_REPEATS`
+（預設 25），只跑日文可用 `JC_BENCH_JA_ONLY=1`。
 
 ## 對應規則
 

@@ -1,6 +1,6 @@
 # 目前狀態
 
-最後更新：2026-11-28（對應版本 `0.1.31`）
+最後更新：2026-11-30（對應版本 `0.1.33`）
 
 這一頁只放現況與可查證的事實；版本細節見 [`CHANGELOG.md`](CHANGELOG.md)，模型與
 資料見 [`models.md`](models.md) 與 [`port/data.md`](port/data.md)。
@@ -9,7 +9,7 @@
 
 | 項目 | 現況 |
 |---|---|
-| 版本 | `0.1.31`（`Cargo.toml` 的 `[workspace.package] version`） |
+| 版本 | `0.1.33`（`Cargo.toml` 的 `[workspace.package] version`） |
 | Rust | 1.100.0（`rust-toolchain.toml`） |
 | workspace | 20 個成員，含 `jc-core`、`jc-engine`、`jc-tsf`、`jc-settings-ui`、`jc-cli` |
 | 協定 | `PROTOCOL_VERSION = 3`（v3 凍結） |
@@ -19,14 +19,14 @@
 
 | 路徑 | 現況 |
 |---|---|
-| 注音 | 大千鍵盤、模糊音、候選分頁與四欄、個人化、簡繁轉換；golden 45/45 |
-| 日文 | Mozc pack v2、統計 Viterbi、Jinen v2 small 門檻混合；預設 `ja_conversion = live` |
+| 注音 | 大千鍵盤、模糊音固定全開、候選分頁與四欄、個人化、簡繁轉換；游標可停在注音符號間、`-6`→而、徵召可改兆；golden 由 `jc-cli eval zh-golden` 驗收，CI 有 gate |
+| 日文 | Mozc pack v2、統計解碼、逐鍵前綴早退、Jinen v2 small 門檻混合；互動神經等待上限 60 ms，預設 `ja_conversion = live` |
 | Mixed | 注音／英文／日文共用一條切分管線；候選窗語言無關 |
 | 前導字元 | `u` 查 Unicode、`b` 查 Big5 碼位 |
 | 傳輸 | stdio、Unix domain socket、Windows named pipe；每連線一個 worker |
 | TSF | 組字、候選窗、滑鼠點選、虛線底線、Direct2D 自繪；x86／x64 |
 | 引擎 | `--supervise` 單一實例與自動重啟；TIP 連不上時按需啟動 |
-| 設定 | `settings.json`、引擎熱重載、GPUI 設定程式 |
+| 設定 | `settings.json`、引擎每秒 stat 熱重載、GPUI 設定程式 |
 | 資料 | manifest 產生與驗證；模型與詞典隨安裝包散布 |
 
 ## 未完成

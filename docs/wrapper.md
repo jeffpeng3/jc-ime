@@ -178,7 +178,8 @@ D:P(A;;GA;;;<sid>)(A;;GRGW;;;S-1-15-2-1)(A;;GRGW;;;S-1-15-2-2)S:(ML;;NW;;;LW)
 APPLICATION PACKAGES；低完整性標籤讓受保護模式宿主也能開啟。這是為了讓
 Windows Terminal／UWP 等沙箱宿主連得上引擎，Store App 內才能正常輸入。
 **目前沒有 `PIPE_REJECT_REMOTE_CLIENTS`**，文件不再宣稱有；這是待修的權限問題，
-見回報。Windows 分支的實際編譯與行為由 CI 的 `windows (msvc)` job 驗證。
+見回報。Windows 分支的實際編譯與行為由 CI 的 `windows (msvc)` job 驗證；SDDL、
+AppContainer ACE 與 Store／Terminal 的實際連線仍需 Windows 實機確認。
 
 **殘餘風險**：同使用者的 full-trust 程式本來就能連；保留 AppContainer ACE 後，
 同使用者的沙箱行程也能連。破壞性 op（`reset_personal`、`shutdown` 等）有
@@ -776,7 +777,7 @@ EOF、`ECONNRESET`、`EPIPE` 都當引擎消失：
 引擎不會回「忙線中」。請求沒有回應就是卡住。關線、重啟，不要在同一條
 連線上排隊等第二個請求。
 
-Jinen 有內部 180 ms 逾時，會自動回退統計結果；注音選字的 ORT 版有
+Jinen 在互動路徑有 60 ms 逾時（批次 180 ms），會自動回退統計結果；注音選字的 ORT 版有
 100 ms 逾時中止，candle Q8_0 版沒有可中止的 watchdog，只能由呼叫端退回
 統計排序。wrapper 的 500 ms 是保險，不是常態。
 
@@ -806,11 +807,11 @@ stdout。
 | 項目 | 目標 | 來源 |
 |---|---|---|
 | 一般按鍵往返，不含模型 | < 5 ms | `docs/proto.md` §6 |
-| 神經模型觸發 | p50 < 60 ms、硬上限 180 ms | 同上 |
-| Jinen 內部逾時 | 180 ms，逾時回退統計結果 | `session/neural.rs` |
+| 神經模型觸發 | p50 < 60 ms、互動硬上限 60 ms（批次 180 ms） | 同上 |
+| Jinen 互動逾時 | 60 ms；批次 180 ms；逾時回退統計結果 | `session/neural.rs` |
 | 注音選字 ORT 逾時 | 100 ms，逾時回退統計排序 | `zh/select.rs` 的 `DEFAULT_TIMEOUT_MS` |
 
-180 ms 是預算，也是 Jinen 的實際上限。注音選字的 candle Q8_0 版沒有可中止
+互動路徑的 60 ms 是 Jinen 的實際上限，批次才用 180 ms。注音選字的 candle Q8_0 版沒有可中止
 的 watchdog，只有呼叫端在失敗時退回統計排序。
 
 ### 9.2 實測數字
@@ -835,7 +836,7 @@ stdout。
   處理。
 - 第一個按鍵會碰上模型的第一次推論，實測首次 p50 約 48 ms。這段時間畫面
   可以先顯示原始按鍵，或顯示「轉換中」，但不要丟鍵。
-- 請求逾時設 500 ms；超過就當引擎卡住。使用者的體感上限比 180 ms 更嚴格，
+- 請求逾時設 500 ms；超過就當引擎卡住。使用者的體感上限比 60 ms 更嚴格，
   所以真的卡住時要盡快重啟，不要等。
 - 候選窗更新頻率就是按鍵頻率，不需要額外節流。
 
@@ -919,9 +920,9 @@ unix domain socket。`jc-linux`／`jc-mac` 的佔位 crate 沒有 `todo!()`，�
 5. **沒有主動通知**。學習完成、模型狀態、候選變更都不會推送。
 6. **一條連線內序列處理**。多條連線已可並行，每個 session 各自隔離；跨應用
    程式共用時仍要由 wrapper 處理焦點與收尾。
-7. **沒有執行期設定套用**。`apply_settings` 只收下設定並回 `Health`，沒有
-   真的套用；簡繁轉換、Ctrl 標點、英文自動補完、輸入風格都只能在
-   啟動時由 `settings.json` 決定，改了要重啟引擎。模糊音固定四組全開。
+7. **設定改檔已可熱重載**。引擎每秒 stat `settings.json`，成功套用後
+   `settings_revision` +1；`apply_settings` 會立刻走同一條路徑並回新的
+   `Health`。舊引擎沒有這個欄位時，wrapper 仍可依啟動時的設定運作。
 8. **中英模式由外殼保存**。引擎沒有執行期 `Toggle`；切換語言仍須重啟引擎。
 9. **`undo_learning`／`forget_word` 沒有協定入口**。核心方法已實作，但
    wrapper 只能送 `reset_personal` 清空全部學習，不能單筆 undo。
@@ -947,7 +948,7 @@ unix domain socket。`jc-linux`／`jc-mac` 的佔位 crate 沒有 `todo!()`，�
 | 5 | 沒有學習次數與來源權重 | 候選窗無法顯示「常用」或信心 | v4 加欄位，保持舊 wrapper 可解析 |
 | 6 | `Ready` 沒有通告 `max_frame` 與完整能力 | wrapper 只能猜；能力要另外送 `health` | 加 `max_frame`，`features` 可先沿用 `HealthInfo.capabilities` |
 | 7 | ~~`Toggle` 只能在目前語言與 En 間切換~~ | 已移除 `Toggle`；中英模式由外殼保存 | 不需要再加 `set_mode` |
-| 8 | `apply_settings` 只收下設定，沒有套用 | 設定改了要重啟引擎 | 完成執行期套用，或明確寫成啟動時設定 |
+| 8 | ~~`apply_settings` 只收下設定，沒有套用~~ | 已修：引擎熱重載並可立即 `apply_settings` | 舊引擎仍要重啟；wrapper 可看 `settings_revision` |
 | 9 | 沒有 undo／forget 請求 | 無法撤銷單筆學習或提交 | 加 `undo`／`forget` |
 | 10 | 沒有焦點事件 | 共用引擎時組字會跨應用程式殘留 | 加 `focus_lost`，或由 wrapper 保證送 Esc |
 | 11 | 沒有滑鼠事件，也沒有 `select` op | TSF 點選回 `unknown_op`，其他 wrapper 只能轉鍵 | 加指標事件或 `select` 請求 |

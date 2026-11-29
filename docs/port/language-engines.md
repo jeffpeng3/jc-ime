@@ -175,7 +175,7 @@ engine/
   trait.rs        LanguageEngine、EngineKind
   registry.rs     EngineRegistry
   router.rs       interest 分派、快速路徑、release 重送
-  merge.rs        P2 的 SpanGraph／Viterbi
+  merge.rs        P2 的 SpanGraph／最短路徑 DP
   pool.rs         P2 的固定大小執行緒池
   zh.rs           ZhEngine
   ja.rs           JaEngine
@@ -556,7 +556,7 @@ classDiagram
 ```rust
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EngineKind {
-    /// 參與語言假設與 Viterbi。
+    /// 參與語言假設與最短路徑 DP。
     Language,
     /// 前導之類的控制引擎；獨佔按鍵，不進語言合併。
     Control,
@@ -704,7 +704,7 @@ Rust 的執行緒不能強制中止，所以「取消」分兩層：
 這裡有兩個不同層次，不能混為一談：
 
 1. **按鍵 span 的合併**（新）：決定哪些 `Hypothesis` 可以並存、哪一段由誰
-   顯示。這是 `SpanGraph`／Viterbi。
+   顯示。這是 `SpanGraph`／最短路徑 DP。
 2. **詞格解碼**（現有）：注音引擎內部的 `crate::lattice::Lattice` 與
    `Decoder::nbest()`；日文引擎內部的 `JaDecoder`。這一層不動。
 
@@ -713,7 +713,7 @@ Rust 的執行緒不能強制中止，所以「取消」分兩層：
 一條，`surface` 等於原始按鍵字元，`score = LITERAL_FALLBACK_COST`
 （待量測；必須高於正常候選，低於 `i64::MAX`）。
 
-### 5.2 Viterbi
+### 5.2 最短路徑 DP
 
 ```text
 // 節點只放在 char boundary；多 byte UTF-8 中間不建節點。
@@ -746,8 +746,8 @@ flowchart LR
     JaHyp[JaEngine Hypothesis] --> Graph
     AsciiHyp[AsciiEngine Hypothesis] --> Graph
     Literal[Literal fallback edges] --> Graph
-    Graph --> Viterbi[Viterbi on char boundaries]
-    Viterbi --> Winner[Winning path]
+    Graph --> DP[DP on char boundaries]
+    DP --> Winner[Winning path]
     Winner --> Candidates[CandidateSet]
     Winner --> Actions[CandidateAction]
 ```
@@ -767,7 +767,7 @@ flowchart LR
    名額仍由 `Session::max_candidates()` 決定（預設
    `DEFAULT_MAX_CANDIDATES = 200`）。
 
-部分重疊（`span` 不同但相交）的候選不在同一份清單競爭；它們已在 Viterbi
+部分重疊（`span` 不同但相交）的候選不在同一份清單競爭；它們已在最短路徑 DP
 路徑層被淘汰或選中。若之後要顯示「換掉這一段」的跨段候選，再開 P3 的
 span 查詢，不在 P2 擴大候選。
 
@@ -906,7 +906,7 @@ pub struct Merged {
 `commit_unit()`：`Run`。`style()`：`Literal`。
 
 ASCII 引擎同時是 P2 的字面邊生產者：在 `FanOut` 中它對每個可顯示鍵回一條
-字面假設，讓 Viterbi 有完整的備援路徑；但它不得用 `Claim` 搶注音／日文
+字面假設，讓最短路徑 DP 有完整的備援路徑；但它不得用 `Claim` 搶注音／日文
 已經 `Claim` 的鍵。
 
 ### 6.4 `KeyPolicy` 的拆分
@@ -948,7 +948,7 @@ ASCII 引擎同時是 P2 的字面邊生產者：在 `FanOut` 中它對每個可
 - 既有反引號標點、變體候選照舊。
 - 新增 `` `u <hex> ``（Unicode 碼位）與 `` `b <hex> ``（Big5 碼位）。
 - 前導引擎是 `EngineKind::Control`：`interest()` 只在看到反引號或已經在
-  前導狀態時 `Claim`；不參與語言 Viterbi，也不產生語言候選。
+  前導狀態時 `Claim`；不參與語言最短路徑 DP，也不產生語言候選。
 
 `LanguageId::PREFIX = LanguageId("prefix")`；`commit_unit() = Char`；
 `style() = StyleHint::Prefix`。
@@ -1030,7 +1030,7 @@ key.code == Char('`') 且 !key.ctrl    -> Claim
 | `Invalid` | Backspace | 一字一字刪 raw；raw 只剩 `` `u ``／`` `b `` 時再退就整段取消。 |
 | `Invalid` | 其他字元 | 接進 raw 並回 `Display`。 |
 
-前導引擎不參與 Viterbi；`feed()` 只產生 shadow `Hypothesis`，真正的畫面
+前導引擎不參與最短路徑 DP；`feed()` 只產生 shadow `Hypothesis`，真正的畫面
 仍由 `Session` 的 `PrefixEffect` 分支執行。
 
 ### 7.5 解析與插入
@@ -1153,7 +1153,7 @@ test_literal_after_backtick_backspace_and_escape_edges
 |---|---|---:|---|---|
 | P1 | `engine/` 骨架、`LanguageId`／`Interest`／`InputContext`／`Hypothesis`；`ZhEngine`、`JaEngine`、`AsciiEngine`；**owned adapter**（先 own 路由快照，轉換狀態暫留 `Session`）；`interest()` 分派與單一 `Claim` 快速路徑；多參與者用 `Route::Fallback`；`CandidateSet` 不變；不新增依賴 | 8–12 人日 | lane 狀態搬家造成行為漂移；`release()` handoff 漏鍵；`interest()` 偷做轉換；`Session` 內大量欄位存取要改 | `cargo test -p jc-core` 全綠；既有 golden／snapshot 不變；`zh`／`ja`／`ascii` 三條快速路徑各有等價測試；`cargo fmt --all -- --check` |
 | P1.5 | `PrefixEngine`；`u`／`b` 碼位查詢；反引號標點收斂；Big5 表 | 2–3 人日 | Big5 與 CP950 差異；前導與組字／候選窗互動；錯誤時吃掉輸入 | §7.7 測試全綠；既有標點前導測試不變；`prefix_u_*`／`prefix_b_*` 改成新語意；手動測 `` `u 4e00 ``、`` `b a440 ``、Esc、Backspace、非法碼 |
-| P2 | 固定大小執行緒池；多 `Claim`／`Maybe` 平行；`SpanGraph` Viterbi；deadline／epoch；候選在 winner span 展開 | 6–9 人日 | 延遲不穩、候選爆炸、late result 污染、thread 安全 | 離線 golden 比對顯示字、候選前 N、`CandidateAction` 索引；同一輸入重跑 100 次結果一致；逾時注入測試；延遲待量測 |
+| P2 | 固定大小執行緒池；多 `Claim`／`Maybe` 平行；`SpanGraph` 最短路徑 DP；deadline／epoch；候選在 winner span 展開 | 6–9 人日 | 延遲不穩、候選爆炸、late result 污染、thread 安全 | 離線 golden 比對顯示字、候選前 N、`CandidateAction` 索引；同一輸入重跑 100 次結果一致；逾時注入測試；延遲待量測 |
 | P3 | context scorer 介面化；引擎註冊 API；`Space`／刪除／游標的通用化；`KeyPolicy` 剩餘分支收斂 | 3–5 人日 | 排序改變、commit 單位不一致、`User` 片段被重寫 | golden 不變；`Composition` 的 `User` 在所有路徑不掉；新語言只實作 trait 的 smoke test |
 | P4 | 玩具語言（例如只把 `xx` 轉成固定符號）驗證擴充性 | 2–3 人日 | 註冊表／候選合併仍有隱含假設 | 只新增一個檔案＋`register()`，不改 `Session::press()`；玩具語言在快速與平行路徑都可用 |
 
@@ -1188,7 +1188,7 @@ P1 的具體工作順序：
 |---|---|---|---|
 | 延遲 | `interest()` 若偷查字典，每鍵成本回升；平行池的排程與鎖也可能比單執行緒慢 | `interest()` 只做 O(1) 形狀判斷；P2 先量單鍵 p50／p95／p99，再決定池大小與 deadline | 待量測 |
 | 候選爆炸 | 多引擎同 span 競爭，`CandidateSet` 名額 200 可能被單一引擎吃滿 | 每引擎先截斷到 `max_candidates`；合併後再截斷；監測候選數與 JSON 大小 | 待量測 |
-| 按鍵衝突 | `zh`／`ja`／`ascii` 都回 `Maybe`，或 `Claim` 重疊 | 固定 `Claim` 排他規則；多 `Claim` 進 Viterbi 並記 diagnostic；golden 鎖行為 | P1 驗收 |
+| 按鍵衝突 | `zh`／`ja`／`ascii` 都回 `Maybe`，或 `Claim` 重疊 | 固定 `Claim` 排他規則；多 `Claim` 進最短路徑 DP 並記 diagnostic；golden 鎖行為 | P1 驗收 |
 | commit 單位 | 前導只插入一個字、注音以音節、日文以文節、ASCII 以 run | `CommitUnit` 明確化；`CandidateAction.commit_on_apply` 仍是最終資料；Enter／空白分開測 | P1／P1.5 |
 | 執行緒安全 | 引擎持有 `Arc<Mutex<...>>`，`Session` 同時讀寫同一 lane 可能死鎖 | 一鍵期間只有 router 呼叫引擎；`Session` 不在 worker 內執行；鎖的順序固定為 registry → engine lane | P2 |
 | IME 執行緒模型 | TSF／engine 的按鍵執行緒不能長時間阻塞；神經推論在背景 | `feed()` 有 deadline；late result 用 epoch 丟棄；live／neural 留在輸出側 | P2 |

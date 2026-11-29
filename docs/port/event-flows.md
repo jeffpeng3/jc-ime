@@ -1,6 +1,6 @@
 # Event flows：TSF、engine 與 core 的實際事件路徑
 
-狀態：以 `main` `3ca8911` 的程式為準，分支 `event-flows` 只新增文件。這份文件不從舊設計稿推論，每個 sequence diagram 的函式名都能在 repo 找到；不確定的地方標 `（待確認）`。
+狀態：以 `4c9cb3e` 的程式為準。這份文件不從舊設計稿推論，每個 sequence diagram 的函式名都能在 repo 找到；不確定的地方標「需實機確認」或 `（待確認）`。
 
 ## 先看結論
 
@@ -297,6 +297,12 @@ sequenceDiagram
 2. `key_policy` 依 `candidate_key`、`lane_key`、`global_key` 的固定順序決策。
 3. 數字鍵只有 `candidate_window` 開著才走選字；`select_by_digit` 先找高亮所在頁與欄，再換算絕對 index。
 4. Enter 第一次只套用高亮候選，第二次才 `finalize_lane`。選單是例外，套用即送出。
+5. 未完成注音的游標可以停在符號之間；`pending_cursor` 記住區塊內位移，新符號
+   插在游標位置，Backspace 刪左邊的 unit，不再把整段凍結成原始按鍵。
+6. 刪除一個 unit 後 `unit_pin` 保留其餘 unit；`徵召` 選了第一個 unit 後，第二個
+   unit 仍可改選 `兆`。`Composition` rematch 先依 `User` 標記切片段。
+7. `-` 是 ㄦ 的注音鍵：`-6`→而、`-3`→爾、`-4`→二、單獨 `-` 加空白→兒，
+   不走標點字面。
 
 注音補全仍會出現在 `suggestion`；英文補全則同時進了候選清單。TSF 不再區分 suggestion 來源，也不再有 `english_pending`。
 
@@ -425,6 +431,10 @@ sequenceDiagram
 - `Controller::input` 只回傳 `LivePlan`，真正換字在 `apply_live_plan`。
 - 刪除後的畫面用 `mark_user_units` 固定成 User 片段，避免 `わし` 被重新轉成 `はし`。
 - 文節切分、鎖定與 `clause_spans` 都由 `Controller` 提供；TSF 只收到 `segments[].mode == japanese` 與候選字串，不自己判斷文節。
+- 每一鍵先做前綴早退：`has_word_at_start` 說讀音起點拼不出任何詞時，保留かな，
+  不建 lattice、不呼叫轉換器、也不排神經補正。
+- 互動路徑（`Session::press`、停頓補正）的神經等待上限是 60 ms，逾時沿用統計
+  結果並只記一次 log；CLI 評測與批次維持 180 ms。
 
 ### 3.7 刪除
 
@@ -458,7 +468,10 @@ sequenceDiagram
     TSF->>TSF: present 更新組字
 ```
 
-刪除單位是一個可見 rune，不是一個按鍵或一個音節。若一個可見字元底下涵蓋多個讀音單位，`zh_units_at_rune` 或 `ja_units_at_rune` 會回傳整個範圍，`remove_syllable_range` 或 `delete_units` 一次移除該字元涵蓋的單位；正常一對一時就是刪一個字。
+刪除單位是一個 `DisplayUnit`，也就是一次輸入 token。游標的 rune 位置先用
+`unit_index_at_rune` 換成 unit index，再刪整個 unit：`きょ`、`っか` 各一次帶走，
+`わ`・`た` 與 `ワ`・`タ` 是兩次。未完成的注音符號與羅馬字本身是 unit，一次只刪
+一個符號。
 
 刪除後剩下的字面會留在原本的 lane：混打用 `AsciiInput::replay` 重建剩下的按鍵，日文用 `ja_delete_surface` 與 `mark_user_units` 凍結刪除後的畫面，注音用剩下的按鍵重播未完成音節。這樣後面的字元不會被重新判成注音或かな。
 
@@ -519,7 +532,19 @@ sequenceDiagram
 - `move_row` 用 `CandidateLayout::up`／`down`，上下鍵是線性移動，跨欄、跨頁自然接續。
 - `move_column` 用 `CandidateLayout::left`／`right`，左右鍵跳一整欄，同一個列號；單欄時不移動。
 - `PageUp`／`PageDown` 不再由核心換頁；外殼要換頁時直接呼叫 `page()`。
+- `Home`／`End` 不屬於輸入法，核心一律回 `PassThrough`，不移動游標也不選候選。
 - 注音的左右鍵在候選窗開著但尚未 `navigating` 時是移動組字游標；進入選取後才換候選。
+
+候選規則：
+
+- 清單順序固定是 `[0]` 目前值（組字區顯示的字）、`[1]` 原始輸入（注音按鍵、
+  注音符號或羅馬字）、`[2..]` 其餘依詞典／學習／rerank 排序。
+- 上限 `DEFAULT_MAX_CANDIDATES = 200`，不隨設定改變。直向一頁 10 項，四欄
+  一頁 40 項；200 項在四欄是 5 頁。
+- `↑`／`↓` 共用同一份清單，就是索引 `-1`／`+1`，跨欄、跨頁自然接續；頭尾
+  停住，不回捲。
+- Enter 兩段式：第一次套用高亮候選並保留組字，第二次才送出整段。符號／表情
+  選單是一次送出，與一般候選窗不同。
 
 ### 3.9 選單
 
@@ -718,6 +743,39 @@ sequenceDiagram
 - `Request::Mode` 已從協定與 engine 刪除；TSF 不送。Caps Lock 只影響字面大小寫，不切換中英模式，也不送模式請求。
 - 日文不是外殼模式。core 依片段推斷日文，F6–F10／Convert 只看 capability，不看 `english`。
 
+### 3.13 全域快捷鍵與焦點
+
+設定檔的 `[keybinds]` 由 TSF 用 Win32 `RegisterHotKey` 攔截，不走一般 key sink。
+Alt 組合常被宿主當成選單，部分 AltGr 也會被拆成 Ctrl＋Alt，這條路是唯一可靠
+的入口。實作在 `crates/jc-tsf/src/hotkey.rs`：
+
+1. TSF 的 UI 執行緒不保證跑 `GetMessage` 迴圈；在那裡註冊會成功，但
+   `WM_HOTKEY` 只進佇列不派送。因此訊息視窗、`RegisterHotKey`／
+   `UnregisterHotKey` 與設定檔重載都放在專用執行緒，該執行緒自己跑
+   `GetMessage`／`DispatchMessage`。
+2. 收到 `WM_HOTKEY` 後，熱鍵執行緒只把 chord 放進共用佇列，再 `PostMessage`
+   到 UI 執行緒的轉送視窗；實際的 service 呼叫仍在 UI 執行緒。
+3. UI 執行緒沒有訊息迴圈時，下一顆按鍵的入口會 drain 同一個佇列。註冊失敗
+   （被其他程式占用、F12 等保留鍵）保留原本的 key sink 當 fallback，成功、
+   失敗與收到的 chord 都寫 `tsf.log`。
+4. 沒有焦點文件時會重新取得焦點：先 `GetForegroundWindow`，再用
+   `GetGUIThreadInfo` 的前景執行緒 `hwndFocus`；讀不到才退回本執行緒的
+   `GetFocus`。這用於 WebView2 等前景行程與焦點視窗不同行程的情況。
+5. `OnSetFocus(false)` 與 `Deactivate` 共用 `leave_focus`：先送出目前組字，
+   再清掉 `eaten`、`navigating`、選單、焦點快取與候選狀態。`eaten` 不清的話，
+   回到同一個視窗時同一個鍵會被誤判成已處理。
+6. 隱私欄位快取不再用 TTL，改由 `ITfTextEditSink::OnEndEdit` 的選取變更作廢；
+   收不到通知的 context 不快取，查不到一律回 `Open`。
+
+Windows 的實際註冊結果、Alt 組合行為、失焦與焦點切換需在實機確認；Linux 只
+編譯與測試 chord 到虛擬鍵的純資料部分。
+
+pipe 的 SDDL 另外刻意保留兩個 AppContainer ACE（ALL APPLICATION PACKAGES 與
+ALL RESTRICTED APPLICATION PACKAGES），讓 Windows Terminal／UWP 等沙箱宿主
+連得上。這不是身分驗證，殘餘風險與取捨寫在
+[`docs/wrapper.md`](../wrapper.md) 的〈2.1 選項〉；DACL 與沙箱連線需在 Windows
+實機確認。
+
 ## 4. 決策歸屬表
 
 | decision | TSF | engine | core | 目前程式位置 |
@@ -725,7 +783,7 @@ sequenceDiagram
 | 這一鍵要不要吃 | `OnTestKeyDown` 先問 `wants_key`，`key_tested` 只給緊接的 `OnKeyDown` 用 | `handled` 由 core 快照決定，候選越界明確回 `false` | `press` 的 `KeyOutcome` 與 lane 狀態 | `service.rs:1731` `wants_key`、`service.rs:2291` `OnTestKeyDown`、`service.rs:2433` `OnKeyDown`、`engine/lib.rs:604` `handle`、`session/mod.rs:801` `press` |
 | 送什麼 op | `to_jc_request` 把 0c 形狀轉成 `Request` | `handle` 分派到 `Key`、`Literal`、`Commit`、`Select`、`Idle` 等 | 不決定 op | `session.rs:646` `to_jc_request`、`engine/lib.rs:604` `handle` |
 | 候選範圍 | 只轉發 Down／Up／Page／左右鍵，不決定範圍 | 不決定範圍 | `down` 依 lane 開整段、片段或最後一格；`zh_window_last`、`edit`、`mixed_target` 決定範圍 | `core.rs:1490` `down`、`core.rs:1086` `open_ja_cursor_candidates`、`mixed.rs:2023` `open_zh_cursor_candidates` |
-| 游標單位 | `present_in_edit` 只用 `cursor_utf16` 定位 | 不決定單位 | 注音是音節格，日文是 byte 再換算 rune，混打是 rune；權威值 `cursor_rune` | `core.rs:2055` `navigate`、`core.rs:1591` `move_cursor_to`、`core.rs:1656` `candidate_edge` |
+| 游標單位 | `present_in_edit` 只用 `cursor_utf16` 定位 | 不決定單位 | 注音／日文／混打都以 `DisplayUnit` 為索引；對外才換算 `cursor_rune`／`cursor_utf16` | `core.rs:2055` `navigate`、`core.rs:1591` `move_cursor_to`、`core.rs:1656` `candidate_edge` |
 | 字面大小寫 | `keys::printable` 依鍵盤狀態轉字元；`handle_key` 帶 `caps` 與 `shift` | 不決定大小寫 | `press` 把 Caps Lock 字母改回基礎小寫，路由不變；`press_caps` 只改 Latin 字面 | `service.rs:1163` `handle_key`、`session/mod.rs:801` `press`、`core.rs:344` `press_char` |
 | 候選排序 | 不改順序 | 不改順序 | lane 的 nbest、個人學習、rerank 先排；`CandidateSet` 負責插 extras、去重、截斷、顯示字排第一 | `session/candidate_set.rs:96` `from_hypotheses`、`mixed.rs:1821` `zh_choice_candidates`、`core.rs:3043` `rebuild_ja` |
 | 補全來源 | 不再推導來源；`parse` 只保存 `suggestion` 字串 | 只帶 `suggestion` 字串，沒有來源欄位 | `snapshot_suggestion` 決定 suggestion 內容；混合英文補全同時進候選清單 | `session.rs` `state_to_snapshot_value`／`parse`、`core.rs:1681` `snapshot_suggestion`、`session/key_policy.rs` `tab` |
@@ -749,7 +807,7 @@ sequenceDiagram
 
 你可能以為：Backspace 刪一個注音按鍵，或刪一個音節。
 
-實際是：`delete_visible` 先關候選窗，再用 `cursor_runes` 找游標左邊或右邊的一個可見 rune。若這個字元底下涵蓋多個隱藏讀音單位，`zh_units_at_rune`／`ja_units_at_rune` 會回傳整個範圍，一次刪掉。`crates/jc-core/src/session/key_policy.rs:279`。
+實際是：`delete_visible` 先關候選窗，再用 `cursor_runes` 定位，接著以 `unit_index_at_rune` 把 rune 換成 unit index，刪掉整個 `DisplayUnit`。`きょ`、`っか` 各一次消失；`わ`・`た` 與 `ワ`・`タ` 是兩個 unit，分兩次刪。未完成的注音符號與羅馬字本身就是 unit。`crates/jc-core/src/session/key_policy.rs:303`、`crates/jc-core/src/session/units.rs:125`。
 
 ### 5.3 候選 `[1]` 原始輸入是誰加的
 
@@ -791,3 +849,5 @@ sequenceDiagram
 ## 6. 待確認
 
 1. 英文模式已無組字，舊 `key_with_flags` 的 `Up`／`Down` 本機快照特例已刪除；`PageUp`／`PageDown` 已交還宿主；候選窗只存在於混合模式。
+2. 全域快捷鍵的 `RegisterHotKey` 執行緒、`WM_HOTKEY` 轉送與焦點重取（`GetForegroundWindow` → `GetFocus`）在 Windows 實機是否如預期，需實機確認。
+3. pipe SDDL 的 AppContainer ACE、Windows Terminal／UWP 實際連線與殘餘風險，需在 Windows 實機確認。

@@ -184,8 +184,8 @@ msctf 的 `AdviseKeyEventSink` 會回 `E_INVALIDARG`。
 ### 檢查 8 的安裝檔案
 
 安裝目錄取自 `HKCR\CLSID\{CLSID}\InprocServer32` 的預設值（先看 64 位元檢視，
-沒有才退回 32 位元）。資料根目錄固定是 `%ProgramData%\jc-ime\data`，與 MSI 的
-`[DATADIR]` 一致。每個存在的檔案都會算 SHA-256；三個 PE 檔另外讀
+沒有才退回 32 位元）。資料根目錄固定是 `%ProgramData%\jc-ime\data`，與安裝器在 `jc.iss`
+使用 `{commonappdata}\jc-ime\data` 的目的地一致。每個存在的檔案都會算 SHA-256；三個 PE 檔另外讀
 `VS_FIXEDFILEINFO`，沒有版本資源只記 `[WARN]`，不影響結束碼。
 
 ### 檢查 9 的兩個檢視
@@ -543,7 +543,7 @@ jc-ime 安裝診斷（jc 注音）
 | 6 | `timeout` | 引擎卡住或超過 500 ms；這條連線之後不可信，要重開 |
 | 7 | `RegOpenKeyExW … 0x00000002` | 系統沒有任何 TSF TIP（極少見），不影響其他檢查 |
 | 7 | 沒找到 CLSID | 還沒安裝；`[SKIP]` 不代表壞掉 |
-| 8 | 檔案不存在 | MSI 沒裝完、被防毒隔離，或 `%ProgramData%\jc-ime\data` 被清掉 |
+| 8 | 檔案不存在 | 安裝程式沒裝完、被防毒隔離，或 `%ProgramData%\jc-ime\data` 被清掉 |
 | 8 | 沒有版本資源 | 建置沒嵌版本；只 `[WARN]`，不影響載入 |
 | 9 | 只有一邊檢視 | `machine-register` 沒跑完，或 32 位元檢視被 CTF 轉向 |
 | 9 | 只有 `0x0404` 機碼 | 早期安裝器的非標準名稱；退回讀取後只 `[WARN]`，msctf 實際讀哪個名稱需實機確認 |
