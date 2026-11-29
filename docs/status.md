@@ -1,6 +1,6 @@
 # 目前狀態
 
-最後更新：2026-11-30（對應版本 `0.1.35`）
+最後更新：2026-11-30（對應版本 `0.1.36`）
 
 這一頁只放現況與可查證的事實；版本細節見 [`CHANGELOG.md`](CHANGELOG.md)，模型與
 資料見 [`models.md`](models.md) 與 [`port/data.md`](port/data.md)。
@@ -9,7 +9,7 @@
 
 | 項目 | 現況 |
 |---|---|
-| 版本 | `0.1.35`（`Cargo.toml` 的 `[workspace.package] version`） |
+| 版本 | `0.1.36`（`Cargo.toml` 的 `[workspace.package] version`） |
 | Rust | 1.100.0（`rust-toolchain.toml`） |
 | workspace | 20 個成員，含 `jc-core`、`jc-engine`、`jc-tsf`、`jc-settings-ui`、`jc-cli` |
 | 協定 | `PROTOCOL_VERSION = 3`（v3 凍結） |
