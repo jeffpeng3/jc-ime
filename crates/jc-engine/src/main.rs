@@ -545,8 +545,9 @@ fn default_supervisor_log_for(instance: &str) -> PathBuf {
 
 /// Windows 在 `path` 對應的 named pipe 上監聽，直接呼叫 `CreateNamedPipeW`。
 ///
-/// SDDL 只授權目前使用者 SID，不給 AppContainer 讀寫；不流經 `interprocess`，
-/// 因此避開它複製含 `G:` 的 SDDL 時回 ERROR_INVALID_OWNER (1307) 的 bug。
+/// SDDL 授權目前使用者 SID 與兩個 AppContainer SID（刻意開放 Terminal／UWP）；
+/// 不流經 `interprocess`，因此避開它複製含 `G:` 的 SDDL 時回
+/// ERROR_INVALID_OWNER (1307) 的 bug。
 /// T4 起每條連線一個 worker thread，共用同一份 engine registry。
 #[cfg(windows)]
 fn serve_socket(engine: &Engine, path: &Path, max_frame: usize) -> anyhow::Result<()> {

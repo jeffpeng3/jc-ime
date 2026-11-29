@@ -2,8 +2,9 @@
 //!
 //! `interprocess` 2.4.9 複製含 `G:` 的 SDDL 時會把 group SID 寫到 owner，
 //! `CreateNamedPipeW` 因此回 ERROR_INVALID_OWNER (1307)。這裡自己組
-//! `SECURITY_ATTRIBUTES`，DACL 只授權目前使用者，不再給 AppContainer 的
-//! ALL APPLICATION PACKAGES／ALL RESTRICTED APPLICATION PACKAGES 讀寫。
+//! `SECURITY_ATTRIBUTES`，DACL 授權目前使用者，並刻意保留 AppContainer 的
+//! ALL APPLICATION PACKAGES／ALL RESTRICTED APPLICATION PACKAGES 讀寫，讓
+//! Windows Terminal／UWP 等沙箱宿主仍能連上輸入法。
 //!
 //! T4 起每條連線一個 worker thread：accept 迴圈每次用
 //! `PIPE_UNLIMITED_INSTANCES` 建立一個新的 pipe instance，`ConnectNamedPipe`
@@ -69,18 +70,18 @@ fn pipe_name(path: &Path) -> io::Result<String> {
     Ok(format!("{PIPE_PREFIX}{name}"))
 }
 
-/// 只授權目前使用者的 SDDL。
+/// 目前使用者完全存取，AppContainer 兩組 SID 可讀寫的 SDDL。
 ///
-/// 舊版照 `0c` 額外給 `S-1-15-2-1`／`S-1-15-2-2`（AppContainer）讀寫，並掛
-/// 低完整性標籤；這等於讓所有 AppContainer／低完整性行程都能連上引擎送
-/// `reset_personal` 或 `shutdown`。現在 DACL 只有本人，其他使用者與
-/// AppContainer 都沒有 ACE。
+/// 這是**刻意開放**：`S-1-15-2-1`（ALL APPLICATION PACKAGES）與
+/// `S-1-15-2-2`（ALL RESTRICTED APPLICATION PACKAGES）讓 Windows Terminal／
+/// UWP 等沙箱宿主能連上引擎，換取 Store App 內可正常輸入。代價是殘餘風險：
+/// 任何同使用者或 AppContainer 行程都能連線，送 `reset_personal` 清學習資料、
+/// 送 `shutdown` 關引擎。破壞性 op 有握手閘，但沒有身分驗證，不能把 ACL 當成
+/// 唯一的授權邊界。
 ///
-/// TODO(實機確認): Windows Terminal 若以 AppContainer 身分連線，收緊後會
-/// 拿到存取被拒。需要實機確認 Terminal／UWP 是否仍可連；若必須開放，只加
-/// 必要權限並在文件寫清楚，不要恢復成整組 GRGW。
+/// 低完整性標籤 `S:(ML;;NW;;;LW)` 同樣保留，否則受保護模式宿主無法開啟。
 fn security_descriptor_sddl(sid: &str) -> String {
-    format!("D:P(A;;GA;;;{sid})")
+    format!("D:P(A;;GA;;;{sid})(A;;GRGW;;;S-1-15-2-1)(A;;GRGW;;;S-1-15-2-2)S:(ML;;NW;;;LW)")
 }
 
 /// 把 SDDL 轉成 `SECURITY_ATTRIBUTES`。
@@ -359,11 +360,20 @@ mod tests {
     }
 
     #[test]
-    fn sddl_only_grants_current_user() {
+    fn sddl_grants_current_user_and_app_containers_only() {
+        let sddl = security_descriptor_sddl("S-1-5-21-1-2-3-1001");
         assert_eq!(
-            security_descriptor_sddl("S-1-5-21-1-2-3-1001"),
-            "D:P(A;;GA;;;S-1-5-21-1-2-3-1001)"
+            sddl,
+            "D:P(A;;GA;;;S-1-5-21-1-2-3-1001)(A;;GRGW;;;S-1-15-2-1)\
+             (A;;GRGW;;;S-1-15-2-2)S:(ML;;NW;;;LW)"
         );
+        // 目前使用者 + 兩個 AppContainer ACE，不能出現其他 ACE。
+        assert_eq!(sddl.matches("(A;;").count(), 3, "{sddl}");
+        assert!(sddl.contains("(A;;GA;;;S-1-5-21-1-2-3-1001)"), "{sddl}");
+        assert!(sddl.contains("(A;;GRGW;;;S-1-15-2-1)"), "{sddl}");
+        assert!(sddl.contains("(A;;GRGW;;;S-1-15-2-2)"), "{sddl}");
+        assert!(!sddl.contains("S-1-1-0"), "不得含 Everyone：{sddl}");
+        assert!(!sddl.contains("WD"), "不得含 World：{sddl}");
     }
 
     #[test]

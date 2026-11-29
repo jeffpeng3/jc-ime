@@ -167,15 +167,23 @@ Windows 的 `--socket` 一律取最後一段掛到 `\\.\pipe\`：
 | `/tmp/engine.sock` | `\\.\pipe\engine.sock` |
 | `\\otherhost\pipe\jc-engine` | `\\.\pipe\jc-engine`（不會連到遠端） |
 
-pipe 用 `PIPE_UNLIMITED_INSTANCES`，每條連線一個 instance；SDDL 的 DACL 只
-授權目前使用者 SID（`D:P(A;;GA;;;<sid>)`），不再給 AppContainer 的
-`S-1-15-2-1`／`S-1-15-2-2` 讀寫，也不再掛低完整性標籤。**目前沒有
-`PIPE_REJECT_REMOTE_CLIENTS`**，文件不再宣稱有；這是待修的權限問題，見回報。
-Windows 分支的實際編譯與行為由 CI 的 `windows (msvc)` job 驗證。
+pipe 用 `PIPE_UNLIMITED_INSTANCES`，每條連線一個 instance；SDDL 的 DACL
+授權目前使用者 SID，並**刻意**保留兩個 AppContainer ACE：
 
-**需要實機確認**：收緊 DACL 後，若 Windows Terminal／UWP 以 AppContainer 身分
-連線，會被拒絕存取。請在 Windows 實機確認 Terminal 仍可連；若必須開放，只加
-必要權限並寫進文件，不要恢復整組 `GRGW`。
+```text
+D:P(A;;GA;;;<sid>)(A;;GRGW;;;S-1-15-2-1)(A;;GRGW;;;S-1-15-2-2)S:(ML;;NW;;;LW)
+```
+
+`S-1-15-2-1` 是 ALL APPLICATION PACKAGES、`S-1-15-2-2` 是 ALL RESTRICTED
+APPLICATION PACKAGES；低完整性標籤讓受保護模式宿主也能開啟。這是為了讓
+Windows Terminal／UWP 等沙箱宿主連得上引擎，Store App 內才能正常輸入。
+**目前沒有 `PIPE_REJECT_REMOTE_CLIENTS`**，文件不再宣稱有；這是待修的權限問題，
+見回報。Windows 分支的實際編譯與行為由 CI 的 `windows (msvc)` job 驗證。
+
+**殘餘風險**：同使用者的 full-trust 程式本來就能連；保留 AppContainer ACE 後，
+同使用者的沙箱行程也能連。破壞性 op（`reset_personal`、`shutdown` 等）有
+`hello` 握手閘，但沒有身分驗證，所以沙箱程式完成握手後仍可清學習資料或關引擎。
+這個取捨是刻意選擇：寧可承擔殘餘風險，也不要讓 Store App 打不出字。
 
 `--supervise` 沒給 `--socket` 時，名稱由 `jc-windows::resolve_pipe_name` 決定，
 `jc-tsf`、監督者與子行程共用同一份規則。安裝器的 Run 值因此不帶
@@ -780,8 +788,10 @@ Jinen 有內部 180 ms 逾時，會自動回退統計結果；注音選字的 OR
 - 未完成 `hello` 的連線只能送 `hello`、`ping`、`health`；`shutdown`、
   `drain`、`reset_personal`、`apply_settings` 一律回「尚未完成握手」並寫 log。
 - socket 沒有認證，也沒有 ACL；**Linux peer 驗證仍未實作**（見 §2.3 的 TODO）。
-  pipe 的自訂 SDDL 只授權目前使用者，沒有 `PIPE_REJECT_REMOTE_CLIENTS`。請把
-  socket 放在只有本人能進入的目錄。
+  pipe 的自訂 SDDL 授權目前使用者與兩個 AppContainer SID，沒有
+  `PIPE_REJECT_REMOTE_CLIENTS`。請把 socket 放在只有本人能進入的目錄。
+- 殘餘風險：同使用者與其沙箱程式都能連 pipe。握手閘只擋「未 hello 的破壞性
+  op」，不是身分驗證；完成 hello 後仍可送 `reset_personal`／`shutdown`。
 
 ### 8.5 日誌
 
