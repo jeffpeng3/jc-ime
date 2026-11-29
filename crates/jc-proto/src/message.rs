@@ -72,17 +72,45 @@ impl From<FrameError> for ProtoError {
     }
 }
 
+/// 已經發生的協定層致命錯誤。
+///
+/// `FrameReader` 不保存會配置的 `ProtoError`，只保存可重建錯誤的種類；重試時
+/// 回同一個錯誤，避免把半個訊框當成下一個訊框。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TerminalError {
+    EmptyFrame,
+    FrameTooLarge { len: usize, max: usize },
+    Truncated,
+}
+
+impl TerminalError {
+    fn into_proto(self) -> ProtoError {
+        match self {
+            Self::EmptyFrame => ProtoError::EmptyFrame,
+            Self::FrameTooLarge { len, max } => ProtoError::FrameTooLarge { len, max },
+            Self::Truncated => ProtoError::Truncated,
+        }
+    }
+}
+
 /// 一條連線專用的訊框讀取器。
 ///
 /// 把「已讀幾個前綴 bytes／已讀幾個 payload bytes」保存在結構裡。收到
 /// `WouldBlock`／`TimedOut` 時直接回錯，但進度留在原處；呼叫端下一次用同一個
 /// `FrameReader` 再讀，就會從中斷處接續，不會把 payload 中間當成長度前綴。
+///
+/// 遇到空訊框、超長訊框、配置失敗或訊框中途 EOF 後，這條串流已無法安全續讀；
+/// `FrameReader` 會記住該錯誤，後續呼叫一律回同一個錯誤，呼叫端應關閉連線。
 pub struct FrameReader {
     header: [u8; HEADER_LEN],
     header_filled: usize,
     payload: Vec<u8>,
     payload_filled: usize,
     max_frame: usize,
+    /// 測試注入的配置上限；超過時走和 `try_reserve` 失敗相同的錯誤路徑。
+    alloc_limit: Option<usize>,
+    /// 致命錯誤；設定後不再讀取，重試回同一個錯誤。
+    terminal: Option<TerminalError>,
 }
 
 impl FrameReader {
@@ -94,6 +122,8 @@ impl FrameReader {
             payload: Vec::new(),
             payload_filled: 0,
             max_frame,
+            alloc_limit: None,
+            terminal: None,
         }
     }
 
@@ -102,34 +132,48 @@ impl FrameReader {
     /// 回傳 `Ok(None)` 表示在訊框開頭遇到 EOF。前綴或內容只到一半就 EOF 會回
     /// [`ProtoError::Truncated`]。逾時會回 [`ProtoError::Io`]，但已讀進度保留。
     pub fn read_payload<R: Read>(&mut self, reader: &mut R) -> Result<Option<Vec<u8>>, ProtoError> {
+        if let Some(err) = self.terminal {
+            return Err(err.into_proto());
+        }
+
         if self.header_filled < HEADER_LEN {
             fill(reader, &mut self.header, &mut self.header_filled)?;
             if self.header_filled == 0 {
                 return Ok(None);
             }
             if self.header_filled < HEADER_LEN {
-                return Err(ProtoError::Truncated);
+                return Err(self.truncated());
             }
 
             let len = u32::from_le_bytes(self.header) as usize;
             // 先用 4 bytes 前綴驗 0 長度與上限，避免為超長訊框配置記憶體。
-            frame::decode_with_limit(&self.header, self.max_frame)?;
+            match frame::decode_with_limit(&self.header, self.max_frame) {
+                Ok(_) => {}
+                Err(FrameError::Empty) => {
+                    self.terminal = Some(TerminalError::EmptyFrame);
+                    return Err(ProtoError::EmptyFrame);
+                }
+                Err(FrameError::TooLarge { len, max }) => {
+                    self.terminal = Some(TerminalError::FrameTooLarge { len, max });
+                    return Err(ProtoError::FrameTooLarge { len, max });
+                }
+            }
             self.payload.clear();
             self.payload_filled = 0;
-            // OOM 不可 abort：先 try_reserve，失敗就當成這個訊框太大。
-            self.payload
-                .try_reserve(len)
-                .map_err(|_| ProtoError::FrameTooLarge {
+            if let Err(err) = self.reserve_payload(len) {
+                self.terminal = Some(TerminalError::FrameTooLarge {
                     len,
                     max: self.max_frame,
-                })?;
+                });
+                return Err(err);
+            }
             self.payload.resize(len, 0);
         }
 
         if self.payload_filled < self.payload.len() {
             fill(reader, &mut self.payload, &mut self.payload_filled)?;
             if self.payload_filled < self.payload.len() {
-                return Err(ProtoError::Truncated);
+                return Err(self.truncated());
             }
         }
 
@@ -137,6 +181,30 @@ impl FrameReader {
         self.header_filled = 0;
         self.payload_filled = 0;
         Ok(Some(payload))
+    }
+
+    /// 訊框中途 EOF：記錄致命錯誤，後續重試都回 `Truncated`。
+    fn truncated(&mut self) -> ProtoError {
+        self.terminal = Some(TerminalError::Truncated);
+        ProtoError::Truncated
+    }
+
+    /// 配置 payload 空間。OOM 不可 abort：`try_reserve` 失敗就當成這個訊框太大。
+    ///
+    /// `alloc_limit` 只供測試注入配置失敗；正常路徑一定是 `None`。
+    fn reserve_payload(&mut self, len: usize) -> Result<(), ProtoError> {
+        if self.alloc_limit.is_some_and(|limit| len > limit) {
+            return Err(ProtoError::FrameTooLarge {
+                len,
+                max: self.max_frame,
+            });
+        }
+        self.payload
+            .try_reserve(len)
+            .map_err(|_| ProtoError::FrameTooLarge {
+                len,
+                max: self.max_frame,
+            })
     }
 
     /// 讀出下一個訊息並解成 `T`。
@@ -199,4 +267,83 @@ fn fill<R: Read>(reader: &mut R, buf: &mut [u8], filled: &mut usize) -> Result<(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use super::*;
+
+    fn encode_frame(payload: &[u8]) -> Vec<u8> {
+        let mut frame = Vec::with_capacity(HEADER_LEN + payload.len());
+        frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        frame.extend_from_slice(payload);
+        frame
+    }
+
+    fn assert_frame_too_large(err: ProtoError, len: usize, max: usize) {
+        match err {
+            ProtoError::FrameTooLarge {
+                len: got,
+                max: got_max,
+            } => {
+                assert_eq!((got, got_max), (len, max));
+            }
+            other => panic!("應是 FrameTooLarge，得到 {other:?}"),
+        }
+    }
+
+    /// 前綴長度超過上限後，同一個 FrameReader 重試必須回同一個錯誤，不能把
+    /// 空 payload 當成下一個訊框。
+    #[test]
+    fn oversized_header_is_terminal_on_retry() {
+        let mut reader = Cursor::new(200u32.to_le_bytes().to_vec());
+        let mut frames = FrameReader::new(100);
+
+        assert_frame_too_large(
+            frames
+                .read_payload(&mut reader)
+                .expect_err("第一次應拒絕超長訊框"),
+            200,
+            100,
+        );
+        assert_frame_too_large(
+            frames
+                .read_payload(&mut reader)
+                .expect_err("重試仍應回同一個 FrameTooLarge"),
+            200,
+            100,
+        );
+    }
+
+    /// 配置失敗（用注入上限模擬 try_reserve 失敗）後，重試也必須回同一個
+    /// 錯誤，且不能先消耗 payload。
+    #[test]
+    fn allocation_failure_is_terminal_on_retry() {
+        let frame = encode_frame(b"hello");
+        let mut reader = Cursor::new(frame);
+        let mut frames = FrameReader::new(1024);
+        frames.alloc_limit = Some(4);
+
+        assert_frame_too_large(
+            frames
+                .read_payload(&mut reader)
+                .expect_err("第一次配置應失敗"),
+            5,
+            1024,
+        );
+        assert_frame_too_large(
+            frames
+                .read_payload(&mut reader)
+                .expect_err("重試仍應回同一個 FrameTooLarge"),
+            5,
+            1024,
+        );
+        assert_eq!(
+            reader.position(),
+            HEADER_LEN as u64,
+            "配置失敗不應讀走 payload"
+        );
+    }
 }
