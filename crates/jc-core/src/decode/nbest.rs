@@ -363,15 +363,7 @@ impl Decoder<'_> {
                 .any(|e| e.units() > n && e.surface.chars().take(n).eq(runes.iter().copied()));
 
         let mut states: Vec<BTreeMap<(String, u16), PathState>> = vec![BTreeMap::new(); n + 1];
-        states[0].insert(
-            (String::new(), BOS),
-            PathState {
-                last: BOS,
-                cost: 0,
-                segs: Vec::new(),
-                capped: false,
-            },
-        );
+        states[0].insert((String::new(), BOS), PathState::root());
         for at in 0..n {
             let level = states[at].clone();
             if level.is_empty() {
@@ -383,13 +375,12 @@ impl Decoder<'_> {
                     continue;
                 }
                 for path in level.values() {
-                    let mut next = PathState {
-                        last: edge.pos,
-                        cost: path.cost.saturating_add(self.step_cost(path, edge)),
-                        segs: path.segs.clone(),
-                        capped: path.capped,
-                    };
-                    next.segs.push(Seg::from_edge(edge));
+                    let next = path.extend(
+                        edge.pos,
+                        path.cost.saturating_add(self.step_cost(path, edge)),
+                        Seg::from_edge(edge),
+                        path.capped,
+                    );
                     put_best(&mut states[edge.end], next);
                 }
             }
@@ -436,10 +427,11 @@ fn hypothesis_of(arena: &Arena, path: u32, weak: bool) -> Hypothesis {
 }
 
 fn hypothesis_of_path(p: &PathState, weak: bool) -> Hypothesis {
+    let segments = p.segments();
     Hypothesis {
-        text: p.segs.iter().map(|s| s.word.as_str()).collect(),
+        text: segments.iter().map(|s| s.word.as_str()).collect(),
         cost: p.cost,
-        segments: p.segs.clone(),
+        segments,
         non_word_repeat: p.capped,
         weak_prefix: weak,
     }

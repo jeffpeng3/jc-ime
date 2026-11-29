@@ -151,9 +151,14 @@ pub fn le_u16(bytes: &[u8], index: usize) -> u16 {
 }
 
 /// 讀出 `bytes[index]` 的 `u32`（小端序）。
+#[inline]
 pub fn le_u32(bytes: &[u8], index: usize) -> u32 {
     let at = index * 4;
-    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+    u32::from_le_bytes(
+        bytes[at..at + 4]
+            .try_into()
+            .expect("索引已由呼叫端檢查範圍"),
+    )
 }
 
 /// 讀出 `bytes[index]` 的 `f32`（小端序）。

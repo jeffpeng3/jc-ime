@@ -17,6 +17,7 @@
 //! tie-break 都對齊）。
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use crate::candidate::CandidateSource;
 use crate::lang::Lang;
@@ -161,32 +162,98 @@ pub struct Lock {
 /// 鎖定表：起點音節索引 → 鎖定。
 pub type Locks = HashMap<usize, Lock>;
 
+/// 共享路徑節點：每一步只保存這一段與前一個節點。
+///
+/// `forward` 每遇到一條邊就把整條 `Vec<Seg>` 複製一次；長句的 beam 展開會
+/// 變成大量字串配置。節點用 `Arc` 共用前綴，複製路徑只動指標，最後才把
+/// 得獎路徑接回 `Vec<Seg>`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PathLink {
+    parent: Option<Arc<PathLink>>,
+    seg: Seg,
+}
+
 /// 一條搜尋路徑：邊依輸入順序排列，附上累計成本。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PathState {
     pub(crate) last: u16,
     pub(crate) cost: i32,
-    pub(crate) segs: Vec<Seg>,
+    /// 路徑段數；與舊 `segs.len()` 相同。
+    pub(crate) len: usize,
+    chain: Option<Arc<PathLink>>,
     /// 路徑套用了非詞疊字的成本懲罰。
     pub(crate) capped: bool,
+    /// [`Seg::key`] 以 `\x1f` 接起來的穩定鍵。
+    ///
+    /// 排序時每次重算會把整條路徑重新格式化，長句的 beam／除重會因此變成
+    /// O(段數 × 比較次數) 的字串配置。這裡在建路徑時算一次，之後只借用。
+    pub(crate) key: Arc<str>,
 }
 
 /// 空路徑的指紋種子；n-best 的共享節點路徑用。
 pub(crate) const ROOT_FINGERPRINT: u64 = 0xcbf2_9ce4_8422_2325;
 
 impl PathState {
+    /// 空路徑。
+    pub(crate) fn root() -> Self {
+        Self {
+            last: BOS,
+            cost: 0,
+            len: 0,
+            chain: None,
+            capped: false,
+            key: Arc::from(""),
+        }
+    }
+
+    /// 在目前路徑後面接上 `seg`。
+    pub(crate) fn extend(&self, last: u16, cost: i32, seg: Seg, capped: bool) -> Self {
+        let key = Self::key_after(&self.key, &seg);
+        Self {
+            last,
+            cost,
+            len: self.len + 1,
+            chain: Some(Arc::new(PathLink {
+                parent: self.chain.clone(),
+                seg,
+            })),
+            capped,
+            key,
+        }
+    }
+
+    /// 把共享節點接回依輸入順序排列的片段。
+    pub(crate) fn segments(&self) -> Vec<Seg> {
+        let mut out = Vec::with_capacity(self.len);
+        let mut link = self.chain.as_ref();
+        while let Some(node) = link {
+            out.push(node.seg.clone());
+            link = node.parent.as_ref();
+        }
+        out.reverse();
+        out
+    }
+
     /// 路徑的穩定鍵。
-    pub(crate) fn key(&self) -> String {
-        self.segs
-            .iter()
-            .map(Seg::key)
-            .collect::<Vec<_>>()
-            .join("\x1f")
+    pub(crate) fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// 在 `parent` 後面接上 `seg` 後的穩定鍵。
+    pub(crate) fn key_after(parent: &str, seg: &Seg) -> Arc<str> {
+        if parent.is_empty() {
+            return Arc::from(seg.key());
+        }
+        let mut key = String::with_capacity(parent.len() + 1 + 16);
+        key.push_str(parent);
+        key.push('\x1f');
+        key.push_str(&seg.key());
+        Arc::from(key)
     }
 
     /// 前一個詞面；句首為 `None`。
     pub(crate) fn prev_word(&self) -> Option<&str> {
-        self.segs.last().map(|seg| seg.word.as_str())
+        self.chain.as_ref().map(|link| link.seg.word.as_str())
     }
 }
 
@@ -208,7 +275,7 @@ pub(crate) fn fingerprint_after(previous: u64, seg: &Seg) -> u64 {
 /// 用在需要與舊行為逐位一致的地方（Viterbi、beam 剪枝、前綴延伸）；n-best
 /// 的插入熱路徑改用共享節點的指紋，避免每次比較都重建路徑字串。
 pub(crate) fn path_less_stable(a: &PathState, b: &PathState) -> std::cmp::Ordering {
-    (a.cost, a.segs.len(), a.key()).cmp(&(b.cost, b.segs.len(), b.key()))
+    (a.cost, a.len, a.key()).cmp(&(b.cost, b.len, b.key()))
 }
 
 /// 尾端補全的最佳完整詞與信心。
@@ -316,7 +383,7 @@ impl<'a> Decoder<'a> {
             }
         }
         match winner {
-            Some(w) => (w.segs, w.cost),
+            Some(w) => (w.segments(), w.cost),
             None => (Vec::new(), i32::MAX),
         }
     }
@@ -328,15 +395,7 @@ impl<'a> Decoder<'a> {
     fn forward(&self, lat: &Lattice, locks: &Locks) -> Vec<BTreeMap<(String, u16), PathState>> {
         let mut best: Vec<BTreeMap<(String, u16), PathState>> =
             vec![BTreeMap::new(); lat.len() + 1];
-        best[0].insert(
-            (String::new(), BOS),
-            PathState {
-                last: BOS,
-                cost: 0,
-                segs: Vec::new(),
-                capped: false,
-            },
-        );
+        best[0].insert((String::new(), BOS), PathState::root());
         for pos in 0..lat.len() {
             let states = best[pos].clone();
             if states.is_empty() {
@@ -346,13 +405,12 @@ impl<'a> Decoder<'a> {
             for edge in self.edges_at(lat, pos, locks) {
                 for st in &frontier {
                     let step = self.step_cost(st, edge);
-                    let mut next = PathState {
-                        last: edge.pos,
-                        cost: st.cost.saturating_add(step),
-                        segs: st.segs.clone(),
-                        capped: st.capped,
-                    };
-                    next.segs.push(Seg::from_edge(edge));
+                    let next = st.extend(
+                        edge.pos,
+                        st.cost.saturating_add(step),
+                        Seg::from_edge(edge),
+                        st.capped,
+                    );
                     put_best(&mut best[edge.end], next);
                 }
             }
@@ -401,14 +459,8 @@ impl<'a> Decoder<'a> {
                         &entry.surface,
                         CandidateSource::Lexicon,
                     ));
-                    let mut segs = st.segs.clone();
-                    segs.push(Seg::partial(display.clone(), i, n));
-                    let cand = PathState {
-                        last: entry.pos,
-                        cost,
-                        segs,
-                        capped: false,
-                    };
+                    let cand =
+                        st.extend(entry.pos, cost, Seg::partial(display.clone(), i, n), false);
                     match group.get(&display) {
                         Some(old) if !path_less_stable(&cand, old).is_lt() => {}
                         _ => {

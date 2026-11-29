@@ -26,6 +26,11 @@ jc-testdata = { path = "../jc-testdata" }
 # 測試要產生最小的 unigram-only `lm.bin` 驗證舊格式會被拒絕。
 jc-data = { path = "../jc-data", features = ["testutil"] }
 
+# 延遲量測不是測試：不讓 nextest 多一個 skipped，也不讓 gate 選擇性跳過。
+[[bench]]
+name = "input_latency"
+harness = false
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

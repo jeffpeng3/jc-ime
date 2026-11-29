@@ -610,6 +610,7 @@ pub fn choose(engine: &[f64], neural: &[f64], weight: f64, margin: f64) -> usize
 }
 
 mod model {
+    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex, OnceLock};
     use std::time::Instant;
@@ -830,6 +831,34 @@ mod model {
         MODEL.get_or_init(|| Mutex::new(None))
     }
 
+    /// 最近成功推論的（讀音, 候選）→ 分數。
+    ///
+    /// 打一個音節的按鍵期間讀音不變，主 n-best 會產生同一組候選；逐鍵重跑
+    /// 同一次模型推論只是重算。鍵含完整輸入，換模型時整份清掉。
+    fn score_cache() -> &'static Mutex<HashMap<String, Vec<f64>>> {
+        static CACHE: OnceLock<Mutex<HashMap<String, Vec<f64>>>> = OnceLock::new();
+        CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    fn clear_score_cache() {
+        if let Ok(mut cache) = score_cache().lock() {
+            cache.clear();
+        }
+    }
+
+    fn score_key(context: &str, reading: &[String], texts: &[&str]) -> String {
+        let mut key = String::new();
+        for part in std::iter::once(context)
+            .chain(reading.iter().map(String::as_str))
+            .chain(texts.iter().copied())
+        {
+            key.push_str(&part.len().to_string());
+            key.push(':');
+            key.push_str(part);
+        }
+        key
+    }
+
     /// 安裝全域選字模型。之後的 [`crate::decode::Decoder::nbest`] 都會嘗試
     /// 用它重排注音候選。
     pub fn install(model: SelectModel) {
@@ -844,6 +873,7 @@ mod model {
         if let Ok(mut slot) = slot().lock() {
             *slot = Some(model);
         }
+        clear_score_cache();
     }
 
     /// 移除全域選字模型。
@@ -851,6 +881,7 @@ mod model {
         if let Ok(mut slot) = slot().lock() {
             *slot = None;
         }
+        clear_score_cache();
     }
 
     /// 目前安裝的模型。
@@ -897,8 +928,25 @@ mod model {
             .iter()
             .map(|index| hypotheses[*index].text.as_str())
             .collect();
-        let Ok(scores) = model.score("", reading, &texts) else {
-            return false;
+        let key = score_key("", reading, &texts);
+        let cached = score_cache()
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&key).cloned());
+        let scores = match cached {
+            Some(scores) => scores,
+            None => {
+                let Ok(scores) = model.score("", reading, &texts) else {
+                    return false;
+                };
+                if let Ok(mut cache) = score_cache().lock() {
+                    if cache.len() >= 512 {
+                        cache.clear();
+                    }
+                    cache.insert(key, scores.clone());
+                }
+                scores
+            }
         };
 
         // 無效候選保留中性 0 分，與前身 `ZhAdapter` 相同；比較基準仍是原始首選。

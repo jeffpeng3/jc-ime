@@ -1,0 +1,338 @@
+//! 完整句輸入延遲量測（注音優先）。
+//!
+//! 用 release 建置跑引擎的真實路徑：`load_engine_data` →
+//! `EngineData::session_config(Mode::Mixed)` → 逐鍵 `Session::press`，
+//! 另外量 `choose_candidate` 與 `Enter` commit。資料包不在時整組跳過。
+//!
+//! 執行（`bench` profile 預設繼承 release）：
+//!
+//! ```sh
+//! JC_TESTDATA=/mnt/work/jc/jc-ime-data \
+//!   cargo bench -p jc-engine --bench input_latency
+//! ```
+
+use std::time::{Duration, Instant};
+
+use jc_core::key::Key;
+use jc_core::session::Session;
+use jc_core::zh::{Keyboard, Syllable};
+use jc_core::{KeyCode, Mode};
+
+/// 注音句子：今天天氣很好我想去台北車站附近吃午餐順便買一杯咖啡
+const ZH_READINGS: &str = "ㄐㄧㄣ ㄊㄧㄢ ㄊㄧㄢ ㄑㄧˋ ㄏㄣˇ ㄏㄠˇ ㄨㄛˇ ㄒㄧㄤˇ ㄑㄩˋ \
+                           ㄊㄞˊ ㄅㄟˇ ㄔㄜ ㄓㄢˋ ㄈㄨˋ ㄐㄧㄣˋ ㄔ ㄨˇ ㄘㄢ ㄕㄨㄣˋ ㄅㄧㄢˋ \
+                           ㄇㄞˇ ㄧ ㄅㄟ ㄎㄚ ㄈㄟ";
+
+/// 同長度的 ASCII 句子（79 字元，含空白），當作英數 baseline。
+const ASCII_SENTENCE: &str =
+    "today weather is very good i want to eat lunch around taipei main station today";
+
+/// 引擎實際轉出的完整句（臺灣字形）。
+const EXPECTED_ZH: &str = "今天天氣很好我想去臺北車站附近吃午餐順便買一杯咖啡";
+
+fn repeats(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(default)
+}
+
+fn repeats_plain() -> usize {
+    repeats("JC_BENCH_REPEATS", 50)
+}
+
+fn repeats_select() -> usize {
+    repeats("JC_BENCH_SELECT_REPEATS", 10)
+}
+
+fn key(code: KeyCode) -> Key {
+    Key::new(code, None, false)
+}
+
+fn down() -> Key {
+    key(KeyCode::Down)
+}
+
+fn enter() -> Key {
+    key(KeyCode::Enter)
+}
+
+/// 把注音音節轉成大千按鍵；一聲會補一個空白鍵。
+fn zh_keys(readings: &str) -> String {
+    let keyboard = Keyboard::standard();
+    let mut out = String::new();
+    for token in readings.split_whitespace() {
+        let syllable = Syllable::parse(token).expect("合法注音音節");
+        out.push_str(&keyboard.keys(&syllable).expect("注音有按鍵"));
+    }
+    out
+}
+
+/// 一個階段的樣本。
+#[derive(Default)]
+struct Samples {
+    values: Vec<Duration>,
+}
+
+impl Samples {
+    fn push(&mut self, value: Duration) {
+        self.values.push(value);
+    }
+
+    fn merge(&mut self, other: &Samples) {
+        self.values.extend_from_slice(&other.values);
+    }
+
+    fn summary(&self) -> Summary {
+        let mut sorted = self.values.clone();
+        sorted.sort_unstable();
+        let at = |p: f64| -> Duration {
+            if sorted.is_empty() {
+                return Duration::ZERO;
+            }
+            let index = ((sorted.len() - 1) as f64 * p).round() as usize;
+            sorted[index.min(sorted.len() - 1)]
+        };
+        Summary {
+            count: sorted.len(),
+            p50: at(0.50),
+            p95: at(0.95),
+            max: sorted.last().copied().unwrap_or(Duration::ZERO),
+            total: sorted.iter().sum(),
+        }
+    }
+}
+
+struct Summary {
+    count: usize,
+    p50: Duration,
+    p95: Duration,
+    max: Duration,
+    total: Duration,
+}
+
+fn ms(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1000.0
+}
+
+fn print_model_stats(label: &str) {
+    match jc_engine::loader::select_model_stats() {
+        Some(stats) => println!(
+            "[zh-select {label}] calls={} p50={:.3}ms p95={:.3}ms",
+            stats.calls, stats.p50_ms, stats.p95_ms
+        ),
+        None => println!("[zh-select {label}] 未安裝"),
+    }
+}
+
+fn print_summary(label: &str, summary: &Summary) {
+    println!(
+        "{label:<22} n={:<6} p50={:>8.3}ms p95={:>8.3}ms max={:>8.3}ms total={:>9.3}ms",
+        summary.count,
+        ms(summary.p50),
+        ms(summary.p95),
+        ms(summary.max),
+        ms(summary.total),
+    );
+}
+
+fn session(data: &jc_engine::loader::EngineData) -> Session {
+    let mut config = data.session_config(Mode::Mixed);
+    if std::env::var("JC_BENCH_FUZZY")
+        .map(|value| value.eq_ignore_ascii_case("off"))
+        .unwrap_or(false)
+    {
+        config.fuzzy_pairs.clear();
+    }
+    Session::new(config)
+}
+
+/// 逐鍵打完整句；把樣本寫進 `per_key`／`whole`，回傳最後 preedit。
+fn type_sentence(
+    data: &jc_engine::loader::EngineData,
+    keys: &str,
+    per_key: &mut Samples,
+    by_key: &mut Vec<Vec<Duration>>,
+    whole: &mut Samples,
+) -> String {
+    let mut s = session(data);
+    let mut preedit = String::new();
+    for (index, ch) in keys.chars().enumerate() {
+        let started = Instant::now();
+        let snapshot = s.press(Key::char(ch, false));
+        let elapsed = started.elapsed();
+        per_key.push(elapsed);
+        if by_key.len() <= index {
+            by_key.push(Vec::new());
+        }
+        by_key[index].push(elapsed);
+        preedit = snapshot.preedit;
+    }
+    let started = Instant::now();
+    s.press(enter());
+    let committed = s.commit();
+    whole.push(started.elapsed());
+    assert!(!committed.is_empty(), "Enter 後要送出文字");
+    assert_eq!(committed, preedit, "送出文字要等於畫面組字");
+    preedit
+}
+
+/// 逐音節打字、開候選窗、選第一項；回傳最後 preedit。
+fn type_sentence_with_selection(
+    data: &jc_engine::loader::EngineData,
+    keys: &str,
+    per_key: &mut Samples,
+    choose: &mut Samples,
+    whole: &mut Samples,
+) -> String {
+    let mut s = session(data);
+    let mut preedit = String::new();
+    let started_all = Instant::now();
+    for ch in keys.chars() {
+        let started = Instant::now();
+        let snapshot = s.press(Key::char(ch, false));
+        per_key.push(started.elapsed());
+        preedit = snapshot.preedit;
+        // 音節完成（聲調鍵或一聲空白）後選第一項，模擬逐字選字。
+        if ch == ' ' || matches!(ch, '3' | '4' | '6' | '7') {
+            s.press(down());
+            let started = Instant::now();
+            s.choose_candidate(0).expect("選第一項");
+            choose.push(started.elapsed());
+        }
+    }
+    s.press(enter());
+    let committed = s.commit();
+    whole.push(started_all.elapsed());
+    assert!(!committed.is_empty(), "Enter 後要送出文字");
+    preedit
+}
+
+fn main() {
+    measure_full_sentence_latency();
+}
+
+fn measure_full_sentence_latency() {
+    let Some(root) = jc_testdata::root() else {
+        eprintln!("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let data = jc_engine::loader::load_engine_data(&root).expect("載入引擎資料");
+    if std::env::var("JC_BENCH_MODEL")
+        .map(|value| value.eq_ignore_ascii_case("off"))
+        .unwrap_or(false)
+    {
+        jc_engine::loader::disable_select_model();
+        println!("zh-select 已停用（JC_BENCH_MODEL=off）");
+    }
+    print_model_stats("載入後");
+    let zh_keys = zh_keys(ZH_READINGS);
+    println!(
+        "注音按鍵字串（{} 鍵）：{:?}",
+        zh_keys.chars().count(),
+        zh_keys
+    );
+
+    // 第一句在空的模型快取上跑，代表實際打一句新句子的成本。
+    let mut first_key = Samples::default();
+    let mut first_by_key: Vec<Vec<Duration>> = Vec::new();
+    let mut first_commit = Samples::default();
+    let first_preedit = type_sentence(
+        &data,
+        &zh_keys,
+        &mut first_key,
+        &mut first_by_key,
+        &mut first_commit,
+    );
+    assert_eq!(first_preedit, EXPECTED_ZH, "首句轉換結果");
+    let first_summary = first_key.summary();
+    println!(
+        "首句累計（79 鍵+Enter）：{:.3}ms",
+        ms(first_summary.total) + ms(first_commit.summary().p50)
+    );
+    print_summary("zh 首句單鍵（冷快取）", &first_summary);
+
+    let mut zh_key_samples = Samples::default();
+    let mut zh_by_key: Vec<Vec<Duration>> = Vec::new();
+    let mut zh_whole = Samples::default();
+    let mut zh_preedit = String::new();
+    let plain = repeats_plain();
+    for index in 0..plain {
+        zh_preedit = type_sentence(
+            &data,
+            &zh_keys,
+            &mut zh_key_samples,
+            &mut zh_by_key,
+            &mut zh_whole,
+        );
+        if index + 1 == plain {
+            println!("注音最終 preedit：{zh_preedit}");
+        }
+    }
+    assert_eq!(zh_preedit, EXPECTED_ZH, "注音整句轉換結果");
+    println!("[plain 完成：{plain} 次]");
+    print_model_stats("plain 後");
+
+    let mut zh_select_key = Samples::default();
+    let mut zh_choose = Samples::default();
+    let mut zh_select_whole = Samples::default();
+    let select = repeats_select();
+    for index in 0..select {
+        let preedit = type_sentence_with_selection(
+            &data,
+            &zh_keys,
+            &mut zh_select_key,
+            &mut zh_choose,
+            &mut zh_select_whole,
+        );
+        if index + 1 == select {
+            println!("注音逐字選字 preedit：{preedit}");
+        }
+    }
+    println!("[select 完成：{select} 次]");
+    print_model_stats("select 後");
+
+    let mut ascii_key = Samples::default();
+    let mut ascii_by_key: Vec<Vec<Duration>> = Vec::new();
+    let mut ascii_whole = Samples::default();
+    for _ in 0..plain {
+        type_sentence(
+            &data,
+            ASCII_SENTENCE,
+            &mut ascii_key,
+            &mut ascii_by_key,
+            &mut ascii_whole,
+        );
+    }
+    println!("[ascii 完成：{plain} 次]");
+    print_model_stats("ascii 後");
+
+    println!("\n== 按鍵位置 p50（zh）==");
+    for index in [0usize, 1, 2, 3, 4, 9, 19, 29, 39, 49, 59, 69, 78] {
+        if let Some(samples) = zh_by_key.get(index) {
+            let mut values = samples.clone();
+            values.sort_unstable();
+            println!(
+                "key[{index:>2}] p50={:>8.3}ms n={}",
+                ms(values[values.len() / 2]),
+                values.len()
+            );
+        }
+    }
+    println!("\n== 摘要 ==");
+    print_summary("zh 單鍵 press", &zh_key_samples.summary());
+    print_summary("zh 整句（打字+Enter）", &zh_whole.summary());
+    print_summary("zh 逐字選字 press", &zh_select_key.summary());
+    print_summary("zh 選字 choose", &zh_choose.summary());
+    print_summary("zh 逐字選字整句", &zh_select_whole.summary());
+    print_summary("ascii 單鍵 press", &ascii_key.summary());
+    print_summary("ascii 整句（打字+Enter）", &ascii_whole.summary());
+
+    let mut combined = zh_key_samples;
+    combined.merge(&zh_choose);
+    let summary = combined.summary();
+    println!(
+        "zh 每鍵平均（press+choose）: {:.3}ms",
+        ms(summary.total) / summary.count.max(1) as f64
+    );
+}

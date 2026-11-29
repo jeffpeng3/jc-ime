@@ -263,6 +263,13 @@ pub trait BigramLm {
     /// P(w | left)；沒有這筆 bigram 回傳 0。
     fn bi(&self, left: &str, word: &str) -> f64;
 
+    /// 一次回傳 `(P(w | left), P(w))`。
+    ///
+    /// 內插需要兩者；預設分開查，實作可以共用同一個詞的搜尋結果。
+    fn bi_uni(&self, left: &str, word: &str) -> (f64, f64) {
+        (self.bi(left, word), self.uni(word))
+    }
+
     /// bigram 筆數；0 表示這份模型沒有 bigram。
     fn bigram_count(&self) -> usize;
 }
@@ -337,14 +344,18 @@ impl BigramLm for ZhLm {
     }
 
     fn bi(&self, left: &str, word: &str) -> f64 {
-        let p = self.inner.bi(left, word);
+        self.bi_uni(left, word).0
+    }
+
+    fn bi_uni(&self, left: &str, word: &str) -> (f64, f64) {
+        let (p, p_uni) = self.inner.bi_uni(left, word);
         self.bi_queries
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if p > 0.0 {
             self.bi_hits
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        p
+        (p, p_uni)
     }
 
     fn bigram_count(&self) -> usize {
@@ -359,6 +370,10 @@ impl BigramLm for jc_data::zh::Lm {
 
     fn bi(&self, left: &str, word: &str) -> f64 {
         jc_data::zh::Lm::bi(self, left, word)
+    }
+
+    fn bi_uni(&self, left: &str, word: &str) -> (f64, f64) {
+        jc_data::zh::Lm::bi_uni(self, left, word)
     }
 
     fn bigram_count(&self) -> usize {
@@ -421,11 +436,10 @@ impl<'a> LmScorer<'a> {
             return 0;
         }
         self.queries.set(self.queries.get() + 1);
-        let p_bi = self.lm.bi(left, word);
+        let (p_bi, p_uni) = self.lm.bi_uni(left, word);
         if p_bi > 0.0 {
             self.hits.set(self.hits.get() + 1);
         }
-        let p_uni = self.lm.uni(word);
         let mu = self.ctx.bigram_mu;
         let interpolated = mu * p_bi + (1.0 - mu) * p_uni;
         probability_cost(interpolated).saturating_sub(probability_cost(p_uni))

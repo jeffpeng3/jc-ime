@@ -12,6 +12,7 @@
 //! 沒有詞典時注音與日文仍可運作：詞格只有未知詞邊，輸出等於讀音本身，
 //! 方便在沒有資料的環境跑協定與薄層行為測試。
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -534,6 +535,12 @@ pub struct Session {
     pub(super) suggestion: Option<String>,
     /// 待選路徑的快照；提交時用來依實際片段學習。
     pub(super) last_hypotheses: Vec<Hypothesis>,
+    /// 最後一次模糊音候選的讀音與結果。
+    ///
+    /// 一個音節的聲調鍵打完前，`syllables`／讀音不會變；逐鍵重建時同一組
+    /// 讀音會重跑最多 16 次完整解碼。快取只在讀音、詞典或模糊音設定變動時
+    /// 失效，結果與重算完全相同。
+    pub(super) fuzzy_cache: RefCell<Option<(Vec<String>, Vec<Candidate>)>>,
     /// 日文待選結果的快照；提交時用來依文節學習。
     pub(super) last_ja_results: Vec<JaResult>,
     /// 混合模式的英數按鍵推斷。
@@ -725,6 +732,7 @@ impl Session {
             zh_pending_keys: String::new(),
             zh_pending_caps: String::new(),
             zh_run_breaks: Vec::new(),
+            fuzzy_cache: RefCell::new(None),
             ja_run: false,
             ja_run_keys: String::new(),
             ja_delete_surface: None,
@@ -835,6 +843,7 @@ impl Session {
         self.lexicon = store.augment_lexicon(&self.base_lexicon);
         self.config.personal = store.clone();
         self.personal = store;
+        self.fuzzy_cache.borrow_mut().take();
     }
 
     /// 目前高亮的候選索引。

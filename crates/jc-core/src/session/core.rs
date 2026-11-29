@@ -2188,6 +2188,7 @@ impl Session {
     /// 自訂詞變動後重建詞典。
     pub(super) fn refresh_lexicon(&mut self) {
         self.lexicon = self.personal.augment_lexicon(&self.base_lexicon);
+        self.fuzzy_cache.borrow_mut().take();
         self.install_tone_gate();
     }
 
@@ -2523,6 +2524,11 @@ impl Session {
         // 顯示字串的 byte 位置；不能拿 `segments[anchor-1].end`，因為新音節
         // 插在字面之後時，`anchor-1` 指的可能是新的那一段，字面就會被推到
         // 整段結尾（`你好aa你好` 變成 `你好你好aa`）。
+        //
+        // 補全只依賴顯示片段與詞格；先算好，讓 `decoder` 的借用早點結束，
+        // 後面的模糊音快取才能取得 `&mut self`。
+        let (completion, _) = decoder.complete(&lattice, &display_segments);
+        let suggestion = completion.found().then(|| completion.entry.surface.clone());
         self.literal_offset = if self.literal_anchor == 0 {
             0
         } else {
@@ -2631,12 +2637,7 @@ impl Session {
             }
             self.segments = merged;
         }
-        let (completion, _) = decoder.complete(&lattice, &display_segments);
-        self.suggestion = if completion.found() {
-            Some(completion.entry.surface)
-        } else {
-            None
-        };
+        self.suggestion = suggestion;
         if let Some(edit) = self.edit {
             if edit.len > 0 && edit.start.saturating_add(edit.len) <= syllables.len() {
                 self.candidates = self.window_candidates(edit);
@@ -2779,6 +2780,23 @@ impl Session {
         if self.config.fuzzy_pairs.is_empty() {
             return Vec::new();
         }
+        let cached = self
+            .fuzzy_cache
+            .borrow()
+            .as_ref()
+            .filter(|(key, _)| key.as_slice() == readings)
+            .map(|(_, candidates)| candidates.clone());
+        if let Some(candidates) = cached {
+            return candidates;
+        }
+        let candidates = self.compute_fuzzy_candidates(readings);
+        self.fuzzy_cache
+            .borrow_mut()
+            .replace((readings.to_vec(), candidates.clone()));
+        candidates
+    }
+
+    fn compute_fuzzy_candidates(&self, readings: &[String]) -> Vec<Candidate> {
         let mut variants: Vec<Vec<String>> = vec![Vec::new()];
         for reading in readings {
             let mut alternatives = vec![reading.clone()];

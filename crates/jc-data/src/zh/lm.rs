@@ -111,13 +111,30 @@ impl Lm {
     }
 
     fn validate(&mut self) -> Result<(), ZhDataError> {
-        self.bytes_at(&self.strs);
+        let strs = std::str::from_utf8(self.bytes_at(&self.strs)).map_err(|_| {
+            ZhDataError::InvalidUtf8 {
+                what: "詞表區段"
+            }
+        })?;
         let words = self.words;
+        if self.off(0) != 0 {
+            return Err(ZhDataError::Layout("第一個詞的位移不是 0".into()));
+        }
+        if self.off(words) as usize != strs.len() {
+            return Err(ZhDataError::Layout("最後一個詞的位移不是詞表長度".into()));
+        }
         for index in 0..words {
             let start = self.off(index) as usize;
             let end = self.off(index + 1) as usize;
-            if start > end || end > self.bytes_at(&self.strs).len() {
+            if start > end || end > strs.len() {
                 return Err(ZhDataError::Layout(format!("詞 {index} 的位移超出範圍")));
+            }
+            // 整段 `strs` 已在 `parse` 驗證是 UTF-8；再確認每個詞的頭尾都
+            // 落在字元邊界，`word()` 才能安全地跳過逐次驗證。
+            if !strs.is_char_boundary(start) || !strs.is_char_boundary(end) {
+                return Err(ZhDataError::Layout(format!(
+                    "詞 {index} 的位移不在 UTF-8 邊界"
+                )));
             }
             if index > 0 && self.word(index - 1) >= self.word(index) {
                 return Err(ZhDataError::Layout("詞表未排序".into()));
@@ -148,10 +165,12 @@ impl Lm {
         &self.map[range.clone()]
     }
 
+    #[inline]
     fn off(&self, index: usize) -> u32 {
         le_u32(self.bytes_at(&self.off), index)
     }
 
+    #[inline]
     fn left_start(&self, index: usize) -> u32 {
         le_u32(self.bytes_at(&self.left_start), index)
     }
@@ -166,17 +185,25 @@ impl Lm {
         u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], 0])
     }
 
-    fn word(&self, index: usize) -> &str {
+    #[inline]
+    fn word_bytes(&self, index: usize) -> &[u8] {
         let start = self.off(index) as usize;
         let end = self.off(index + 1) as usize;
-        // 開啟時已驗證整個詞表區段是 UTF-8。
-        std::str::from_utf8(&self.map[self.strs.start + start..self.strs.start + end])
-            .expect("詞表區段已驗證")
+        &self.map[self.strs.start + start..self.strs.start + end]
     }
 
+    fn word(&self, index: usize) -> &str {
+        // SAFETY: `parse` 已驗證整個詞表區段是 UTF-8，`validate` 也確認每個
+        // 詞的頭尾都在字元邊界，所以切出來的位元組一定是合法 UTF-8。
+        unsafe { std::str::from_utf8_unchecked(self.word_bytes(index)) }
+    }
+
+    #[inline]
     fn find(&self, word: &str) -> Option<usize> {
-        let index = partition_point(self.words, |index| self.word(index) < word);
-        (index < self.words && self.word(index) == word).then_some(index)
+        // 二分搜尋只比位元組，不必每個比較都做一次 UTF-8 驗證。
+        let needle = word.as_bytes();
+        let index = partition_point(self.words, |index| self.word_bytes(index) < needle);
+        (index < self.words && self.word_bytes(index) == needle).then_some(index)
     }
 
     fn dequantize(q: u8) -> f64 {
@@ -208,26 +235,36 @@ impl Lm {
 
     /// P(w | left)；沒有這個 bigram 回傳 0。
     pub fn bi(&self, left: &str, word: &str) -> f64 {
+        self.bi_uni(left, word).0
+    }
+
+    /// 一次查 `P(w | left)` 與 `P(w)`，共用 `w` 的二分搜尋結果。
+    ///
+    /// 內插評分每次都要同時拿 bigram 與 unigram；分開呼叫會把同一個詞的
+    /// `find` 做兩次。
+    pub fn bi_uni(&self, left: &str, word: &str) -> (f64, f64) {
+        let Some(right) = self.find(word) else {
+            return (0.0, UNSEEN);
+        };
+        let p_uni = self.uni_prob(right) as f64;
         let Some(left) = self.find(left) else {
-            return 0.0;
+            return (0.0, p_uni);
         };
         let from = self.left_start(left) as usize;
         let to = self.left_start(left + 1) as usize;
         if from == to {
-            return 0.0;
+            return (0.0, p_uni);
         }
-        let Some(right) = self.find(word) else {
-            return 0.0;
-        };
         let offset = from
             + partition_point(to - from, |step| {
                 (self.right_at(from + step) as usize) < right
             });
-        if offset < to && self.right_at(offset) as usize == right {
+        let p_bi = if offset < to && self.right_at(offset) as usize == right {
             Lm::dequantize(self.bytes_at(&self.q)[offset])
         } else {
             0.0
-        }
+        };
+        (p_bi, p_uni)
     }
 
     /// 是否有以 `left` 為前詞的 bigram。
@@ -307,7 +344,7 @@ fn verify_image(path: &Path, info: &FileInfo, map: &[u8]) -> Result<(), ZhDataEr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::zh::testutil::encode_lm;
+    use crate::zh::testutil::{encode_lm, Builder};
 
     fn write_temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!("jc-data-lm-{name}-{}", std::process::id()));
@@ -365,6 +402,27 @@ mod tests {
         let bytes = encode_lm(&[("我", 0.5), ("你", 0.5)], &[("我", "你", 0.5)]);
         let path = write_temp("unsorted", &bytes);
         assert!(Lm::open(&path).is_err());
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn word_offsets_must_fall_on_utf8_boundaries() {
+        // `strs` 是合法的 "€"，但兩個詞的位移把它切成單一位元組；舊的
+        // unchecked 路徑會把半個字元當成 `&str`。
+        let mut builder = Builder::new(LM_MAGIC, LM_VERSION);
+        builder
+            .string("€")
+            .u32s(&[0, 1, 3])
+            .f32s(&[0.5, 0.5])
+            .u32s(&[0, 0, 1])
+            .bytes(&[0, 0, 0])
+            .bytes(&[255]);
+        let bytes = builder.finish();
+        let path = write_temp("bad-boundary", &bytes);
+        match Lm::open(&path) {
+            Ok(_) => panic!("詞位移不在字元邊界時要拒絕"),
+            Err(err) => assert!(matches!(err, ZhDataError::Layout(_)), "{err}"),
+        }
         std::fs::remove_file(path).ok();
     }
 
