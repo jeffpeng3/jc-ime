@@ -56,13 +56,13 @@ pub const GUID_PROFILE_JC_TSF_LEGACY: GUID =
 pub const PROFILE_DESCRIPTION: &str = "jc 注音";
 
 /// 引擎 pipe 前綴，解析後是 `jc-ime-<SID 尾段>`。
-pub const PIPE_PREFIX: &str = "jc-ime";
+pub const PIPE_PREFIX: &str = jc_windows::BASE_PIPE_NAME;
 
 /// 個人學習檔名前綴，存成 `personal.json`。
 pub const PERSONAL_FILE_PREFIX: &str = "personal";
 
-/// TIP 讀取的 pipe 覆寫變數；引擎的 `--socket` 或這個環境變數要與它對齊。
-pub const PIPE_ENV: &str = "JC_IME_PIPE";
+/// 引擎 pipe 的環境覆寫變數；與引擎共用 `jc-windows` 的常數。
+pub const PIPE_ENV: &str = jc_windows::PIPE_ENV;
 
 /// 依 SID 尾段推出引擎的 pipe 名稱，不含 `\\.\pipe\`。
 pub fn engine_pipe(rid: &str) -> String {

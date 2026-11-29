@@ -732,6 +732,13 @@ fn caret_rect(message: &UiMessage) -> Rect {
     )
 }
 
+/// 一次版面計算的結果：版面、視窗像素尺寸與螢幕位置。
+struct Placement {
+    layout: Layout,
+    size: (i32, i32),
+    position: (i32, i32),
+}
+
 /// 最近一次 `WM_PAINT` 的結果；只用在診斷 log。
 #[derive(Clone, Copy)]
 enum Paint {
@@ -861,8 +868,15 @@ impl LocalWindow {
         let caret = caret_rect(message);
         let work = work_area(caret);
         let mut dpi = self.dpi();
-        let (mut layout, mut size, mut position) =
-            self.build(&content, dpi, caret, work, px_from_dip(GAP_DIP, dpi));
+        let Some(Placement {
+            mut layout,
+            mut size,
+            mut position,
+        }) = self.build(&content, dpi, caret, work, px_from_dip(GAP_DIP, dpi))
+        else {
+            self.hide();
+            return Ok(());
+        };
 
         // 先把視窗移到插入點所在的監視器，再問那個監視器的 DPI；換監視器時版面要重算。
         // 定位一定要在 ShowWindow 之前完成，免得先出現在舊位置。
@@ -873,8 +887,18 @@ impl LocalWindow {
         let moved_dpi = self.dpi();
         if moved_dpi != dpi {
             dpi = moved_dpi;
-            (layout, size, position) =
-                self.build(&content, dpi, caret, work, px_from_dip(GAP_DIP, dpi));
+            let Some(Placement {
+                layout: rebuilt_layout,
+                size: rebuilt_size,
+                position: rebuilt_position,
+            }) = self.build(&content, dpi, caret, work, px_from_dip(GAP_DIP, dpi))
+            else {
+                self.hide();
+                return Ok(());
+            };
+            layout = rebuilt_layout;
+            size = rebuilt_size;
+            position = rebuilt_position;
             if !self.place(size, position) {
                 self.hide();
                 return Ok(());
@@ -1026,8 +1050,13 @@ impl LocalWindow {
         caret: Rect,
         work: Rect,
         gap: i32,
-    ) -> (Layout, (i32, i32), (i32, i32)) {
-        let text = self.text.as_ref().expect("Text 已建立");
+    ) -> Option<Placement> {
+        let Some(text) = self.text.as_ref() else {
+            // `present_inner` 先建立 `Text` 才呼叫這裡；真的走到這條代表狀態不一致，
+            // 記一行 log 放棄這次呈現，不要 panic 穿過 TSF 的按鍵路徑。
+            zlog!("ui: 候選窗 build 時 Text 尚未建立，略過這次呈現");
+            return None;
+        };
         let layout = candidate_layout::layout(content, |line, style| text.measure(line, style));
         let size = candidate_layout::fit_size(
             (
@@ -1037,7 +1066,11 @@ impl LocalWindow {
             work,
         );
         let position = candidate_layout::place(caret, size, work, gap);
-        (layout, size, position)
+        Some(Placement {
+            layout,
+            size,
+            position,
+        })
     }
 
     pub fn hide(&mut self) {
@@ -1179,6 +1212,17 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // `paint()`、`relayout()`、`click()` 的任何 panic 都不能穿過 USER32 邊界。
+    // 出事就記錄並交給 DefWindowProcW；fallback 自己也 panic 時回 0。
+    crate::window_guard::guard_callback(
+        "CandidateWindowProc",
+        LRESULT(0),
+        || unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+        || unsafe { window_proc_inner(hwnd, message, wparam, lparam) },
+    )
+}
+
+unsafe fn window_proc_inner(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let window = || unsafe {
         let pointer = userdata(hwnd) as *mut LocalWindow;
         pointer.as_mut()

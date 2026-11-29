@@ -7,9 +7,9 @@
 //!   也不流經 `interprocess::SecurityDescriptor::deserialize`（see [`PIPE_SDDL_TEMPLATE`]）。
 //! - **spawn 保留 jc 做法**：用 [`std::process::Command::args()`] 而不是 0c 的字串
 //!   組法，用 `CREATE_NO_WINDOW` 而不是 `DETACHED_PROCESS`（see [`spawn_engine`]）。
-//! - **pipe 名稱用現行前綴** `jc-ime-<RID>`，由 [`server_pipe`] 從 SID 尾段推導；
-//!   [`PIPE_ENV`] 可覆寫，呼叫端也能用 [`Client::with_pipe`] 指定。資料格式維持
-//!   4-byte LE + JSON。
+//! - **pipe 名稱用現行前綴** `jc-ime-<RID>`，由 [`crate::pipe::server_pipe`] 交給
+//!   `jc-windows::resolve_pipe_name()` 決定（環境變數 → 註冊機碼 → SID）；呼叫端
+//!   也能用 [`Client::with_pipe`] 指定。資料格式維持 4-byte LE + JSON。
 //! - 0c 的 `engine.json`／installer 版本目錄解析（`dll_dir`、`engine_dir`、
 //!   `programs_dir`）依重做計畫捨棄，改由 adapter 用 [`Client::set_engine_command`]
 //!   注入已解析好的引擎執行檔與 argv。
@@ -18,7 +18,6 @@
 //! 先確認另一端是否還活著；對方還活著就繼續等，整體預算用完才放棄並讓外殼
 //! 放行按鍵，不得卡住宿主。
 
-use std::env;
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -63,12 +62,12 @@ pub const RESTART_WAIT: Duration = Duration::from_secs(5);
 /// 單一訊框上限：與 `jc_proto::frame::DEFAULT_MAX_FRAME` 相同（1 MiB）。
 pub const MAX_FRAME: u32 = jc_proto::frame::DEFAULT_MAX_FRAME as u32;
 
-/// 引擎 pipe 前綴。定義在 `guids.rs`，與現行 CLSID／描述同一份來源。
-pub const PIPE_PREFIX: &str = crate::guids::PIPE_PREFIX;
+/// 引擎 pipe 前綴；與引擎共用 `jc-windows` 的預設名稱。
+pub const PIPE_PREFIX: &str = jc_windows::BASE_PIPE_NAME;
 /// 已移除舊版的前綴；只給對照用，現行 TIP 不連它。
 pub const LEGACY_PIPE_PREFIX: &str = "jc-ime";
 /// 引擎與 TIP 共用的 pipe 覆寫變數。
-pub const PIPE_ENV: &str = crate::guids::PIPE_ENV;
+pub const PIPE_ENV: &str = jc_windows::PIPE_ENV;
 
 /// 與 0c `transport_windows.go:76` 逐字相同的 SDDL；`{SID}` 由目前使用者的 SID 代入。
 ///
@@ -127,42 +126,6 @@ pub fn user_sid() -> Option<String> {
         let _ = LocalFree(Some(HLOCAL(s.0 as *mut c_void)));
         out.map(|x| x.to_lowercase())
     }
-}
-
-/// 引擎 pipe 的完整 Win32 路徑：`\\.\pipe\<name>`。
-///
-/// 現行 pipe 名稱解析：[`PIPE_ENV`]（`JC_IME_PIPE`）覆寫 > SID 最後一段
-/// （`jc-ime-<RID>`）> `jc-ime`。引擎用同一條 pipe，資料格式是 4-byte LE + JSON。
-pub fn server_pipe() -> String {
-    let override_value = env::var_os(PIPE_ENV)
-        .map(|v| v.to_string_lossy().into_owned())
-        .filter(|v| !v.trim().is_empty());
-    let has_override = override_value.is_some();
-    let override_display = override_value
-        .clone()
-        .unwrap_or_else(|| "<none>".to_string());
-
-    let sid = user_sid();
-    let rid = sid
-        .as_deref()
-        .and_then(|s| s.rsplit('-').next())
-        .filter(|rid| !rid.is_empty() && rid.bytes().all(|b| b.is_ascii_digit()))
-        .map(str::to_owned);
-
-    let name = override_value
-        .or_else(|| rid.as_deref().map(crate::guids::engine_pipe))
-        .unwrap_or_else(|| PIPE_PREFIX.to_string());
-    let full = format!(r"\\.\pipe\{name}");
-
-    zlog_always!(
-        "server_pipe: sid={} rid={} has_override={} override={} name={name} full={full}",
-        sid.as_deref().unwrap_or("<none>"),
-        rid.as_deref().unwrap_or("<none>"),
-        has_override,
-        override_display
-    );
-
-    full
 }
 
 /// 已移除舊版的管道名稱，只供對照與歷史文件使用。
@@ -233,7 +196,7 @@ impl Client {
     // 引擎管道名取自行程環境，Default 沒有額外語意，且 COM／服務端一律走 `new()`。
     #[allow(clippy::new_without_default)]
     pub fn new() -> Client {
-        Client::with_pipe(&server_pipe()).with_may_start(true)
+        Client::with_pipe(&crate::pipe::server_pipe()).with_may_start(true)
     }
 
     /// 只用指定管道（測試用），不啟動引擎。

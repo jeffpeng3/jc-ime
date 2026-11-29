@@ -32,6 +32,13 @@ pub(crate) mod ipc_retry;
 #[cfg(any(windows, test))]
 pub(crate) mod ipc_budget;
 
+/// 視窗回呼的 panic 防護（Linux 也編、也測）。
+#[cfg(any(windows, test))]
+pub(crate) mod window_guard;
+
+/// 引擎 pipe 名稱：與 `jc-windows` 共用同一份解析規則（Linux 也編、也測）。
+pub mod pipe;
+
 /// 候選窗的純版面（Linux 也編、也測）。
 pub mod candidate_layout;
 

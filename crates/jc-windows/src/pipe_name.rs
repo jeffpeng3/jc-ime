@@ -7,7 +7,7 @@
 //! 2. `HKCU\Software\jc-ime\EnginePipe`（Windows）；
 //! 3. 由目前使用者的 SID 尾段推導的 `jc-ime-<rid>`（Windows）；
 //! 4. 取不到 SID 時退回 [`BASE_PIPE_NAME`]，並在 [`ResolvedPipeName::warning`]
-//!    回報一次警告。
+//!    回報一次警告。註冊機碼讀取失敗也走同一個 `warning`。
 //!
 //! 名稱含使用者識別，避免同一台機器上兩個使用者同時登入時連到同一個引擎。
 //!
@@ -40,7 +40,7 @@ const REGISTRY_VALUE: &str = "EnginePipe";
 pub struct ResolvedPipeName {
     /// pipe 名稱，不含 `\\.\pipe\` 前綴。
     pub name: String,
-    /// 需要記錄的警告；只有取不到 SID 而退回共用名稱時才有值。
+    /// 需要記錄的警告；取不到 SID 而退回共用名稱、或註冊機碼讀取失敗時才有值。
     ///
     /// 由呼叫端決定用哪個日誌管道輸出，同一個行程應只記一次。
     pub warning: Option<String>,
@@ -104,20 +104,25 @@ pub fn choose_pipe_name(override_name: Option<&str>, sid: Option<&str>) -> Resol
 /// 行程只記一次。非 Windows 平台沒有 SID，回傳固定名稱或 [`PIPE_ENV`] 的覆寫
 /// 值，且不帶警告。
 pub fn resolve_pipe_name() -> ResolvedPipeName {
-    let override_name = env_override().or_else(registry_override);
+    let (override_name, registry_warning) = match env_override() {
+        Some(name) => (Some(name), None),
+        None => registry_override(),
+    };
 
     #[cfg(windows)]
-    {
-        choose_pipe_name(override_name.as_deref(), current_user_sid().as_deref())
-    }
+    let mut resolved = choose_pipe_name(override_name.as_deref(), current_user_sid().as_deref());
 
     #[cfg(not(windows))]
-    {
-        ResolvedPipeName {
-            name: override_name.unwrap_or_else(|| BASE_PIPE_NAME.to_string()),
-            warning: None,
-        }
+    let mut resolved = ResolvedPipeName {
+        name: override_name.unwrap_or_else(|| BASE_PIPE_NAME.to_string()),
+        warning: None,
+    };
+
+    // 取不到 SID 的警告優先：那個情況會退回共用名稱，影響比機碼讀取失敗大。
+    if resolved.warning.is_none() {
+        resolved.warning = registry_warning;
     }
+    resolved
 }
 
 /// 目前使用者的 SID 字串（`S-1-5-21-…-1001`）；取不到回 `None`。
@@ -206,12 +211,15 @@ fn env_override() -> Option<String> {
     }
 }
 
-/// 讀 `HKCU\Software\jc-ime\EnginePipe`；沒有設定回 `None`。
+/// 讀 `HKCU\Software\jc-ime\EnginePipe`；沒有設定回 `(None, None)`。
+///
+/// 沒有權限、型別不對或其他讀取錯誤回 `(None, Some(警告))`；呼叫端照常退回
+/// SID 推導，但把原因寫進 log。
 #[cfg(windows)]
-fn registry_override() -> Option<String> {
+fn registry_override() -> (Option<String>, Option<String>) {
     use std::ffi::c_void;
 
-    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
 
     let key = wide(REGISTRY_KEY);
@@ -231,24 +239,36 @@ fn registry_override() -> Option<String> {
             &mut size,
         )
     };
-    if status != ERROR_SUCCESS || size < 2 {
-        return None;
+    if status != ERROR_SUCCESS {
+        // 沒設值是最常見的情況，不當成錯誤；其他錯誤要留下原因。
+        if status == ERROR_FILE_NOT_FOUND {
+            return (None, None);
+        }
+        return (
+            None,
+            Some(format!(
+                "讀取 HKCU\\{REGISTRY_KEY}\\{REGISTRY_VALUE} 失敗（Win32 錯誤 {status}），改用 SID 推導的 pipe 名稱"
+            )),
+        );
+    }
+    if size < 2 {
+        return (None, None);
     }
 
     let units = (size as usize / 2).saturating_sub(1).min(buffer.len());
     let text = String::from_utf16_lossy(&buffer[..units]);
     let text = text.trim_matches('\0').trim();
     if text.is_empty() {
-        None
+        (None, None)
     } else {
-        Some(text.to_string())
+        (Some(text.to_string()), None)
     }
 }
 
 /// 非 Windows 平台沒有註冊機碼覆寫。
 #[cfg(not(windows))]
-fn registry_override() -> Option<String> {
-    None
+fn registry_override() -> (Option<String>, Option<String>) {
+    (None, None)
 }
 
 /// 把字串轉成 NUL 結尾的 UTF-16。
