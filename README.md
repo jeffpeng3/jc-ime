@@ -32,7 +32,7 @@ x64 MSI 可安裝；M6 的設定程式與安裝器完成，更新器不做。逐
 
 | Crate | 內容 |
 |---|---|
-| `jc-core` | 鍵序列、注音音節與鍵盤、lattice／Viterbi、注音解碼、日文輸入與解碼、Mixed 路由、session、神經 runtime、輸出 |
+| `jc-core` | 鍵序列、注音音節與鍵盤、候選詞格與解碼、注音解碼、日文輸入與解碼、Mixed 路由、session、神經 runtime、輸出 |
 | `jc-data` | 日文 `0CJADIC` pack v1／v2 與注音 `lexicon.bin`／`lm.bin` 的零拷貝讀取、manifest 驗證 |
 | `jc-model` | 推論接線：manifest、tokenizer、candle reranker、注音選字（Q8_0）與 Jinen |
 | `jc-proto` | 引擎與 wrapper 的 v3 訊框、請求／回應、版本握手、候選明細 |

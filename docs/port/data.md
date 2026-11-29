@@ -84,19 +84,16 @@ jc-cli data verify <root> --manifest <root>/manifest.json
 `schema` 是硬界線；`version` 只記錄與顯示，不參與比對。`settings.json` 的
 `schema`（目前 3）另由 `jc-settings` 判定，較新或損毀時唯讀，不擋引擎啟動。
 
-## 下載
+## 下載項狀態
 
-`data status` 與 `data download` 處理 manifest 中 `shipped: false` 且帶 `url` 的
-項目：
+`data status` 處理 manifest 中 `shipped: false` 的項目：
 
 ```sh
 jc-cli data status <root> --manifest <root>/manifest.json
-jc-cli data download <root> --manifest <root>/manifest.json
 ```
 
 - `status` 實際計算 SHA-256，狀態為已存在／缺少／大小不符／雜湊不符；缺少下載項
   不算錯誤。
-- `download` 先寫 `<檔名>.part`，以 `Range` 續傳；伺服器忽略 Range 時從 0 重下。
-  完成後 `sync_all` 再改名。大小或雜湊不符會刪掉 `.part`，不留半個正式檔。
-- 進度寫 stderr，`--quiet` 關閉。沒有 manifest 時兩個子命令都直接失敗。
-- 目前 catalog 沒有下載項；工具保留給日後需要另外散布的權重。
+- 目前 catalog 的 13 個檔案全部 `shipped: true` 且沒有 `url`，所以沒有下載子命令；
+  舊的 `data download` 已移除。
+- 進度與續傳只屬於已移除的下載流程，不再有 `.part` 或 HTTP 路徑。

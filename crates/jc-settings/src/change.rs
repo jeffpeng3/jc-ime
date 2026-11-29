@@ -1,16 +1,12 @@
 //! 在讀改寫流程裡套用多個設定鍵。
 //!
-//! 對照前身 `internal/settings/change.go`。前身用檔案鎖序列化 `0c-update set`
-//! 與引擎的寫入；本 crate 不含跨 process 的鎖，呼叫端必須自己在
-//! `<資料根目錄>/update/settings-write.lock` 上互斥。
+//! 對照前身 `internal/settings/change.go`。設定檔的單一 writer 是設定 UI；
+//! 本 crate 不含跨 process 的鎖，也不提供未實作的鎖檔契約。
 
 use std::path::Path;
 
 use crate::paths;
 use crate::settings::{read, save, Settings, SettingsError};
-
-/// 讀改寫設定檔時應持有的鎖檔名（放在資料根目錄的 `update` 目錄）。
-pub const WRITE_LOCK: &str = "settings-write.lock";
 
 /// 讀出設定檔，依序套用鍵值，有改變才存檔；回傳是否寫了檔案。
 ///

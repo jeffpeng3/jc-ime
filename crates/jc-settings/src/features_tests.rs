@@ -106,7 +106,6 @@ fn test_choice_settings_defaults_and_persist() {
         ("candidate-cursor", "after", "before"),
         ("candidate-layout", "vertical", "grid"),
         ("emoji-shortcut", "equals", "off"),
-        ("keyboard-layout", "standard", "hsu"),
         ("selection-keys", "1234567890", "asdfghjkl;"),
         ("toggle-key", "right", "left"),
         ("mode-memory", "native", "shared"),
@@ -434,9 +433,12 @@ fn test_language_migration_and_projection() {
     assert_eq!(settings.ja_input_method, crate::JA_INPUT_ROMAJI);
     assert_eq!(settings.selection, crate::STATISTICAL);
     assert!(settings.punctuation);
-    assert_eq!(settings.keyboard_layout, crate::LAYOUT_HSU);
     save(&path, &settings).expect("存檔");
     let text = read_text(&path);
+    assert!(
+        !text.contains("keyboard_layout"),
+        "退休的鍵盤排列不寫回：{text}"
+    );
     for want in [
         "\"primary_language\": \"ja\"",
         "\"ja_input_method\": \"romaji\"",

@@ -135,7 +135,7 @@ impl Default for ConnectionMatrix {
 
 /// 建立與評分詞格時使用的成本設定。
 ///
-/// 這個型別同時是 [`crate::lattice::Lattice::build`] 的 `ctx` 與 Viterbi 的
+/// 這個型別同時是 [`crate::lattice::Lattice::build`] 的 `ctx` 與解碼器的
 /// 評分器，讓建邊與解碼使用同一組數字。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScoreContext {

@@ -13,7 +13,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::profile_rules::{feature_label, lookup_rule, rule_value_label};
-use crate::settings::{on_off, SetError, Settings, SettingsError, LAYOUT_STANDARD};
+use crate::settings::{on_off, SetError, Settings, SettingsError};
 
 /// 由輸入習慣管理的設定鍵。
 ///
@@ -348,10 +348,9 @@ impl Settings {
     }
 
     /// 這個風格能不能套用在目前的鍵盤排列上。
-    pub fn profile_availability(&self, profile: &Profile) -> Result<(), String> {
-        if self.keyboard_layout != LAYOUT_STANDARD && profile.rules != inputstyle_default_rules() {
-            return Err("此風格目前支援標準注音排列；請先在「鍵盤與符號」選擇標準排列".to_string());
-        }
+    ///
+    /// 注音鍵盤固定標準大千，所有風格都可套用。
+    pub fn profile_availability(&self, _profile: &Profile) -> Result<(), String> {
         Ok(())
     }
 

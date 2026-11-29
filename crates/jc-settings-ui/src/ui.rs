@@ -202,16 +202,12 @@ fn header(view: &SettingsView, cx: &App) -> impl IntoElement {
 }
 
 fn zh_page(this: &Entity<SettingsView>, view: &SettingsView) -> SettingPage {
-    let fuzzy_items = options::FUZZY
-        .iter()
-        .map(|opt| option_item(this, view, opt));
     let model_items = options::ZH.iter().map(|opt| option_item(this, view, opt));
 
     SettingPage::new("注音")
         .default_open(true)
         .resettable(false)
-        .description("大千注音輸入：模糊音、學習與選字模型。")
-        .group(SettingGroup::new().title("模糊音").items(fuzzy_items))
+        .description("大千注音輸入：學習與選字模型。")
         .group(SettingGroup::new().title("學習與選字").items(model_items))
 }
 

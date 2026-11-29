@@ -38,21 +38,6 @@ pub struct Opt {
     pub kind: Kind,
 }
 
-const FUZZY_CHOICES: &[Choice] = &[
-    Choice {
-        value: "off",
-        label: "不啟用",
-    },
-    Choice {
-        value: "select",
-        label: "只在選字時",
-    },
-    Choice {
-        value: "auto",
-        label: "自動",
-    },
-];
-
 const SELECTION_CHOICES: &[Choice] = &[
     Choice {
         value: NEURAL,
@@ -76,34 +61,6 @@ const JA_NEURAL_CHOICES: &[Choice] = &[
     Choice {
         value: JA_NEURAL_OFF,
         label: "關閉",
-    },
-];
-
-/// 注音分頁：模糊音。
-pub const FUZZY: [Opt; 4] = [
-    Opt {
-        key: "fuzzy-z-zh",
-        title: "ㄗ／ㄓ 不分",
-        help: "打 ㄗ 也能選到 ㄓ 的字，只在需要時放寬。",
-        kind: Kind::Choice(FUZZY_CHOICES),
-    },
-    Opt {
-        key: "fuzzy-c-ch",
-        title: "ㄘ／ㄔ 不分",
-        help: "打 ㄘ 也能選到 ㄔ 的字。",
-        kind: Kind::Choice(FUZZY_CHOICES),
-    },
-    Opt {
-        key: "fuzzy-s-sh",
-        title: "ㄙ／ㄕ 不分",
-        help: "打 ㄙ 也能選到 ㄕ 的字。",
-        kind: Kind::Choice(FUZZY_CHOICES),
-    },
-    Opt {
-        key: "fuzzy-en-eng",
-        title: "ㄣ／ㄥ 不分",
-        help: "不打韻尾差異也能選字，適合快速輸入。",
-        kind: Kind::Choice(FUZZY_CHOICES),
     },
 ];
 
@@ -233,12 +190,7 @@ mod tests {
     #[test]
     fn test_every_option_exists_in_jc_settings() {
         let keys = jc_settings::keys();
-        for opt in FUZZY
-            .iter()
-            .chain(ZH.iter())
-            .chain(JA.iter())
-            .chain(INPUT.iter())
-        {
+        for opt in ZH.iter().chain(JA.iter()).chain(INPUT.iter()) {
             assert!(
                 keys.contains_key(opt.key),
                 "{} 不是 jc-settings 認得的設定鍵",
@@ -258,12 +210,7 @@ mod tests {
     #[test]
     fn test_default_label_is_never_empty() {
         let defaults = Settings::default_for_platform("linux");
-        for opt in FUZZY
-            .iter()
-            .chain(ZH.iter())
-            .chain(JA.iter())
-            .chain(INPUT.iter())
-        {
+        for opt in ZH.iter().chain(JA.iter()).chain(INPUT.iter()) {
             assert!(
                 !default_label(opt, &defaults).is_empty(),
                 "{} 沒有預設值標記",
@@ -276,12 +223,7 @@ mod tests {
     #[test]
     fn test_description_puts_default_on_its_own_line() {
         let defaults = Settings::default_for_platform("linux");
-        for opt in FUZZY
-            .iter()
-            .chain(ZH.iter())
-            .chain(JA.iter())
-            .chain(INPUT.iter())
-        {
+        for opt in ZH.iter().chain(JA.iter()).chain(INPUT.iter()) {
             let description = description(opt, &defaults);
             let expected = format!("{}\n預設值：{}", opt.help, default_label(opt, &defaults));
             assert_eq!(description, expected, "{} 的說明排版不符合預期", opt.key);
@@ -348,12 +290,7 @@ mod tests {
             "ja-ambiguous",
             "mode-memory",
         ];
-        for opt in FUZZY
-            .iter()
-            .chain(ZH.iter())
-            .chain(JA.iter())
-            .chain(INPUT.iter())
-        {
+        for opt in ZH.iter().chain(JA.iter()).chain(INPUT.iter()) {
             assert!(!retired.contains(&opt.key), "{} 已從 UI 移除", opt.key);
         }
     }
@@ -361,12 +298,7 @@ mod tests {
     #[test]
     fn test_choice_values_are_accepted_by_settings() {
         let keys = jc_settings::keys();
-        for opt in FUZZY
-            .iter()
-            .chain(ZH.iter())
-            .chain(JA.iter())
-            .chain(INPUT.iter())
-        {
+        for opt in ZH.iter().chain(JA.iter()).chain(INPUT.iter()) {
             let Kind::Choice(choices) = &opt.kind else {
                 continue;
             };

@@ -89,6 +89,8 @@ pub fn load_personal(dir: &Path) -> Result<jc_core::personal::PersonalStore, Cli
 }
 
 /// 把個人化學習資料寫回使用者資料目錄。
+///
+/// 評測與互動模式專用；產品路徑只有 `jc-engine` 可寫 `personal.json`。
 pub fn save_personal(dir: &Path, store: &jc_core::personal::PersonalStore) -> Result<(), CliError> {
     let path = dir.join(PERSONAL_FILE);
     store

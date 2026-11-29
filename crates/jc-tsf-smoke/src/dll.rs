@@ -15,7 +15,7 @@ use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use crate::error::SmokeError;
 use crate::report;
 
-/// 預設的 DLL 檔名；找不到同目錄的檔案時交給 `LoadLibraryW` 的搜尋路徑。
+/// 預設的 DLL 檔名；只接受執行檔同目錄的路徑。
 pub const DLL_NAME: &str = "jc-tsf.dll";
 
 /// 指定 DLL 路徑的環境變數。
@@ -115,42 +115,96 @@ impl Drop for Library {
 
 /// 決定要載入哪一個 DLL。
 ///
-/// 順序：`--dll`／位置參數 → 環境變數 [`DLL_ENV`] → 執行檔同目錄 → 交給
-/// `LoadLibraryW` 的標準搜尋路徑（目前目錄與 `PATH`）。
-pub fn resolve_path(explicit: Option<&str>) -> PathBuf {
+/// 順序：`--dll`／位置參數 → 環境變數 [`DLL_ENV`] → 執行檔同目錄的完整路徑。
+/// 找不到同目錄的檔案就回 [`SmokeError::MissingDll`]；不回裸檔名，避免
+/// `LoadLibraryW` 搜尋目前工作目錄造成側載。
+pub fn resolve_path(explicit: Option<&str>) -> Result<PathBuf, SmokeError> {
+    resolve(
+        explicit.map(PathBuf::from),
+        std::env::var_os(DLL_ENV).map(PathBuf::from),
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf)),
+    )
+}
+
+/// [`resolve_path`] 的純函式版本，供測試注入執行檔目錄與環境變數。
+fn resolve(
+    explicit: Option<PathBuf>,
+    from_env: Option<PathBuf>,
+    exe_dir: Option<PathBuf>,
+) -> Result<PathBuf, SmokeError> {
     if let Some(path) = explicit {
-        return PathBuf::from(path);
+        return Ok(path);
     }
-    if let Some(path) = std::env::var_os(DLL_ENV) {
-        return PathBuf::from(path);
+    if let Some(path) = from_env {
+        return Ok(path);
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(directory) = exe.parent() {
-            let beside = directory.join(DLL_NAME);
-            if beside.is_file() {
-                return beside;
-            }
+    if let Some(directory) = exe_dir {
+        let beside = directory.join(DLL_NAME);
+        if beside.is_file() {
+            return Ok(beside);
         }
     }
-    PathBuf::from(DLL_NAME)
+    Err(SmokeError::MissingDll)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("jc-tsf-smoke-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn explicit_path_wins() {
         assert_eq!(
-            resolve_path(Some(r"C:\tmp\jc-tsf.dll")),
+            resolve_path(Some(r"C:\tmp\jc-tsf.dll")).unwrap(),
             PathBuf::from(r"C:\tmp\jc-tsf.dll")
         );
     }
 
     #[test]
-    fn default_is_dll_name() {
-        // 沒有參數、沒有環境變數時，最差也會回到裸檔名讓 LoadLibraryW 自己找。
-        let path = resolve_path(None);
-        assert!(path.ends_with(DLL_NAME));
+    fn env_path_is_used_before_exe_directory() {
+        let exe_dir = temp_dir("env-exe");
+        fs::write(exe_dir.join(DLL_NAME), b"dll").unwrap();
+        assert_eq!(
+            resolve(
+                None,
+                Some(PathBuf::from(r"C:\custom\jc-tsf.dll")),
+                Some(exe_dir.clone())
+            )
+            .unwrap(),
+            PathBuf::from(r"C:\custom\jc-tsf.dll")
+        );
+        fs::remove_dir_all(&exe_dir).ok();
+    }
+
+    #[test]
+    fn finds_dll_beside_the_executable() {
+        let dir = temp_dir("beside");
+        fs::write(dir.join(DLL_NAME), b"dll").unwrap();
+        let path = resolve(None, None, Some(dir.clone())).unwrap();
+        assert_eq!(path, dir.join(DLL_NAME));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn missing_dll_is_an_error_not_a_bare_name() {
+        let dir = temp_dir("missing");
+        let error = resolve(None, None, Some(dir.clone())).unwrap_err();
+        assert!(matches!(error, SmokeError::MissingDll), "{error}");
+        let text = error.to_string();
+        assert!(
+            text.contains("同目錄"),
+            "錯誤要說明找不到同目錄 DLL：{text}"
+        );
+        assert!(text.contains("--dll"), "錯誤要提示改用 --dll：{text}");
+        fs::remove_dir_all(&dir).ok();
     }
 }

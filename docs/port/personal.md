@@ -4,6 +4,9 @@
 `%LOCALAPPDATA%\jc-ime\personal.json`，可用 `--personal-dir` 改。內容是注音、日文
 與英文共用的學習紀錄，不進資料包 manifest。
 
+`personal.json` 只有 engine 可寫，其他程式只讀。不加跨行程鎖，單一 writer 就是
+互斥契約；寫入維持原子替換，暫存名含 pid 與序號，避免同目錄撞名。
+
 ## 資料格式
 
 JSON、snake_case、`format = 1`。讀到較新的格式回 `PersonalError::NewerFormat`，

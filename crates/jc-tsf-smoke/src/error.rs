@@ -18,6 +18,9 @@ pub enum SmokeError {
         /// Win32 錯誤碼（十六進位）與系統訊息。
         code: String,
     },
+    /// 找不到執行檔同目錄的 `jc-tsf.dll`。
+    #[error("找不到 jc-tsf.dll：請把 DLL 放在 jc-tsf-smoke.exe 同目錄，或用 --dll 指定完整路徑")]
+    MissingDll,
     /// 找不到 DLL 的匯出函式。
     #[error("找不到匯出 {0}")]
     MissingExport(&'static str),

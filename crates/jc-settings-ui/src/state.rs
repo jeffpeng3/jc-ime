@@ -378,9 +378,8 @@ mod tests {
     /// UI 顯示的每個欄位都要等於平台預設值。
     fn assert_matches_defaults(view: &SettingsView) {
         let defaults = Settings::default_for_platform(view.goos);
-        for opt in crate::options::FUZZY
+        for opt in crate::options::ZH
             .iter()
-            .chain(crate::options::ZH.iter())
             .chain(crate::options::JA.iter())
             .chain(crate::options::INPUT.iter())
         {

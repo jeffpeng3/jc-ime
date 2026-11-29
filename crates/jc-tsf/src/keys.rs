@@ -1043,57 +1043,32 @@ mod tests {
     }
 
     #[test]
-    fn composition_start_keys_follow_layout() {
-        // 標準排列維持原本的集合（= 由 Emoji 設定決定，不在集合裡）。
+    fn composition_start_keys_use_standard_layout() {
+        // 標準大千：= 由 Emoji 設定決定，不在集合裡。
         for key in ["a", "1", "2", "5", "8", "9", "0", ",", "'", "<", "`"] {
-            assert!(starts_composition(Layout::Standard, key), "{key}");
+            assert!(starts_composition(key), "{key}");
         }
         for key in ["3", "4", "6", "7", "=", "A", "@"] {
-            assert!(!starts_composition(Layout::Standard, key), "{key}");
+            assert!(!starts_composition(key), "{key}");
         }
-        // 倚天 41 鍵（#83）：7 8 9 0 = ' 是注音、\ 是頓號；1–4 是聲調、5 6 不是注音鍵，交還宿主。
-        for key in [
-            "a", "7", "8", "9", "0", "=", "'", ";", ",", ".", "/", "-", "\\", "<", "`",
-        ] {
-            assert!(starts_composition(Layout::ETen, key), "{key}");
-        }
-        // 核心標點表的每個鍵兩種排列都要交給核心：\ 頓號（#24）、& 全形＆（#46）、^ 刪節號、_ 破折號（#118）。
+        // 核心標點表的每個鍵都要交給核心：\ 頓號（#24）、& 全形＆（#46）、^ 刪節號、_ 破折號（#118）。
         for key in [
             "<", ">", "?", ":", "\"", "!", "~", "[", "]", "{", "}", "\\", "(", ")", "&", "^", "_",
         ] {
-            assert!(starts_composition(Layout::Standard, key), "{key}");
-            assert!(starts_composition(Layout::ETen, key), "{key}");
-        }
-        for key in ["1", "2", "3", "4", "5", "6", "A", "@"] {
-            assert!(!starts_composition(Layout::ETen, key), "{key}");
+            assert!(starts_composition(key), "{key}");
         }
         // 聲調鍵（#135）另依設定，不在固定集合裡。
         for key in ["3", "4", "6", "7"] {
-            assert!(
-                tone_key(Layout::Standard, key) && !starts_composition(Layout::Standard, key),
-                "{key}"
-            );
-        }
-        for key in ["1", "2", "3", "4"] {
-            assert!(
-                tone_key(Layout::ETen, key) && !starts_composition(Layout::ETen, key),
-                "{key}"
-            );
+            assert!(tone_key(key) && !starts_composition(key), "{key}");
         }
         for key in ["1", "2", "5", " ", "a"] {
-            assert!(!tone_key(Layout::Standard, key), "{key}");
-        }
-        for key in ["5", "6", "7", " ", "a"] {
-            assert!(!tone_key(Layout::ETen, key), "{key}");
+            assert!(!tone_key(key), "{key}");
         }
         // 只有答案不同的鍵要查排列。
         for c in (0x21u8..0x7f).map(|b| (b as char).to_string()) {
-            let differs = starts_composition(Layout::Standard, &c)
-                != starts_composition(Layout::ETen, &c)
-                || tone_key(Layout::Standard, &c) != tone_key(Layout::ETen, &c);
             assert!(
-                !differs || layout_dependent(&c),
-                "{c} 的答案依排列而不同，必須查排列"
+                !(starts_composition(&c) && tone_key(&c)),
+                "{c} 不能同時是開始鍵與聲調鍵"
             );
         }
         assert!(layout_dependent("=") && layout_dependent("q") && layout_dependent("a"));
@@ -1325,39 +1300,27 @@ mod tests {
     }
 }
 
-/// 引擎載入的鍵盤排列（health 的 keyboard_layout，#83）：只給沒有回報 idle_keys 的舊引擎推算閒置按鍵（#183 起由引擎回報）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Layout {
-    Standard,
-    ETen,
-}
-
-/// 空組字時可接受的字元，依鍵盤排列。大寫／其他 ASCII 須在 TestKeyDown
-/// 就放行；某些宿主在 Test 回報吃鍵後，會忽略 OnKeyDown 的 handled=false。聲調鍵另由 tone_key 依設定決定（#135）。
-/// 標準排列的 = 由 Emoji 設定決定（呼叫端處理）。倚天 41 鍵的 = 是 ㄦ、7 是 ㄑ，1–4 是聲調、5 6 不是注音鍵，
-/// ' 是 ㄘ（#83）。標點要跟核心的標點表（core/layout）一致，否則沒在打字時會直接交給應用程式打出半形：
-/// \ 是頓號（#24）、& 是全形＆（#46）、^ 是「……」、_ 是「——」（#118），兩種排列都一樣。
-pub fn starts_composition(layout: Layout, key: &str) -> bool {
-    let keys = match layout {
-        Layout::Standard => "`abcdefghijklmnopqrstuvwxyz125890,.;/-<>?:\"!~[]{}'\\()&^_",
-        Layout::ETen => "`abcdefghijklmnopqrstuvwxyz7890,.;/-='\\<>?:\"!~[]{}()&^_",
-    };
+/// 空組字時可接受的字元；注音鍵盤固定標準大千。大寫／其他 ASCII 須在
+/// TestKeyDown 就放行；某些宿主在 Test 回報吃鍵後，會忽略 OnKeyDown 的
+/// handled=false。聲調鍵另由 tone_key 依設定決定（#135）。
+/// 標準排列的 = 由 Emoji 設定決定（呼叫端處理）。
+/// 標點要跟核心的標點表（core/layout）一致，否則沒在打字時會直接交給應用程式打出半形：
+/// \ 是頓號（#24）、& 是全形＆（#46）、^ 是「……」、_ 是「——」（#118）。
+pub fn starts_composition(key: &str) -> bool {
+    let keys = "`abcdefghijklmnopqrstuvwxyz125890,.;/-<>?:\"!~[]{}'\\()&^_";
     key.len() == 1 && keys.contains(key)
 }
 
-/// 聲調鍵（不含空白的一聲）：標準排列 3 4 6 7、倚天 1 2 3 4。沒在組字時要不要交給引擎依引擎回報（#135、#175，
+/// 聲調鍵（不含空白的一聲）：標準排列 3 4 6 7。沒在組字時要不要交給引擎依引擎回報（#135、#175，
 /// 見 session::idle_tone_keys），不在 starts_composition 的固定集合裡。
-pub fn tone_key(layout: Layout, key: &str) -> bool {
-    let keys = match layout {
-        Layout::Standard => "3467",
-        Layout::ETen => "1234",
-    };
+pub fn tone_key(key: &str) -> bool {
+    let keys = "3467";
     key.len() == 1 && keys.contains(key)
 }
 
-/// 沒在組字時答案依排列或設定而不同的鍵，照引擎回報的 idle_keys 決定（session::idle_key，依連線快取，不每鍵往返）：
-/// 6 是標準排列的 ˊ、倚天不是注音鍵（#135）；許氏的數字、- / 與 q 都不是注音鍵，交還宿主（#183）；= 看 Emoji 設定。
-/// 小寫字母也在內：之後的排列不一定每個字母都用到。其他鍵（Shift＋字母、, . ; ' 與 Shift 標點）三種排列答案相同，
+/// 沒在組字時答案依設定而不同的鍵，照引擎回報的 idle_keys 決定（session::idle_key，依連線快取，不每鍵往返）：
+/// 6 是標準排列的 ˊ（#135）；= 看 Emoji 設定。
+/// 小寫字母也在內：之後的排列不一定每個字母都用到。其他鍵（Shift＋字母、, . ; ' 與 Shift 標點）
 /// 照 starts_composition 的固定集合；中英混打時引擎雖然也收 Shift＋字母與 @，外殼照舊交給應用程式。
 pub fn layout_dependent(key: &str) -> bool {
     key.len() == 1 && (key.as_bytes()[0].is_ascii_lowercase() || "1234567890=-/".contains(key))

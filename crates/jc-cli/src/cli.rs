@@ -274,15 +274,6 @@ pub enum Command {
         /// 輸出 JSON。
         json: bool,
     },
-    /// 下載 manifest 的 `shipped: false` 項目。
-    DataDownload {
-        /// 資料根目錄。
-        root: PathBuf,
-        /// manifest 路徑；未指定時讀 `<root>/manifest.json`。
-        manifest: Option<PathBuf>,
-        /// 不印進度。
-        quiet: bool,
-    },
     /// 研究用：把一段拉丁輸入切成羅馬字與注音，並量測逐鍵延遲。
     MixedSplit {
         /// 要切分的輸入；`--keys` 可重複指定。
@@ -1176,7 +1167,7 @@ fn parse_bench(args: &[String]) -> Result<Command, CliError> {
 fn parse_data(args: &[String]) -> Result<Command, CliError> {
     let Some(kind) = args.first().map(String::as_str) else {
         return Err(CliError::Usage(
-            "data 需要 manifest、verify、status 或 download".to_string(),
+            "data 需要 manifest、verify 或 status".to_string(),
         ));
     };
     let rest = &args[1..];
@@ -1245,20 +1236,12 @@ fn parse_data(args: &[String]) -> Result<Command, CliError> {
                 json,
             })
         }
-        "download" => {
-            if out.is_some() || version.is_some() || json {
-                return Err(CliError::Usage(
-                    "data download 只接受 --manifest 與 --quiet".to_string(),
-                ));
-            }
-            Ok(Command::DataDownload {
-                root,
-                manifest,
-                quiet,
-            })
-        }
+        "download" => Err(CliError::Usage(
+            "data download 已移除：manifest 的檔案全部隨安裝包散布，不需要下載；可用 data status 查狀態"
+                .to_string(),
+        )),
         other => Err(CliError::Usage(format!(
-            "data 只支援 manifest、verify、status 或 download，收到 {other}"
+            "data 只支援 manifest、verify 或 status，收到 {other}"
         ))),
     }
 }
@@ -1498,11 +1481,6 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
             manifest,
             json,
         } => crate::download_cmd::status(root, manifest.as_deref(), *json, out),
-        Command::DataDownload {
-            root,
-            manifest,
-            quiet,
-        } => crate::download_cmd::download(root, manifest.as_deref(), *quiet, out),
     }
 }
 
@@ -1528,8 +1506,7 @@ pub fn usage() -> String {
          jc-cli command <symbol_menu|emoji_palette>\n\n\
          jc-cli data manifest <root> [--out <manifest.json>] [--version <標籤>]\n  \
          jc-cli data verify <root> [--manifest <manifest.json>] [--json]\n  \
-         jc-cli data status <root> [--manifest <manifest.json>] [--json]\n  \
-         jc-cli data download <root> [--manifest <manifest.json>] [--quiet]\n\n\
+         jc-cli data status <root> [--manifest <manifest.json>] [--json]\n\n\
          --backend 只接受 candle；ORT 已移除，其他值會直接報錯。\n\
          --testdata 預設讀 JC_TESTDATA，再退回 /mnt/work/jc/jc-ime-data/0c-testdata。\n\
          --corpus 是 ja/ 目錄裡的題庫名稱；目錄下每份題庫 json 都會被掃到。\n\
@@ -1549,8 +1526,7 @@ pub fn usage() -> String {
          data manifest 會實際算大小與 SHA-256；下載項不存在就略過，隨附檔缺少則失敗。\n\
          data verify 逐檔檢查存在、大小與 SHA-256；缺少隨附檔或內容不符會回傳非零。\n\
          data status 只查下載項（shipped: false），列出已存在、缺少或雜湊不符。\n\
-         data download 從 manifest 的 url 下載缺少的下載項，支援 .part 續傳；\n\
-         進度寫 stderr，--quiet 關閉。缺少下載項不影響引擎啟動，只會降級。\n",
+         資料包完整隨安裝包散布，沒有下載子命令。缺少下載項不影響引擎啟動，只會降級。\n",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -2138,7 +2114,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_data_status_and_download() {
+    fn parses_data_status() {
         assert_eq!(
             parse(&args(&[
                 "data",
@@ -2155,27 +2131,12 @@ mod tests {
                 json: true,
             }
         );
-        assert_eq!(
-            parse(&args(&["data", "download", "/data/root", "--quiet"])).unwrap(),
-            Command::DataDownload {
-                root: PathBuf::from("/data/root"),
-                manifest: None,
-                quiet: true,
-            }
-        );
-        assert_eq!(
-            parse(&args(&["data", "download", "/data/root"])).unwrap(),
-            Command::DataDownload {
-                root: PathBuf::from("/data/root"),
-                manifest: None,
-                quiet: false,
-            }
-        );
         // 旗標只在對應的子命令有效。
         assert!(parse(&args(&["data", "status", "/data", "--quiet"])).is_err());
-        assert!(parse(&args(&["data", "download", "/data", "--json"])).is_err());
-        assert!(parse(&args(&["data", "download", "/data", "--out", "/tmp/x"])).is_err());
         assert!(parse(&args(&["data", "nope", "/data"])).is_err());
+        // download 子命令已移除。
+        assert!(parse(&args(&["data", "download", "/data/root"])).is_err());
+        assert!(parse(&args(&["data", "download", "/data/root", "--quiet"])).is_err());
     }
 
     #[test]

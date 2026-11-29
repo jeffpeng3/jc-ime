@@ -14,7 +14,10 @@
 //! `collect` 寫出 `target/jinen-gate/<corpus>.json`；`sweep` 讀回三份結果，
 //! 只用輸入側訊號掃門檻。門檻在每組題庫的 dev 半邊挑選，holdout 半邊只
 //! 回報、不參與選擇；用答案逐題挑最好結果的數字另外標成「上限參考」。
+//! 驗收門檻預設保留 86.0／71.4／64.0，可用題庫目錄的
+//! `jinen-gate.manifest.json` 個別覆寫；空題庫一律失敗。
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -32,6 +35,8 @@ const DEFAULT_DATA_ROOT: &str = "/mnt/work/jc/jc-ime-data";
 const DEFAULT_MODEL_DATA: &str = "/mnt/work/jc/jc-ime-data/models/external";
 /// 預設輸出目錄。
 const DEFAULT_OUT_DIR: &str = "target/jinen-gate";
+/// 題庫目錄內的門檻 manifest；沒有這個檔案時使用內建預設值。
+const REQUIREMENTS_FILE: &str = "jinen-gate.manifest.json";
 
 #[derive(Debug, Clone)]
 enum Mode {
@@ -241,6 +246,12 @@ fn collect(args: &Args) -> Result<(), String> {
         Some(limit) => &corpus.items[..limit.min(corpus.items.len())],
         None => &corpus.items[..],
     };
+    if items.is_empty() {
+        return Err(format!(
+            "題庫 {} 沒有題目：不能回報通過",
+            corpus_path.display()
+        ));
+    }
 
     let mut rows = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
@@ -658,12 +669,50 @@ const CORPORA: [&str; 3] = ["modern-500", "hard-cases", "ajimee-200"];
 const SAFETY_MARGIN: f64 = 4.0;
 
 /// 驗收要求（沿用 `jinen-gating` 的現況值：三組都不得低於目前門檻組合）。
-fn requirement(name: &str) -> f64 {
+///
+/// manifest 可以覆寫個別題庫；沒有覆寫時保留這些預設值。
+fn default_requirement(name: &str) -> f64 {
     match name {
         "modern-500" => 86.0,
         "hard-cases" => 71.4,
         _ => 64.0,
     }
+}
+
+/// 從題庫目錄的 manifest 讀驗收門檻。
+///
+/// 檔案不存在時回傳空表，全部使用 [`default_requirement`]；檔案格式是
+/// `{"requirements":{"modern-500":86.0,...}}`，只接受物件內的數字。
+fn load_requirements(testdata: &Path) -> Result<BTreeMap<String, f64>, String> {
+    let path = testdata.join(REQUIREMENTS_FILE);
+    if !path.is_file() {
+        return Ok(BTreeMap::new());
+    }
+    let raw: serde_json::Value = serde_json::from_reader(
+        std::fs::File::open(&path).map_err(|err| format!("開不了 {}：{err}", path.display()))?,
+    )
+    .map_err(|err| format!("{} 不是合法 JSON：{err}", path.display()))?;
+    let Some(requirements) = raw.get("requirements") else {
+        return Err(format!("{} 缺少 requirements", path.display()));
+    };
+    let members = requirements
+        .as_object()
+        .ok_or_else(|| format!("{} 的 requirements 不是物件", path.display()))?;
+    let mut out = BTreeMap::new();
+    for (name, value) in members {
+        let threshold = value
+            .as_f64()
+            .ok_or_else(|| format!("{} 的 {} 門檻不是數字", path.display(), name))?;
+        if !(0.0..=100.0).contains(&threshold) {
+            return Err(format!(
+                "{} 的 {} 門檻 {threshold} 不在 0–100 之間",
+                path.display(),
+                name
+            ));
+        }
+        out.insert(name.clone(), threshold);
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -792,10 +841,16 @@ struct Corpus {
     name: &'static str,
     items: Vec<Row>,
     dev: Vec<bool>,
+    /// 驗收門檻（百分比）；manifest 覆寫優先，否則用預設值。
+    requirement: f64,
 }
 
 impl Corpus {
-    fn load(dir: &Path, name: &'static str) -> Result<Self, String> {
+    fn load(
+        dir: &Path,
+        name: &'static str,
+        requirements: &BTreeMap<String, f64>,
+    ) -> Result<Self, String> {
         let path = dir.join(format!("{name}.json"));
         let raw: serde_json::Value = serde_json::from_reader(
             std::fs::File::open(&path)
@@ -808,8 +863,20 @@ impl Corpus {
                 .ok_or_else(|| format!("{} 沒有 items", path.display()))?,
         )
         .map_err(|err| format!("{} 的 items 格式不符：{err}", path.display()))?;
+        if items.is_empty() {
+            return Err(format!("{} 沒有題目：不能回報通過", path.display()));
+        }
         let dev = items.iter().map(|row| is_dev(&row.id)).collect();
-        Ok(Self { name, items, dev })
+        let requirement = requirements
+            .get(name)
+            .copied()
+            .unwrap_or_else(|| default_requirement(name));
+        Ok(Self {
+            name,
+            items,
+            dev,
+            requirement,
+        })
     }
 }
 
@@ -1106,7 +1173,7 @@ impl Evaluation {
         self.per
             .iter()
             .zip(corpora)
-            .all(|(part, corpus)| part.pct() + 1e-9 >= requirement(corpus.name) + margin)
+            .all(|(part, corpus)| part.pct() + 1e-9 >= corpus.requirement + margin)
     }
 
     /// 可行時回傳最小的超額（以 pp 計）當作安全邊際；不可行時回傳最差缺口。
@@ -1114,7 +1181,7 @@ impl Evaluation {
         self.per
             .iter()
             .zip(corpora)
-            .map(|(part, corpus)| part.pct() - requirement(corpus.name))
+            .map(|(part, corpus)| part.pct() - corpus.requirement)
             .fold(f64::INFINITY, f64::min)
     }
 }
@@ -1152,9 +1219,10 @@ fn latency_of(row: &Row, backend: Backend) -> f64 {
 }
 
 fn sweep(args: &Args) -> Result<(), String> {
+    let requirements = load_requirements(&args.testdata)?;
     let corpora: Vec<Corpus> = CORPORA
         .iter()
-        .map(|name| Corpus::load(&args.dir, name))
+        .map(|name| Corpus::load(&args.dir, name, &requirements))
         .collect::<Result<_, _>>()?;
     for corpus in &corpora {
         eprintln!(
@@ -1991,5 +2059,54 @@ mod tests {
         row.checks.length_ok = false;
         let gate = Gate::new(Rule::single(Signal::Gap, 400.0));
         assert!(!decide(&row, &gate, gate.backend(&row)));
+    }
+
+    #[test]
+    fn test_requirements_default_when_manifest_is_missing() {
+        let dir =
+            std::env::temp_dir().join(format!("jinen-gate-requirements-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let requirements = load_requirements(&dir).unwrap();
+        assert!(requirements.is_empty());
+        assert_eq!(default_requirement("modern-500"), 86.0);
+        assert_eq!(default_requirement("hard-cases"), 71.4);
+        assert_eq!(default_requirement("ajimee-200"), 64.0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_requirements_manifest_overrides_defaults() {
+        let dir = std::env::temp_dir().join(format!(
+            "jinen-gate-requirements-override-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(REQUIREMENTS_FILE),
+            r#"{"requirements":{"modern-500":90.5,"hard-cases":70}}"#,
+        )
+        .unwrap();
+        let requirements = load_requirements(&dir).unwrap();
+        assert_eq!(requirements.get("modern-500"), Some(&90.5));
+        assert_eq!(requirements.get("hard-cases"), Some(&70.0));
+        assert_eq!(requirements.get("ajimee-200"), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn test_empty_corpus_fails_instead_of_passing() {
+        let dir =
+            std::env::temp_dir().join(format!("jinen-gate-empty-corpus-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("modern-500.json"), r#"{"items":[]}"#).unwrap();
+        let error = match Corpus::load(&dir, "modern-500", &BTreeMap::new()) {
+            Err(error) => error,
+            Ok(_) => panic!("空題庫不該成功"),
+        };
+        assert!(error.contains("沒有題目"), "{error}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -1282,6 +1282,9 @@ impl Engine {
     }
 
     /// 把共用 store 寫到前綴對應的單一檔案，原子替換由 `Store::save` 處理。
+    ///
+    /// `personal.json` 只有 engine 會寫；不提供跨行程鎖，單一 writer 就是
+    /// 互斥契約。CLI 的評測模式使用自己的 `--user-data`，不參與產品路徑。
     fn save_global(&self) {
         let Some(path) = self.personal_path() else {
             return;

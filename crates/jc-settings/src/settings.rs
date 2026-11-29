@@ -13,7 +13,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use jc_core::zh::fuzzy;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
@@ -47,13 +46,6 @@ pub const FILE_NAME: &str = paths::FILE_NAME;
 /// schema 3：舊版把英文補全的隱藏 gate 預設成 `false` 並寫進設定檔；
 /// 升級時讀到舊 schema 一律改成開啟。
 pub const SCHEMA_VERSION: i32 = 3;
-
-/// 標準（大千）注音鍵盤排列。
-pub const LAYOUT_STANDARD: &str = "standard";
-/// 倚天 41 鍵。
-pub const LAYOUT_ETEN: &str = "eten";
-/// 許氏。
-pub const LAYOUT_HSU: &str = "hsu";
 
 /// 注音（預設）。
 pub const LANGUAGE_ZH: &str = "zh";
@@ -104,9 +96,6 @@ pub const MODEL_RESIDENCY_MAX_MB: i64 = 4096;
 /// 命令列與設定介面的自動值。
 pub const MODEL_RESIDENCY_AUTO_VALUE: &str = "auto";
 
-/// 沒有任何設定時的模糊音模式。
-pub const DEFAULT_FUZZY: &str = "select";
-
 /// 選字鍵：數字排（預設）。
 pub const SELECT_DIGITS: &str = "1234567890";
 /// 選字鍵：`1234qweras`。
@@ -135,16 +124,19 @@ pub const START_ENGLISH: &str = "english";
 
 /// 已拿掉的設定檔欄位：讀檔時忽略，存檔時不寫回。
 ///
-/// `mixed_input` 與 `caps_lock_english` 已從 JSON 契約移除；舊檔保留這些
-/// 欄位時直接丟棄，不進 `extra`、不產生警示、也不寫回。引擎對中文使用者一律
-/// 用混打模式；Caps Lock 只改字面大小寫，不切換模式。
-const RETIRED_KEYS: [&str; 6] = [
+/// `mixed_input`、`caps_lock_english`、`fuzzy` 與 `keyboard_layout` 已從 JSON
+/// 契約移除。舊檔保留這些欄位時直接丟棄，不進 `extra`、不產生警示、也不寫回。
+/// 引擎對中文使用者一律用混打模式；Caps Lock 只改字面大小寫，不切換模式；
+/// 模糊音固定四組全開；注音鍵盤固定標準大千。
+const RETIRED_KEYS: [&str; 8] = [
     "preview_0_2",
     "language_memory",
     "language_hotkey",
     "english_profile",
     "mixed_input",
     "caps_lock_english",
+    "fuzzy",
+    "keyboard_layout",
 ];
 
 /// 讀取結果的檔案狀態。
@@ -271,126 +263,6 @@ pub enum SettingsError {
     Io(#[from] io::Error),
 }
 
-/// 各組模糊音的啟用方式。
-///
-/// 欄位缺漏視為預設 `select`；值不認得時只有那一組當作 `off`。本版不認得的
-/// 成員與型別不同的整個欄位原文保留到下次存檔。
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Fuzzy {
-    /// ㄗ／ㄓ。
-    pub z_zh: String,
-    /// ㄘ／ㄔ。
-    pub c_ch: String,
-    /// ㄙ／ㄕ。
-    pub s_sh: String,
-    /// ㄣ／ㄥ。
-    pub en_eng: String,
-    /// 本版不認得、存檔要原樣寫回的成員。
-    extra: BTreeMap<String, Value>,
-    /// `fuzzy` 欄位不是物件時的原文。
-    other: Option<Value>,
-}
-
-impl Fuzzy {
-    fn field(&self, pair: fuzzy::Pair) -> &str {
-        match pair {
-            fuzzy::Pair::ZZh => &self.z_zh,
-            fuzzy::Pair::CCh => &self.c_ch,
-            fuzzy::Pair::SSh => &self.s_sh,
-            fuzzy::Pair::EnEng => &self.en_eng,
-        }
-    }
-
-    fn field_mut(&mut self, pair: fuzzy::Pair) -> &mut String {
-        match pair {
-            fuzzy::Pair::ZZh => &mut self.z_zh,
-            fuzzy::Pair::CCh => &mut self.c_ch,
-            fuzzy::Pair::SSh => &mut self.s_sh,
-            fuzzy::Pair::EnEng => &mut self.en_eng,
-        }
-    }
-
-    fn from_value(value: Value) -> Self {
-        let mut fuzzy = Fuzzy::default();
-        let Value::Object(members) = value else {
-            fuzzy.other = Some(value);
-            return fuzzy;
-        };
-        let mut members: BTreeMap<String, Value> = members.into_iter().collect();
-        for pair in fuzzy::pairs() {
-            if let Some(raw) = members.remove(pair.id()) {
-                match raw.as_str() {
-                    Some(text) => *fuzzy.field_mut(pair) = text.to_string(),
-                    None => {
-                        members.insert(pair.id().to_string(), raw);
-                    }
-                }
-            }
-        }
-        fuzzy.extra = members;
-        fuzzy
-    }
-
-    /// 寫入一組配對；明確設定會蓋掉先前保留的非字串原文。
-    fn set(&mut self, pair: fuzzy::Pair, value: &str) {
-        *self.field_mut(pair) = value.to_string();
-        self.other = None;
-        self.extra.remove(pair.id());
-    }
-
-    /// 這組配對在檔案裡是否有本版讀不懂的值。
-    fn has_member(&self, pair: fuzzy::Pair) -> bool {
-        self.extra.contains_key(pair.id())
-    }
-
-    /// 是否含本版不認得、存檔時原樣保留的內容。
-    pub fn has_unknown(&self) -> bool {
-        !self.extra.is_empty() || self.other.is_some()
-    }
-
-    /// 轉成核心使用的模糊音設定。
-    pub fn config(&self) -> fuzzy::Config {
-        let mut config = fuzzy::Config::new();
-        if self.other.is_some() {
-            return config;
-        }
-        for pair in fuzzy::pairs() {
-            let mut value = self.field(pair);
-            if value.is_empty() && !self.has_member(pair) {
-                value = DEFAULT_FUZZY;
-            }
-            if let Some(mode) = fuzzy::Mode::parse(value) {
-                config = config.with(pair, mode);
-            }
-        }
-        config
-    }
-}
-
-impl Serialize for Fuzzy {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut members: BTreeMap<String, Value> = self.extra.clone();
-        for pair in fuzzy::pairs() {
-            let value = self.field(pair);
-            if !value.is_empty() {
-                members.insert(pair.id().to_string(), Value::String(value.to_string()));
-            }
-        }
-        if members.is_empty() {
-            if let Some(other) = self.other.as_ref() {
-                return other.serialize(serializer);
-            }
-        }
-        members.serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for Fuzzy {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Fuzzy::from_value(Value::deserialize(deserializer)?))
-    }
-}
-
 /// 使用者可切換的引擎設定。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -425,8 +297,6 @@ pub struct Settings {
     pub emoji_shortcut: String,
     /// 將 `=` 放在 Emoji 選單第一項。
     pub emoji_equals_first: bool,
-    /// 注音鍵盤排列。
-    pub keyboard_layout: String,
     /// 送出時的字形慣例。
     pub output_variant: String,
     /// 用快捷鍵切換輸出簡體字。
@@ -446,8 +316,6 @@ pub struct Settings {
     pub zhuyin_error_hint: bool,
     /// 不打聲調也能選字。
     pub toneless: bool,
-    /// 各組模糊音。
-    pub fuzzy: Fuzzy,
     /// 日文輸入方式；引擎只實作羅馬字，欄位保留給舊檔相容。
     pub ja_input_method: String,
     /// 日英同形優先順序；引擎固定並列，欄位保留給舊檔相容。
@@ -533,7 +401,7 @@ const BOOL_FIELDS: [(&str, BoolSetter); 21] = [
     ("allow_placeholders", |s, v| s.allow_placeholders = v),
 ];
 
-const STRING_FIELDS: [(&str, StringSetter, &[&str]); 15] = [
+const STRING_FIELDS: [(&str, StringSetter, &[&str]); 14] = [
     (
         "candidate_cursor",
         |s, v| s.candidate_cursor = v.to_string(),
@@ -548,11 +416,6 @@ const STRING_FIELDS: [(&str, StringSetter, &[&str]); 15] = [
         "emoji_shortcut",
         |s, v| s.emoji_shortcut = v.to_string(),
         &["off", "equals"],
-    ),
-    (
-        "keyboard_layout",
-        |s, v| s.keyboard_layout = v.to_string(),
-        &[LAYOUT_STANDARD, LAYOUT_ETEN, LAYOUT_HSU],
     ),
     (
         "selection_keys",
@@ -663,7 +526,6 @@ impl Settings {
             candidate_layout: "vertical".to_string(),
             emoji_shortcut: "equals".to_string(),
             emoji_equals_first: true,
-            keyboard_layout: LAYOUT_STANDARD.to_string(),
             output_variant: VARIANT_TRADITIONAL.to_string(),
             simplified_hotkey: false,
             selection_keys: SELECT_DIGITS.to_string(),
@@ -673,7 +535,6 @@ impl Settings {
             cjk_latin_space: false,
             zhuyin_error_hint: true,
             toneless: false,
-            fuzzy: Fuzzy::default(),
             ja_input_method: JA_INPUT_ROMAJI.to_string(),
             ja_ambiguous: JA_AMBIGUOUS_BOTH.to_string(),
             ja_conversion: JA_CONVERSION_LIVE.to_string(),
@@ -738,9 +599,6 @@ impl Settings {
             settings.all_symbols_halfwidth && settings.shift_symbol_halfwidth;
         for key in RETIRED_KEYS {
             members.remove(key);
-        }
-        if let Some(raw) = members.remove("fuzzy") {
-            settings.fuzzy = Fuzzy::from_value(raw);
         }
         if let Some(raw) = members.remove("keybinds") {
             settings.keybinds = Keybinds::from_json(&raw);
@@ -1002,11 +860,6 @@ impl Settings {
         }
     }
 
-    /// 各組模糊音的設定。
-    pub fn fuzzy_config(&self) -> fuzzy::Config {
-        self.fuzzy.config()
-    }
-
     /// 標點寬度：`off`、`on` 或 `all`。
     pub fn symbol_width(&self) -> &'static str {
         if self.shift_symbol_halfwidth && self.all_symbols_halfwidth {
@@ -1053,9 +906,6 @@ impl Settings {
                 names.join("、")
             ));
         }
-        if self.fuzzy.has_unknown() {
-            out.push("fuzzy：含本版不認得的成員，存檔時原樣保留".to_string());
-        }
         if self.selection_conflict {
             out.push(
                 "ja-neural-mode 與舊欄位 selection 語意不同；以 ja-neural-mode 為準".to_string(),
@@ -1083,7 +933,7 @@ impl Settings {
 }
 
 /// 存檔時的固定欄位順序。
-const SAVE_ORDER: [&str; 40] = [
+const SAVE_ORDER: [&str; 38] = [
     "selection",
     "punctuation",
     "document_context",
@@ -1096,7 +946,6 @@ const SAVE_ORDER: [&str; 40] = [
     "candidate_layout",
     "emoji_shortcut",
     "emoji_equals_first",
-    "keyboard_layout",
     "selection_keys",
     "toggle_key",
     "mode_memory",
@@ -1123,7 +972,6 @@ const SAVE_ORDER: [&str; 40] = [
     "model_residency_mb",
     "allow_placeholders",
     "keybinds",
-    "fuzzy",
 ];
 
 fn compact(value: &Value) -> String {
@@ -1219,12 +1067,6 @@ impl Serialize for Settings {
             &mut kept,
             "emoji_equals_first",
             Value::Bool(self.emoji_equals_first),
-        )?;
-        put_known(
-            &mut map,
-            &mut kept,
-            "keyboard_layout",
-            text(&self.keyboard_layout),
         )?;
         put_known(
             &mut map,
@@ -1354,9 +1196,6 @@ impl Serialize for Settings {
         )?;
         if let Some(profiles) = self.profiles.as_ref() {
             map.serialize_entry("input_profile", profiles)?;
-        }
-        if self.fuzzy != Fuzzy::default() {
-            map.serialize_entry("fuzzy", &self.fuzzy)?;
         }
         for (key, value) in kept {
             map.serialize_entry(&key, &value)?;
@@ -1648,8 +1487,6 @@ fn corrupt(path: &Path) -> SettingsError {
 pub(crate) enum Get {
     /// 一般欄位。
     Field(fn(&Settings) -> String),
-    /// 一組模糊音。
-    Fuzzy(fuzzy::Pair),
     /// 輸入習慣的規則；規則與平台無關，固定用 Linux 的預設目錄。
     Rule(fn(&jc_core::inputstyle::Rules) -> String),
 }
@@ -1666,7 +1503,6 @@ impl Spec {
     pub(crate) fn value(&self, settings: &Settings) -> String {
         match self.get {
             Get::Field(get) => get(settings),
-            Get::Fuzzy(pair) => settings.fuzzy_config().mode(pair).as_str().to_string(),
             Get::Rule(get) => get(&settings.profile_rules("linux")),
         }
     }
@@ -1729,11 +1565,6 @@ pub(crate) fn specs() -> Vec<Spec> {
             on_off(s.emoji_equals_first)
         }),
         spec(
-            "keyboard-layout",
-            &[LAYOUT_STANDARD, LAYOUT_ETEN, LAYOUT_HSU],
-            |s| s.keyboard_layout.clone(),
-        ),
-        spec(
             "selection-keys",
             &[SELECT_DIGITS, SELECT_QWER, SELECT_HOME],
             |s| s.selection_keys.clone(),
@@ -1758,13 +1589,6 @@ pub(crate) fn specs() -> Vec<Spec> {
             s.keybinds.emoji_palette.clone()
         }),
     ];
-    for pair in fuzzy::pairs() {
-        out.push(Spec {
-            key: format!("fuzzy-{}", pair.id()),
-            values: &["off", "select", "auto"],
-            get: Get::Fuzzy(pair),
-        });
-    }
     for rule in crate::profile_rules::rule_specs() {
         out.push(Spec {
             key: rule.key.to_string(),
@@ -2154,31 +1978,17 @@ impl Settings {
                 self.emoji_equals_first = value == "on";
                 self.forget("emoji_equals_first");
             }
-            "keyboard-layout" => {
-                let mut probe = self.clone();
-                probe.keyboard_layout = value.to_string();
-                if let Err(reason) = probe.profile_availability(&probe.active_profile(goos)) {
-                    return Err(SetError::Message(reason).into());
-                }
-                self.keyboard_layout = value.to_string();
-                self.forget("keyboard_layout");
-            }
             "selection-keys" => {
                 self.selection_keys = value.to_string();
                 self.forget("selection_keys");
             }
             "preview-0-2" => return Ok(()),
             _ => {
-                let Some(pair) = fuzzy::parse_pair(key.strip_prefix("fuzzy-").unwrap_or_default())
-                else {
-                    return Err(SetError::UnknownKey {
-                        key: key.to_string(),
-                        available: keys().keys().cloned().collect::<Vec<_>>().join("、"),
-                    }
-                    .into());
-                };
-                let value = if value == DEFAULT_FUZZY { "" } else { value };
-                self.fuzzy.set(pair, value);
+                return Err(SetError::UnknownKey {
+                    key: key.to_string(),
+                    available: keys().keys().cloned().collect::<Vec<_>>().join("、"),
+                }
+                .into())
             }
         }
         self.sync_profile();

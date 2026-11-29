@@ -10,8 +10,7 @@ use crate::score::Scorer;
 
 /// 一條邊接在前一條邊後面的成本，含連接成本與 bigram。
 ///
-/// `left` 是前一個詞面（句首為 `None`）；BOS 不加連接成本，與
-/// [`crate::lattice::Viterbi`] 相同。
+/// `left` 是前一個詞面（句首為 `None`）；BOS 不加連接成本，與解碼器相同。
 pub fn step_cost(scorer: &dyn Scorer, left: Option<&str>, prev_pos: u16, edge: &Edge) -> i32 {
     scorer.arc_cost(
         left,

@@ -13,8 +13,7 @@
 //!   `personal`，個人化屬 M4。
 //!
 //! 因為鎖定與尾端前綴需要過濾邊，本 module 自己做前向 DP；沒有鎖定時
-//! 的結果與 [`crate::lattice::Viterbi`] 相同（成本、邊數、穩定鍵的
-//! tie-break 都對齊）。
+//! 的成本、邊數與穩定鍵 tie-break 仍是產品解碼器的基準。
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -42,7 +41,7 @@ pub use crate::zh::input::Hyp;
 /// `z1` 的音節假設格：每個位置是一組帶成本的讀音假設。
 pub use crate::zh::input::Lattice as SyllableLattice;
 
-/// 路徑起點（BOS）的狀態鍵，與 [`crate::lattice::Viterbi`] 相同。
+/// 路徑起點（BOS）的狀態鍵，與解碼器的狀態鍵相同。
 pub const BOS: u16 = crate::score::BOS_POS;
 
 /// 沒有語言上限時的詞條讀音長度搜尋上限。

@@ -920,8 +920,8 @@ unix domain socket。`jc-linux`／`jc-mac` 的佔位 crate 沒有 `todo!()`，�
 6. **一條連線內序列處理**。多條連線已可並行，每個 session 各自隔離；跨應用
    程式共用時仍要由 wrapper 處理焦點與收尾。
 7. **沒有執行期設定套用**。`apply_settings` 只收下設定並回 `Health`，沒有
-   真的套用；簡繁轉換、Ctrl 標點、英文自動補完、輸入風格、模糊音都只能在
-   啟動時由 `settings.json` 決定，改了要重啟引擎。
+   真的套用；簡繁轉換、Ctrl 標點、英文自動補完、輸入風格都只能在
+   啟動時由 `settings.json` 決定，改了要重啟引擎。模糊音固定四組全開。
 8. **中英模式由外殼保存**。引擎沒有執行期 `Toggle`；切換語言仍須重啟引擎。
 9. **`undo_learning`／`forget_word` 沒有協定入口**。核心方法已實作，但
    wrapper 只能送 `reset_personal` 清空全部學習，不能單筆 undo。

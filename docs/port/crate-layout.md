@@ -40,7 +40,7 @@
 
 | crate | 職責 | 主要依賴 | 被誰依賴 | 是否出貨 |
 |---|---|---|---|---|
-| `jc-core` | 注音、日文、Mixed 解碼，lattice／Viterbi、`Session`、候選、個人化；內含語言專屬實作 | `jc-data`、`jc-model`、`serde`、`unicode-*` | `jc-proto`、`jc-settings`、`jc-engine`、`jc-cli`、`jc-englishpack` | lib，隨 engine／cli／settings-ui 建置圖 |
+| `jc-core` | 注音、日文、Mixed 解碼，候選詞格建構、`Session`、候選、個人化；內含語言專屬實作 | `jc-data`、`jc-model`、`serde`、`unicode-*` | `jc-proto`、`jc-settings`、`jc-engine`、`jc-cli`、`jc-englishpack` | lib，隨 engine／cli／settings-ui 建置圖 |
 | `jc-data` | `0CJADIC` pack、注音 `lexicon.bin`／`lm.bin` 的 mmap 讀取、manifest 驗證 | `memmap2`、`sha2`、`serde` | `jc-core`、`jc-engine`、`jc-cli`、`jc-settings-ui` | lib，隨上述執行檔 |
 | `jc-model` | 共用名稱，實際同時有日文 reranker／Jinen、中文注音選字與 candle primitive | `candle-*`、`tokenizers`、`prost` | `jc-core`、`jc-engine`、`jc-cli` | lib，隨 engine／cli |
 | `jc-proto` | v3 訊框、請求／回應、握手、錯誤碼、候選明細；直接轉出 `jc-core` 的 `Key`、`Mode`、`Snapshot` | `jc-core`、`serde_json` | `jc-engine`、`jc-windows`、`jc-tsf`、`jc-tsf-smoke`、`jc-linux`、`jc-mac` | lib，隨 engine／TSF／doctor |
@@ -52,10 +52,10 @@
 | `jc-windows` | 跨平台 local socket client、握手、逾時與重連、pipe 名稱解析；Unix 也走同一份 `LocalSocket` | `jc-proto`、`interprocess`、`windows-sys` | `jc-engine`、`jc-tsf-smoke` | lib，隨 engine／doctor |
 | `jc-linux` | Unix socket client 佔位，所有入口回 `Unsupported` | `jc-proto` | 無 | 否 |
 | `jc-mac` | Unix socket／launchd client 佔位，所有入口回 `Unsupported` | `jc-proto` | 無 | 否 |
-| `jc-cli` | 開發入口：`eval`、`convert`、`bench`、`tokenize-ja`、`data`，另有多個開發 bin | `jc-core`、`jc-data`、`jc-engine`、`jc-eval`、`jc-model`、`jc-testdata`、`ureq` | 無 | `jc-cli.exe`；其他 bin 不進安裝包 |
+| `jc-cli` | 開發入口：`eval`、`convert`、`bench`、`tokenize-ja`、`data`，另有多個開發 bin | `jc-core`、`jc-data`、`jc-engine`、`jc-eval`、`jc-model`、`jc-testdata` | 無 | `jc-cli.exe`；其他 bin 不進安裝包 |
 | `jc-jadic` | Mozc `dictionary_oss` 匯入、pack v2 與 manifest 寫出 | `serde`、`serde_json`、`sha2` | 無 | 否 |
 | `jc-englishpack` | ESDB／SCOWL 與產品詞表轉成 `0cEN` 資料包 | `jc-core` | 無 | 否 |
-| `jc-settings` | 設定與模型包的資料模型、驗證、原子寫檔；不含 UI | `jc-core`（只用模糊音與 inputstyle）、`sha2` | `jc-engine`、`jc-settings-ui` | lib，隨 engine／settings-ui |
+| `jc-settings` | 設定與模型包的資料模型、驗證、原子寫檔；不含 UI | `jc-core`（只用 inputstyle）、`sha2` | `jc-engine`、`jc-settings-ui` | lib，隨 engine／settings-ui |
 | `jc-tsf` | Windows TSF 文字服務、COM 外殼、按鍵、組字、候選窗、自有 IPC | `jc-proto`、`jc-tsf-register`、`windows`、`windows-core` | 無 | `jc-tsf.dll`（x64／x86） |
 | `jc-tsf-register` | 共用的 COM／TSF 註冊常式；只有 rlib，不提供 COM 匯出 | `windows`（只有 Windows target） | `jc-tsf` | lib，連結進 `jc-tsf.dll` |
 | `jc-settings-ui` | GPUI Kit 設定程式，讀寫 `settings.json` | `jc-data`、`jc-settings`、`gpui-kit` | 無 | `jc-settings-ui.exe` |
@@ -99,7 +99,7 @@ workspace 目前有 20 個成員。`docs/architecture.md` 寫 19 個，漏了
 | # | 問題 | 證據 | 影響 |
 |---|---|---|---|
 | 1 | `jc-proto` 依賴 `jc-core`，把整個推論堆疊帶進所有 client | `jc-proto/src/lib.rs` 直接 `pub use jc_core::{Key, KeyCode, Lang, Mode, Snapshot}`、`jc_core::candidate`；`cargo tree -p jc-windows -i candle-core` 與 `cargo tree -p jc-tsf --target x86_64-pc-windows-msvc -i candle-core` 都走 `jc-proto -> jc-core -> jc-model -> candle-core` | TSF DLL、wrapper client、doctor 都建置 candle／tokenizers；Rust linker 可能裁掉未使用的機器碼，但 cargo 仍會編譯整條圖。DLL 大小與 clean build 時間待量測 |
-| 2 | `jc-settings` 為了兩組純規則依賴整個 `jc-core` | `jc-settings/src/settings.rs` 用 `jc_core::zh::fuzzy`；`profiles.rs`、`profile_rules.rs` 用 `jc_core::inputstyle` | `jc-settings-ui` 的 `cargo tree -p jc-settings-ui -i candle-core` 一樣命中 candle。設定程式不該需要推論後端 |
+| 2 | `jc-settings` 為了純規則依賴整個 `jc-core` | `jc-settings/src/profiles.rs`、`profile_rules.rs` 用 `jc_core::inputstyle` | `jc-settings-ui` 的 `cargo tree -p jc-settings-ui -i candle-core` 一樣命中 candle。設定程式不該需要推論後端 |
 | 3 | `jc-windows` 的名稱與實際職責不符 | crate 內是 `LocalSocket`，Windows 用 named pipe、Unix 用 unix domain socket；`jc-engine` 還用它做 server 端的 pipe 名稱解析 | 文件與 README 把 client 說成 Windows 專用，Linux 讀者會以為沒有可用 client。名稱也讓 transport 與平台 adapter 混在一起 |
 | 4 | 平台 adapter 用 OS 命名，沒有說出 adapter | `jc-linux`、`jc-mac` 是空殼；`jc-windows` 同時被當成 transport 與 Windows 端；沒有 `jc-fcitx5`、`jc-ibus`、`jc-macos` | Linux 可能同時有 fcitx5 與 ibus，一個 `jc-linux` 無法表達差異；讀者也看不出哪個 crate 是平台外殼 |
 | 5 | `jc-model` 把兩個語言模型與共用推論混在一起 | `Role::{ZhSelect, JaRerank}`；`candle/zh.rs` 是中文注音選字，`candle/jinen.rs` 與 `rerank/layout/spm/tokenizer` 是日文；`jc-core` 的 `zh/select.rs`、`ja/rerank.rs` 直接載入模型 | core 直接綁定兩個語言模型；client 又透過 proto 拉進 candle；模型程式無法隨語言獨立演進 |

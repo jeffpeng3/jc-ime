@@ -10,8 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use jc_core::inputstyle::Rules;
-use jc_core::session::{NeuralConfig, SessionConfig, DEFAULT_MAX_CANDIDATES};
-use jc_core::zh::fuzzy;
+use jc_core::session::{NeuralConfig, SessionConfig, DEFAULT_FUZZY_PAIRS, DEFAULT_MAX_CANDIDATES};
 use jc_core::Mode;
 use jc_settings::keybinds::Keybinds;
 use jc_settings::settings::{self, FileState, Settings};
@@ -246,7 +245,7 @@ pub fn effective(settings: &Settings, overrides: &Overrides, goos: &str) -> Effe
         ctrl_punctuation: settings.effective_ctrl_punctuation(),
         cjk_latin_space: settings.cjk_latin_space,
         output_simplified: settings.output_simplified(),
-        fuzzy_pairs: fuzzy_pairs(settings),
+        fuzzy_pairs: DEFAULT_FUZZY_PAIRS.to_vec(),
         ja_live: settings.ja_live_enabled(),
         learning: settings.ja_learning,
         selection_keys: settings.selection_keys.clone(),
@@ -264,21 +263,6 @@ pub fn effective(settings: &Settings, overrides: &Overrides, goos: &str) -> Effe
 /// 不再有純注音 `Zh` 的啟動模式。CLI `--mode` 一律優先。
 fn mode_from_settings(_settings: &Settings) -> Mode {
     Mode::Mixed
-}
-
-/// 設定檔裡啟用（非 `off`）的模糊音配對。
-fn fuzzy_pairs(settings: &Settings) -> Vec<(char, char)> {
-    let config = settings.fuzzy_config();
-    [
-        (fuzzy::Pair::ZZh, 'ㄗ', 'ㄓ'),
-        (fuzzy::Pair::CCh, 'ㄘ', 'ㄔ'),
-        (fuzzy::Pair::SSh, 'ㄙ', 'ㄕ'),
-        (fuzzy::Pair::EnEng, 'ㄣ', 'ㄥ'),
-    ]
-    .into_iter()
-    .filter(|(pair, _, _)| config.mode(*pair) != fuzzy::Mode::Off)
-    .map(|(_, first, second)| (first, second))
-    .collect()
 }
 
 /// 把生效後的設定套進 session 設定。
@@ -386,7 +370,7 @@ mod tests {
                 "toneless": true,
                 "ja_live_conversion": true,
                 "ja_learning": false,
-                "fuzzy": {"z-zh": "auto", "c-ch": "off", "s-sh": "select", "en-eng": "off"}
+                "fuzzy": {"z-zh": "off", "c-ch": "off", "s-sh": "off", "en-eng": "off"}
             }"#,
         );
         let effective = effective(&settings, &Overrides::default(), "linux");
@@ -400,7 +384,11 @@ mod tests {
         assert!(effective.advance_after_select);
         assert_eq!(effective.toggle_key, "left");
         assert!(effective.left_shift);
-        assert_eq!(effective.fuzzy_pairs, vec![('ㄗ', 'ㄓ'), ('ㄙ', 'ㄕ')]);
+        assert_eq!(
+            effective.fuzzy_pairs,
+            vec![('ㄗ', 'ㄓ'), ('ㄘ', 'ㄔ'), ('ㄙ', 'ㄕ'), ('ㄣ', 'ㄥ')],
+            "舊檔的 fuzzy 全關仍固定四組全開"
+        );
         assert_eq!(effective.selection_keys, "asdfghjkl;");
         assert_eq!(effective.emoji_shortcut, "off");
         assert!(effective.shift_symbol_halfwidth);
@@ -420,7 +408,10 @@ mod tests {
         assert!(!config.zhuyin_error_hint);
         assert!(config.toneless);
         assert!(!config.learning);
-        assert_eq!(config.fuzzy_pairs, vec![('ㄗ', 'ㄓ'), ('ㄙ', 'ㄕ')]);
+        assert_eq!(
+            config.fuzzy_pairs,
+            vec![('ㄗ', 'ㄓ'), ('ㄘ', 'ㄔ'), ('ㄙ', 'ㄕ'), ('ㄣ', 'ㄥ')]
+        );
         assert_eq!(config.style.selection_keys, "asdfghjkl;");
         assert_eq!(config.style.emoji_shortcut, "off");
         assert_eq!(config.style.rules, effective.rules);

@@ -90,7 +90,20 @@ pub fn run(args: Vec<String>) -> std::process::ExitCode {
     let clsid_text = product::registry_key(&product::CLSID_JC_TSF);
     let profile_text = product::registry_key(&product::GUID_PROFILE_JC_TSF);
 
-    let path = dll::resolve_path(options.dll.as_deref());
+    let path = match dll::resolve_path(options.dll.as_deref()) {
+        Ok(path) => path,
+        Err(error) => {
+            report.info(error.to_string());
+            report.fail(
+                "dll.load",
+                "DLL 載入",
+                error.to_string(),
+                "把 jc-tsf.dll 放在 jc-tsf-smoke.exe 同目錄，或用 --dll 指定完整路徑",
+            );
+            report.finish();
+            return exit_code(&report);
+        }
+    };
     report.info(format!("DLL：{}", path.display()));
     report.info(format!(
         "CLSID {clsid_text}；profile {profile_text}；LANGID {}",

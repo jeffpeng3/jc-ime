@@ -54,28 +54,15 @@ pub mod keys {
     use jc_proto::{Key, KeyCode};
     use serde_json::Value;
 
-    /// 引擎載入的鍵盤排列（health 的 `keyboard_layout`）。
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Layout {
-        Standard,
-        ETen,
-    }
-
-    /// 空組字時可開始組字的字元。
-    pub fn starts_composition(layout: Layout, key: &str) -> bool {
-        let keys = match layout {
-            Layout::Standard => "`abcdefghijklmnopqrstuvwxyz125890,.;/-<>?:\"!~[]{}'\\()&^_",
-            Layout::ETen => "`abcdefghijklmnopqrstuvwxyz7890,.;/-='\\<>?:\"!~[]{}()&^_",
-        };
+    /// 空組字時可開始組字的字元；只支援標準大千。
+    pub fn starts_composition(key: &str) -> bool {
+        let keys = "`abcdefghijklmnopqrstuvwxyz125890,.;/-<>?:\"!~[]{}'\\()&^_";
         key.len() == 1 && keys.contains(key)
     }
 
-    /// 聲調鍵；標準排列 3 4 6 7，倚天 1 2 3 4。
-    pub fn tone_key(layout: Layout, key: &str) -> bool {
-        let keys = match layout {
-            Layout::Standard => "3467",
-            Layout::ETen => "1234",
-        };
+    /// 聲調鍵；標準排列 3 4 6 7。
+    pub fn tone_key(key: &str) -> bool {
+        let keys = "3467";
         key.len() == 1 && keys.contains(key)
     }
 
@@ -958,17 +945,12 @@ fn idle_key_from(info: &Value, key: &str, full_width: bool) -> bool {
     if let Some(keys) = info["idle_keys"].as_str() {
         return key.chars().count() == 1 && keys.contains(key);
     }
-    let layout = if info["keyboard_layout"] == "eten" {
-        keys::Layout::ETen
-    } else {
-        keys::Layout::Standard
-    };
-    if key == "=" && layout == keys::Layout::Standard {
+    if key == "=" {
         info["emoji_shortcut"] == "equals"
-    } else if keys::tone_key(layout, key) {
+    } else if keys::tone_key(key) {
         idle_tone_keys(info)
     } else {
-        keys::starts_composition(layout, key)
+        keys::starts_composition(key)
     }
 }
 
@@ -2224,23 +2206,16 @@ mod idle_tone_key_tests {
 
     #[test]
     fn idle_keys_follow_the_engine_report() {
-        let hsu = json!({"idle_keys": "!\"&'(),.:;<=>?[\\]^_`abcdefghijklmnoprstuvwxyz{}~", "keyboard_layout": "hsu", "mixed_input": "true", "tone_mark_keys": "true"});
+        let hsu = json!({"idle_keys": "!\"&'(),.:;<=>?[\\]^_`abcdefghijklmnoprstuvwxyz{}~", "mixed_input": "true", "tone_mark_keys": "true"});
         for key in ["1", "3", "4", "6", "7", "0", "-", "/", "q"] {
             assert!(!idle_key_from(&hsu, key, false), "{key}");
         }
         for key in ["=", "a", ","] {
             assert!(idle_key_from(&hsu, key, false), "{key}");
         }
-        let standard = json!({"keyboard_layout": "standard", "emoji_shortcut": "equals", "tone_mark_keys": "true"});
+        let standard = json!({"emoji_shortcut": "equals", "tone_mark_keys": "true"});
         for key in ["1", "2", "5", "3", "7", "=", "-", "/"] {
             assert!(idle_key_from(&standard, key, false), "{key}");
-        }
-        let eten = json!({"keyboard_layout": "eten", "emoji_shortcut": "equals", "tone_mark_keys": "true"});
-        for key in ["1", "2", "7", "="] {
-            assert!(idle_key_from(&eten, key, false), "{key}");
-        }
-        for key in ["5", "6"] {
-            assert!(!idle_key_from(&eten, key, false), "{key}");
         }
         assert!(!idle_key_from(
             &json!({"emoji_shortcut": "off"}),

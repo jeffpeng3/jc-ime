@@ -3,8 +3,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jc_core::zh::fuzzy;
-
 use crate::profiles::fresh_settings;
 use crate::settings::{
     hidden_specs, language_specs, model_specs, read, recover, save, specs, FileState, SetCode,
@@ -233,10 +231,10 @@ fn test_set_errors_carry_machine_readable_codes() {
     let mut settings = Settings::default();
     for (key, value, code) in [
         ("nope", "on", SetCode::UnknownKey),
-        ("fuzzy-", "select", SetCode::UnknownKey),
+        ("fuzzy-z-zh", "select", SetCode::UnknownKey),
+        ("keyboard-layout", "hsu", SetCode::UnknownKey),
         ("selection", "x", SetCode::InvalidValue),
         ("punctuation", "yes", SetCode::InvalidValue),
-        ("fuzzy-z-zh", "learn", SetCode::InvalidValue),
     ] {
         let err = settings.set(key, value, "linux").expect_err("應拒絕");
         let SettingsError::Set(inner) = err else {
@@ -253,211 +251,30 @@ fn test_set_errors_carry_machine_readable_codes() {
 }
 
 #[test]
-fn test_fuzzy_defaults_select_and_leaves_file_untouched() {
-    let dir = tmpdir("fuzzy-defaults");
+fn test_retired_fuzzy_key_reads_without_error_and_is_dropped() {
+    let dir = tmpdir("fuzzy-retired");
     let path = dir.join("settings.json");
     write_settings(
         &path,
-        r#"{"selection":"neural","punctuation":true,"document_context":true}"#,
+        r#"{"schema":3,"selection":"neural","punctuation":true,"fuzzy":{"z-zh":"off","an-ang":"select"},"later_field":7}"#,
     );
-    let (settings, error) = load(&path, "linux");
-    assert!(error.is_none(), "{error:?}");
-    assert_eq!(
-        settings.fuzzy_config().key(),
-        "z-zh=select,c-ch=select,s-sh=select,en-eng=select"
-    );
-    assert_eq!(Settings::default().fuzzy_config(), settings.fuzzy_config());
-    save(&path, &settings).expect("存檔");
+    let report = read(&path, "linux");
+    assert!(report.error.is_none(), "{:?}", report.error);
+    assert_eq!(report.settings.selection, crate::NEURAL);
+    assert!(report.settings.punctuation);
     assert!(
-        !read_text(&path).contains("fuzzy"),
-        "維持預設時不應寫入欄位：{}",
-        read_text(&path)
+        !report.notes.iter().any(|note| note.contains("fuzzy")),
+        "退休欄位不該產生警示：{:?}",
+        report.notes
     );
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn test_fuzzy_set_load_and_round_trip() {
-    let dir = tmpdir("fuzzy-round-trip");
-    let path = dir.join("settings.json");
-    let mut settings = Settings::default();
-    for pair in fuzzy::pairs() {
-        settings
-            .set(&format!("fuzzy-{}", pair.id()), "select", "linux")
-            .expect("設定");
-    }
-    settings.set("fuzzy-s-sh", "off", "linux").expect("設定");
-    save(&path, &settings).expect("存檔");
-    let (back, error) = load(&path, "linux");
-    assert!(error.is_none(), "{error:?}");
-    assert_eq!(back, settings);
-    let config = back.fuzzy_config();
-    assert_eq!(config.mode(fuzzy::Pair::ZZh), fuzzy::Mode::Select);
-    assert_eq!(config.mode(fuzzy::Pair::CCh), fuzzy::Mode::Select);
-    assert_eq!(config.mode(fuzzy::Pair::SSh), fuzzy::Mode::Off);
-    assert_eq!(config.mode(fuzzy::Pair::EnEng), fuzzy::Mode::Select);
-    let text = read_text(&path);
-    assert!(text.contains("\"s-sh\": \"off\""), "{text}");
-    assert!(!text.contains("z-zh"), "{text}");
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn test_fuzzy_unknown_value_only_disables_that_pair() {
-    let dir = tmpdir("fuzzy-unknown");
-    let path = dir.join("settings.json");
-    write_settings(
-        &path,
-        r#"{"selection":"statistical","fuzzy":{"z-zh":"learn","c-ch":"select"}}"#,
-    );
-    let (mut settings, error) = load(&path, "linux");
-    assert!(error.is_none(), "{error:?}");
-    assert_eq!(settings.selection, crate::STATISTICAL);
-    let config = settings.fuzzy_config();
-    assert_eq!(
-        config.mode(fuzzy::Pair::ZZh),
-        fuzzy::Mode::Off,
-        "{}",
-        config.key()
-    );
-    assert_eq!(config.mode(fuzzy::Pair::CCh), fuzzy::Mode::Select);
-    settings.set("punctuation", "off", "linux").expect("設定");
-    save(&path, &settings).expect("存檔");
     assert!(
-        read_text(&path).contains("\"learn\""),
-        "{}",
-        read_text(&path)
+        report.settings.value("fuzzy-z-zh").is_none(),
+        "模糊音不再是可設定鍵"
     );
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn test_fuzzy_tolerant_of_non_string_values() {
-    let dir = tmpdir("fuzzy-non-string");
-    let path = dir.join("settings.json");
-    write_settings(
-        &path,
-        r#"{"selection":"statistical","punctuation":false,"fuzzy":{"z-zh":{"mode":"auto"},"s-sh":true,"c-ch":"select"}}"#,
-    );
-    let (settings, error) = load(&path, "linux");
-    assert!(error.is_none(), "{error:?}");
-    assert_eq!(settings.selection, crate::STATISTICAL);
-    assert_eq!(settings.fuzzy_config().key(), "c-ch=select,en-eng=select");
-    save(&path, &settings).expect("存檔");
+    save(&path, &report.settings).expect("存檔");
     let text = read_text(&path);
-    assert!(
-        text.contains("\"mode\": \"auto\"") || text.contains("\"mode\":\"auto\""),
-        "{text}"
-    );
-    assert!(text.contains("true"), "{text}");
-
-    write_settings(&path, r#"{"selection":"statistical","fuzzy":"later"}"#);
-    let (mut settings, error) = load(&path, "linux");
-    assert!(error.is_none(), "{error:?}");
-    assert_eq!(settings.selection, crate::STATISTICAL);
-    assert!(!settings.fuzzy_config().enabled());
-    settings.set("punctuation", "off", "linux").expect("設定");
-    save(&path, &settings).expect("存檔");
-    assert!(
-        read_text(&path).contains("\"fuzzy\": \"later\""),
-        "{}",
-        read_text(&path)
-    );
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn test_fuzzy_keeps_unknown_pairs_and_edits_only_the_named_one() {
-    let dir = tmpdir("fuzzy-unknown-pair");
-    let path = dir.join("settings.json");
-    write_settings(
-        &path,
-        r#"{"fuzzy":{"an-ang":"select","z-zh":{"mode":"auto"}}}"#,
-    );
-    let (mut settings, error) = load(&path, "linux");
-    assert!(error.is_none(), "{error:?}");
-    assert_eq!(
-        settings.fuzzy_config().key(),
-        "c-ch=select,s-sh=select,en-eng=select"
-    );
-    settings.set("fuzzy-c-ch", "auto", "linux").expect("設定");
-    save(&path, &settings).expect("存檔");
-    let text = read_text(&path);
-    for want in [
-        "\"an-ang\": \"select\"",
-        "\"mode\": \"auto\"",
-        "\"c-ch\": \"auto\"",
-    ] {
-        assert!(text.contains(want), "存檔應包含 {want}：{text}");
-    }
-    let (mut back, error) = load(&path, "linux");
-    assert!(error.is_none(), "{error:?}");
-    back.set("fuzzy-z-zh", "off", "linux").expect("設定");
-    save(&path, &back).expect("存檔");
-    let text = read_text(&path);
-    assert!(!text.contains("\"mode\""), "只該丟掉它自己的舊原文：{text}");
-    assert!(text.contains("\"an-ang\""), "{text}");
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn test_fuzzy_odd_string_value_round_trips() {
-    let dir = tmpdir("fuzzy-odd");
-    let path = dir.join("settings.json");
-    write_settings(&path, r#"{"fuzzy":{"z-zh":"\u0000raw:{bad"}}"#);
-    let (settings, error) = load(&path, "linux");
-    assert!(error.is_none(), "{error:?}");
-    assert_eq!(
-        settings.fuzzy_config().mode(fuzzy::Pair::ZZh),
-        fuzzy::Mode::Off
-    );
-    save(&path, &settings).expect("存檔不得失敗");
-    let (back, error) = load(&path, "linux");
-    assert!(error.is_none(), "{error:?}");
-    assert_eq!(back, settings);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn test_fuzzy_rejects_bad_settings() {
-    let mut settings = Settings::default();
-    for (key, value) in [
-        ("fuzzy-z-zh", "learn"),
-        ("fuzzy-z-zh", "on"),
-        ("fuzzy-f-h", "select"),
-        ("fuzzy-", "select"),
-    ] {
-        assert!(
-            settings.set(key, value, "linux").is_err(),
-            "應拒絕 {key}={value}"
-        );
-    }
-    assert_eq!(settings, Settings::default());
-    assert!(crate::keys().contains_key("fuzzy-en-eng"));
-}
-
-#[test]
-fn test_fuzzy_auto_round_trips() {
-    let dir = tmpdir("fuzzy-auto");
-    let path = dir.join("settings.json");
-    let mut settings = Settings::default();
-    settings.set("fuzzy-z-zh", "auto", "linux").expect("設定");
-    settings.set("fuzzy-c-ch", "select", "linux").expect("設定");
-    save(&path, &settings).expect("存檔");
-    let (mut back, error) = load(&path, "linux");
-    assert!(error.is_none(), "{error:?}");
-    let config = back.fuzzy_config();
-    assert_eq!(config.mode(fuzzy::Pair::ZZh), fuzzy::Mode::Auto);
-    assert_eq!(config.mode(fuzzy::Pair::CCh), fuzzy::Mode::Select);
-    assert!(config.auto_enabled());
-    back.set("fuzzy-z-zh", "off", "linux").expect("設定");
-    save(&path, &back).expect("存檔");
-    let text = read_text(&path);
-    assert!(!text.contains("\"z-zh\": \"auto\""), "{text}");
-    assert!(text.contains("\"z-zh\": \"off\""), "{text}");
-    back.set("fuzzy-z-zh", "select", "linux").expect("設定");
-    save(&path, &back).expect("存檔");
-    assert!(!read_text(&path).contains("z-zh"), "{}", read_text(&path));
+    assert!(!text.contains("fuzzy"), "退休欄位不寫回：{text}");
+    assert!(text.contains("\"later_field\": 7"), "{text}");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -915,7 +732,6 @@ fn test_profiles_migration_and_complete_round_trip() {
         assert!(settings.active_profile("linux").builtin, "{id}");
         assert!(settings.punctuation, "{id}");
         assert_eq!(settings.mode_memory, "shared", "{id}");
-        assert_eq!(settings.keyboard_layout, "standard", "{id}");
         assert!(
             settings.set("toggle-key", "right", "linux").is_err(),
             "{id}：內建風格不應可改"
@@ -935,6 +751,10 @@ fn test_profiles_migration_and_complete_round_trip() {
     assert!(
         !read_text(&path).contains("mixed_input"),
         "退休的 mixed_input 不寫回"
+    );
+    assert!(
+        !read_text(&path).contains("keyboard_layout"),
+        "退休的 keyboard_layout 不寫回"
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -985,34 +805,6 @@ fn test_profile_copies_rules_and_keeps_custom_changes() {
         .profile_action(ProfileAction::Delete, &id, "", "linux")
         .expect("刪除自訂");
     assert!(!settings.profiles("linux").iter().any(|p| p.id == id));
-}
-
-#[test]
-fn test_profile_layout_guard_cannot_be_bypassed_by_copy() {
-    let mut settings = fresh_settings("linux");
-    settings
-        .profile_action(ProfileAction::Select, "microsoft", "", "linux")
-        .expect("選用");
-    let before = settings.clone();
-    assert!(settings.set("keyboard-layout", "hsu", "linux").is_err());
-    assert_eq!(settings, before, "不相容的排列不得被接受");
-    settings
-        .profile_action(ProfileAction::Copy, "microsoft", "copy", "linux")
-        .expect("複製");
-    let before = settings.clone();
-    assert!(settings.set("keyboard-layout", "eten", "linux").is_err());
-    assert_eq!(settings, before, "複製不得繞過排列限制");
-    settings
-        .profile_action(ProfileAction::Select, "0c", "", "linux")
-        .expect("選用");
-    settings
-        .set("keyboard-layout", "hsu", "linux")
-        .expect("設定");
-    let before = settings.clone();
-    assert!(settings
-        .profile_action(ProfileAction::Select, "microsoft", "", "linux")
-        .is_err());
-    assert_eq!(settings, before, "選用不得默默改掉排列");
 }
 
 #[test]
@@ -1072,7 +864,7 @@ fn test_profile_locks_all_managed_entry_points() {
 }
 
 #[test]
-fn test_custom_rules_cannot_bypass_compatibility() {
+fn test_retired_keyboard_layout_is_rejected_and_style_conflict_still_applies() {
     let mut settings = Settings::default();
     settings
         .profile_action(ProfileAction::Copy, "0c", "custom", "linux")
@@ -1080,14 +872,13 @@ fn test_custom_rules_cannot_bypass_compatibility() {
     settings
         .set("style-punctuation", "microsoft", "linux")
         .expect("設定");
-    for (key, value) in [("keyboard-layout", "hsu"), ("toneless", "on")] {
-        let before = settings.clone();
-        assert!(
-            settings.set(key, value, "linux").is_err(),
-            "不相容的組合不得被接受：{key}={value}"
-        );
-        assert_eq!(settings, before, "{key}");
-    }
+    let before = settings.clone();
+    assert!(
+        settings.set("keyboard-layout", "hsu", "linux").is_err(),
+        "已移除的鍵盤排列不得被接受"
+    );
+    assert_eq!(settings, before, "keyboard-layout");
+
     let mut settings = Settings::default();
     settings.set("toneless", "on", "linux").expect("設定");
     let before = settings.clone();

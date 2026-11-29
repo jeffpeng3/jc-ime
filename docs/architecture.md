@@ -22,7 +22,7 @@ jc-cli ── jc-core、jc-data、jc-model、jc-eval、jc-engine、jc-testdata�
 jc-jadic ── Mozc 匯入與 pack v2 寫出          （資料匯入）
 jc-englishpack ── jc-core                      （英文詞表建置）
 jc-model ── candle 載入與推論（reranker、注音選字、Jinen）
-jc-settings ── jc-core 的模糊音與輸入習慣規則 （設定資料模型）
+jc-settings ── jc-core 的輸入習慣規則            （設定資料模型）
 jc-platform ── wrapper 契約                    （引擎尚未依賴它）
 ```
 
@@ -33,7 +33,7 @@ jc-platform ── wrapper 契約                    （引擎尚未依賴它）
 - `jc-engine` → `jc-core`、`jc-data`、`jc-model`、`jc-proto`、`jc-settings`、`jc-windows`。
 - `jc-core` → `jc-data`、`jc-model`；神經 runtime 的 worker 在 `jc-core`。
 - `jc-eval` 不依賴 `jc-core`，轉換器由呼叫端注入。
-- `jc-settings` → `jc-core`，只為了共用模糊音與輸入習慣規則表。
+- `jc-settings` → `jc-core`，只為了共用輸入習慣規則表。
 - `jc-tsf` → `jc-proto`、`jc-tsf-register`；`jc-tsf-smoke` → `jc-proto`、`jc-windows`。
 - `jc-settings-ui` → `jc-data`、`jc-settings`，不經過 client crate。
 
@@ -46,7 +46,7 @@ workspace 目前 20 個成員：`jc-core`、`jc-testdata`、`jc-data`、`jc-mode
 
 | 元件 | 負責 | 不負責 |
 |---|---|---|
-| `jc-core` | 注音音節與鍵盤、lattice／Viterbi、注音解碼、日文輸入與解碼、Mixed 路由、session、神經 runtime worker、輸出 | 檔案格式、IPC、任何 OS API |
+| `jc-core` | 注音音節與鍵盤、候選詞格與解碼、注音解碼、日文輸入與解碼、Mixed 路由、session、神經 runtime worker、輸出 | 檔案格式、IPC、任何 OS API |
 | `jc-data` | 日文 `0CJADIC` pack v1／v2、注音 `lexicon.bin`／`lm.bin` 的 mmap 讀取、manifest 驗證、連接矩陣與 bigram 查詢 | 匯入與寫檔（屬 `jc-jadic`）、轉換決策 |
 | `jc-jadic` | Mozc `dictionary_oss` 解析、去重排序、pack v2 與 manifest 寫出 | 執行期轉換 |
 | `jc-model` | 模型 manifest、tokenizer、candle reranker／注音選字／Jinen 推論、逾時 | 解碼排序、個人化 |
@@ -162,4 +162,5 @@ runtime；沒有模型時 handle 是 `None`，轉換完全走統計，不報錯�
 - `jc-settings` 由 `jc-engine` 的 `config` 讀取，啟動時轉成 `SessionConfig`；
   執行期修改仍要重啟引擎。
 - 個人學習檔由 `jc-engine` 載入與 flush；預設 `%LOCALAPPDATA%\jc-ime\personal.json`，
-  可用 `--personal-dir` 改。
+  可用 `--personal-dir` 改。`personal.json` 只有 engine 可寫；不加跨行程鎖，
+  寫入靠原子替換與唯一暫存名。

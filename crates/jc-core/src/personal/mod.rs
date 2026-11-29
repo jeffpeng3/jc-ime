@@ -17,6 +17,8 @@
 //!   snake_case，格式版本從 1 起算，不假裝讀得懂前身格式 8。
 //! - 尚未接上外殼的路徑（神經重排、混合輸入、英文補字）由 trait 的預設實作
 //!   隔開，整合點寫在 `docs/port/personal.md`。
+//! - `personal.json` 只有 `jc-engine` 可寫；其他程式只讀。不提供跨行程鎖，
+//!   單一 writer 就是互斥契約；寫入維持原子替換與唯一暫存名。
 
 pub mod corrections;
 pub mod diversity;
@@ -34,6 +36,7 @@ pub mod zhuyin_keys;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -77,6 +80,9 @@ pub(crate) const VOCAB_COST: i32 = 1;
 
 /// 學習權重最多折抵多少成本。
 const LIFT_CAP: i32 = 1500;
+
+/// 原子寫檔的暫存名序號；同一個行程內每次寫入都不同。
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// rollback 窗口長度，毫秒。
 ///
@@ -506,6 +512,10 @@ impl Store {
     }
 
     /// 寫回檔案。
+    ///
+    /// 只有 `jc-engine` 可寫 `personal.json`；其他程式只讀。不提供跨行程鎖，
+    /// 單一 writer 就是互斥契約。寫入維持原子替換，暫存名含 pid 與序號，
+    /// 避免同目錄的其他行程撞名。
     pub fn save(&self, path: &Path) -> Result<(), PersonalError> {
         let mut store = self.clone();
         store.format = STORE_FORMAT;
@@ -516,7 +526,8 @@ impl Store {
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("personal.json");
-        let temp = path.with_file_name(format!(".{name}.tmp"));
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let temp = path.with_file_name(format!(".{name}-{}-{seq}.tmp", std::process::id()));
         {
             use std::io::Write;
             let mut file = std::fs::File::create(&temp)?;
