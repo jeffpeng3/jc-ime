@@ -615,13 +615,22 @@ jobs:
       # 只跑 test（debug）。release 建置由下面的 build-windows job 並行處理，
       # 不必等測試結束才起步。
       #
-      # Windows 暫維持 cargo test：nextest 還沒在這兩個 Windows job 的實機環境
-      # 驗過能跑同一批（含 Windows-only crate 與 jc-tsf-smoke）。驗過再切，
-      # 不要為了形式一致直接換。Linux gate 已用 nextest＋doctest。
-      - name: Test
-        run: cargo test --workspace
+      # 與 linux gate 相同：nextest 跑單元與整合測試，doctest 另外補。
+      # 測試集合不變，只換 runner；nextest 版本跟 mise.toml／NEXTEST_VERSION
+      # 一致，不從原始碼編。這裡沒有 shard；若實測仍超過 15 分鐘，再照回報
+      # 的 partition 方案切 job，不刪測試、不加 ignore。
+      - name: 安裝 cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@${{ env.NEXTEST_VERSION }}
+      - name: Test（nextest）
+        run: cargo nextest run --workspace --no-fail-fast
+      # nextest 不跑 doctest，另一行補齊。兩步都失敗即紅。
+      # 回退：把 nextest 與 doctest 兩步換回單一 `cargo test --workspace`，其餘不動。
+      - name: Doctest
+        run: cargo test --workspace --doc
 
-  # Windows 專屬的測試。上面的 windows job 只跑 x64 的 cargo test；這支 job
+  # Windows 專屬的測試。上面的 windows job 只跑 x64 的 nextest；這支 job
   # 補上三個缺口：
   # - 66 處 #[cfg(windows)] 的程式在 Linux 不會被編譯，這裡真的編譯並執行。
   # - Windows 專屬 crate 的 clippy（Linux 的 clippy 只看得到非 Windows 分支）。
@@ -666,8 +675,9 @@ jobs:
 
       # jc-settings-ui 依賴 GPUI，與 Linux job 一樣排除；它的 Windows 建置由
       # build-windows 負責。
-      # 與 windows job 相同原因，這裡暫用 cargo test，等 nextest 在 Windows
-      # 實機驗過同一批測試再切。
+      # 這支 job 仍用 cargo test：它驗的是「沒有資料包也能編過、跑得動」與
+      # i686／獨立 workspace，和 windows job 的資料齊全 gate 分工不同。
+      # windows job 已切 nextest；這裡等下一輪 CI 確認後再另外評估。
       - name: Test（workspace）
         run: cargo test --workspace --no-fail-fast --exclude jc-settings-ui
 

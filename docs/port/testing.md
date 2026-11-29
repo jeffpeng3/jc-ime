@@ -23,11 +23,20 @@ cargo，`JC_NO_MBX=1` 可強制走 cargo。範圍與 gc 政策見
 | 相容性守門 | `scripts/check-nextest-compat.sh` | 同一份 workspace 上比對 nextest 與 `cargo test` |
 
 `test-plan.sh` 輸出的第一行就寫明「這不是 gate」。內圈指令通過不代表可以合併。
-checker 與 Linux CI 都跑上面的 nextest gate。
+checker 與 CI 的 gate 都跑上面的 nextest 指令。
 
-Windows 的兩個測試 job 仍跑 `cargo test --workspace`。原因是 nextest 還沒在
-Windows runner 的實機環境驗過能跑同一批測試（包含 Windows-only crate 與
-`jc-tsf-smoke`）。驗過之前不要只看「nextest 官方支援 Windows」就切。
+Windows 的 `windows (msvc)` job 已改用 `cargo nextest run --workspace` 加
+`cargo test --workspace --doc`，與 Linux gate 相同（2026-11-30 切換，實際時間
+由下一輪 CI 驗）。`test-windows` 仍跑 `cargo test --workspace`：它驗的是沒有
+資料包也能編過、跑得動，另外涵蓋 i686 與 installer 的獨立 workspace，和資料
+齊全的 gate 分工不同。
+
+切 Windows nextest 時要注意 `jc-tsf` 的 host 測試：它們用
+`host_test_lock::serial()` 序列化，但這把鎖是行程內的 `Mutex`，nextest 每個
+測試一個 process，跨 process 不會互斥。若下一輪 CI 出現 jc-tsf host 測試
+flaky，用 nextest 的 test group 把 `jc-tsf` 限成同時一支，而不是回頭用
+`cargo test`。實測若仍超過 15 分鐘，再用
+`cargo nextest run --workspace --partition count:N/idx:M` 切成 2～3 個 job。
 
 ## 缺資料與 golden gate
 
@@ -196,8 +205,7 @@ nextest 漏跑、多跑或行為不同，不能只看兩邊都綠就放過。
   這種改動要自己加跑下游 crate，或直接跑 workspace。
 - `--run` 只執行印出來的指令，不會自動加 `flock`；和其他 agent 同時跑重測試時
   仍要自己排隊。
-- Windows 仍用 `cargo test`，所以 Windows 沒有 nextest 的 process 隔離與速度
-  好處；等實機驗過再切。
+- `test-windows` 仍用 `cargo test`；`windows (msvc)` gate 已切 nextest。
 
 ## 測試
 
