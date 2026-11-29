@@ -4,7 +4,7 @@
 `[workspace.package] version`；release workflow 會抓 `## <version>` 段落放進
 GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.md` 可回溯。
 
-## 0.1.34 - 2026-11-30
+## 0.1.35 - 2026-11-30
 
 ### 修正
 
@@ -34,6 +34,10 @@ GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.m
 - tone7 延遲改量 CPU time；CI 設 `JC_REQUIRE_DATA=1`，缺資料直接失敗；
   `eval zh-golden` 未達 45/45 會非零 exit 並進 CI。
 - 資料包納入 0c-testdata 與測試用 ja-src，CI 第一次真的跑資料測試。
+- 測試與資料包改用出貨的日文 pack 與內建 OpenCC tw2s，資料包不再包含未出貨的
+  public-core／opencc；移除 engine 的 public-core fallback。
+- 發版流程：push／tag 前用「即將發佈的資料包 + `JC_REQUIRE_DATA=1`」跑全量測試，
+  CI 與本機結果一致。
 
 ## 0.1.33 - 2026-11-28
 
