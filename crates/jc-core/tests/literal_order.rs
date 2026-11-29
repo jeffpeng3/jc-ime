@@ -157,6 +157,7 @@ fn trailing_literal_stays_after_zh_segment() {
 #[test]
 fn symbol_prefix_after_zh_lane_keeps_converted_text() {
     let Some(mut s) = real_zh_session() else {
+        jc_testdata::report_missing("缺少 lexicon/words.tsv，跳過字面順序測試");
         return;
     };
     type_keys(&mut s, "u ek7m,4");

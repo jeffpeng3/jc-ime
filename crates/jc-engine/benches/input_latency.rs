@@ -227,7 +227,7 @@ fn main() {
 
 fn measure_full_sentence_latency() {
     let Some(root) = jc_testdata::root() else {
-        eprintln!("缺少測試資料：JC_TESTDATA");
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
     let data = jc_engine::loader::load_engine_data(&root).expect("載入引擎資料");

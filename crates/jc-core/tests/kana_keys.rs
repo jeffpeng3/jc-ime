@@ -104,7 +104,7 @@ fn wata_units_keep_raw_keys_and_candidates_include_kana() {
 #[test]
 fn learned_katakana_still_returns_to_hiragana() {
     let Some(mut config) = ja_config(false) else {
-        eprintln!("缺少 ja pack，跳過");
+        jc_testdata::report_missing("缺少 ja pack，跳過");
         return;
     };
     for _ in 0..40 {
@@ -159,7 +159,7 @@ fn data_units_keys_are_ascii_and_match_typed() {
         "wata", "watashi", "gakkou", "kyou", "toukyou", "ko-hi-", "densha", "kka", "kyo",
     ] {
         let Some(config) = ja_config(false) else {
-            eprintln!("缺少 ja pack，跳過日文");
+            jc_testdata::report_missing("缺少 ja pack，跳過日文");
             break;
         };
         let mut s = Session::new(config);
@@ -184,7 +184,7 @@ fn data_units_keys_are_ascii_and_match_typed() {
 #[test]
 fn data_conversion_order_is_unchanged() {
     let Some(mut s) = ja_config(true).map(Session::new) else {
-        eprintln!("缺少 ja pack，跳過");
+        jc_testdata::report_missing("缺少 ja pack，跳過");
         return;
     };
     type_keys(&mut s, "gakkou");
@@ -193,6 +193,7 @@ fn data_conversion_order_is_unchanged() {
     assert_keys_invariant(&s, "gakkou");
 
     let Some(mut coffee) = ja_config(true).map(Session::new) else {
+        jc_testdata::report_missing("缺少 ja pack，跳過");
         return;
     };
     type_keys(&mut coffee, "ko-hi-");
