@@ -333,6 +333,12 @@ jobs:
         env:
           JC_REQUIRE_DATA: "1"
         run: bash scripts/verify-data-bundle-tests.sh "${JC_IMEDATA}"
+      # 全量綠不代表真實資料測試真的跑過：缺資料或過濾條件錯誤時可能 0 條。
+      # 這步只跑檔名含 `_data`／`real_` 的 binary，要求清單與執行數都大於 0。
+      - name: 真實資料測試不得為 0
+        env:
+          JC_REQUIRE_DATA: "1"
+        run: bash scripts/check-real-data-tests.sh
       # 注音 golden 是產品驗收門檻：passed 必須等於案例數，案例數也必須是 45。
       # 目前 golden 內容已 45/45，這步應維持綠；內容或載具改壞就讓 CI 紅。
       - name: 注音 golden gate
