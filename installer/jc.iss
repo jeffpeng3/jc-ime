@@ -523,7 +523,7 @@ begin
       '"$ErrorActionPreference=''Stop''; ' +
       '$s=[System.Diagnostics.Process]::GetCurrentProcess().SessionId; ' +
       '$found=$false; ' +
-      'foreach ($n in @(''jc-engine'',''jc-engine-launcher'')) { ' +
+      'foreach ($n in @(''jc-engine'',''jc-engine-launcher'',''jc-settings-ui'',''jc-tsf-smoke'')) { ' +
       'try { $p=Get-Process -Name $n -ErrorAction Stop } ' +
       'catch { if ($_.CategoryInfo.Category -eq ''ObjectNotFound'') { continue }; exit 2 }; ' +
       'if ($p | Where-Object { $_.SessionId -eq $s }) { $found=$true } }; ' +
@@ -595,7 +595,7 @@ begin
       '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command ' +
       '"$ErrorActionPreference=''Stop''; ' +
       '$s=[System.Diagnostics.Process]::GetCurrentProcess().SessionId; ' +
-      'foreach ($n in @(''jc-engine'',''jc-engine-launcher'')) { ' +
+      'foreach ($n in @(''jc-engine'',''jc-engine-launcher'',''jc-settings-ui'',''jc-tsf-smoke'')) { ' +
       'try { Get-Process -Name $n -ErrorAction Stop | ' +
       'Where-Object { $_.SessionId -eq $s } | ' +
       'Stop-Process -Force -ErrorAction Stop } ' +
@@ -603,7 +603,7 @@ begin
       'exit 0"',
       '', SW_HIDE, ewWaitUntilTerminated, Code) then begin
     if Code = 0 then begin
-      Log('已用 PowerShell 結束目前 session 的引擎與 launcher');
+      Log('已用 PowerShell 結束目前 session 的 jc 引擎、launcher、設定 UI 與 smoke 工具');
       Sleep(500);
       Exit;
     end;
@@ -613,6 +613,12 @@ begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM jc-engine-launcher.exe', '',
       SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM jc-engine.exe', '',
+      SW_HIDE, ewWaitUntilTerminated, Code);
+  // 設定 UI 與 smoke 工具也是自家行程；它們不會持有全域熱鍵，但留著會在
+  // 升級時載入舊 DLL，和新引擎混用。
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM jc-settings-ui.exe', '',
+      SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM jc-tsf-smoke.exe', '',
       SW_HIDE, ewWaitUntilTerminated, Code);
   Sleep(500);
 end;
@@ -633,8 +639,13 @@ begin
     KillEngineProcesses;
   end;
   Result := Stopped and (not EngineProcessesRunning);
-  if Result then
-    Log('jc-engine 與 jc-engine-launcher 已結束，可以替換檔案')
+  if Result then begin
+    Log('jc-engine 與 jc-engine-launcher 已結束，可以替換檔案');
+    // RegisterHotKey 由載入 jc-tsf.dll 的宿主（explorer、Notepad 等）持有，
+    // 安裝器不能安全關閉它們。升級後若熱鍵顯示 ALREADY_REGISTERED，記錄
+    // 唯一可靠的做法，讓支援人員看得到。
+    Log('提醒：若升級後熱鍵回報 ERROR_HOTKEY_ALREADY_REGISTERED，請關閉所有使用 jc 的程式或重新開機；安裝器只會停止 engine／launcher／settings-ui／smoke');
+  end
   else
     Log('警告：jc-engine 或 jc-engine-launcher 仍在執行；不覆蓋檔案');
 end;

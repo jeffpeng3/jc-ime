@@ -62,6 +62,52 @@ const VK_OEM_5: u32 = 0xdc;
 const VK_OEM_6: u32 = 0xdd;
 const VK_OEM_7: u32 = 0xde;
 
+/// 一個與 jc 相關的行程；註冊失敗時放進 log 讓使用者知道要關哪一個。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JcProcess {
+    /// 行程 ID。
+    pub pid: u32,
+    /// 執行檔名稱或完整路徑。
+    pub exe: String,
+}
+
+/// `RegisterHotKey` 失敗時的完整診斷；Linux 也編、也測。
+///
+/// `ERROR_HOTKEY_ALREADY_REGISTERED`（0x80070581）不回報持有者。升級後
+/// 最常見的原因是舊版 jc host（explorer、Notepad 等已載入 `jc-tsf.dll`
+/// 的程式）還活著，繼續握著同一個 chord。這裡把能查到的 jc 行程列出，
+/// 並寫明唯一可靠的做法：關閉所有使用 jc 的程式，或重新開機。
+pub fn registration_failure_hint(
+    chord: &str,
+    action: &str,
+    vk: u32,
+    code: u32,
+    holders: &[JcProcess],
+) -> String {
+    if code != 0x8007_0581 {
+        return format!(
+            "hotkey 註冊失敗，改用 TSF key sink 比對：{chord}（{action} vk={vk:#04x}）RegisterHotKey 失敗（HRESULT {code:#010x}）"
+        );
+    }
+    let mut note = format!(
+        "hotkey 註冊失敗，改用 TSF key sink 比對：{chord}（{action} vk={vk:#04x}）已被其他程式登錄（ERROR_HOTKEY_ALREADY_REGISTERED，HRESULT {code:#010x}）。\
+         RegisterHotKey 不回報 chord 的持有者；升級後通常是舊版 jc host 仍握著註冊（explorer、Notepad 等已載入 jc-tsf.dll 的程式）。"
+    );
+    if holders.is_empty() {
+        note.push_str("目前找不到其他 jc 行程；請關閉所有使用 jc 的程式（含 explorer 之外的編輯器）或重新開機。");
+    } else {
+        note.push_str("目前仍在執行的 jc 行程：");
+        for (index, process) in holders.iter().enumerate() {
+            if index > 0 {
+                note.push('、');
+            }
+            note.push_str(&format!("pid={} {}", process.pid, process.exe));
+        }
+        note.push_str("。請關閉這些程式或重新開機；安裝器只能停止 jc-engine／launcher，無法安全關閉已經載入 DLL 的宿主。");
+    }
+    note
+}
+
 /// 設定檔的變更戳記：修改時間（奈秒）與檔案大小。
 pub type Stamp = (u64, u64);
 
@@ -766,21 +812,17 @@ mod win {
                 }
                 Err(error) => {
                     let code = error.code().0 as u32;
-                    let meaning = if code == 0x8007_0581 {
-                        "快速鍵已被其他程式登錄（ERROR_HOTKEY_ALREADY_REGISTERED）"
-                    } else {
-                        "RegisterHotKey 失敗"
-                    };
-                    let reason = format!(
-                        "{}（{} vk={:#04x}）：{meaning}；{error}（HRESULT {code:#010x}）",
-                        hotkey.chord, hotkey.action, hotkey.vk
+                    let reason = registration_failure_hint(
+                        &hotkey.chord,
+                        &hotkey.action,
+                        hotkey.vk,
+                        code,
+                        &[],
                     );
                     if self.failures.insert(hotkey.chord.clone()) {
-                        log::log(&format!(
-                            "hotkey 註冊失敗，改用 TSF key sink 比對：{reason}"
-                        ));
+                        log::log(&reason);
                     }
-                    Err(reason)
+                    Err(format!("{}；{error}", reason))
                 }
             }
         }
@@ -1858,5 +1900,47 @@ mod tests {
         let mut ids = machine.registered();
         ids.sort();
         assert_eq!(ids, vec![ID_BASE, ID_BASE + 1]);
+    }
+
+    /// R22：ALREADY_REGISTERED 要明確指出可能是舊版 jc host 握著註冊。
+    #[test]
+    fn already_registered_names_old_jc_host_and_next_step() {
+        let note = registration_failure_hint("ctrl+alt+;", "symbol_menu", 0xba, 0x8007_0581, &[]);
+        assert!(note.contains("ERROR_HOTKEY_ALREADY_REGISTERED"), "{note}");
+        assert!(note.contains("舊版 jc host"), "{note}");
+        assert!(note.contains("重新開機"), "{note}");
+        assert!(note.contains("關閉所有使用 jc 的程式"), "{note}");
+    }
+
+    /// 找得到其他 jc 行程時，log 要列出 pid 與 exe。
+    #[test]
+    fn already_registered_lists_known_jc_processes() {
+        let note = registration_failure_hint(
+            "ctrl+alt+;",
+            "symbol_menu",
+            0xba,
+            0x8007_0581,
+            &[
+                JcProcess {
+                    pid: 8996,
+                    exe: "jc-engine.exe".into(),
+                },
+                JcProcess {
+                    pid: 8997,
+                    exe: "jc-engine-launcher.exe".into(),
+                },
+            ],
+        );
+        assert!(note.contains("pid=8996 jc-engine.exe"), "{note}");
+        assert!(note.contains("pid=8997 jc-engine-launcher.exe"), "{note}");
+        assert!(note.contains("安裝器只能停止"), "{note}");
+    }
+
+    /// 不是 ALREADY_REGISTERED 的錯誤不要誤導成舊 host。
+    #[test]
+    fn other_registration_errors_do_not_blame_old_host() {
+        let note = registration_failure_hint("f12", "symbol_menu", 0x7b, 0x8007_0578, &[]);
+        assert!(!note.contains("舊版 jc host"), "{note}");
+        assert!(note.contains("HRESULT"), "{note}");
     }
 }

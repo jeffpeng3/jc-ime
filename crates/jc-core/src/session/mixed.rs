@@ -1358,6 +1358,7 @@ impl Session {
         // 只作用在自己的 unit。
         let zhuyin =
             |unit: &DisplayUnit| unit.lang == Lang::Zh && unit.meta == DisplayUnitMeta::Zhuyin;
+        let mut zh_reading: Option<String> = None;
         if zhuyin(&units[start]) {
             while end < count && zhuyin(&units[end]) {
                 end += 1;
@@ -1365,17 +1366,36 @@ impl Session {
         } else if literal_ascii_unit(&units[start]) {
             // 字面字母：往右聚成一個可組合的羅馬字音節（kyo、kka），
             // 不是把整個英文詞當 target。`hello` 不是單一音節，維持一格。
+            let mut run_start = start;
+            while run_start > 0 && literal_key_unit(&units[run_start - 1]) {
+                run_start -= 1;
+            }
             let mut run_end = end;
-            while run_end < count && literal_ascii_unit(&units[run_end]) {
+            while run_end < count && literal_key_unit(&units[run_end]) {
                 run_end += 1;
             }
-            if run_end > end {
-                let keys: String = units[start..run_end]
+            // 游標停在整個字面 run 的起點時，target 就是這串原始按鍵：
+            // `|ji3` 要能解回「我」，`わ|taし` 要能解回「た」。純字母的
+            // 羅馬字音節則不論游標落在 run 內哪一格都聚成同一個 target。
+            let at_run_start = self.mixed_rune() == self.unit_start_rune(run_start);
+            if run_end > start {
+                let keys: String = units[run_start..run_end]
                     .iter()
                     .map(|unit| unit.keys.as_str())
                     .collect();
-                if Self::ja_keys_kana(&keys).is_some() && keys.chars().count() <= 4 {
-                    end = run_end;
+                if at_run_start && keys.chars().all(|ch| ch.is_ascii_alphabetic()) {
+                    if Self::ja_keys_kana(&keys).is_some() && keys.chars().count() <= 4 {
+                        start = run_start;
+                        end = run_end;
+                    }
+                } else if at_run_start {
+                    // 含數字或符號的 run 只在起點整串解讀；游標在聲調鍵
+                    // 上時仍保留原本只作用於那一個字元的行為。
+                    if let Some(reading) = Self::zh_reading_from_keys(&keys) {
+                        zh_reading = Some(reading);
+                        start = run_start;
+                        end = run_end;
+                    }
                 }
             }
         }
@@ -1383,11 +1403,13 @@ impl Session {
             .iter()
             .map(|unit| unit.keys.as_str())
             .collect::<String>();
-        let reading = units[start..end]
-            .iter()
-            .map(|unit| unit.reading.as_deref())
-            .collect::<Option<Vec<&str>>>()
-            .map(|parts| parts.concat());
+        let reading = zh_reading.or_else(|| {
+            units[start..end]
+                .iter()
+                .map(|unit| unit.reading.as_deref())
+                .collect::<Option<Vec<&str>>>()
+                .map(|parts| parts.concat())
+        });
         let rune_start = self.unit_start_rune(start);
         let rune_len: usize = units[start..end]
             .iter()
@@ -2630,11 +2652,38 @@ impl Session {
                     unit.keys = insert_text.to_string();
                     unit.reading = reading.clone();
                     unit.lang = Lang::Zh;
-                    unit.owner = crate::composition::Owner::Auto;
+                    unit.owner = crate::composition::Owner::User;
                     unit.meta = if action.insert.chars().any(is_han) {
                         DisplayUnitMeta::Han
                     } else {
                         DisplayUnitMeta::Zh
+                    };
+                    self.override_units(units);
+                }
+            }
+        } else if !action.insert.is_ascii() {
+            // 字面或注音 unit 換成另一種解讀（`ta` → `た`、raw `ji3` → `我`）：
+            // 把選過的 unit 標成 `User`，後續重建沿用同一個字面，不會被
+            // 重推蓋回原始按鍵。選回 ASCII 原始輸入仍走既有逐字元路徑。
+            let index = self.unit_index_at_rune(rune_start);
+            let mut units = self.units.clone();
+            if let Some(unit) = units.get_mut(index) {
+                if unit.surface.chars().count() == action.insert.chars().count() {
+                    unit.surface = action.insert.clone();
+                    unit.keys = target.raw.clone();
+                    unit.reading = reading.clone();
+                    unit.lang = if action.insert.chars().any(is_kana) {
+                        Lang::Ja
+                    } else {
+                        Lang::Zh
+                    };
+                    unit.owner = crate::composition::Owner::User;
+                    unit.meta = if action.insert.chars().any(is_han) {
+                        DisplayUnitMeta::Han
+                    } else if action.insert.chars().any(is_kana) {
+                        DisplayUnitMeta::Kana
+                    } else {
+                        DisplayUnitMeta::Literal
                     };
                     self.override_units(units);
                 }
@@ -3198,7 +3247,71 @@ impl Session {
         }
         let plans = crate::mixed::plan_input(text, lookup, &cfg, Some(split_lex));
         let plans = crate::mixed::visible_plans(plans, text);
+        // R23：尾巴的 ASCII run 還沒成詞時，切分器會把整串判成字面，
+        // 連前面已完成的注音鏈一起變成原始按鍵（`5k4ek4cas`）。注音鏈
+        // 已經有完成音節，就不該被後面還沒成詞的英文字母拖下水：把鏈
+        // 留給注音、尾巴單獨照字面，下一鍵成詞時再走一般切分。
+        if plans.len() == 1
+            && plans[0].start == 0
+            && plans[0].end == text.len()
+            && plans[0].mode == Lang::En
+        {
+            if let Some((end, mut zh_plans)) =
+                self.completed_zh_prefix_plans(text, lookup, &cfg, split_lex)
+            {
+                if end < text.len() {
+                    zh_plans.push(literal_en_plan(end, text.len()));
+                    let mut plans = crate::mixed::visible_plans(zh_plans, text);
+                    merge_adjacent_en_plans(&mut plans);
+                    return self.apply_literal_spans(plans);
+                }
+            }
+        }
         self.apply_literal_spans(plans)
+    }
+
+    /// 尾端 ASCII 尚未成詞時，保留前面已完成的注音鏈。
+    ///
+    /// 切分器把 `5k4ek4cas` 整串判成英文，是因為 `cas` 還不是詞；但前面的
+    /// `5k4ek4` 已經有聲調、完成兩個音節。這裡以最後一個聲調鍵為界，前段
+    /// 再跑一次規劃，全部都是注音片段才採用，讓後面的字母只影響自己。
+    fn completed_zh_prefix_plans(
+        &self,
+        text: &str,
+        lookup: &dyn crate::mixed::Lookup,
+        cfg: &crate::mixed::Config,
+        split_lex: &dyn crate::mixed_latin::SplitLexicon,
+    ) -> Option<(usize, Vec<crate::mixed::Plan>)> {
+        let keyboard = Keyboard::standard();
+        let mut boundary = None;
+        for (index, ch) in text.char_indices() {
+            let Some(symbol) = keyboard.symbol(ch) else {
+                continue;
+            };
+            if class_of(symbol) != Class::Tone {
+                continue;
+            }
+            let end = index + ch.len_utf8();
+            if end < text.len()
+                && text[end..]
+                    .chars()
+                    .next()
+                    .is_some_and(|next| next.is_ascii_alphanumeric())
+            {
+                boundary = Some(end);
+            }
+        }
+        let end = boundary?;
+        let prefix = &text[..end];
+        let plans = crate::mixed::plan_input(prefix, lookup, cfg, Some(split_lex));
+        if plans.is_empty()
+            || plans.first().is_none_or(|plan| plan.start != 0)
+            || plans.last().is_none_or(|plan| plan.end != prefix.len())
+            || !plans.iter().all(|plan| plan.mode == Lang::Zh)
+        {
+            return None;
+        }
+        Some((end, plans))
     }
 
     /// 前段凍結成字面、只規劃尾巴的計畫。
@@ -3882,6 +3995,19 @@ fn literal_ascii_unit(unit: &DisplayUnit) -> bool {
         && !unit.keys.is_empty()
         && unit.keys.chars().all(|ch| ch.is_ascii_alphabetic())
         && unit.surface.chars().all(|ch| ch.is_ascii_alphabetic())
+}
+
+/// 字面 run 的 unit：按鍵與顯示都是 ASCII，含數字與符號。
+///
+/// `ji3` 的聲調鍵 `3` 不屬於羅馬字音節，但仍是同一串原始輸入；游標停在
+/// run 起點時要一起解回「我」。
+fn literal_key_unit(unit: &DisplayUnit) -> bool {
+    unit.meta == DisplayUnitMeta::Literal
+        && !unit.keys.is_empty()
+        && unit.keys.is_ascii()
+        && unit.surface.is_ascii()
+        && !unit.keys.chars().all(char::is_whitespace)
+        && !unit.surface.chars().all(char::is_whitespace)
 }
 
 /// 把原始按鍵拆成無聲調按鍵與聲調鍵。

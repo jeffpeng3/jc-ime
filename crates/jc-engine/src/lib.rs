@@ -793,6 +793,15 @@ impl Engine {
                     if composing && deleting {
                         return Response::state_with_handled(snapshot, Some(true));
                     }
+                    // 直接送出的按鍵（Shift＋符號、選單候選）在核心已排進
+                    // 待提交區；引擎要回 Committed，外殼才會把字元送進文件，
+                    // 不會把它當成另一段組字。Enter 已由上面的分支處理。
+                    if !enters && session.has_pending_commit() && !snapshot.composing() {
+                        let text = session.commit();
+                        if !text.is_empty() {
+                            return Response::Committed { text };
+                        }
+                    }
                     state(snapshot)
                 })
             }

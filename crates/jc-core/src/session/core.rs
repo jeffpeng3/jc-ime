@@ -1179,7 +1179,7 @@ impl Session {
                     keys: target.raw.clone(),
                     reading: target.reading.clone(),
                     lang: Lang::Ja,
-                    owner: crate::composition::Owner::Auto,
+                    owner: crate::composition::Owner::User,
                     meta,
                 }],
             );
@@ -1242,7 +1242,24 @@ impl Session {
             }
         }
         if action.target.as_ref().is_some_and(|target| target.ja) {
-            return self.apply_unit_fix(action);
+            // ライブ変換が無い、または固定結果が選んだ字を表示していない
+            // 場合は、unit の keys からそのまま差し替える。ここで止めると
+            // 候補を選んでも何も起きず、Enter が元のかなを送出してしまう
+            // （R25）。
+            let fixed = self.live.is_some() && self.apply_unit_fix(action);
+            if fixed && self.composed_text().contains(&action.insert) {
+                // 選過的 unit 標成 User：游標移動或下一次重建不得重推。
+                self.sync_units();
+                let index =
+                    self.unit_index_at_rune(action.target.as_ref().map_or(0, |t| t.rune_start));
+                let mut units = self.units.clone();
+                if let Some(unit) = units.get_mut(index) {
+                    unit.owner = crate::composition::Owner::User;
+                    self.override_units(units);
+                }
+                return true;
+            }
+            return self.apply_units_action(action);
         }
         match action.key_source {
             KeySource::DisplayUnits => self.apply_units_action(action),
@@ -1298,7 +1315,7 @@ impl Session {
                     keys: target.raw.clone(),
                     reading: None,
                     lang: Lang::Ja,
-                    owner: crate::composition::Owner::Auto,
+                    owner: crate::composition::Owner::User,
                     meta,
                 }],
             );
@@ -1655,6 +1672,11 @@ impl Session {
     /// 延遲整句模式：還在假名就同步轉換一次再提交，不默默送出假名。
     fn prepare_ja_conversion(&mut self) {
         if !self.in_ja_lane() {
+            return;
+        }
+        // 候選窗正在選字時不重新推斷：推斷會重建 target 與候選，把使用者
+        // 已高亮／選過的字蓋回原本的かな（R25）。
+        if self.candidate_window && self.navigating {
             return;
         }
         let pending = self
@@ -2456,6 +2478,9 @@ impl Session {
         if let Some(text) = &self.accepted_completion {
             return Cow::Borrowed(text);
         }
+        if let Some(text) = self.user_override_display() {
+            return Cow::Owned(text);
+        }
         if self.menu.is_some()
             || self.edit.is_some()
             || !self.candidate_window
@@ -2471,6 +2496,42 @@ impl Session {
         };
         let (start, len) = action.rune_span.unwrap_or((0, self.base.chars().count()));
         Cow::Owned(replace_runes(&self.base, start, len, &candidate.surface))
+    }
+
+    /// 使用者選過的字面：在原始按鍵不變前固定顯示。
+    ///
+    /// `unit_override` 是套用候選後的顯示字面。只要其中有一個
+    /// [`Owner::User`] unit，就代表使用者明確選過；後續重建不得把它重推成
+    /// 別的讀音（R25／R26）。按鍵流不再包含這組 keys 時自然失效。
+    fn user_override_display(&self) -> Option<String> {
+        if self.candidate_window {
+            return None;
+        }
+        let (units, _) = self.unit_override.as_ref()?;
+        if !units
+            .iter()
+            .any(|unit| unit.owner == crate::composition::Owner::User)
+        {
+            return None;
+        }
+        let keys: String = units.iter().map(|unit| unit.keys.as_str()).collect();
+        if keys.is_empty() {
+            return None;
+        }
+        let current = if self.in_zh_lane() {
+            self.zh_keys_for_range(0, self.syllables.len())
+        } else if self.in_ja_lane() {
+            self.ja_run_keys.clone()
+        } else {
+            self.ascii.typed().to_string()
+        };
+        if current.is_empty() {
+            return None;
+        }
+        if !current.contains(&keys) {
+            return None;
+        }
+        Some(units.iter().map(|unit| unit.surface.as_str()).collect())
     }
 
     /// 把字面按鍵插回轉換結果的對應位置。

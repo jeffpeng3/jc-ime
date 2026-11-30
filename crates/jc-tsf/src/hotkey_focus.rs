@@ -16,6 +16,8 @@ pub enum FocusSource {
     Cache,
     /// `GetFocus` 沒文件時，列舉文件管理員比對前景焦點視窗。
     Enumerate,
+    /// 改到前景視窗所屬執行緒重取 `ITfThreadMgr` 的 focus。
+    ForegroundThread,
 }
 
 impl FocusSource {
@@ -25,6 +27,7 @@ impl FocusSource {
             Self::GetFocus => "GetFocus",
             Self::Cache => "快取",
             Self::Enumerate => "列舉文件",
+            Self::ForegroundThread => "前景執行緒",
         }
     }
 }
@@ -47,6 +50,65 @@ impl FocusDecision {
     pub fn retry(self) -> bool {
         matches!(self, Self::Busy)
     }
+}
+
+/// 熱鍵當下前景視窗的診斷資訊；log 要能直接指出是哪個程式與執行緒。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForegroundInfo {
+    /// 前景視窗 handle。
+    pub hwnd: u64,
+    /// 前景視窗所屬執行緒。
+    pub thread_id: u32,
+    /// 前景視窗所屬行程。
+    pub process_id: u32,
+    /// 行程執行檔名稱；取不到時是空字串。
+    pub exe: String,
+    /// 這個行程是不是 TSF 自己。
+    pub same_process: bool,
+}
+
+impl ForegroundInfo {
+    /// 一行式的 log 文字。
+    pub fn line(&self) -> String {
+        format!(
+            "hwnd={:#x} tid={} pid={} exe={:?} 本行程={}",
+            self.hwnd, self.thread_id, self.process_id, self.exe, self.same_process
+        )
+    }
+}
+
+/// 依序決定焦點文件：`GetFocus` → 事件快取 → 列舉 → 前景執行緒。
+///
+/// 前景執行緒是最後手段：前景屬於本行程但 `ITfThreadMgr` 的 focus 是空的
+/// 時候，改到前景視窗所屬執行緒重取。呼叫端只有在真的拿到文件時才回報
+/// 成功；這裡只決定嘗試順序。
+pub fn decide_with_foreground_thread(
+    foreground: bool,
+    busy: bool,
+    get_focus: bool,
+    cached: bool,
+    enumerate: bool,
+    foreground_thread: bool,
+) -> FocusDecision {
+    if !foreground {
+        return FocusDecision::NotForeground;
+    }
+    if busy {
+        return FocusDecision::Busy;
+    }
+    if get_focus {
+        return FocusDecision::Use(FocusSource::GetFocus);
+    }
+    if cached {
+        return FocusDecision::Use(FocusSource::Cache);
+    }
+    if enumerate {
+        return FocusDecision::Use(FocusSource::Enumerate);
+    }
+    if foreground_thread {
+        return FocusDecision::Use(FocusSource::ForegroundThread);
+    }
+    FocusDecision::NoFocus
 }
 
 /// 依序決定焦點文件：`GetFocus` → 事件快取 → 列舉。
@@ -148,5 +210,39 @@ mod tests {
         assert_eq!(decision, FocusDecision::Busy);
         assert!(decision.retry());
         assert!(!FocusDecision::NoFocus.retry());
+    }
+
+    /// 前景文件都取不到時，最後改到前景視窗所屬執行緒重取。
+    #[test]
+    fn foreground_thread_is_the_last_focus_source() {
+        assert_eq!(
+            decide_with_foreground_thread(true, false, false, false, false, true),
+            FocusDecision::Use(FocusSource::ForegroundThread)
+        );
+        assert_eq!(
+            decide_with_foreground_thread(true, false, false, false, true, true),
+            FocusDecision::Use(FocusSource::Enumerate),
+            "列舉優先於前景執行緒"
+        );
+        assert_eq!(
+            decide_with_foreground_thread(true, false, false, false, false, false),
+            FocusDecision::NoFocus
+        );
+    }
+
+    /// 取不到焦點文件時，log 要寫出 hwnd、tid、pid 與 exe。
+    #[test]
+    fn foreground_info_logs_hwnd_thread_process_and_exe() {
+        let info = ForegroundInfo {
+            hwnd: 0x2a4,
+            thread_id: 11060,
+            process_id: 11060,
+            exe: "Notepad.exe".into(),
+            same_process: true,
+        };
+        assert_eq!(
+            info.line(),
+            "hwnd=0x2a4 tid=11060 pid=11060 exe=\"Notepad.exe\" 本行程=true"
+        );
     }
 }

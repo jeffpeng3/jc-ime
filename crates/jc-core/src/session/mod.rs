@@ -1020,6 +1020,20 @@ impl Session {
                 return self.snapshot();
             }
         }
+        // R24：沒有組字、沒有候選窗時，Shift＋符號直接送出半形字元。
+        // 有組字時照原規則插入字面，不改變組字內容。
+        if let Some(ch) = Self::shift_symbol_direct(&key) {
+            if self.preedit().is_empty()
+                && !self.candidate_window
+                && self.menu.is_none()
+                && self.candidates.is_empty()
+            {
+                self.pending_tone = None;
+                self.commit_style_text(ch.to_string());
+                self.rebuild();
+                return self.snapshot();
+            }
+        }
         if key.ctrl {
             self.pending_tone = None;
             self.press_ctrl(key);
@@ -1188,6 +1202,14 @@ impl Session {
         self.snapshot()
     }
 
+    /// 是否有等待取走的字元送出結果。
+    ///
+    /// 引擎在按鍵後用它判斷這一鍵是否已經直接產生提交（`Shift+符號`、
+    /// 選單候選），要回 `Committed` 而不是只更新組字。
+    pub fn has_pending_commit(&self) -> bool {
+        self.pending_commit.is_some()
+    }
+
     /// 送出目前的組字結果並清空狀態。
     ///
     /// 有 `Enter` 放進來的結果時直接回傳它；否則送出目前高亮的候選或組字
@@ -1266,6 +1288,8 @@ impl Session {
                         live.lock_through(index);
                     }
                 }
+                // 使用者明確要求轉換字形，先前固定的選字不再優先。
+                self.unit_override = None;
                 self.capture_ja_users();
                 self.finish_ja_script_edit(index);
             }
@@ -1288,6 +1312,8 @@ impl Session {
                         live.lock_through(index);
                     }
                 }
+                // 使用者明確切換字形，先前固定的選字不再優先。
+                self.unit_override = None;
                 self.capture_ja_users();
                 self.finish_ja_script_edit(index);
             }
@@ -1305,6 +1331,7 @@ impl Session {
                 .as_mut()
                 .is_some_and(|live| live.unconvert(span).is_some());
             if changed {
+                self.unit_override = None;
                 self.capture_ja_users();
                 self.refresh_ja_live();
                 let end = self

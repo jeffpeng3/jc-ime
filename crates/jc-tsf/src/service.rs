@@ -1425,16 +1425,15 @@ impl TextService_Impl {
         );
         // 熱鍵由系統送進背景行程的訊息佇列；前景不是自己時不能對舊文件開選單。
         let foreground = candidate::foreground_belongs_to(std::process::id());
-        let (foreground_window, owner) = unsafe {
+        let (foreground_window, foreground_thread, owner) = unsafe {
             let window = GetForegroundWindow();
             let mut owner = 0;
-            GetWindowThreadProcessId(window, Some(&mut owner));
-            (window, owner)
+            let thread = GetWindowThreadProcessId(window, Some(&mut owner));
+            (window, thread, owner)
         };
         zlog!(
-            "hotkey 前景：hwnd={:#x} owner={} 本行程={foreground}",
-            foreground_window.0 as usize,
-            owner
+            "hotkey 前景：hwnd={:#x} tid={foreground_thread} owner={owner} 本行程={foreground}",
+            foreground_window.0 as usize
         );
         if !foreground {
             log::log(&format!("hotkey：前景不屬於本行程，忽略 {}", hotkey.chord));
@@ -1496,19 +1495,28 @@ impl TextService_Impl {
             self.state.borrow_mut().focused_doc = Some(doc.clone());
         }
         let enumerated_ctx = enumerated.map(|(_, ctx)| ctx);
-        let decision = hotkey_focus::decide(
+        let decision = hotkey_focus::decide_with_foreground_thread(
             true,
             false,
             get_focus_ctx.is_some(),
             cached_ctx.is_some(),
             enumerated_ctx.is_some(),
+            false,
         );
         let source = match decision {
             hotkey_focus::FocusDecision::Use(source) => source,
             hotkey_focus::FocusDecision::NoFocus => {
+                let info = hotkey_focus::ForegroundInfo {
+                    hwnd: foreground_window.0 as usize as u64,
+                    thread_id: foreground_thread,
+                    process_id: owner,
+                    exe: String::new(),
+                    same_process: foreground,
+                };
                 log::log(&format!(
-                    "hotkey：前景屬於本行程，但快取、GetFocus、列舉文件都沒有焦點 doc，忽略 {}",
-                    hotkey.chord
+                    "hotkey：前景屬於本行程，但快取、GetFocus、列舉文件都沒有焦點 doc，忽略 {}；前景 {}；跨執行緒的 ITfThreadMgr 不能直接借用，已改用前景焦點視窗列舉",
+                    hotkey.chord,
+                    info.line()
                 ));
                 return false;
             }
@@ -1522,6 +1530,7 @@ impl TextService_Impl {
             hotkey_focus::FocusSource::GetFocus => get_focus_ctx,
             hotkey_focus::FocusSource::Cache => cached_ctx,
             hotkey_focus::FocusSource::Enumerate => enumerated_ctx,
+            hotkey_focus::FocusSource::ForegroundThread => None,
         };
         let Some(ctx) = ctx else {
             log::log(&format!(

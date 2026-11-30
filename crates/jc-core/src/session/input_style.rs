@@ -336,6 +336,24 @@ pub fn halfwidth_shift_keys(keyboard: Keyboard) -> String {
 }
 
 impl Session {
+    /// 沒有組字、候選窗或選單時，Shift＋符號要直接送出的半形字元。
+    ///
+    /// R24：`"`、`!`、`@` 這類鍵帽本來就是半形符號，閒置時按 Shift 不該
+    /// 先進組字區；直接交給應用程式，等同「立即送出一個半形字元」。
+    pub(super) fn shift_symbol_direct(key: &Key) -> Option<char> {
+        if !key.shift || key.ctrl || key.alt {
+            return None;
+        }
+        let KeyCode::Char(code) = key.code else {
+            return None;
+        };
+        let ch = key.text.unwrap_or(code);
+        if ch.is_ascii_alphabetic() || !SHIFTED_SYMBOLS.contains(ch) {
+            return None;
+        }
+        Some(ch)
+    }
+
     /// 目前是否在注音組字中。
     ///
     /// 混打與英文模式的「組字」由各自的路徑判斷，這裡只描述注音狀態。
@@ -736,7 +754,7 @@ impl Session {
     }
 
     /// 風格要求的立即送出：先清空組字，下一次 [`Session::commit`] 取走。
-    fn commit_style_text(&mut self, text: String) {
+    pub(super) fn commit_style_text(&mut self, text: String) {
         let text = self.finalize(text);
         if !text.is_empty() {
             self.pending_commit = Some(text);
