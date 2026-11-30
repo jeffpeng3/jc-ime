@@ -16,6 +16,11 @@
 //! 收到 `WM_HOTKEY` 都寫 `tsf.log`（chord、VK、錯誤碼）。註冊失敗（被其他
 //! 程式占用、F12 等保留鍵）保留原本的 key sink 路徑當 fallback。
 //!
+//! `RegisterHotKey` 是系統級資源：多個 host 同時載入 jc TSF 時，只有目前的
+//! 前景 host 可以持有組合。`OnSetFocus(true)`／`Activate` 且前景屬於本行程
+//! 才註冊，`OnSetFocus(false)`／`Deactivate` 一律反註冊；熱鍵執行緒的 timer
+//! 再定期確認，避免遺漏焦點事件時背景 host 繼續霸占組合。
+//!
 //! 解析、註冊清單、去重與「何時註冊／反註冊」的決策是純資料，Linux 也編、
 //! 也測；Win32 的執行緒、視窗與 `RegisterHotKey` 只在 Windows 編譯。
 
@@ -79,6 +84,20 @@ impl RegistrationStatus {
     /// 這個 chord 上次註冊失敗的原因。
     pub fn failure(&self, chord: &str) -> Option<&str> {
         self.failures.get(chord).map(String::as_str)
+    }
+
+    /// 這個 chord 目前的路由：`global`、`sink` 或 `none`。
+    ///
+    /// `global` 由 `RegisterHotKey` 攔截；`sink` 是註冊失敗、改用 key sink
+    /// 比對；`none` 是還沒註冊（例如不是前景）。
+    pub fn route(&self, chord: &str) -> &'static str {
+        if self.registered.contains(chord) {
+            "global"
+        } else if self.failures.contains_key(chord) {
+            "sink"
+        } else {
+            "none"
+        }
     }
 
     fn set_registered(&mut self, chord: &str) {
@@ -509,6 +528,27 @@ impl Machine {
         self.registered.iter().map(|(id, _)| *id).collect()
     }
 
+    /// 目前每個 chord 的路由摘要，供日誌看出 global／sink／none。
+    ///
+    /// 不是前景時一律回 `none`：背景 host 不持有全域組合，也不該走 sink。
+    pub fn status_summary(&self) -> String {
+        if self.plan.is_empty() {
+            return "none（沒有綁定）".to_string();
+        }
+        if !self.enabled {
+            return "none（不是前景，未註冊）".to_string();
+        }
+        let status = self
+            .status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.plan
+            .iter()
+            .map(|hotkey| format!("{}={}", hotkey.chord, status.route(&hotkey.chord)))
+            .collect::<Vec<_>>()
+            .join("、")
+    }
+
     /// 設定前景狀態但先不註冊；`enable` 會補上。
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
@@ -686,6 +726,11 @@ mod win {
     const TIMER_ID: usize = 0x0c1a;
     const TIMER_MS: u32 = 2_000;
 
+    /// 系統前景是否屬於本行程；背景 host 不得持有全域組合。
+    fn foreground_belongs_to_self() -> bool {
+        crate::candidate::foreground_belongs_to(std::process::id())
+    }
+
     /// 熱鍵執行緒的 Win32 出口：每一筆都寫 log。
     struct WinSink {
         hwnd: HWND,
@@ -762,6 +807,8 @@ mod win {
         machine: Machine,
         sink: WinSink,
         stamp: Option<Stamp>,
+        /// TSF 是否回報本 host 在前景（OnSetFocus(true)／Activate）。
+        foreground_requested: bool,
     }
 
     impl ThreadState {
@@ -778,17 +825,48 @@ mod win {
             }
         }
 
+        /// TSF 回報取得前景：系統前景真的屬於本行程才註冊。
         fn enable(&mut self) {
+            self.foreground_requested = true;
+            if !foreground_belongs_to_self() {
+                log::log(
+                    "hotkey：OnSetFocus 回報前景，但系統前景不是本行程；先不註冊（狀態 none，tick 再確認）",
+                );
+                self.unregister_if_held("前景檢查失敗");
+                self.log_status("enable");
+                return;
+            }
             self.machine.set_enabled(true);
             if !self.reload_if_changed() {
                 let Self { machine, sink, .. } = self;
                 machine.register_missing(sink);
             }
+            self.log_status("取得前景");
         }
 
+        /// TSF 回報失去前景：全部反註冊，背景 host 不持有全域組合。
         fn disable(&mut self) {
+            self.foreground_requested = false;
             let Self { machine, sink, .. } = self;
             machine.disable(sink);
+            self.log_status("失去前景");
+        }
+
+        /// 背景 host 若還持有組合就反註冊；沒有東西可放時不做事。
+        fn unregister_if_held(&mut self, why: &str) {
+            if self.machine.is_enabled() || !self.machine.registered().is_empty() {
+                log::log(&format!("hotkey：{why}，反註冊目前組合"));
+                let Self { machine, sink, .. } = self;
+                machine.disable(sink);
+            }
+        }
+
+        /// 把 global／sink／none 狀態寫進 log；不是前景時看得到原因。
+        fn log_status(&self, why: &str) {
+            log::log(&format!(
+                "hotkey：{why} 註冊狀態 {}",
+                self.machine.status_summary()
+            ));
         }
 
         /// 設定檔變了才重讀，並重新註冊。
@@ -855,9 +933,25 @@ mod win {
             ));
             let Self { machine, sink, .. } = self;
             machine.apply(sink, plan);
+            self.log_status("載入設定");
         }
 
         fn tick(&mut self) {
+            let foreground = foreground_belongs_to_self();
+            if !foreground {
+                // OnSetFocus(false) 遺漏時的安全網：背景 host 不能繼續持有全域組合。
+                if self.machine.is_enabled() {
+                    log::log("hotkey：tick 發現前景不是本行程，反註冊（背景不持有 global）");
+                    let Self { machine, sink, .. } = self;
+                    machine.disable(sink);
+                    self.log_status("tick 失去前景");
+                }
+                return;
+            }
+            if self.foreground_requested && !self.machine.is_enabled() {
+                log::log("hotkey：tick 發現前景是本行程，補註冊（狀態 none → global）");
+                self.machine.set_enabled(true);
+            }
             if !self.machine.is_enabled() {
                 return;
             }
@@ -919,6 +1013,7 @@ mod win {
                     failures: BTreeSet::new(),
                 },
                 stamp: None,
+                foreground_requested: false,
             });
             let pointer = Box::into_raw(state);
             set_userdata(hwnd, pointer as isize);
@@ -936,13 +1031,19 @@ mod win {
             // 只有前景行程能持有全域組合；背景行程先註冊會占住組合，
             // 前景的 TSF 反而收不到 WM_HOTKEY。Activate 當下先問一次，
             // 之後由 OnSetFocus 的 enable／disable 接手。
-            let foreground = crate::candidate::foreground_belongs_to(std::process::id());
+            let foreground = foreground_belongs_to_self();
             log::log(&format!(
-                "hotkey：啟動時前景={foreground}（背景時等 OnSetFocus 再註冊）"
+                "hotkey：啟動時前景={foreground}（只有前景 host 註冊；背景等 OnSetFocus）"
             ));
             if let Some(state) = state_at(hwnd) {
+                state.foreground_requested = foreground;
                 state.machine.set_enabled(foreground);
                 state.reload(true);
+                state.log_status(if foreground {
+                    "啟動（前景）"
+                } else {
+                    "啟動（非前景）"
+                });
             }
             let mut message = MSG::default();
             loop {
@@ -1507,6 +1608,102 @@ mod tests {
 
         machine.enable(&mut sink);
         assert_eq!(machine.registered(), vec![ID_BASE, ID_BASE + 1]);
+    }
+
+    #[test]
+    fn foreground_state_machine_registers_unregisters_and_registers() {
+        let mut machine = Machine::new();
+        let mut sink = FakeSink::default();
+        machine.apply(&mut sink, default_plan());
+        assert!(sink.registered.is_empty(), "不是前景時不註冊");
+
+        machine.enable(&mut sink);
+        assert_eq!(machine.registered(), vec![ID_BASE, ID_BASE + 1]);
+
+        machine.disable(&mut sink);
+        assert!(machine.registered().is_empty());
+        assert_eq!(sink.unregistered, vec![ID_BASE, ID_BASE + 1]);
+
+        machine.enable(&mut sink);
+        assert_eq!(
+            machine.registered(),
+            vec![ID_BASE, ID_BASE + 1],
+            "再次取得前景要重新註冊"
+        );
+        assert_eq!(sink.registered.len(), 4);
+    }
+
+    #[test]
+    fn only_foreground_host_holds_registrations() {
+        let plan = default_plan();
+        let status_a = std::sync::Arc::new(std::sync::Mutex::new(RegistrationStatus::default()));
+        let status_b = std::sync::Arc::new(std::sync::Mutex::new(RegistrationStatus::default()));
+        let mut host_a = Machine::with_status(status_a.clone());
+        let mut host_b = Machine::with_status(status_b.clone());
+        let mut sink_a = FakeSink::default();
+        let mut sink_b = FakeSink::default();
+        host_a.apply(&mut sink_a, plan.clone());
+        host_b.apply(&mut sink_b, plan);
+
+        // A 在前景：只有 A 持有。
+        host_a.enable(&mut sink_a);
+        assert_eq!(host_a.registered(), vec![ID_BASE, ID_BASE + 1]);
+        assert!(host_b.registered().is_empty());
+        assert!(status_a
+            .lock()
+            .expect("status a")
+            .is_registered("ctrl+alt+;"));
+        assert!(!status_b
+            .lock()
+            .expect("status b")
+            .is_registered("ctrl+alt+;"));
+
+        // 切到 B：A 先放手，B 才拿到。
+        host_a.disable(&mut sink_a);
+        host_b.enable(&mut sink_b);
+        assert!(host_a.registered().is_empty());
+        assert_eq!(host_b.registered(), vec![ID_BASE, ID_BASE + 1]);
+        assert!(!status_a
+            .lock()
+            .expect("status a")
+            .is_registered("ctrl+alt+;"));
+        assert!(status_b
+            .lock()
+            .expect("status b")
+            .is_registered("ctrl+alt+;"));
+
+        // 切回 A：仍然只有前景 host 持有。
+        host_b.disable(&mut sink_b);
+        host_a.enable(&mut sink_a);
+        assert!(host_b.registered().is_empty());
+        assert_eq!(host_a.registered(), vec![ID_BASE, ID_BASE + 1]);
+    }
+
+    #[test]
+    fn status_summary_reports_global_sink_and_none() {
+        let status = std::sync::Arc::new(std::sync::Mutex::new(RegistrationStatus::default()));
+        let mut machine = Machine::with_status(status);
+        let mut sink = FakeSink {
+            fail: vec![ID_BASE],
+            ..Default::default()
+        };
+        machine.apply(&mut sink, default_plan());
+        assert!(
+            machine.status_summary().contains("none（不是前景"),
+            "{}",
+            machine.status_summary()
+        );
+
+        machine.enable(&mut sink);
+        let summary = machine.status_summary();
+        assert!(summary.contains("ctrl+alt+;=global"), "{summary}");
+        assert!(summary.contains("ctrl+alt+'=sink"), "{summary}");
+
+        machine.disable(&mut sink);
+        assert!(
+            machine.status_summary().contains("none（不是前景"),
+            "失去前景後不能再標成 global／sink"
+        );
     }
 
     #[test]
