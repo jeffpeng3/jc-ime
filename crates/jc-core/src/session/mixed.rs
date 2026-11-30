@@ -1381,8 +1381,9 @@ impl Session {
                 run_end += 1;
             }
             // 游標停在整個字面 run 的起點時，target 就是這串原始按鍵：
-            // `|ji3` 要能解回「我」，`わ|taし` 要能解回「た」。純字母的
-            // 羅馬字音節則不論游標落在 run 內哪一格都聚成同一個 target。
+            // `|ji3` 要能解回「我」，`|hello` 的第一項要是 `hello`。
+            // 延伸上限與候選往後看一致（unit 數與 keys 位元組），不會退回
+            // 整句重解。
             let at_run_start = self.mixed_rune() == self.unit_start_rune(run_start);
             if run_end > start {
                 let keys: String = units[run_start..run_end]
@@ -1390,9 +1391,14 @@ impl Session {
                     .map(|unit| unit.keys.as_str())
                     .collect();
                 if at_run_start && keys.chars().all(|ch| ch.is_ascii_alphabetic()) {
-                    if Self::ja_keys_kana(&keys).is_some() && keys.chars().count() <= 4 {
+                    let capped = run_end.min(run_start.saturating_add(Self::MAX_FORWARD_UNITS));
+                    let span_keys: String = units[run_start..capped]
+                        .iter()
+                        .map(|unit| unit.keys.as_str())
+                        .collect();
+                    if capped > start && span_keys.len() <= Self::MAX_FORWARD_KEYS {
                         start = run_start;
-                        end = run_end;
+                        end = capped;
                     }
                 } else if at_run_start {
                     // 含數字或符號的 run 只在起點整串解讀；游標在聲調鍵
@@ -1834,6 +1840,18 @@ impl Session {
     fn forward_span(&self, start: usize, len: usize) -> Option<MixedTarget> {
         let units = self.units.get(start..start.checked_add(len)?)?;
         if units.is_empty() {
+            return None;
+        }
+        // 已釘住（`Owner::User`）的 unit 不能被 span 吞掉。anchor 自己可以
+        // 是 User：游標停在釘住的字上時，使用者明確在重讀那一段，可以沿著
+        // 同一個釘住 run 往後選（`わtaし` → `私`）。但從未釘住的內容往後
+        // 延伸時，遇到 User 就停，避免把剛固定的字還原成原始按鍵。
+        if units[0].owner != crate::composition::Owner::User
+            && units
+                .iter()
+                .skip(1)
+                .any(|unit| unit.owner == crate::composition::Owner::User)
+        {
             return None;
         }
         let keys: String = units.iter().map(|unit| unit.keys.as_str()).collect();
@@ -2806,6 +2824,17 @@ impl Session {
         self.literal_tail.clear();
         self.pending_tone = None;
         self.cursor_rune = Self::MIXED_CURSOR_END;
+        // 日文 span 換成非かな字面（`わtaし` 選 `私`）時，舊的 live draft
+        // 會在下一次 rebuild 把畫面蓋回原本的讀音；先結束 ja lane，讓重建
+        // 使用剛 replay 的結果。選回かな（`ワ` → `わ`）仍走原本的讀音流。
+        if (self.in_ja_lane() || target.ja) && !action.insert.chars().any(is_kana) {
+            self.ja_run = false;
+            self.ja_run_keys.clear();
+            self.romaji.reset();
+            if let Some(live) = self.live.as_mut() {
+                live.invalidate_for_edit();
+            }
+        }
         self.ascii.replay(&next, &self.lexicon);
         self.literal_spans.clear();
         if action.force_literal {

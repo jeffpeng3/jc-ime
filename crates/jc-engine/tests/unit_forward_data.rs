@@ -367,6 +367,64 @@ fn english_words_type_the_same_as_0_1_39() {
         ],
         "this 逐鍵輸出與 0.1.39 不同"
     );
+    press(&mut child, &mut out, KeyCode::Enter);
+    let hellp = type_text(&mut child, &mut out, "hellp");
+    assert_eq!(
+        hellp,
+        [
+            ('h', "ㄘ".to_string()),
+            ('e', "へ".to_string()),
+            ('l', "ㄘㄍㄠ".to_string()),
+            ('l', "hell".to_string()),
+            ('p', "hellp".to_string()),
+        ],
+        "hellp 逐鍵輸出與 0.1.39 不同"
+    );
+    press(&mut child, &mut out, KeyCode::Enter);
+    let case = type_text(&mut child, &mut out, "case");
+    assert_eq!(
+        case,
+        [
+            ('c', "ㄏ".to_string()),
+            ('a', "か".to_string()),
+            ('s', "cas".to_string()),
+            ('e', "case".to_string()),
+        ],
+        "case 逐鍵輸出與 0.1.39 不同"
+    );
+    shutdown(child, out);
+}
+
+/// 6b：raw `hello`／`this`／`hellp` 游標回到 run 起點，↓ 第一項是原字面。
+///
+/// 整段連續字面在起點時就是一個候選 span；第一項必須是原字面，不能只給
+/// 第一個字母。
+#[test]
+fn raw_run_start_down_offers_whole_literal() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    for word in ["hello", "this", "hellp"] {
+        type_text(&mut child, &mut out, word);
+        for _ in 0..word.chars().count() {
+            press(&mut child, &mut out, KeyCode::ArrowLeft);
+        }
+        assert_eq!(cursor(&mut child, &mut out), 0, "{word} 游標要回到開頭");
+        press(&mut child, &mut out, KeyCode::Down);
+        let list = candidates(&mut child, &mut out);
+        assert_eq!(
+            list.first().map(String::as_str),
+            Some(word),
+            "raw {word} 起點 ↓ 第一項要是原字面：{list:?}"
+        );
+        // 選回原字面並送出，換下一個詞。
+        select(&mut child, &mut out, 0);
+        press(&mut child, &mut out, KeyCode::Enter);
+        assert_eq!(preedit(&mut child, &mut out), "");
+    }
     shutdown(child, out);
 }
 
@@ -489,5 +547,175 @@ fn backspace_on_watashi_deletes_one_character() {
     assert_eq!(preedit, "わtし", "只刪掉 a，不能刪整個 ta");
     let positions = unit_positions(&mut child, &mut out);
     assert_eq!(positions, vec![2, 1, 0], "わ／t／し 三個 unit");
+    shutdown(child, out);
+}
+
+/// 10：已釘住的 unit 不會被未釘住的 span 吞掉。
+///
+/// 選完 `た` 後游標回到 `わ`，↓ 選 `私`：整段 `わ`+`た`+`し` 換成 `私`，
+/// 不能把剛釘住的 `た` 還原成 `t`+`a`（head 會留下 `わtaし`）。
+#[test]
+fn pinned_unit_is_not_restored_by_forward_span() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "ta");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "た");
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+
+    for _ in 0..10 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
+    assert_eq!(cursor(&mut child, &mut out), 0, "游標回到 わ");
+    press(&mut child, &mut out, KeyCode::Down);
+    let list = candidates(&mut child, &mut out);
+    let index = list
+        .iter()
+        .position(|surface| surface == "私")
+        .unwrap_or_else(|| panic!("わ 的候選缺 私：{list:?}"));
+    select(&mut child, &mut out, index);
+    let applied = preedit(&mut child, &mut out);
+    assert_eq!(applied, "私", "選 私 要得到 私，不是 わtaし");
+    assert!(
+        !applied.contains("ta"),
+        "被釘住的 た 不能還原成 t+a：{applied:?}"
+    );
+    shutdown(child, out);
+}
+
+/// 11：`たちばな` 的候選量有上限，且 `橘` 仍在第一頁前（長 span 優先）。
+#[test]
+fn tachibana_candidate_count_is_bounded() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "tachibana");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "たちばな");
+    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    assert_eq!(cursor(&mut child, &mut out), 0);
+    press(&mut child, &mut out, KeyCode::Down);
+    let list = candidates(&mut child, &mut out);
+    assert!(
+        list.len() <= 500,
+        "たちばな 的候選不該超過 500 項，實際 {}",
+        list.len()
+    );
+    let at = list
+        .iter()
+        .position(|surface| surface == "橘")
+        .unwrap_or_else(|| panic!("た 的候選缺 橘：{list:?}"));
+    assert!(
+        at <= 10,
+        "長 span 優先：橘 要在前 11 項內，實際索引 {at}（共 {} 項）",
+        list.len()
+    );
+    eprintln!("tachibana candidates={} 橘@{at}", list.len());
+    shutdown(child, out);
+}
+
+/// 12：選單頭尾停住、最後一頁不滿時不超出候選數。
+#[test]
+fn menu_page_bounds_stop_at_ends() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+
+    // 表情選單：第一頁 ← 停住；最後一頁 → 停住。
+    let opened = key(
+        &mut child,
+        &mut out,
+        Key::char('\'', false).with_ctrl().with_alt(),
+    );
+    let Response::State {
+        rows,
+        candidates: list,
+        ..
+    } = opened
+    else {
+        panic!("表情選單應回 State，得到 {opened:?}");
+    };
+    let page = rows.max(1);
+    let last_start = (list.len().saturating_sub(1)) / page * page;
+
+    let first = press(&mut child, &mut out, KeyCode::ArrowLeft);
+    let Response::State { highlighted, .. } = first else {
+        panic!("← 應回 State，得到 {first:?}");
+    };
+    assert_eq!(highlighted, 0, "第一頁 ← 要停住");
+
+    let mut at = 0usize;
+    for _ in 0..list.len() / page + 2 {
+        let next = press(&mut child, &mut out, KeyCode::ArrowRight);
+        let Response::State { highlighted, .. } = next else {
+            panic!("→ 應回 State，得到 {next:?}");
+        };
+        if highlighted == at {
+            break;
+        }
+        at = highlighted;
+    }
+    assert_eq!(at, last_start, "→ 要停在最後一頁的起點");
+    let again = press(&mut child, &mut out, KeyCode::ArrowRight);
+    let Response::State { highlighted, .. } = again else {
+        panic!("→ 應回 State，得到 {again:?}");
+    };
+    assert_eq!(highlighted, last_start, "最後一頁 → 要停住");
+    assert!(highlighted < list.len(), "highlighted 不得超出候選數");
+
+    // 符號選單：最後一頁不滿時，↓ 停在最後一項，不超出。
+    let opened = key(
+        &mut child,
+        &mut out,
+        Key::char(';', false).with_ctrl().with_alt(),
+    );
+    let Response::State {
+        rows,
+        candidates: list,
+        ..
+    } = opened
+    else {
+        panic!("符號選單應回 State，得到 {opened:?}");
+    };
+    let page = rows.max(1);
+    let last_start = (list.len().saturating_sub(1)) / page * page;
+    let mut at = 0usize;
+    for _ in 0..list.len() / page + 2 {
+        let next = press(&mut child, &mut out, KeyCode::ArrowRight);
+        let Response::State { highlighted, .. } = next else {
+            panic!("→ 應回 State，得到 {next:?}");
+        };
+        if highlighted == at {
+            break;
+        }
+        at = highlighted;
+    }
+    assert_eq!(at, last_start, "→ 要停在最後一頁的起點");
+    for _ in 0..page + 2 {
+        press(&mut child, &mut out, KeyCode::Down);
+    }
+    let Response::State { highlighted, .. } = state(&mut child, &mut out) else {
+        panic!("Snapshot 應回 State");
+    };
+    assert_eq!(
+        highlighted,
+        list.len() - 1,
+        "最後一頁 ↓ 停在最後一項，不超出 {}",
+        list.len()
+    );
     shutdown(child, out);
 }
