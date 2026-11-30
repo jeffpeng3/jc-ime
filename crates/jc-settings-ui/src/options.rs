@@ -119,13 +119,13 @@ pub const INPUT: [Opt; 3] = [
     Opt {
         key: "keybind-symbol-menu",
         title: "符號選單快捷鍵",
-        help: "例如 ctrl+alt+,；必須有 Ctrl 或 Alt，儲存後引擎會熱重載。",
+        help: "例如 ctrl+alt+;；必須有 Ctrl 或 Alt，儲存後引擎會熱重載。",
         kind: Kind::Text,
     },
     Opt {
         key: "keybind-emoji-palette",
         title: "表情選單快捷鍵",
-        help: "例如 ctrl+alt+.；兩個動作不能綁同一個組合。",
+        help: "例如 ctrl+alt+'；兩個動作不能綁同一個組合。",
         kind: Kind::Text,
     },
 ];
@@ -243,7 +243,7 @@ mod tests {
             .find(|opt| opt.key == "keybind-symbol-menu")
             .expect("符號選單欄位");
         let help = chord_help(symbol, &defaults);
-        assert_eq!(help.format, "格式：ctrl+alt+,");
+        assert_eq!(help.format, "格式：ctrl+alt+;");
         assert_eq!(
             help.modifiers,
             "可用修飾鍵：ctrl、alt、shift；至少要有一個 ctrl 或 alt"
@@ -260,7 +260,7 @@ mod tests {
             .iter()
             .find(|opt| opt.key == "keybind-emoji-palette")
             .expect("表情選單欄位");
-        assert_eq!(chord_help(emoji, &defaults).format, "格式：ctrl+alt+.");
+        assert_eq!(chord_help(emoji, &defaults).format, "格式：ctrl+alt+'");
     }
 
     #[test]

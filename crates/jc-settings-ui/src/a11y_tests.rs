@@ -141,9 +141,9 @@ fn four_settings_states_show_default_chords_and_help(cx: &mut TestAppContext) {
         let (handle, _) = open_settings(cx, &dir);
         cx.update_window(handle, |_, window, cx| {
             show_input_page(window, cx);
-            assert_chord_fields(window, "ctrl+alt+,", "ctrl+alt+.", tag);
-            assert_help(window, "keybind-symbol-menu", "ctrl+alt+,");
-            assert_help(window, "keybind-emoji-palette", "ctrl+alt+.");
+            assert_chord_fields(window, "ctrl+alt+;", "ctrl+alt+'", tag);
+            assert_help(window, "keybind-symbol-menu", "ctrl+alt+;");
+            assert_help(window, "keybind-emoji-palette", "ctrl+alt+'");
         })
         .expect("更新視窗");
     }
@@ -262,7 +262,7 @@ fn escape_cancels_recording_and_keeps_original_value(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(
             window.find_by_label("符號選單快捷鍵").value(),
-            Some("ctrl+alt+,"),
+            Some("ctrl+alt+;"),
             "Esc 取消後保留原值"
         );
         assert!(
@@ -345,7 +345,7 @@ fn test_switching_section_cancels_recording(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(
             view.read(cx).value("keybind-symbol-menu"),
-            "ctrl+alt+,",
+            "ctrl+alt+;",
             "切頁取消後按鍵不會偷改設定"
         );
         assert!(window
@@ -357,14 +357,14 @@ fn test_switching_section_cancels_recording(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(
             window.find_by_label("符號選單快捷鍵").value(),
-            Some("ctrl+alt+,")
+            Some("ctrl+alt+;")
         );
         assert_eq!(window.find(record_id).label(), Some("錄製符號選單快捷鍵"));
     })
     .expect("更新視窗");
 
     let report = jc_settings::read(&dir.settings(), "linux");
-    assert_eq!(report.settings.keybinds.symbol_menu, "ctrl+alt+,");
+    assert_eq!(report.settings.keybinds.symbol_menu, "ctrl+alt+;");
 }
 
 #[gpui_kit::test]
@@ -385,7 +385,7 @@ fn test_esc_works_after_section_switch(cx: &mut TestAppContext) {
         window.press("escape", cx);
         window.render_frame(cx);
         assert!(!view.read(cx).is_recording("keybind-symbol-menu"));
-        assert_eq!(view.read(cx).value("keybind-symbol-menu"), "ctrl+alt+,");
+        assert_eq!(view.read(cx).value("keybind-symbol-menu"), "ctrl+alt+;");
         assert!(window
             .try_find("keybind-error-keybind-symbol-menu")
             .is_none());
@@ -463,7 +463,7 @@ fn invalid_chord_error_is_next_to_field_and_reset_restores_default(cx: &mut Test
         window.render_frame(cx);
         assert_eq!(
             window.find_by_label("符號選單快捷鍵").value(),
-            Some("ctrl+alt+,")
+            Some("ctrl+alt+;")
         );
         assert!(
             window
@@ -475,5 +475,5 @@ fn invalid_chord_error_is_next_to_field_and_reset_restores_default(cx: &mut Test
     .expect("更新視窗");
 
     let value = cx.update(|cx| view.read(cx).value("keybind-symbol-menu"));
-    assert_eq!(value, "ctrl+alt+,");
+    assert_eq!(value, "ctrl+alt+;");
 }

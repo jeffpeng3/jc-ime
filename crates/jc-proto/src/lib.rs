@@ -156,7 +156,7 @@ pub struct HealthInfo {
     /// 上面那個慢請求的線路 JSON 長度（位元組）；沒有慢請求時省略。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_slow_input_len: Option<usize>,
-    /// 快捷鍵綁定：action → 正規化 chord，例如 `"symbol_menu": "ctrl+alt+,"`。
+    /// 快捷鍵綁定：action → 正規化 chord，例如 `"symbol_menu": "ctrl+alt+;"`。
     ///
     /// 舊客戶端沒有這個欄位也能運作；外殼只比對字串，不自行決定行為。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

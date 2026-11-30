@@ -61,7 +61,7 @@ pub struct Chord {
 }
 
 impl Chord {
-    /// 解析 `ctrl+alt+,` 這種字串；大小寫不敏感，且必須有 Ctrl 或 Alt。
+    /// 解析 `ctrl+alt+;` 這種字串；大小寫不敏感，且必須有 Ctrl 或 Alt。
     pub fn parse(text: &str) -> Result<Self, ChordError> {
         let text = text.trim();
         if text.is_empty() {
@@ -178,11 +178,11 @@ fn normalize_key(raw: &str) -> Result<String, ChordError> {
 }
 
 fn default_symbol_menu() -> String {
-    "ctrl+alt+,".to_string()
+    "ctrl+alt+;".to_string()
 }
 
 fn default_emoji_palette() -> String {
-    "ctrl+alt+.".to_string()
+    "ctrl+alt+'".to_string()
 }
 
 /// 使用者的快捷鍵綁定。
@@ -302,11 +302,11 @@ mod tests {
         let keybinds = Keybinds::default();
         assert_eq!(
             keybinds.parse_chord("symbol_menu").unwrap().as_str(),
-            "ctrl+alt+,"
+            "ctrl+alt+;"
         );
         assert_eq!(
             keybinds.parse_chord("emoji_palette").unwrap().as_str(),
-            "ctrl+alt+."
+            "ctrl+alt+'"
         );
         assert_eq!(keybinds.chords().unwrap().len(), 2);
     }
@@ -349,7 +349,7 @@ mod tests {
     fn duplicate_bindings_are_rejected() {
         let mut keybinds = Keybinds::default();
         assert!(matches!(
-            keybinds.set("emoji_palette", "ctrl+alt+,"),
+            keybinds.set("emoji_palette", "ctrl+alt+;"),
             Err(ChordError::DuplicateChord { .. })
         ));
         assert_eq!(keybinds, Keybinds::default(), "失敗時不改內容");
@@ -361,7 +361,7 @@ mod tests {
         assert_eq!(keybinds, Keybinds::default());
         let keybinds = Keybinds::from_json(&serde_json::json!({"symbol_menu": "ctrl+shift+s"}));
         assert_eq!(keybinds.symbol_menu, "ctrl+shift+s");
-        assert_eq!(keybinds.emoji_palette, "ctrl+alt+.");
+        assert_eq!(keybinds.emoji_palette, "ctrl+alt+'");
     }
 
     #[test]
@@ -377,7 +377,7 @@ mod tests {
             "emoji_palette": "",
         }));
         assert_eq!(keybinds.symbol_menu, "ctrl+shift+s", "有效的欄位要保留");
-        assert_eq!(keybinds.emoji_palette, "ctrl+alt+.", "空字串用預設值");
+        assert_eq!(keybinds.emoji_palette, "ctrl+alt+'", "空字串用預設值");
     }
 
     #[test]
@@ -390,8 +390,8 @@ mod tests {
     #[test]
     fn bindings_map_action_to_normalized_chord() {
         let bindings = Keybinds::default().bindings().unwrap();
-        assert_eq!(bindings["symbol_menu"], "ctrl+alt+,");
-        assert_eq!(bindings["emoji_palette"], "ctrl+alt+.");
+        assert_eq!(bindings["symbol_menu"], "ctrl+alt+;");
+        assert_eq!(bindings["emoji_palette"], "ctrl+alt+'");
     }
 
     #[test]
@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(settings.keybinds.symbol_menu, "ctrl+shift+s");
         let json = serde_json::to_value(&settings).unwrap();
         assert_eq!(json["keybinds"]["symbol_menu"], "ctrl+shift+s");
-        assert_eq!(json["keybinds"]["emoji_palette"], "ctrl+alt+.");
+        assert_eq!(json["keybinds"]["emoji_palette"], "ctrl+alt+'");
         let parsed = Settings::from_json_for(json.to_string().as_bytes(), "linux").unwrap();
         assert_eq!(parsed.keybinds, settings.keybinds);
 

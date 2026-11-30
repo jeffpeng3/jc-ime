@@ -332,7 +332,7 @@ sequenceDiagram
 Enter、Backspace 都不產生 `Request`，也不建組字、不顯示候選窗；Shift＋空白
 同樣直接交給應用程式，不由外殼插入全形空白。`english_key_policy` 只保留
 IMM32 raw passthrough；Caps Lock 與其他按鍵交給系統與應用程式。已註冊的
-全域 chord（例如 Ctrl+Alt+,）例外，仍會送一個 `Request::Key`，由 engine 的
+全域 chord（例如 Ctrl+Alt+;）例外，仍會送一個 `Request::Key`，由 engine 的
 keymap 執行 command。混合模式的英文補全改走 Tab 開候選窗，不屬於英文模式。
 
 ### 3.5 Caps Lock

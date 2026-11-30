@@ -62,8 +62,8 @@ pub type Stamp = (u64, u64);
 
 /// 全域快捷鍵目前的註冊狀態；熱鍵執行緒寫、TSF key sink 讀。
 ///
-/// `RegisterHotKey` 失敗（最常見是微軟注音先佔用 `Ctrl+Alt+,`）時，系統
-/// 不會送 `WM_HOTKEY`，只能靠 key sink 比對同一份設定 chord。
+/// `RegisterHotKey` 失敗（例如舊預設 `Ctrl+Alt+,` 被微軟注音先佔用）時，
+/// 系統不會送 `WM_HOTKEY`，只能靠 key sink 比對同一份設定 chord。
 #[derive(Debug, Default)]
 pub struct RegistrationStatus {
     registered: BTreeSet<String>,
@@ -158,7 +158,7 @@ impl From<ChordError> for HotkeyError {
 pub struct Hotkey {
     /// engine keymap 的 action，例如 `symbol_menu`。
     pub action: String,
-    /// 正規化 chord 字串，例如 `ctrl+alt+,`。
+    /// 正規化 chord 字串，例如 `ctrl+alt+;`。
     pub chord: String,
     /// Ctrl。
     pub ctrl: bool,
@@ -1291,15 +1291,16 @@ mod tests {
 
     #[test]
     fn default_chords_map_to_oem_keys() {
-        let comma = parse_hotkey("ctrl+alt+,").unwrap();
-        assert!(comma.ctrl && comma.alt && !comma.shift);
-        assert_eq!(comma.key, ",");
-        assert_eq!(comma.vk, VK_OEM_COMMA);
-        assert_eq!(comma.chord, "ctrl+alt+,");
+        let semicolon = parse_hotkey("ctrl+alt+;").unwrap();
+        assert!(semicolon.ctrl && semicolon.alt && !semicolon.shift);
+        assert_eq!(semicolon.key, ";");
+        assert_eq!(semicolon.vk, VK_OEM_1);
+        assert_eq!(semicolon.chord, "ctrl+alt+;");
 
-        let period = parse_hotkey("ctrl+alt+.").unwrap();
-        assert_eq!(period.key, ".");
-        assert_eq!(period.vk, VK_OEM_PERIOD);
+        let quote = parse_hotkey("ctrl+alt+'").unwrap();
+        assert_eq!(quote.key, "'");
+        assert_eq!(quote.vk, VK_OEM_7);
+        assert!(!quote.shift, "單引號不需要 Shift");
     }
 
     #[test]
@@ -1361,10 +1362,18 @@ mod tests {
         let (plan, skipped) = plan(&Keybinds::default()).unwrap();
         assert!(skipped.is_empty());
         assert_eq!(plan.len(), 2);
-        assert_eq!(plan[0].action, "symbol_menu");
-        assert_eq!(plan[0].chord, "ctrl+alt+,");
-        assert_eq!(plan[1].action, "emoji_palette");
-        assert_eq!(plan[1].chord, "ctrl+alt+.");
+        let symbol = plan
+            .iter()
+            .find(|hotkey| hotkey.action == "symbol_menu")
+            .expect("預設要有符號選單");
+        assert_eq!(symbol.chord, "ctrl+alt+;");
+        assert_eq!(symbol.vk, VK_OEM_1);
+        let emoji = plan
+            .iter()
+            .find(|hotkey| hotkey.action == "emoji_palette")
+            .expect("預設要有表情選單");
+        assert_eq!(emoji.chord, "ctrl+alt+'");
+        assert_eq!(emoji.vk, VK_OEM_7);
     }
 
     #[test]
@@ -1473,13 +1482,12 @@ mod tests {
         assert!(machine.registered().is_empty());
 
         machine.enable(&mut sink);
-        assert_eq!(
-            sink.registered,
-            vec![
-                (ID_BASE, "ctrl+alt+,".to_string()),
-                (ID_BASE + 1, "ctrl+alt+.".to_string()),
-            ]
-        );
+        let expected: Vec<(i32, String)> = default_plan()
+            .iter()
+            .enumerate()
+            .map(|(index, hotkey)| (ID_BASE + index as i32, hotkey.chord.clone()))
+            .collect();
+        assert_eq!(sink.registered, expected);
 
         machine.enable(&mut sink);
         assert_eq!(sink.attempts, 2, "已註冊的不重複註冊");
@@ -1531,28 +1539,33 @@ mod tests {
 
         machine.enable(&mut sink);
         assert!(machine.hotkey(&mut sink, ID_BASE + 1));
-        assert_eq!(sink.pressed, vec!["ctrl+alt+.".to_string()]);
+        assert_eq!(sink.pressed, vec![default_plan()[1].chord.clone()]);
         assert!(!machine.hotkey(&mut sink, ID_BASE + 9));
         assert_eq!(sink.pressed.len(), 1);
     }
 
     #[test]
-    fn failed_registration_falls_back_to_sink_chord_table() {
+    fn failed_registration_falls_back_to_sink_with_new_default_chord() {
         let keybinds = Keybinds::default();
+        let plan = default_plan();
+        let symbol = plan
+            .iter()
+            .position(|hotkey| hotkey.action == "symbol_menu")
+            .expect("預設要有符號選單");
         let status = std::sync::Arc::new(std::sync::Mutex::new(RegistrationStatus::default()));
         let mut machine = Machine::with_status(status.clone());
         let mut sink = FakeSink {
-            fail: vec![ID_BASE],
+            fail: vec![ID_BASE + symbol as i32],
             ..Default::default()
         };
-        machine.apply(&mut sink, default_plan());
+        machine.apply(&mut sink, plan);
         machine.enable(&mut sink);
-        let registered = status.lock().expect("status").is_registered("ctrl+alt+,");
+        let registered = status.lock().expect("status").is_registered("ctrl+alt+;");
         assert!(!registered, "註冊失敗不能標成 global");
         assert_eq!(
-            sink_action(&keybinds, "ctrl+alt+,", registered).as_deref(),
+            sink_action(&keybinds, "ctrl+alt+;", registered).as_deref(),
             Some("symbol_menu"),
-            "global 失敗時 sink 要命中同一份 settings chord"
+            "global 失敗時 sink 要命中新的預設 chord"
         );
     }
 
@@ -1564,10 +1577,10 @@ mod tests {
         let mut sink = FakeSink::default();
         machine.apply(&mut sink, default_plan());
         machine.enable(&mut sink);
-        let registered = status.lock().expect("status").is_registered("ctrl+alt+,");
+        let registered = status.lock().expect("status").is_registered("ctrl+alt+;");
         assert!(registered);
         assert_eq!(
-            sink_action(&keybinds, "ctrl+alt+,", registered),
+            sink_action(&keybinds, "ctrl+alt+;", registered),
             None,
             "已由 RegisterHotKey 攔截時 sink 不得再送一次"
         );

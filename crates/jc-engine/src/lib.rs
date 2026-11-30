@@ -1646,7 +1646,7 @@ mod tests {
         let mut engine = engine_with_settings(None);
         hello(&mut engine);
         let response = engine.handle(Request::Key {
-            key: Key::char(',', false).with_ctrl().with_alt(),
+            key: Key::char(';', false).with_ctrl().with_alt(),
         });
         assert_eq!(handled(&response), Some(true));
         let Response::State {
@@ -1694,7 +1694,7 @@ mod tests {
         let mut engine = engine_with_settings(None);
         hello(&mut engine);
         let response = engine.handle(Request::Key {
-            key: Key::char(',', false).with_ctrl().with_alt(),
+            key: Key::char(';', false).with_ctrl().with_alt(),
         });
         assert_eq!(handled(&response), Some(true));
         let Response::State {
@@ -2722,11 +2722,11 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_alt_comma_opens_symbol_menu_through_keymap() {
+    fn ctrl_alt_semicolon_opens_symbol_menu_through_keymap() {
         let mut engine = engine_with_settings(None);
         hello(&mut engine);
         let response = engine.handle(Request::Key {
-            key: Key::char(',', false).with_ctrl().with_alt(),
+            key: Key::char(';', false).with_ctrl().with_alt(),
         });
         assert_eq!(handled(&response), Some(true));
         let id = engine.current_session();
@@ -2893,7 +2893,7 @@ mod tests {
         assert_eq!(engine.composition(), "ㄇㄚ");
 
         let response = engine.handle(Request::Key {
-            key: Key::char(',', false).with_ctrl().with_alt(),
+            key: Key::char(';', false).with_ctrl().with_alt(),
         });
         assert_eq!(handled(&response), Some(true));
         assert_eq!(engine.composition(), "ㄇㄚ", "快捷鍵不能先提交組字");

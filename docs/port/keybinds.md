@@ -24,22 +24,27 @@ key = 單一字元
 - 兩個 action 不能綁同一個 chord，回 `DuplicateChord`。
 - 空字串回 `Empty`。
 
-範例：`ctrl+alt+,`、`Ctrl+Shift+S`（正規化為 `ctrl+shift+s`）、`alt+f12`。
+範例：`ctrl+alt+;`、`Ctrl+Shift+S`（正規化為 `ctrl+shift+s`）、`alt+f12`。
 
 ## 預設綁定
 
 | action | 預設 chord | 行為 |
 |---|---|---|
-| `symbol_menu` | `ctrl+alt+,` | 開符號選單（沒組字時也可以開） |
-| `emoji_palette` | `ctrl+alt+.` | 開表情選單 |
+| `symbol_menu` | `ctrl+alt+;` | 開符號選單（沒組字時也可以開） |
+| `emoji_palette` | `ctrl+alt+'` | 開表情選單 |
+
+Windows 上微軟注音會用 `RegisterHotKey` 佔用 `Ctrl+Alt+,` 與 `Ctrl+Alt+.`，
+按鍵不會送到任何程式，TSF 的 key sink 也收不到。因此預設暫時改成
+`Ctrl+Alt+;` 與 `Ctrl+Alt+'`，之後可能改回。舊 `settings.json` 裡的
+`ctrl+alt+,`／`ctrl+alt+.` 仍視為使用者自訂值，照舊註冊與命中。
 
 設定檔形狀：
 
 ```json
 {
   "keybinds": {
-    "symbol_menu": "ctrl+alt+,",
-    "emoji_palette": "ctrl+alt+."
+    "symbol_menu": "ctrl+alt+;",
+    "emoji_palette": "ctrl+alt+'"
   }
 }
 ```
@@ -54,14 +59,14 @@ key = 單一字元
 
 設定程式（`jc-settings-ui`）的「輸入」分頁 →「鍵位與模式」群組有兩個欄位：
 
-- **符號選單快捷鍵**：預設 `ctrl+alt+,`
-- **表情選單快捷鍵**：預設 `ctrl+alt+.`
+- **符號選單快捷鍵**：預設 `ctrl+alt+;`
+- **表情選單快捷鍵**：預設 `ctrl+alt+'`
 
 畫面由上往下是欄位標題、輸入框、「錄製」與「重設為預設」按鈕、chord 語法說明。
 說明固定在欄位下方，內容如下：
 
 ```text
-格式：ctrl+alt+,（表情欄位顯示 ctrl+alt+.）
+格式：ctrl+alt+;（表情欄位顯示 ctrl+alt+'）
 可用修飾鍵：ctrl、alt、shift；至少要有一個 ctrl 或 alt
 按鍵：單一字元（字母、數字、標點，例如 , . ; /）、f1–f12，或具名鍵
       enter／escape／backspace／space／tab／delete／home／end／
@@ -79,8 +84,8 @@ chord，同樣立刻存檔。
 不想手打 chord 時，按欄位旁的「錄製」：
 
 1. 欄位換成「請按下要使用的組合鍵…」，按鈕變成「取消錄製」。
-2. 按下含 Ctrl 或 Alt 的組合鍵，例如 `Ctrl+Alt+,`。欄位立即顯示正規化後的
-   `ctrl+alt+,`，並走與手動編輯相同的 `apply`／存檔／熱重載路徑。
+2. 按下含 Ctrl 或 Alt 的組合鍵，例如 `Ctrl+Alt+;`。欄位立即顯示正規化後的
+   `ctrl+alt+;`，並走與手動編輯相同的 `apply`／存檔／熱重載路徑。
 3. 按 `Esc` 取消錄製，原值保留，也不會寫檔。
 4. 再按一次「取消錄製」同樣取消。
 5. 錄製中切到別的分頁會自動取消錄製，不會留下看不到卻仍在等待的狀態。
@@ -146,7 +151,7 @@ Alt」的錯誤並繼續等，不會把焦點帶走。只按 Shift、Ctrl、平�
   的表。
 - `wants_key` 先用本地表比對 chord，**命中才回 true**；未命中的按鍵不會把
   `Key` 送給引擎，只可能觸發上述最多每 5 秒一次的 `Health` 輪詢。這個判斷放在
-  `modifier_down()` 之前，避免 `Ctrl+Alt+,`／`Ctrl+Alt+.` 被既有的修飾鍵提前
+  `modifier_down()` 之前，避免 `Ctrl+Alt+;`／`Ctrl+Alt+'` 被既有的修飾鍵提前
   擋掉。
 - `OnTestKeyDown` 的 chord 判斷早於 `commit_before_host_key` 與
   `english_key_policy`：組字中不會先提交，英文模式的補全政策也不會吃掉快捷鍵。
@@ -190,8 +195,8 @@ Alt」的錯誤並繼續等，不會把焦點帶走。只按 Shift、Ctrl、平�
 「快捷鍵沒送到引擎」與「送到但選單狀態沒帶回 TSF」：
 
 ```text
-bound_chord vk=... chord=ctrl+alt+, binding=Some("symbol_menu")
-OnKeyDown 結束 vk=... key=... 綁定 chord=ctrl+alt+, eaten=true
+bound_chord vk=... chord=ctrl+alt+; binding=Some("symbol_menu")
+OnKeyDown 結束 vk=... key=... 綁定 chord=ctrl+alt+; eaten=true
 handle_chord 引擎回 ok=true handled=true composing=true ...
 handle_chord snapshot menu=true navigating=false candidates=... title=""
 ```
@@ -239,13 +244,13 @@ handle_chord snapshot menu=true navigating=false candidates=... title=""
 
 - `crates/jc-settings/src/keybinds.rs`：chord 解析、缺修飾鍵、Shift-only、
   未知鍵、重複綁定、round-trip。
-- `crates/jc-engine/src/lib.rs`：`ctrl+alt+,` 命中並真的開選單、未綁定回
+- `crates/jc-engine/src/lib.rs`：`ctrl+alt+;` 命中並真的開選單、未綁定回
   `handled=false`、組字中命中不提交、mtime 變更後 revision +1／keymap 換新／
   組字不清空、`ApplySettings` 立即生效、壞 JSON 與合法 JSON 壞 chord 都保留
   舊設定、啟動載入期間的變更會被 watcher 補上。
 - `crates/jc-tsf/src/session.rs`：`Ready` 的 bindings 帶動本地比對、英文模式下
   仍命中、`Key` 帶 `alt`、本地查表不把按鍵送給引擎。
-- `scripts/verify-keybinds.sh`：起引擎 → 送 `ctrl+alt+,` → 確認 `handled=true`
+- `scripts/verify-keybinds.sh`：起引擎 → 送 `ctrl+alt+;` → 確認 `handled=true`
   且 state 有符號候選 → 改設定檔 → 1.5 秒後送舊鍵與新鍵 → 確認 revision 變、
   舊鍵放行、新鍵命中；再寫入合法 JSON 壞 chord，確認 revision 不變、舊 chord
   仍命中、`health` 有 `settings_error`。

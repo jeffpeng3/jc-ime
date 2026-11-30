@@ -89,8 +89,8 @@ fn stdio_round_trip_and_clean_shutdown() {
             engine: format!("jc-engine {}", env!("CARGO_PKG_VERSION")),
             session: 1,
             bindings: [
-                ("emoji_palette".to_string(), "ctrl+alt+.".to_string()),
-                ("symbol_menu".to_string(), "ctrl+alt+,".to_string()),
+                ("emoji_palette".to_string(), "ctrl+alt+'".to_string()),
+                ("symbol_menu".to_string(), "ctrl+alt+;".to_string()),
             ]
             .into_iter()
             .collect(),
@@ -141,8 +141,8 @@ fn backspace_emptying_composition_is_still_handled() {
             engine: format!("jc-engine {}", env!("CARGO_PKG_VERSION")),
             session: 1,
             bindings: [
-                ("emoji_palette".to_string(), "ctrl+alt+.".to_string()),
-                ("symbol_menu".to_string(), "ctrl+alt+,".to_string()),
+                ("emoji_palette".to_string(), "ctrl+alt+'".to_string()),
+                ("symbol_menu".to_string(), "ctrl+alt+;".to_string()),
             ]
             .into_iter()
             .collect(),

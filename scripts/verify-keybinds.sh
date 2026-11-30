@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 手動驗證：快捷鍵由引擎解析，且設定檔熱重載後立刻生效。
 #
-#   1. 起 jc-engine（socket 模式）並送 ctrl+alt+,
+#   1. 起 jc-engine（socket 模式）並送 ctrl+alt+;
 #   2. 確認 handled=true 且 state 有符號選單候選
 #   3. 改 settings.json 的 symbol_menu
 #   4. 1.5 秒後送舊鍵（應放行）與新鍵（應命中），並確認 revision 變了
@@ -37,7 +37,7 @@ cleanup() {
 trap cleanup EXIT
 
 cat >"$settings" <<'JSON'
-{"keybinds":{"symbol_menu":"ctrl+alt+,","emoji_palette":"ctrl+alt+."}}
+{"keybinds":{"symbol_menu":"ctrl+alt+;","emoji_palette":"ctrl+alt+'"}}
 JSON
 
 "$engine" --allow-empty-data --settings "$settings" --socket "$sock" \
@@ -120,10 +120,10 @@ def check(condition, message):
 client = connect()
 ready = call(client, {"op": "hello", "protocol": 3, "client": "verify-keybinds"})
 check(ready.get("op") == "ready", "hello 回 ready")
-check(ready.get("bindings", {}).get("symbol_menu") == "ctrl+alt+,", "預設 symbol_menu 綁定")
+check(ready.get("bindings", {}).get("symbol_menu") == "ctrl+alt+;", "預設 symbol_menu 綁定")
 
-state = key(client, ",", ctrl=True, alt=True)
-check(state.get("handled") is True, "ctrl+alt+, handled=true")
+state = key(client, ";", ctrl=True, alt=True)
+check(state.get("handled") is True, "ctrl+alt+; handled=true")
 check(bool(state.get("candidates")), "state 有符號選單候選")
 
 health = call(client, {"op": "health"})
@@ -133,7 +133,7 @@ print(f"ok: 初始 settings_revision={before}")
 new = {
     "keybinds": {
         "symbol_menu": "ctrl+alt+s",
-        "emoji_palette": "ctrl+alt+.",
+        "emoji_palette": "ctrl+alt+'",
     }
 }
 tmp = settings_path + ".new"
@@ -153,8 +153,8 @@ check(after > before, f"熱重載 revision {before} -> {after}")
 check(health["info"]["bindings"]["symbol_menu"] == "ctrl+alt+s", "bindings 換成新 chord")
 check(not health["info"].get("settings_error"), "熱重載沒有錯誤")
 
-old = key(client, ",", ctrl=True, alt=True)
-check(old.get("handled") is False, "舊鍵 ctrl+alt+, 已放行")
+old = key(client, ";", ctrl=True, alt=True)
+check(old.get("handled") is False, "舊鍵 ctrl+alt+; 已放行")
 
 new_state = key(client, "s", ctrl=True, alt=True)
 check(new_state.get("handled") is True, "新鍵 ctrl+alt+s handled=true")
@@ -164,7 +164,7 @@ stable = after
 bad = {
     "keybinds": {
         "symbol_menu": "a",
-        "emoji_palette": "ctrl+alt+.",
+        "emoji_palette": "ctrl+alt+'",
     }
 }
 tmp = settings_path + ".new"

@@ -399,8 +399,8 @@ mod tests {
         let path = dir.0.join("settings.json");
         let view = view(&dir);
         assert_matches_defaults(&view);
-        assert_eq!(view.value("keybind-symbol-menu"), "ctrl+alt+,");
-        assert_eq!(view.value("keybind-emoji-palette"), "ctrl+alt+.");
+        assert_eq!(view.value("keybind-symbol-menu"), "ctrl+alt+;");
+        assert_eq!(view.value("keybind-emoji-palette"), "ctrl+alt+'");
 
         // 第一次儲存寫出完整預設，不是只寫改過的欄位。
         let json: serde_json::Value =
@@ -410,8 +410,8 @@ mod tests {
             assert!(members.contains_key(key), "第一次儲存缺少 {key}");
         }
         assert!(members.len() >= 40, "第一次儲存只寫了部分欄位");
-        assert_eq!(json["keybinds"]["symbol_menu"], "ctrl+alt+,");
-        assert_eq!(json["keybinds"]["emoji_palette"], "ctrl+alt+.");
+        assert_eq!(json["keybinds"]["symbol_menu"], "ctrl+alt+;");
+        assert_eq!(json["keybinds"]["emoji_palette"], "ctrl+alt+'");
     }
 
     #[test]
@@ -432,8 +432,8 @@ mod tests {
         .expect("寫入缺 keybinds 的設定");
         let view = view(&dir);
         assert_matches_defaults(&view);
-        assert_eq!(view.value("keybind-symbol-menu"), "ctrl+alt+,");
-        assert_eq!(view.value("keybind-emoji-palette"), "ctrl+alt+.");
+        assert_eq!(view.value("keybind-symbol-menu"), "ctrl+alt+;");
+        assert_eq!(view.value("keybind-emoji-palette"), "ctrl+alt+'");
     }
 
     #[test]
@@ -446,8 +446,8 @@ mod tests {
         .expect("寫入空 chord 的設定");
         let view = view(&dir);
         assert_matches_defaults(&view);
-        assert_eq!(view.value("keybind-symbol-menu"), "ctrl+alt+,");
-        assert_eq!(view.value("keybind-emoji-palette"), "ctrl+alt+.");
+        assert_eq!(view.value("keybind-symbol-menu"), "ctrl+alt+;");
+        assert_eq!(view.value("keybind-emoji-palette"), "ctrl+alt+'");
 
         // 空 chord 補回預設後，欄位要能直接改成新的合法 chord。
         let mut view = view;
@@ -456,7 +456,7 @@ mod tests {
         assert_eq!(view.value("keybind-symbol-menu"), "ctrl+shift+s");
         let report = read(&dir.0.join("settings.json"), "linux");
         assert_eq!(report.settings.keybinds.symbol_menu, "ctrl+shift+s");
-        assert_eq!(report.settings.keybinds.emoji_palette, "ctrl+alt+.");
+        assert_eq!(report.settings.keybinds.emoji_palette, "ctrl+alt+'");
     }
 
     #[test]
@@ -472,7 +472,7 @@ mod tests {
         );
         assert_eq!(
             view.value("keybind-symbol-menu"),
-            "ctrl+alt+,",
+            "ctrl+alt+;",
             "不合法 chord 不覆寫目前值"
         );
 
@@ -484,10 +484,10 @@ mod tests {
         );
 
         view.reset_to_default("keybind-symbol-menu");
-        assert_eq!(view.value("keybind-symbol-menu"), "ctrl+alt+,");
+        assert_eq!(view.value("keybind-symbol-menu"), "ctrl+alt+;");
         assert!(matches!(view.status, Status::Saved));
         let report = read(&dir.0.join("settings.json"), "linux");
-        assert_eq!(report.settings.keybinds.symbol_menu, "ctrl+alt+,");
+        assert_eq!(report.settings.keybinds.symbol_menu, "ctrl+alt+;");
     }
 
     #[test]
@@ -547,14 +547,14 @@ mod tests {
         let dir = TempDir::new("record-duplicate");
         let mut view = view(&dir);
         view.begin_recording("keybind-symbol-menu");
-        view.record_chord("keybind-symbol-menu", Ok("ctrl+alt+.".to_string()));
+        view.record_chord("keybind-symbol-menu", Ok("ctrl+alt+'".to_string()));
 
         assert!(view.is_recording("keybind-symbol-menu"), "重複綁定要繼續等");
         assert_eq!(
             view.field_error("keybind-symbol-menu"),
-            Some("同一個快捷鍵 ctrl+alt+. 綁定了多個動作")
+            Some("同一個快捷鍵 ctrl+alt+' 綁定了多個動作")
         );
-        assert_eq!(view.value("keybind-symbol-menu"), "ctrl+alt+,");
+        assert_eq!(view.value("keybind-symbol-menu"), "ctrl+alt+;");
     }
 
     #[test]
@@ -601,7 +601,7 @@ mod tests {
             view.field_error("keybind-symbol-menu"),
             Some("快捷鍵需要 Ctrl 或 Alt（不能是純按鍵）")
         );
-        assert_eq!(view.value("keybind-symbol-menu"), "ctrl+alt+,");
+        assert_eq!(view.value("keybind-symbol-menu"), "ctrl+alt+;");
     }
 
     #[test]
