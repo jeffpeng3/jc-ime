@@ -59,6 +59,10 @@ pub struct ProbeContext {
 /// state 借用期間或不同堆疊回來，用全域 Mutex 避免 RefCell 重入，也不必讓 callback 持有
 /// TextService 參考。Deactivate／focus 離開時用 [`invalidate`]／[`forget_context`] 作廢；
 /// 同一 context 內的選取變更用 [`selection_changed`] 作廢（沒有固定 TTL）。
+///
+/// 只快取 `Blocked`（安全的一邊）：`Open`／`Private` 每次按鍵都重查。宿主可能在沒有
+/// 選取變更的情況下把一般 EDIT 改成密碼欄（ES_PASSWORD／EM_GETPASSWORDCHAR），
+/// 快取 Open 就會繼續放行。
 static FIELD_CACHE: OnceLock<Mutex<FieldCache>> = OnceLock::new();
 /// 每次 focus 離開、選取變更或 Deactivate 就 +1。非同步 callback 帶著 probe 開始時的
 /// generation 回來，比對不上就丟掉結果，避免舊欄位的結果蓋到新欄位。
@@ -70,10 +74,20 @@ static NO_CACHE: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
 
 const CACHE_LIMIT: usize = 32;
 
+/// 快取結果的來源。原生 EDIT 的樣式（ES_PASSWORD／EM_GETPASSWORDCHAR）可以在同一個
+/// context、沒有選取變更的情況下被程式改掉；服務這種 Blocked 前要重新核對原生樣式。
+/// InputScope 的 Blocked 則維持由選取變更／focus 離開／Deactivate 作廢。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CacheOrigin {
+    Stable,
+    NativeEditStyle,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct CachedField {
     field: Field,
     generation: u64,
+    origin: CacheOrigin,
 }
 
 #[derive(Debug)]
@@ -106,22 +120,41 @@ fn context_key(ctx: &ITfContext) -> usize {
     ctx.as_raw() as usize
 }
 
-/// 命中回傳該 context 上一次 probe 的欄位；generation 落後或沒有資料回 None。
+/// 命中回傳該 context 上一次 probe 的欄位；generation 落後、沒有資料或原生樣式已改回
+/// 一般欄位時回 None。
 ///
 /// 正確性靠事件：焦點離開、選取變更（`ITfTextEditSink::OnEndEdit`）都會讓 epoch +1，
-/// 舊結果自然失效。不再用固定 TTL 當正確性依據。
-fn cached_field(key: usize) -> Option<Field> {
+/// 舊結果自然失效。不再用固定 TTL 當正確性依據。原生 EDIT 的密碼樣式不會產生這些事件，
+/// 所以 [`CacheOrigin::NativeEditStyle`] 的 Blocked 每次命中前額外核對一次原生樣式。
+fn cached_field(ctx: &ITfContext, key: usize) -> Option<Field> {
     let current = epoch();
-    let mut cache = field_cache();
-    let stale = match cache.entries.get(&key) {
-        Some(entry) if entry.generation == current => return Some(entry.field),
-        _ => true,
+    let entry = {
+        let cache = field_cache();
+        cache
+            .entries
+            .get(&key)
+            .copied()
+            .filter(|entry| entry.generation == current)
     };
-    if stale {
-        cache.entries.remove(&key);
-        cache.order.retain(|k| *k != key);
+    let Some(entry) = entry else {
+        remove_cached(key);
+        return None;
+    };
+    if entry.origin == CacheOrigin::NativeEditStyle && native_edit_style_cleared(ctx) {
+        remove_cached(key);
+        zdebug!(
+            "隱私快取：原生 EDIT 已不是密碼／唯讀樣式，作廢 ctx={:#x}",
+            key
+        );
+        return None;
     }
-    None
+    Some(entry.field)
+}
+
+fn remove_cached(key: usize) {
+    let mut cache = field_cache();
+    cache.entries.remove(&key);
+    cache.order.retain(|k| *k != key);
 }
 
 /// 這個 context 能不能用快取：收不到選取變更通知時一律重查。
@@ -149,13 +182,21 @@ pub(crate) fn set_cacheable(ctx: &ITfContext, allowed: bool) {
     }
 }
 
-/// probe 明確得到結果時寫入 cache；非同步 callback 回來時 generation 已變就丟掉。
-fn cache_field(key: usize, field: Field, generation: u64) {
-    if generation != epoch() || !cache_allowed(key) {
+/// probe 明確得到 Blocked 時寫入 cache；`Open`／`Private` 不快取（下次按鍵重查）。
+/// 非同步 callback 回來時 generation 已變就丟掉。
+fn cache_field(key: usize, field: Field, generation: u64, origin: CacheOrigin) {
+    if field != Field::Blocked || generation != epoch() || !cache_allowed(key) {
         return;
     }
     let mut cache = field_cache();
-    cache.entries.insert(key, CachedField { field, generation });
+    cache.entries.insert(
+        key,
+        CachedField {
+            field,
+            generation,
+            origin,
+        },
+    );
     cache.order.retain(|k| *k != key);
     cache.order.push_back(key);
     while cache.entries.len() > CACHE_LIMIT {
@@ -222,7 +263,7 @@ fn disabled_field(ctx: &ITfContext, key: usize, cache: bool) -> Option<Field> {
         log::exe_name()
     ));
     if cache {
-        cache_field(key, Field::Blocked, epoch());
+        cache_field(key, Field::Blocked, epoch(), CacheOrigin::Stable);
     }
     Some(Field::Blocked)
 }
@@ -230,10 +271,10 @@ fn disabled_field(ctx: &ITfContext, key: usize, cache: bool) -> Option<Field> {
 /// 同 [`field`]，另外帶入呼叫端上下文（[`ProbeContext`]），供 probe 讀不到欄位政策時寫詳細 log。
 ///
 /// 先檢查明確停用的 context（不受 cache 影響），再查 [`FIELD_CACHE`]（key 是 ITfContext，
-/// 不同欄位分開），命中就回該 context 上一次的結果。cache miss 才 probe。probe 用
-/// `TF_ES_ASYNCDONTCARE`：宿主同步完成時 [`ScopeProbe`] 直接更新 cache；回 `TF_S_ASYNC` 時
-/// 按鍵先放行（這裡是 cache miss，回 [`Field::Open`]），稍後 callback 更新 cache。讀不到
-/// （宿主拒絕、Com 錯誤、沒有焦點文件）也回 Open，但不寫 cache，下次按鍵再試。
+/// 不同欄位分開）：只有明確的 `Blocked` 會命中，`Open`／`Private` 每次都重查。cache miss 才
+/// probe。probe 用 `TF_ES_ASYNCDONTCARE`：宿主同步完成時 [`ScopeProbe`] 直接更新 cache；回
+/// `TF_S_ASYNC` 時按鍵先放行（這裡是 cache miss，回 [`Field::Open`]），稍後 callback 更新 cache。
+/// 讀不到（宿主拒絕、Com 錯誤、沒有焦點文件）也回 Open，但不寫 cache，下次按鍵再試。
 pub fn field_at(
     ctx: Option<&ITfContext>,
     client: u32,
@@ -266,7 +307,7 @@ pub fn field_at(
                     key
                 );
                 field
-            } else if let Some(field) = cache.then(|| cached_field(key)).flatten() {
+            } else if let Some(field) = cache.then(|| cached_field(ctx, key)).flatten() {
                 zlog!(
                     "field_at callback={} vk={} source=cache field={:?} ctx={:#x}",
                     context.callback,
@@ -467,9 +508,25 @@ fn focused_window(ctx: &ITfContext) -> Option<HWND> {
 
 /// 不讀文字，只檢查本執行緒目前焦點的原生控制項與可編輯文件。
 /// Word 等文件編輯器沒有標準 EDIT 類別；InputScope 不可用時以 MSAA 的角色／狀態核對。
+/// 標準 EDIT／RichEdit 以原生樣式與密碼字元為準：宿主可能在建立後才加上 ES_PASSWORD，
+/// MSAA 不一定同步標成 PROTECTED，不能讓它把密碼欄翻成 Open。
 fn native_edit_allows(ctx: &ITfContext) -> bool {
-    focused_window(ctx)
-        .is_some_and(|focus| native_edit_is_plain(focus) || accessible_edit_allows(focus))
+    focused_window(ctx).is_some_and(|focus| {
+        if window_class(focus).is_some_and(|class| native_edit_class(&class)) {
+            native_edit_is_plain(focus)
+        } else {
+            accessible_edit_allows(focus)
+        }
+    })
+}
+
+/// 焦點的原生 EDIT 已經不是密碼／唯讀樣式（`Open` 快取不該存在，快取的 NativeEditStyle
+/// Blocked 也要作廢）。焦點不在原生 EDIT 或讀不到時回 false，保留原本的 Blocked。
+fn native_edit_style_cleared(ctx: &ITfContext) -> bool {
+    focused_window(ctx).is_some_and(|focus| {
+        window_class(focus).is_some_and(|class| native_edit_class(&class))
+            && native_edit_is_plain(focus)
+    })
 }
 
 /// 已知沒有 InputScope、MSAA 在行程內也查不到的文件畫布：OneNote 桌面版（2016、2024、Microsoft 365 是同一套程式）
@@ -791,6 +848,7 @@ impl ITfEditSession_Impl for ScopeProbe_Impl {
         if log::LIVE_OBJECTS.load(Ordering::Relaxed) == 0 {
             return Ok(());
         }
+        let mut origin = CacheOrigin::Stable;
         let result = guarded("InputScope", || unsafe {
             // 沒有 scope 屬性的傳統文字框可正常輸入；無法解讀的屬性則阻擋引擎處理。
             let Ok(prop) = self.ctx.GetAppProperty(&GUID_PROP_INPUTSCOPE) else {
@@ -814,6 +872,9 @@ impl ITfEditSession_Impl for ScopeProbe_Impl {
                 // 部分 RichEdit（含 Windows 11 記事本）沒有 InputScope，回傳 E_FAIL。
                 // 僅在焦點確實屬於本 context 且密碼／唯讀狀態可核對時退回原生／MSAA 檢查。
                 Err(error) if error.code() == E_FAIL || error.code() == E_NOTIMPL => {
+                    // 原生樣式／MSAA／焦點狀態都可能在同一 context、沒有選取變更時改變；
+                    // 這種 Blocked 命中快取前要重新核對原生樣式。
+                    origin = CacheOrigin::NativeEditStyle;
                     let field =
                         if native_edit_allows(&self.ctx) || document_canvas_allows(&self.ctx) {
                             Field::Open
@@ -884,7 +945,7 @@ impl ITfEditSession_Impl for ScopeProbe_Impl {
         // 同步或非同步都在這裡更新 cache；generation 不符代表 focus 已換、選取已變或已 Deactivate，丟掉。
         self.field.set(field);
         if self.cache {
-            cache_field(self.key, field, self.generation);
+            cache_field(self.key, field, self.generation, origin);
         }
         zlog!(
             "field probe 更新 cache field={:?} ctx={:#x} generation={} current={} applied={}",

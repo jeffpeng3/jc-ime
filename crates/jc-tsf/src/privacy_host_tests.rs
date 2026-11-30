@@ -706,11 +706,40 @@ fn missing_inputscope_on_a_native_edit_checks_the_password_style() {
     unsafe {
         let style = GetWindowLongW(edit, GWL_STYLE);
         SetWindowLongW(edit, GWL_STYLE, style | ES_PASSWORD);
+        assert_ne!(GetWindowLongW(edit, GWL_STYLE) & ES_PASSWORD, 0);
     }
     for flags in [TS_SS_NOHIDDENTEXT, TS_SS_TRANSITORY] {
         let ctx = host(edit, edit, Scope::Fail(E_FAIL), flags, 0);
         assert_eq!(field(Some(&ctx), 1, true), Field::Blocked, "{flags:#x}");
     }
+    unsafe {
+        let _ = DestroyWindow(edit);
+    }
+}
+
+#[test]
+fn native_edit_password_style_is_rechecked_within_the_same_context() {
+    let _serial = crate::host_test_lock::serial();
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, GWL_STYLE};
+    invalidate();
+    init();
+    let edit = window(w!("Edit"), 0);
+    let ctx = host(edit, edit, Scope::Fail(E_FAIL), TS_SS_NOHIDDENTEXT, 0);
+    assert_eq!(field(Some(&ctx), 1, false), Field::Open);
+    unsafe {
+        let style = GetWindowLongW(edit, GWL_STYLE);
+        SetWindowLongW(edit, GWL_STYLE, style | ES_PASSWORD);
+        assert_ne!(GetWindowLongW(edit, GWL_STYLE) & ES_PASSWORD, 0);
+    }
+    // Open 不快取：沒有選取變更，下一次按鍵也要重查原生樣式，看到密碼欄並擋下。
+    assert_eq!(field(Some(&ctx), 1, false), Field::Blocked);
+    unsafe {
+        let style = GetWindowLongW(edit, GWL_STYLE);
+        SetWindowLongW(edit, GWL_STYLE, style & !ES_PASSWORD);
+        assert_eq!(GetWindowLongW(edit, GWL_STYLE) & ES_PASSWORD, 0);
+    }
+    // 這個 Blocked 來自原生樣式；樣式拿掉後，同一個 context 再查要回 Open。
+    assert_eq!(field(Some(&ctx), 1, false), Field::Open);
     unsafe {
         let _ = DestroyWindow(edit);
     }
@@ -966,7 +995,7 @@ fn cache_is_separate_for_each_context() {
 }
 
 #[test]
-fn unreadable_probe_uses_the_cached_field() {
+fn unreadable_probe_rechecks_fields_that_are_not_blocked() {
     let _serial = crate::host_test_lock::serial();
     invalidate();
     init();
@@ -979,9 +1008,9 @@ fn unreadable_probe_uses_the_cached_field() {
         0,
     );
     assert_eq!(field(Some(&ctx), 1, false), Field::Private);
-    // host 開始拒絕 edit session：讀不到時要用同一個 context 上次的 Private。
+    // Private 不快取：host 開始拒絕 edit session 後只能重查，讀不到就回 Open。
     *control.borrow_mut() = Scope::Refuse(TF_E_SYNCHRONOUS);
-    assert_eq!(field(Some(&ctx), 1, false), Field::Private);
+    assert_eq!(field(Some(&ctx), 1, false), Field::Open);
     unsafe {
         let _ = DestroyWindow(view);
     }
@@ -1049,7 +1078,7 @@ fn stale_async_result_is_discarded_after_generation_changes() {
 }
 
 #[test]
-fn selection_change_invalidates_the_field_cache() {
+fn general_field_to_password_field_is_blocked_on_the_next_probe() {
     let _serial = crate::host_test_lock::serial();
     invalidate();
     init();
@@ -1062,13 +1091,36 @@ fn selection_change_invalidates_the_field_cache() {
         0,
     );
     assert_eq!(field(Some(&ctx), 1, false), Field::Open);
-    // 同一個 context 把游標移到密碼欄：選取還沒有變更通知前仍可命中快取。
+    // 同一個 context 把游標移到密碼欄：Open 不快取，下一次按鍵就重查並擋下。
     *control.borrow_mut() = Scope::Scopes(vec![IS_PASSWORD]);
-    assert_eq!(field(Some(&ctx), 1, false), Field::Open);
-    // 宿主結束 edit session 且回報選取變更（ITfTextEditSink::OnEndEdit）：
-    // 快取必須作廢，下一次按鍵重查就會看到密碼欄。
-    selection_changed(&ctx);
     assert_eq!(field(Some(&ctx), 1, false), Field::Blocked);
+    assert!(!hotkey_allowed(Some(&ctx), 1, false));
+    unsafe {
+        let _ = DestroyWindow(view);
+    }
+}
+
+#[test]
+fn selection_change_invalidates_the_field_cache() {
+    let _serial = crate::host_test_lock::serial();
+    invalidate();
+    init();
+    let view = window(w!("UnrealWindow"), 0);
+    let (ctx, control) = host_ctrl(
+        view,
+        view,
+        Scope::Scopes(vec![IS_PASSWORD]),
+        TS_SS_NOHIDDENTEXT,
+        0,
+    );
+    assert_eq!(field(Some(&ctx), 1, false), Field::Blocked);
+    // 同一個 context 把游標移到一般欄位：選取還沒有變更通知前仍命中 Blocked 快取。
+    *control.borrow_mut() = Scope::Scopes(vec![IS_DEFAULT]);
+    assert_eq!(field(Some(&ctx), 1, false), Field::Blocked);
+    // 宿主結束 edit session 且回報選取變更（ITfTextEditSink::OnEndEdit）：
+    // 快取必須作廢，下一次按鍵重查就會看到一般欄位。
+    selection_changed(&ctx);
+    assert_eq!(field(Some(&ctx), 1, false), Field::Open);
     unsafe {
         let _ = DestroyWindow(view);
     }
