@@ -138,6 +138,39 @@ impl CandidateLayout {
         (page_start, (page_start + page_size).min(count))
     }
 
+    /// 下一頁的同一個頁內位置；已經是最後一頁時停住。
+    ///
+    /// 符號／表情選單的 `→` 用這個跳整頁，不是跳一欄。
+    pub fn next_page(self, index: usize, count: usize) -> usize {
+        if count == 0 {
+            return 0;
+        }
+        let index = index.min(count - 1);
+        let page_size = self.page_size().max(1);
+        let page_start = index / page_size * page_size;
+        let offset = index - page_start;
+        let next_start = page_start.saturating_add(page_size);
+        if next_start >= count {
+            return index;
+        }
+        (next_start + offset).min(count - 1)
+    }
+
+    /// 上一頁的同一個頁內位置；已經是第一頁時停住。
+    pub fn previous_page(self, index: usize, count: usize) -> usize {
+        if count == 0 {
+            return 0;
+        }
+        let index = index.min(count - 1);
+        let page_size = self.page_size().max(1);
+        let page_start = index / page_size * page_size;
+        if page_start == 0 {
+            return index;
+        }
+        let offset = index - page_start;
+        (page_start - page_size + offset).min(count - 1)
+    }
+
     fn jump_column(self, index: usize, count: usize, delta: isize) -> usize {
         if count == 0 {
             return 0;
@@ -350,5 +383,29 @@ mod tests {
         assert_eq!(layout.page(41), 1);
         layout.collapse();
         assert_eq!(layout, CandidateLayout::default());
+    }
+
+    /// 選單翻頁：`→`／`←` 一次一頁，保留頁內位置；頭尾停住。
+    #[test]
+    fn page_flip_keeps_offset_and_stops_at_ends() {
+        let vertical = CandidateLayout::default();
+        assert_eq!(
+            vertical.next_page(3, 25),
+            13,
+            "第 1 頁第 3 項 → 第 2 頁第 3 項"
+        );
+        assert_eq!(vertical.previous_page(13, 25), 3);
+        assert_eq!(vertical.next_page(0, 25), 10, "第 0 項 → 第 10 項");
+        assert_eq!(vertical.previous_page(10, 25), 0);
+        assert_eq!(vertical.next_page(24, 25), 24, "最後一頁停住");
+        assert_eq!(vertical.previous_page(0, 25), 0, "第一頁停住");
+
+        let expanded = CandidateLayout::new(DEFAULT_ROWS, EXPANDED_COLUMNS);
+        assert_eq!(expanded.next_page(3, 100), 43, "四欄一頁 40 項");
+        assert_eq!(expanded.previous_page(43, 100), 3);
+        assert_eq!(expanded.next_page(95, 100), 95, "最後一頁停住");
+        // 最後一頁不滿時夾到最後一項。
+        assert_eq!(expanded.next_page(30, 45), 44);
+        assert_eq!(expanded.previous_page(44, 45), 4);
     }
 }

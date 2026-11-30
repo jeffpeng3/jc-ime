@@ -1,0 +1,493 @@
+//! 0.1.40 的 unit granularity 與「候選往後看」引擎行程測試。
+//!
+//! 全部走真正的 `jc-engine` 子行程（TSF 外殼的等價路徑），不是只呼叫
+//! `Session::press`。需要 `JC_TESTDATA`；資料不存在時跳過。
+
+use std::io::{BufReader, Write};
+use std::process::{Child, Command, Stdio};
+
+use jc_core::{Key, KeyCode};
+use jc_proto::message::{read_message, write_message};
+use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
+
+fn spawn(root: &std::path::Path) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_jc-engine"))
+        .args(["--data", &root.to_string_lossy(), "--mode", "mixed"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("啟動 jc-engine")
+}
+
+fn hello(child: &mut Child) -> BufReader<std::process::ChildStdout> {
+    let mut input = child.stdin.take().expect("stdin");
+    let mut output = BufReader::new(child.stdout.take().expect("stdout"));
+    write_message(
+        &mut input,
+        &Request::Hello {
+            protocol: PROTOCOL_VERSION,
+            client: "unit-forward".into(),
+        },
+        DEFAULT_MAX_FRAME,
+    )
+    .unwrap();
+    input.flush().unwrap();
+    let reply: Response = read_message(&mut output, DEFAULT_MAX_FRAME)
+        .unwrap()
+        .expect("要有握手回應");
+    assert!(
+        matches!(reply, Response::Ready { .. }),
+        "握手失敗：{reply:?}"
+    );
+    child.stdin = Some(input);
+    output
+}
+
+fn request(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+    request: Request,
+) -> Response {
+    let input = child.stdin.as_mut().expect("stdin");
+    write_message(input, &request, DEFAULT_MAX_FRAME).unwrap();
+    input.flush().unwrap();
+    read_message(output, DEFAULT_MAX_FRAME)
+        .unwrap()
+        .expect("要有回應")
+}
+
+fn key(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>, key: Key) -> Response {
+    request(child, output, Request::Key { key })
+}
+
+fn press(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+    code: KeyCode,
+) -> Response {
+    key(child, output, Key::new(code, None, false))
+}
+
+fn state(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> Response {
+    request(child, output, Request::Snapshot)
+}
+
+fn preedit(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> String {
+    match state(child, output) {
+        Response::State { preedit, .. } => preedit,
+        other => panic!("Snapshot 應回 State，得到 {other:?}"),
+    }
+}
+
+fn cursor(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> usize {
+    match state(child, output) {
+        Response::State { cursor_rune, .. } => cursor_rune,
+        other => panic!("Snapshot 應回 State，得到 {other:?}"),
+    }
+}
+
+fn candidates(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> Vec<String> {
+    match state(child, output) {
+        Response::State { candidates, .. } => candidates,
+        other => panic!("Snapshot 應回 State，得到 {other:?}"),
+    }
+}
+
+fn type_text(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+    text: &str,
+) -> Vec<(char, String)> {
+    let mut seen = Vec::new();
+    for ch in text.chars() {
+        let reply = key(child, output, Key::char(ch, false));
+        let Response::State { preedit, .. } = reply else {
+            panic!("按鍵 {ch:?} 應回 State，得到 {reply:?}");
+        };
+        seen.push((ch, preedit));
+    }
+    seen
+}
+
+fn select(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+    index: usize,
+) -> Response {
+    request(child, output, Request::Select { index })
+}
+
+fn select_surface(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+    surface: &str,
+) -> usize {
+    let list = candidates(child, output);
+    let index = list
+        .iter()
+        .position(|text| text == surface)
+        .unwrap_or_else(|| panic!("候選缺 {surface}：{list:?}"));
+    select(child, output, index);
+    index
+}
+
+/// 游標逐 unit 往左直到 0，回傳沿途停過的 rune 位置（含 0，由右到左）。
+///
+/// unit 數就是長度；`ca` 被縫成一個 unit 時只有一個位置，逐字元時有兩個。
+fn unit_positions(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+) -> Vec<usize> {
+    for _ in 0..40 {
+        press(child, output, KeyCode::ArrowRight);
+    }
+    let mut positions = Vec::new();
+    let mut last = usize::MAX;
+    for _ in 0..40 {
+        press(child, output, KeyCode::ArrowLeft);
+        let at = cursor(child, output);
+        if at == last {
+            break;
+        }
+        positions.push(at);
+        last = at;
+        if at == 0 {
+            break;
+        }
+    }
+    positions
+}
+
+fn shutdown(mut child: Child, mut output: BufReader<std::process::ChildStdout>) {
+    if let Some(input) = child.stdin.as_mut() {
+        let _ = write_message(input, &Request::Shutdown, DEFAULT_MAX_FRAME);
+        let _ = input.flush();
+        // Shutdown 也會回一份快照；選單開著時候選很多，沒讀掉會把管線
+        // 塞滿，測試與引擎互相等對方。
+        let _ = read_message::<_, Response>(&mut output, DEFAULT_MAX_FRAME);
+    }
+    drop(child.stdin.take());
+    let _ = child.wait();
+}
+
+fn data() -> Option<std::path::PathBuf> {
+    let root = jc_testdata::root()?;
+    Some(root)
+}
+
+/// 1：`watashi` → `わたし` → 拆字成 わ＋t＋a＋し，snapshot 的 unit 數是 4。
+#[test]
+fn watashi_split_literal_is_four_units() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+
+    // 游標在 た：↓ 選回原始 `ta`，把 た 拆成 t、a 兩個字面 unit。
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "ta");
+    assert_eq!(preedit(&mut child, &mut out), "わtaし", "左右鄰居要保留");
+
+    let positions = unit_positions(&mut child, &mut out);
+    assert_eq!(
+        positions,
+        vec![3, 2, 1, 0],
+        "わtaし 必須是 わ／t／a／し 四個 unit，實際停點 {positions:?}"
+    );
+    shutdown(child, out);
+}
+
+/// 2：承上，游標停在 `t`，↓ 的候選含 `た`；選了變回 `わたし`。
+#[test]
+fn watashi_cursor_on_t_offers_ta() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "ta");
+    assert_eq!(preedit(&mut child, &mut out), "わtaし");
+    let positions = unit_positions(&mut child, &mut out);
+    assert_eq!(
+        positions,
+        vec![3, 2, 1, 0],
+        "わtaし 必須先逐字元，游標才停得到 t"
+    );
+
+    // 游標回到最前面，再往右一格停在 t。
+    for _ in 0..10 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
+    assert_eq!(cursor(&mut child, &mut out), 0);
+    press(&mut child, &mut out, KeyCode::ArrowRight);
+    assert_eq!(cursor(&mut child, &mut out), 1, "游標要停在 t");
+
+    press(&mut child, &mut out, KeyCode::Down);
+    let list = candidates(&mut child, &mut out);
+    let index = list
+        .iter()
+        .position(|surface| surface == "た")
+        .unwrap_or_else(|| panic!("t 的候選缺 た：{list:?}"));
+    select(&mut child, &mut out, index);
+    assert_eq!(preedit(&mut child, &mut out), "わたし", "只換回被選的 span");
+    shutdown(child, out);
+}
+
+/// 3：`ca` 拆字後是 c／a 兩個 unit；游標在 c，↓ 有 `か`，選了變 `か`。
+#[test]
+fn raw_ca_is_two_units_and_decodes_to_ka() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "ca");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "ca");
+    assert_eq!(preedit(&mut child, &mut out), "ca");
+
+    let positions = unit_positions(&mut child, &mut out);
+    assert_eq!(positions, vec![1, 0], "raw ca 必須是 c／a 兩個 unit");
+
+    press(&mut child, &mut out, KeyCode::Down);
+    let list = candidates(&mut child, &mut out);
+    let index = list
+        .iter()
+        .position(|surface| surface == "か")
+        .unwrap_or_else(|| panic!("c 的候選缺 か：{list:?}"));
+    select(&mut child, &mut out, index);
+    assert_eq!(preedit(&mut child, &mut out), "か");
+    shutdown(child, out);
+}
+
+/// 4：`たちばな` 游標停在 `た`，↓ 的候選含 `橘`；選了變成 `橘`。
+#[test]
+fn tachibana_cursor_on_ta_offers_kanji() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "tachibana");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "たちばな");
+    assert_eq!(preedit(&mut child, &mut out), "たちばな");
+
+    // 選完カーソルは た の後ろ；← で た の前に戻す。
+    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    assert_eq!(cursor(&mut child, &mut out), 0, "游標要停在 た");
+    press(&mut child, &mut out, KeyCode::Down);
+    let list = candidates(&mut child, &mut out);
+    let index = list
+        .iter()
+        .position(|surface| surface == "橘")
+        .unwrap_or_else(|| panic!("た 的候選缺 橘：{list:?}"));
+    select(&mut child, &mut out, index);
+    assert_eq!(preedit(&mut child, &mut out), "橘", "4 個 unit 一起換掉");
+    shutdown(child, out);
+}
+
+/// 5：raw `ji3` 游標在 `j`，↓ 第一項是 `ji3`，且選得到「我」。
+#[test]
+fn raw_ji3_keeps_literal_first_and_selects_wo() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "ji3");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "ji3");
+    assert_eq!(preedit(&mut child, &mut out), "ji3");
+
+    for _ in 0..5 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
+    assert_eq!(cursor(&mut child, &mut out), 0);
+    press(&mut child, &mut out, KeyCode::Down);
+    let list = candidates(&mut child, &mut out);
+    assert_eq!(list.first().map(String::as_str), Some("ji3"), "{list:?}");
+    let index = list
+        .iter()
+        .position(|surface| surface == "我")
+        .unwrap_or_else(|| panic!("raw ji3 的候選缺 我：{list:?}"));
+    select(&mut child, &mut out, index);
+    assert_eq!(preedit(&mut child, &mut out), "我");
+    shutdown(child, out);
+}
+
+/// 6：`hello`、`this` 逐鍵 preedit 與 0.1.39 完全相同。
+///
+/// 期望值是 0.1.39（base `6c2f90a`）用同一支 `jc-engine` 子行程實測後
+/// 固定下來的序列；不是肉眼比對。
+#[test]
+fn english_words_type_the_same_as_0_1_39() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    let hello = type_text(&mut child, &mut out, "hello");
+    assert_eq!(
+        hello,
+        [
+            ('h', "ㄘ".to_string()),
+            ('e', "へ".to_string()),
+            ('l', "ㄘㄍㄠ".to_string()),
+            ('l', "hell".to_string()),
+            ('o', "hello".to_string()),
+        ],
+        "hello 逐鍵輸出與 0.1.39 不同"
+    );
+    press(&mut child, &mut out, KeyCode::Enter);
+    let this = type_text(&mut child, &mut out, "this");
+    assert_eq!(
+        this,
+        [
+            ('t', "ㄔ".to_string()),
+            ('h', "ㄔㄘ".to_string()),
+            ('i', "ㄔひ".to_string()),
+            ('s', "this".to_string()),
+        ],
+        "this 逐鍵輸出與 0.1.39 不同"
+    );
+    shutdown(child, out);
+}
+
+/// 7：表情選單 `→` 一次跳下一頁、`←` 回上一頁、`↓` 仍是一格。
+#[test]
+fn emoji_menu_arrows_flip_pages() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    let opened = key(
+        &mut child,
+        &mut out,
+        Key::char('\'', false).with_ctrl().with_alt(),
+    );
+    let Response::State {
+        highlighted,
+        rows,
+        candidates: list,
+        menu,
+        ..
+    } = opened
+    else {
+        panic!("表情選單應回 State，得到 {opened:?}");
+    };
+    assert!(menu.is_some(), "Ctrl+Alt+' 要開表情選單");
+    assert_eq!(highlighted, 0);
+    let page = rows.max(1);
+    assert!(list.len() > page, "表情選單要超過一頁：{}", list.len());
+
+    let next = press(&mut child, &mut out, KeyCode::ArrowRight);
+    let Response::State { highlighted, .. } = next else {
+        panic!("→ 應回 State，得到 {next:?}");
+    };
+    assert_eq!(highlighted, page, "→ 一次跳一整頁");
+
+    let down = press(&mut child, &mut out, KeyCode::Down);
+    let Response::State { highlighted, .. } = down else {
+        panic!("↓ 應回 State，得到 {down:?}");
+    };
+    assert_eq!(highlighted, page + 1, "↓ 仍只移動一格");
+
+    let back = press(&mut child, &mut out, KeyCode::ArrowLeft);
+    let Response::State { highlighted, .. } = back else {
+        panic!("← 應回 State，得到 {back:?}");
+    };
+    assert_eq!(highlighted, 1, "← 回上一頁同一個格內位置");
+    shutdown(child, out);
+}
+
+/// 8：符號選單同樣是整頁翻頁。
+#[test]
+fn symbol_menu_arrows_flip_pages() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    let opened = key(
+        &mut child,
+        &mut out,
+        Key::char(';', false).with_ctrl().with_alt(),
+    );
+    let Response::State {
+        highlighted,
+        rows,
+        candidates: list,
+        menu,
+        ..
+    } = opened
+    else {
+        panic!("符號選單應回 State，得到 {opened:?}");
+    };
+    assert!(menu.is_some(), "Ctrl+Alt+; 要開符號選單");
+    assert_eq!(highlighted, 0);
+    let page = rows.max(1);
+    assert!(list.len() > page, "符號選單要超過一頁：{}", list.len());
+
+    let next = press(&mut child, &mut out, KeyCode::ArrowRight);
+    let Response::State { highlighted, .. } = next else {
+        panic!("→ 應回 State，得到 {next:?}");
+    };
+    assert_eq!(highlighted, page, "→ 一次跳一整頁");
+
+    let back = press(&mut child, &mut out, KeyCode::ArrowLeft);
+    let Response::State { highlighted, .. } = back else {
+        panic!("← 應回 State，得到 {back:?}");
+    };
+    assert_eq!(highlighted, 0, "← 回上一頁");
+    shutdown(child, out);
+}
+
+/// 9：`わtaし` 上 Backspace 只刪掉 `a` 一個字元，不會整個 `ta` 消失。
+#[test]
+fn backspace_on_watashi_deletes_one_character() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "ta");
+    assert_eq!(preedit(&mut child, &mut out), "わtaし");
+
+    // 游標在 t：往右兩格到 し 前面（越過 t、a）。
+    press(&mut child, &mut out, KeyCode::ArrowRight);
+    press(&mut child, &mut out, KeyCode::ArrowRight);
+    assert_eq!(cursor(&mut child, &mut out), 3);
+    let reply = press(&mut child, &mut out, KeyCode::Backspace);
+    let Response::State { preedit, .. } = reply else {
+        panic!("Backspace 應回 State，得到 {reply:?}");
+    };
+    assert_eq!(preedit, "わtし", "只刪掉 a，不能刪整個 ta");
+    let positions = unit_positions(&mut child, &mut out);
+    assert_eq!(positions, vec![2, 1, 0], "わ／t／し 三個 unit");
+    shutdown(child, out);
+}

@@ -972,11 +972,6 @@ impl Session {
                 } else {
                     KeySource::AsciiTyped
                 };
-                action.learn = action.syllable_edit.is_some()
-                    || self.mixed_target.as_ref().is_some_and(|target| {
-                        target.ja
-                            || (target.rune_len > 1 && target.reading.is_none() && !target.zhuyin)
-                    });
                 if let Some(target) = &self.mixed_target {
                     if action.typed_span.is_none() {
                         action.typed_span = Some(target.typed);
@@ -988,6 +983,11 @@ impl Session {
                         action.target = Some(target.clone());
                     }
                 }
+                action.learn = action.syllable_edit.is_some()
+                    || action.target.as_ref().is_some_and(|target| {
+                        target.ja
+                            || (target.rune_len > 1 && target.reading.is_none() && !target.zhuyin)
+                    });
                 return Some(action);
             }
         }
@@ -1172,17 +1172,33 @@ impl Session {
             } else {
                 DisplayUnitMeta::Kana
             };
-            units.splice(
-                start..end,
-                [DisplayUnit {
-                    surface: insert.clone(),
-                    keys: target.raw.clone(),
-                    reading: target.reading.clone(),
-                    lang: Lang::Ja,
-                    owner: crate::composition::Owner::User,
-                    meta,
-                }],
-            );
+            // 字面照最小單位拆：`ta` 是 t／a 兩個 unit；かな與漢字維持
+            // 一個已解讀的 unit。
+            let replacement: Vec<DisplayUnit> =
+                if insert.is_ascii() && insert.chars().count() == target.raw.chars().count() {
+                    insert
+                        .chars()
+                        .zip(target.raw.chars())
+                        .map(|(ch, key)| DisplayUnit {
+                            surface: ch.to_string(),
+                            keys: key.to_string(),
+                            reading: None,
+                            lang: Lang::Ja,
+                            owner: crate::composition::Owner::User,
+                            meta,
+                        })
+                        .collect()
+                } else {
+                    vec![DisplayUnit {
+                        surface: insert.clone(),
+                        keys: target.raw.clone(),
+                        reading: target.reading.clone(),
+                        lang: Lang::Ja,
+                        owner: crate::composition::Owner::User,
+                        meta,
+                    }]
+                };
+            units.splice(start..end, replacement);
             self.override_units(units);
         }
         self.mixed_target = None;
@@ -1711,7 +1727,7 @@ impl Session {
         if choice.syllable_edit.is_some() || !choice.leftover.is_empty() || choice.force_literal {
             return false;
         }
-        let Some(target) = self.mixed_target.as_ref() else {
+        let Some(target) = choice.target.as_ref().or(self.mixed_target.as_ref()) else {
             return false;
         };
         if target.reading.is_some() || target.ja {
@@ -1934,6 +1950,22 @@ impl Session {
     /// 組字游標；進入選取模式後才在候選間移動。游標移動後，候選清單改成
     /// 游標所在片段的候選。
     pub(super) fn navigate(&mut self, delta: isize) {
+        // 符號／表情選單是格狀分頁：←／→ 一次翻一整頁，↑／↓ 才在格內
+        // 移動（由 `down`／`up` 的 `move_row` 負責）。選單開著時方向鍵
+        // 不能移動組字游標。
+        if self.menu.is_some() {
+            self.candidate_window = true;
+            let len = self.candidates.len();
+            if len > 0 {
+                let layout = self.candidate_layout();
+                self.highlighted = if delta < 0 {
+                    layout.previous_page(self.highlighted, len)
+                } else {
+                    layout.next_page(self.highlighted, len)
+                };
+            }
+            return;
+        }
         // 候選窗開著時四方向鍵都屬於候選介面：游標不能移動。第一次按 →／←
         // 先展開成四欄，之後才在候選間移動；欄數與語言無關。
         if self.candidate_window && self.navigating && !self.candidates.is_empty() {

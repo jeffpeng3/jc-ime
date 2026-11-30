@@ -390,14 +390,28 @@ impl Session {
             }
             return self.delete_zh_visible(rune);
         }
-        let ja = self
-            .units
-            .get(index)
-            .is_some_and(|unit| unit.lang == Lang::Ja);
+        let ja = self.units.get(index).is_some_and(|unit| {
+            unit.lang == Lang::Ja
+                && !matches!(
+                    unit.meta,
+                    DisplayUnitMeta::Literal | DisplayUnitMeta::Unknown
+                )
+        });
         if ja {
             return self.delete_ja_unit_visible(index) || self.delete_ja_visible(rune);
         }
         if self.in_ja_lane() {
+            // 日文 lane 裡的逐字元字面（`わtaし` 的 t／a）仍是字面：一次
+            // 只刪一個字元，不能交給日文讀音流。
+            let literal = self.units.get(index).is_some_and(|unit| {
+                matches!(
+                    unit.meta,
+                    DisplayUnitMeta::Literal | DisplayUnitMeta::Unknown
+                )
+            });
+            if literal {
+                return self.delete_mixed_visible(rune);
+            }
             return self.delete_ja_unit_visible(index) || self.delete_ja_visible(rune);
         }
         self.delete_mixed_visible(rune)
@@ -709,7 +723,9 @@ impl Session {
         }
         let typed = self.ascii.typed().to_string();
         if typed.is_empty() {
-            return false;
+            // 只剩顯示 provenance 可刪（`わtaし` 的 t／a）：直接拿掉一個
+            // 字面 unit，不能退回整段重解。
+            return self.delete_literal_unit_visible(index);
         }
         let saved = self.mixed_rune();
         self.set_mixed_rune(rune);

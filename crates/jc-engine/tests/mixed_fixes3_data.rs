@@ -289,7 +289,43 @@ fn r26_literal_kana_unit_decodes_back_and_stays() {
     request(&mut child, &mut out, Request::Select { index: raw });
     assert_eq!(preedit(&mut child, &mut out), "わtaし");
 
-    // 游標仍在 `ta`：再按 ↓ 要能解回 `た`。
+    // 0.1.40：字面最小單位是一個顯示字元，`ta` 必須是 t、a 兩格。
+    let mut positions = Vec::new();
+    for _ in 0..6 {
+        key(
+            &mut child,
+            &mut out,
+            Key::new(KeyCode::ArrowRight, None, false),
+        );
+    }
+    let mut last = usize::MAX;
+    for _ in 0..6 {
+        key(
+            &mut child,
+            &mut out,
+            Key::new(KeyCode::ArrowLeft, None, false),
+        );
+        match request(&mut child, &mut out, Request::Snapshot) {
+            Response::State { cursor_rune, .. } => {
+                if cursor_rune == last {
+                    break;
+                }
+                positions.push(cursor_rune);
+                last = cursor_rune;
+                if cursor_rune == 0 {
+                    break;
+                }
+            }
+            other => panic!("Snapshot 應回 State，得到 {other:?}"),
+        }
+    }
+    assert_eq!(positions, [3, 2, 1, 0], "わ／t／a／し 四個 unit");
+    // 游標回到 t：再按 ↓ 要能解回 `た`。
+    key(
+        &mut child,
+        &mut out,
+        Key::new(KeyCode::ArrowRight, None, false),
+    );
     key(&mut child, &mut out, Key::new(KeyCode::Down, None, false));
     let list = candidates(&mut child, &mut out);
     let back = list
@@ -355,6 +391,7 @@ fn r26_raw_zhuyin_run_decodes_from_cursor_start() {
         .iter()
         .position(|surface| surface == "我")
         .unwrap_or_else(|| panic!("raw ji3 的候選缺 我：{list:?}"));
+    assert!(han < 10, "往後看的 4 鍵讀音要排在第一頁之前：{list:?}");
     let selected = request(&mut child, &mut out, Request::Select { index: han });
     let Response::State {
         preedit: applied, ..

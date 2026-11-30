@@ -931,14 +931,14 @@ impl AsciiInput {
         self.pieces.push(AsciiPiece::Zh(syllable));
     }
 
+    /// 把字面放進已完成片段。
+    ///
+    /// 一個顯示字元一個 piece：字面的最小可分割單位是字元，後續的 unit
+    /// provenance 也是逐字元。相鄰字面不在這裡合併，讀音組合改由候選的
+    /// span 決定。
     fn push_literal(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        if let Some(AsciiPiece::Literal(last)) = self.pieces.last_mut() {
-            last.push_str(text);
-        } else {
-            self.pieces.push(AsciiPiece::Literal(text.to_string()));
+        for ch in text.chars() {
+            self.pieces.push(AsciiPiece::Literal(ch.to_string()));
         }
     }
 
@@ -1085,9 +1085,13 @@ impl Session {
         let at = super::core::now_seconds();
         let left = self.committed.clone();
         let pieces = self.ascii.pieces().to_vec();
+        // 字面 piece 是逐字元的；英文學習要先把相鄰字面接回同一個 run，
+        // 否則 `hello` 會被當成五個單字母 token。
+        let mut literal_run = String::new();
         for piece in pieces {
             match piece {
                 AsciiPiece::Zh(syllable) => {
+                    self.learn_literal_run(&mut literal_run, &left, at);
                     let surface = self.decode_syllable(&syllable);
                     if surface.is_empty() {
                         continue;
@@ -1114,24 +1118,26 @@ impl Session {
                         at,
                     );
                 }
-                AsciiPiece::Literal(text) => {
-                    for token in text.split_whitespace() {
-                        if !crate::personal::english_token(token)
-                            || crate::learn_guard::is_sensitive(token)
-                        {
-                            continue;
-                        }
-                        self.personal.note_language(
-                            crate::personal::LanguageId::En,
-                            "",
-                            token,
-                            &left,
-                            at,
-                        );
-                    }
-                }
+                AsciiPiece::Literal(text) => literal_run.push_str(&text),
             }
         }
+        self.learn_literal_run(&mut literal_run, &left, at);
+    }
+
+    /// 一段連續字面的英文學習；逐字元 piece 先接回完整 token。
+    fn learn_literal_run(&mut self, run: &mut String, left: &str, at: i64) {
+        if run.trim().is_empty() {
+            run.clear();
+            return;
+        }
+        for token in run.split_whitespace() {
+            if !crate::personal::english_token(token) || crate::learn_guard::is_sensitive(token) {
+                continue;
+            }
+            self.personal
+                .note_language(crate::personal::LanguageId::En, "", token, left, at);
+        }
+        run.clear();
     }
 
     /// Mixed 的純注音片段記錄語言證據。
@@ -1728,14 +1734,170 @@ impl Session {
         })
     }
 
-    /// 為一個字元目標產生候選與套用動作。
+    /// 游標位置往後看的最大 unit 數。
     ///
-    /// 範圍只由 `target`（顯示字元與 keys）決定；這裡不讀 lane 狀態或文節。
-    /// 語言只在選解碼器時用到，而解碼器輸入也從同一組 keys 還原。
+    /// 候選是「游標之後 1..=N 個 unit 的 keys 串接」，不是整句重解；16 個
+    /// unit 足以覆蓋 `たちばな`（4）與一般英文詞（`tachibana` 9），也讓每個
+    /// span 的解碼成本有明確上限。keys 另外限制在
+    /// [`Self::MAX_FORWARD_KEYS`] 個 ASCII 位元組。
+    const MAX_FORWARD_UNITS: usize = 16;
+    /// 往後看的 keys 長度上限（ASCII 位元組）。
+    const MAX_FORWARD_KEYS: usize = 32;
+
+    /// 為游標所在 target 產生候選；每個候選都記住自己的 span。
+    ///
+    /// 第一項是游標那一段的原字面（`ca` 的 `ca`、`ji3` 的 `ji3`）；
+    /// 之後把游標之後相鄰 unit 的 keys 串成 1..=N 個 unit 的 span，越長的
+    /// span 越優先。選了只替換該 span，前後 unit 不動。
     fn mixed_candidates_for(
         &self,
         target: &MixedTarget,
     ) -> (Vec<Candidate>, Vec<Option<CandidateAction>>) {
+        let anchor = self.unit_index_at_rune(target.rune_start);
+        let base_end = self
+            .unit_index_at_rune(target.rune_start.saturating_add(target.rune_len))
+            .max(anchor.saturating_add(1))
+            .min(self.units.len());
+        let base_units = base_end.saturating_sub(anchor).max(1);
+        let mut out: Vec<(Candidate, CandidateAction)> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let push = |out: &mut Vec<(Candidate, CandidateAction)>,
+                    seen: &mut std::collections::HashSet<String>,
+                    candidate: Candidate,
+                    mut action: CandidateAction| {
+            if !seen.insert(candidate.surface.clone()) {
+                return;
+            }
+            action.target.get_or_insert_with(|| target.clone());
+            if action.typed_span.is_none() {
+                action.typed_span = Some(
+                    action
+                        .target
+                        .as_ref()
+                        .map(|span| span.typed)
+                        .unwrap_or(target.typed),
+                );
+            }
+            if action.rune_span.is_none() {
+                action.rune_span = action
+                    .target
+                    .as_ref()
+                    .map(|span| (span.rune_start, span.rune_len));
+            }
+            out.push((candidate, action));
+        };
+
+        // 第一項：游標所在那一段的原字面。沒有現成候選字時（空的注音符號
+        // 等）仍保留這個 fallback，讓使用者能選回原樣。
+        let mut base_candidates = self.span_candidates(target);
+        if let Some((_, action)) = base_candidates.first_mut() {
+            action.target.get_or_insert_with(|| target.clone());
+        }
+        let mut base_iter = base_candidates.drain(..);
+        if let Some((candidate, action)) = base_iter.next() {
+            push(&mut out, &mut seen, candidate, action);
+        }
+        let base_rest: Vec<(Candidate, CandidateAction)> = base_iter.collect();
+        // 游標那一段自己的候選（`た` 的 `ta`、`他`…）先排完，再往後看更長的
+        // span。既有契約要求第二項是游標那個字的按鍵；`たちばな` 的 `橘`
+        // 仍會排在第一批候選內。
+        for (candidate, action) in base_rest {
+            push(&mut out, &mut seen, candidate, action);
+        }
+
+        // 往後看：長 span 先，同字面去重；原字面等於目前畫面時不重複列。
+        let max_units = (self.units.len().saturating_sub(anchor)).min(Self::MAX_FORWARD_UNITS);
+        let mut len = max_units;
+        while len >= 1 {
+            if len != base_units {
+                if let Some(span) = self.forward_span(anchor, len) {
+                    let span_text = self.target_surface(&span);
+                    for (candidate, mut action) in self.span_candidates(&span) {
+                        if candidate.surface == span_text {
+                            continue;
+                        }
+                        action.target.get_or_insert_with(|| span.clone());
+                        push(&mut out, &mut seen, candidate, action);
+                    }
+                }
+            }
+            len -= 1;
+        }
+        split_choices(out)
+    }
+
+    /// 游標之後第 `start` 個 unit 起、`len` 個 unit 的候選 span。
+    ///
+    /// 只有同一種來源的相鄰 unit 才串成一個讀音：字面 ASCII、かな、注音
+    /// 符號。混合來源（かな＋漢字、字面＋注音）回 `None`，避免把已完成
+    /// 的內容重新解讀。
+    fn forward_span(&self, start: usize, len: usize) -> Option<MixedTarget> {
+        let units = self.units.get(start..start.checked_add(len)?)?;
+        if units.is_empty() {
+            return None;
+        }
+        let keys: String = units.iter().map(|unit| unit.keys.as_str()).collect();
+        if keys.len() > Self::MAX_FORWARD_KEYS {
+            return None;
+        }
+        let literals = units.iter().all(literal_key_unit);
+        let kana = units
+            .iter()
+            .all(|unit| unit.lang == Lang::Ja && unit.meta == DisplayUnitMeta::Kana);
+        let zhuyin = units
+            .iter()
+            .all(|unit| unit.meta == DisplayUnitMeta::Zhuyin);
+        let single = units.len() == 1;
+        if !(literals || kana || zhuyin || single) {
+            return None;
+        }
+        let reading = units
+            .iter()
+            .map(|unit| unit.reading.as_deref())
+            .collect::<Option<Vec<&str>>>()
+            .map(|parts| parts.concat());
+        let rune_start = self.unit_start_rune(start);
+        let rune_len: usize = units.iter().map(|unit| unit.surface.chars().count()).sum();
+        let typed = match (
+            self.unit_spans.get(start),
+            self.unit_spans.get(start + units.len() - 1),
+        ) {
+            (Some(first), Some(last)) if first.0 < last.1 => (first.0, last.1),
+            _ => (0, 0),
+        };
+        let (toneless, tone) = split_tone_key(&keys);
+        Some(MixedTarget {
+            typed,
+            raw_toneless: toneless,
+            raw: keys,
+            tone_key: tone,
+            rune_start,
+            rune_len,
+            syllable: None,
+            reading,
+            ja: kana,
+            zhuyin,
+        })
+    }
+
+    /// target 在目前畫面上的字面。
+    fn target_surface(&self, target: &MixedTarget) -> String {
+        let text = self.composed_text();
+        let start = Self::rune_byte(&text, target.rune_start);
+        let end = text[start..]
+            .chars()
+            .take(target.rune_len)
+            .map(char::len_utf8)
+            .sum::<usize>()
+            + start;
+        text[start..end].to_string()
+    }
+
+    /// 為一個字元目標產生候選與套用動作。
+    ///
+    /// 範圍只由 `target`（顯示字元與 keys）決定；這裡不讀 lane 狀態或文節。
+    /// 語言只在選解碼器時用到，而解碼器輸入也從同一組 keys 還原。
+    fn span_candidates(&self, target: &MixedTarget) -> Vec<(Candidate, CandidateAction)> {
         let text = self.composed_text();
         let start = Self::rune_byte(&text, target.rune_start);
         let end = text[start..]
@@ -1798,7 +1960,7 @@ impl Session {
                         );
                     }
                 }
-                return split_choices(out);
+                return out;
             }
             // 整段不是完整羅馬字（`hellp`）：先列目前字面，再列最長
             // 完整前綴的日文解讀，剩下的字母原樣接回。
@@ -1839,7 +2001,7 @@ impl Session {
                     ));
                 }
             }
-            return split_choices(out);
+            return out;
         }
         // 字面片段：只列這一個字元（英文 `hello` 的 `o`），不往左組詞。
         if target.reading.is_none() && !target.ja {
@@ -1957,7 +2119,7 @@ impl Session {
                     }
                 }
             }
-            return split_choices(out);
+            return out;
         }
         if target.ja {
             let kana = Self::ja_decoder_reading(target);
@@ -2103,7 +2265,7 @@ impl Session {
                 }
                 out.extend(ranked);
             }
-            return split_choices(out);
+            return out;
         }
         // 注音音節：目前值、原始按鍵，再來才是詞典與其他解讀。
         if let Some(reading) = target.reading.as_deref() {
@@ -2113,14 +2275,19 @@ impl Session {
                 .filter(|derived| derived == reading)
                 .unwrap_or_else(|| reading.to_string());
             let syllable = target.syllable.or_else(|| self.target_edit_window(target));
-            return self.zh_choice_candidates(
+            let (candidates, choices) = self.zh_choice_candidates(
                 &reading,
                 &target.raw,
                 &surface,
                 syllable.map(|start| EditWindow { start, len: 1 }),
             );
+            return candidates
+                .into_iter()
+                .zip(choices)
+                .filter_map(|(candidate, action)| action.map(|action| (candidate, action)))
+                .collect();
         }
-        split_choices(out)
+        out
     }
 
     /// 一個注音讀音的詞典候選；不改動工作階段。
@@ -2480,19 +2647,29 @@ impl Session {
         if start_unit >= end_unit || end_unit > self.units.len() {
             return;
         }
-        let mut units = self.units.clone();
-        units.splice(
-            start_unit..end_unit,
-            [DisplayUnit {
-                surface: surface.to_string(),
-                keys: keys.to_string(),
+        // 字面一律一個顯示字元一個 unit：`ca` 是 c／a，`hello` 是五格。
+        // 使用者要能在字元之間停游標、只刪掉其中一個；讀音則由相鄰 unit
+        // 的 keys 往前串接。
+        let surface_chars: Vec<char> = surface.chars().collect();
+        let key_chars: Vec<char> = keys.chars().collect();
+        if surface_chars.len() != key_chars.len() || surface_chars.is_empty() {
+            return;
+        }
+        let units: Vec<DisplayUnit> = surface_chars
+            .into_iter()
+            .zip(key_chars)
+            .map(|(ch, key)| DisplayUnit {
+                surface: ch.to_string(),
+                keys: key.to_string(),
                 reading: None,
                 lang: Lang::Ja,
                 owner: crate::composition::Owner::Auto,
                 meta: DisplayUnitMeta::Literal,
-            }],
-        );
-        self.override_units(units);
+            })
+            .collect();
+        let mut next = self.units.clone();
+        next.splice(start_unit..end_unit, units);
+        self.override_units(next);
     }
 
     /// 純注音 lane 的顯示字元 target：只換 target 的 keys 範圍。
@@ -2734,9 +2911,45 @@ impl Session {
                 .collect()
         };
         let mut segments = Vec::with_capacity(units.len());
-        for (index, unit) in units.iter().enumerate() {
+        let mut index = 0usize;
+        while index < units.len() {
+            if index == target_start && target_end > target_start {
+                // 選中的 span 可能包含多個日文單位（`たちばな` → 橘）：
+                // 讀音整段當一個 UserSegment，換成一個詞面；span 內其余
+                // unit 不再各別產生片段。
+                let Some((start, _)) = self.ja_units_at_unit(target_start) else {
+                    return false;
+                };
+                let mut count = 0usize;
+                for at in target_start..target_end {
+                    let Some((_, width)) = self.ja_units_at_unit(at) else {
+                        return false;
+                    };
+                    count = count.saturating_add(width);
+                }
+                let Some(reading) = romaji
+                    .get(start..start + count)
+                    .map(|parts| parts.concat())
+                    .filter(|reading| !reading.is_empty())
+                else {
+                    return false;
+                };
+                segments.push(crate::ja::live::UserSegment {
+                    start,
+                    units: count,
+                    reading,
+                    surface: action.insert.clone(),
+                });
+                index = target_end;
+                continue;
+            }
+            if index > target_start && index < target_end {
+                index += 1;
+                continue;
+            }
             // 字面尾巴不屬於日文讀音流；它會在套用後原樣接回畫面。
             let Some((start, count)) = self.ja_units_at_unit(index) else {
+                index += 1;
                 continue;
             };
             let Some(reading) = romaji
@@ -2746,17 +2959,14 @@ impl Session {
             else {
                 return false;
             };
-            let surface = if index >= target_start && index < target_end {
-                action.insert.clone()
-            } else {
-                unit.surface.clone()
-            };
+            let surface = units[index].surface.clone();
             segments.push(crate::ja::live::UserSegment {
                 start,
                 units: count,
                 reading,
                 surface,
             });
+            index += 1;
         }
         let reading: String = romaji.concat();
         let romaji_units = self.romaji.units().to_vec();

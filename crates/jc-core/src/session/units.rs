@@ -544,6 +544,47 @@ impl Session {
         self.unit_override = Some((units, spans));
     }
 
+    /// 刪一個只剩顯示 provenance 的字面 unit（`わtaし` 的 t／a）。
+    ///
+    /// 按鍵流已經清空時沒有 keys 可以重播；直接從畫面的 base 拿掉這一個
+    /// 顯示字元，其餘 unit 原樣保留。回傳是否真的刪掉。
+    pub(super) fn delete_literal_unit_visible(&mut self, index: usize) -> bool {
+        self.sync_units();
+        let Some(unit) = self.units.get(index).cloned() else {
+            return false;
+        };
+        if unit.meta != DisplayUnitMeta::Literal || !unit.surface.is_ascii() {
+            return false;
+        }
+        if !self.literal_tail.is_empty() || !self.pending.is_empty() {
+            return false;
+        }
+        let Some((start_rune, width)) = self.unit_rune_span(index) else {
+            return false;
+        };
+        let base = self.composed_text();
+        let mut chars: Vec<char> = base.chars().collect();
+        if start_rune + width > chars.len() {
+            return false;
+        }
+        chars.drain(start_rune..start_rune + width);
+        let next: String = chars.into_iter().collect();
+        if let Some(live) = self.live.as_mut() {
+            live.invalidate_for_edit();
+        }
+        // 已經沒有可重播的按鍵流：把剩下的字面接成 literal tail，之後的
+        // 重建（游標移動、下一次按鍵）才不會拿舊讀音（わたし）重新轉換。
+        self.literal_tail = next;
+        self.base.clear();
+        self.unit_override = None;
+        self.ja_run = false;
+        self.ja_run_keys.clear();
+        self.romaji.reset();
+        self.rebuild();
+        self.sync_units();
+        true
+    }
+
     /// 用一整組 unit 取代目前的 provenance；顯示文字不變時生效。
     pub(super) fn override_units(&mut self, units: Vec<DisplayUnit>) {
         let spans = key_spans(&units);
