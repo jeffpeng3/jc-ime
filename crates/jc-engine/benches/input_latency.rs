@@ -144,7 +144,121 @@ fn print_summary(label: &str, summary: &Summary) {
     );
 }
 
+fn cand_stats() -> jc_core::session::CandidateParallelStats {
+    jc_core::session::candidate_parallel_stats()
+}
+
+fn print_cand_stats(
+    label: &str,
+    before: jc_core::session::CandidateParallelStats,
+    after: jc_core::session::CandidateParallelStats,
+) {
+    println!(
+        "[cand {label}] fuzzy={} batches={} jobs={} fallbacks={} pool_creations={}",
+        after.fuzzy_calls - before.fuzzy_calls,
+        after.parallel_batches - before.parallel_batches,
+        after.parallel_jobs - before.parallel_jobs,
+        after.serial_fallbacks - before.serial_fallbacks,
+        after.pool_creations,
+    );
+}
+
+/// 候選平行的 A／B／C／D 對照：同一組按鍵在序列與平行 session 交錯重播。
+///
+/// A 是 `su3` 單音節、B 是 20 音節、C 是 80 音節、D 是 20 音節後一個聲調鍵
+/// 完成新音節。每輪交替先跑序列或平行，降低系統漂移。
+fn measure_candidate_parallel() {
+    use jc_core::Candidate;
+
+    let Some(root) = jc_testdata::root() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let data = jc_engine::loader::load_engine_data(&root).expect("載入引擎資料");
+    let repeats = repeats("JC_BENCH_CP_REPEATS", 10);
+    let syllables: Vec<&str> = LONG_ZH_READINGS.split_whitespace().collect();
+    assert_eq!(syllables.len(), 80, "長句音節數");
+    let target = zh_keys(syllables[20]);
+    let split = target.len() - 1;
+    let (target_base, target_tone) = target.split_at(split);
+    let groups: Vec<(&str, String, Option<char>)> = vec![
+        ("A su3", zh_keys("ㄙㄨˇ"), None),
+        ("B 20", zh_keys(&syllables[..20].join(" ")), None),
+        ("C 80", zh_keys(&syllables.join(" ")), None),
+        (
+            "D tone",
+            zh_keys(&syllables[..20].join(" ")) + target_base,
+            target_tone.chars().next(),
+        ),
+    ];
+
+    println!("\n== 候選平行 A/B/C/D（release，序列與平行交錯，n={repeats}） ==");
+    // 先把選字模型、詞典與 pool 都走過一次；否則第一組序列樣本會替後面
+    // 所有平行樣本付冷啟動成本，A 的比較就不公平。
+    for parallel in [false, true] {
+        let mut warm = session_with(&data, parallel);
+        for ch in zh_keys(&syllables[..20].join(" ")).chars() {
+            warm.press(Key::char(ch, false));
+        }
+    }
+    for (label, keys, tone) in groups {
+        let before = cand_stats();
+        let mut serial_samples = Samples::default();
+        let mut parallel_samples = Samples::default();
+        let mut serial_out: Option<(String, Vec<Candidate>)> = None;
+        let mut parallel_out: Option<(String, Vec<Candidate>)> = None;
+        for round in 0..repeats {
+            let order = if round % 2 == 0 {
+                [false, true]
+            } else {
+                [true, false]
+            };
+            for parallel in order {
+                let samples = if parallel {
+                    &mut parallel_samples
+                } else {
+                    &mut serial_samples
+                };
+                let mut s = session_with(&data, parallel);
+                let mut preedit = String::new();
+                for ch in keys.chars() {
+                    let started = Instant::now();
+                    preedit = s.press(Key::char(ch, false)).preedit;
+                    if tone.is_none() {
+                        samples.push(started.elapsed());
+                    }
+                }
+                if let Some(ch) = tone {
+                    let started = Instant::now();
+                    preedit = s.press(Key::char(ch, false)).preedit;
+                    samples.push(started.elapsed());
+                }
+                let out = (preedit, s.candidates().to_vec());
+                let slot = if parallel {
+                    &mut parallel_out
+                } else {
+                    &mut serial_out
+                };
+                match slot {
+                    Some(previous) => assert_eq!(*previous, out, "{label} 輸出不同"),
+                    None => *slot = Some(out),
+                }
+            }
+        }
+        print_summary(&format!("{label} 序列"), &serial_samples.summary());
+        print_summary(&format!("{label} 平行"), &parallel_samples.summary());
+        print_cand_stats(label, before, cand_stats());
+    }
+}
+
 fn session(data: &jc_engine::loader::EngineData) -> Session {
+    let parallel = std::env::var("JC_BENCH_CANDIDATE_PARALLEL")
+        .map(|value| value != "0" && !value.eq_ignore_ascii_case("off"))
+        .unwrap_or(false);
+    session_with(data, parallel)
+}
+
+fn session_with(data: &jc_engine::loader::EngineData, candidate_parallel: bool) -> Session {
     let mut config = data.session_config(Mode::Mixed);
     if std::env::var("JC_BENCH_FUZZY")
         .map(|value| value.eq_ignore_ascii_case("off"))
@@ -152,6 +266,7 @@ fn session(data: &jc_engine::loader::EngineData) -> Session {
     {
         config.fuzzy_pairs.clear();
     }
+    config.candidate_parallel = candidate_parallel;
     Session::new(config)
 }
 
@@ -224,6 +339,13 @@ fn type_sentence_with_selection(
 }
 
 fn main() {
+    if std::env::var("JC_BENCH_CAND_PARALLEL")
+        .map(|value| value.eq_ignore_ascii_case("report"))
+        .unwrap_or(false)
+    {
+        measure_candidate_parallel();
+        return;
+    }
     if std::env::var("JC_BENCH_ENGLISH_ONLY")
         .map(|value| value != "0")
         .unwrap_or(false)

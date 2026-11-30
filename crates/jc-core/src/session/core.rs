@@ -8,7 +8,7 @@ use super::candidate_set::{AssemblyOptions, CandidateSet, SurfaceMatch};
 use super::*;
 use crate::engine::LanguageEngine;
 use crate::ja::decode::mean_candidates;
-use crate::lattice::Lexicon;
+use crate::lattice::Lattice;
 use crate::score::BigramLm;
 
 /// 「常用」候選標示的系統詞頻門檻，對照上游 `commonLabelProbability`。
@@ -3328,6 +3328,7 @@ impl Session {
     }
 
     fn compute_fuzzy_candidates(&self, readings: &[String]) -> Vec<Candidate> {
+        super::cand_pool::note_fuzzy_call();
         let mut variants: Vec<Vec<String>> = vec![Vec::new()];
         for reading in readings {
             let mut alternatives = vec![reading.clone()];
@@ -3358,44 +3359,58 @@ impl Session {
             }
         }
         let original = readings.join(" ");
-        let scorer = zh_scorer(&self.ctx, self.zh_lm.as_deref());
-        let decoder = zh_decoder(&self.lexicon, &self.ctx, scorer.as_ref());
+        // 平行與序列共用同一個變體解碼；平行批次依索引回傳，下面再照序列
+        // 版順序去重與排序，因此兩條路徑的輸出逐項相同。
+        let decoded: Vec<Option<Candidate>> = if self.config.candidate_parallel {
+            match super::cand_pool::try_decode_variants(
+                &variants,
+                &original,
+                &self.lexicon,
+                self.zh_lm.as_ref(),
+                &self.ctx,
+            ) {
+                Some(decoded) => decoded,
+                None => self.decode_fuzzy_variants(&variants, &original),
+            }
+        } else {
+            self.decode_fuzzy_variants(&variants, &original)
+        };
         let mut out: Vec<Candidate> = Vec::new();
         let mut seen: Vec<String> = Vec::new();
-        for variant in variants {
-            if variant.as_slice() == readings {
+        for candidate in decoded.into_iter().flatten() {
+            if seen.contains(&candidate.surface) {
                 continue;
             }
-            let units: Vec<&str> = variant.iter().map(String::as_str).collect();
-            let Ok(lattice) = Lattice::build(&units, &self.lexicon, &self.ctx) else {
-                continue;
-            };
-            // 模糊音只是補充候選；每個變體各跑一次完整 n-best 會把同音字最多
-            // 的讀音成本乘上變體數。這裡只取最佳路徑，真正的候選量由上面的
-            // 主 n-best 決定。
-            let (segs, cost) = decoder.best(&lattice, &Locks::new(), false);
-            let text: String = segs.iter().map(|seg| seg.word.as_str()).collect();
-            if text.is_empty() || text == variant.join("") || seen.contains(&text) {
-                continue;
-            }
-            seen.push(text.clone());
-            // 候選窗顯示候選字自己的讀音。模糊音的詞面不在原讀音的詞格
-            // 裡，不能沿用 `original`；詞典沒有詞面索引時才退回輸入讀音，
-            // 並在附註加 `?` 表示不是詞典讀音。
-            let reading = self
-                .lexicon
-                .surface_reading(&text)
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("{original}?"));
-            out.push(Candidate::new(
-                text,
-                reading,
-                cost,
-                CandidateSource::Lexicon,
-            ));
+            seen.push(candidate.surface.clone());
+            out.push(candidate);
         }
         out.sort_by_key(|candidate| candidate.cost);
         out
+    }
+
+    /// 序列解一組模糊音變體；decoder 只建立一次，與平行化前的路徑相同。
+    fn decode_fuzzy_variants(
+        &self,
+        variants: &[Vec<String>],
+        original: &str,
+    ) -> Vec<Option<Candidate>> {
+        let scorer = zh_scorer(&self.ctx, self.zh_lm.as_deref());
+        let decoder = zh_decoder(&self.lexicon, &self.ctx, scorer.as_ref());
+        variants
+            .iter()
+            .enumerate()
+            .map(|(index, variant)| {
+                if index == 0 {
+                    return None;
+                }
+                super::cand_pool::decode_variant_with(
+                    &decoder,
+                    variant,
+                    original,
+                    self.lexicon.as_ref(),
+                )
+            })
+            .collect()
     }
 
     pub(super) fn rebuild_ja(&mut self) {
