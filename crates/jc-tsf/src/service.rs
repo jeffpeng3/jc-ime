@@ -3272,7 +3272,7 @@ fn foreground_pid() -> u32 {
 ///
 /// `PROCESS_QUERY_LIMITED_INFORMATION` 對一般使用者的前景程式可用；
 /// 提權或受保護的行程會失敗，log 要明確寫 `unknown`，不能留空字串。
-#[allow(dead_code)]
+#[cfg(windows)]
 fn foreground_exe(pid: u32) -> String {
     unsafe {
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {

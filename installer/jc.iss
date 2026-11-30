@@ -480,19 +480,19 @@ begin
   if not Exec(ExpandConstant('{cmd}'),
       '/C tasklist /NH /FO CSV > "' + TempFile + '" 2>NUL',
       '', SW_HIDE, ewWaitUntilTerminated, Code) then begin
-    Log('tasklist 執行失敗，無法確認引擎行程');
+    Log('tasklist 執行失敗，無法確認 jc 相關行程（engine／launcher／settings-ui／smoke）');
     Exit;
   end;
   if Code <> 0 then begin
-    Log(Format('tasklist 結束碼 %d，無法確認引擎行程', [Code]));
+    Log(Format('tasklist 結束碼 %d，無法確認 jc 相關行程（engine／launcher／settings-ui／smoke）', [Code]));
     Exit;
   end;
   if not FileExists(TempFile) then begin
-    Log('tasklist 沒有產生輸出，無法確認引擎行程');
+    Log('tasklist 沒有產生輸出，無法確認 jc 相關行程（engine／launcher／settings-ui／smoke）');
     Exit;
   end;
   if not LoadStringsFromFile(TempFile, Lines) then begin
-    Log('讀取 tasklist 輸出失敗，無法確認引擎行程');
+    Log('讀取 tasklist 輸出失敗，無法確認 jc 相關行程（engine／launcher／settings-ui／smoke）');
     Exit;
   end;
   Known := True;
@@ -533,7 +533,7 @@ begin
       'if ($found) { exit 1 } else { exit 0 }"',
       '', SW_HIDE, ewWaitUntilTerminated, Code) then begin
     if Code = 2 then
-      Log('PowerShell 無法確認引擎行程（權限或 CIM 錯誤），保守視為仍在執行');
+      Log('PowerShell 無法確認 jc 相關行程（engine／launcher／settings-ui／smoke，權限或 CIM 錯誤），保守視為仍在執行');
     Result := Code <> 0;
     Exit;
   end;
@@ -606,7 +606,7 @@ begin
       'exit 0"',
       '', SW_HIDE, ewWaitUntilTerminated, Code) then begin
     if Code = 0 then begin
-      Log('已用 PowerShell 結束目前 session 的 jc 引擎、launcher、設定 UI 與 smoke 工具');
+      Log('已用 PowerShell 結束目前 session 的 jc 引擎、launcher、設定 UI 與 smoke 工具；jc-settings-ui 未儲存的設定變更會遺失');
       Sleep(500);
       Exit;
     end;
