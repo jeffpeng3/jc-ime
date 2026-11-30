@@ -2539,6 +2539,14 @@ impl Session {
         if self.candidate_window {
             return None;
         }
+        self.pinned_display()
+    }
+
+    /// 已釘住的顯示字面，不受候選窗影響。
+    ///
+    /// 重建時 `base` 必須跟著釘住的字面走；否則日文後端會把 `base` 推回
+    /// 舊的轉換結果，片段與候選預覽就會用錯座標。
+    fn pinned_display(&self) -> Option<String> {
         let (units, _) = self.unit_override.as_ref()?;
         if !units
             .iter()
@@ -2628,6 +2636,7 @@ impl Session {
         // 視窗以目前游標為中心；`base` 清掉前先換算成音節格。
         let zh_anchor = if self.zh_lane { self.zh_cell() } else { 0 };
         let manual_ja = self.ja_manual_display;
+        let pinned_display = self.pinned_display();
         let preserve_ja_base = manual_ja;
         if !preserve_ja_base {
             self.base.clear();
@@ -2650,7 +2659,17 @@ impl Session {
             self.literal_offset = 0;
         }
         if self.in_ja_lane() {
-            if manual_ja {
+            if let Some(display) = pinned_display {
+                // 使用者釘住的字面是畫面唯一真相；日文後端可能還留著舊的
+                // draft（`わtaし`），不能拿它覆蓋 `わたし`。片段直接從釘住
+                // 的字面重切，避免 byte 位移對到不同字串而產生零寬片段。
+                self.base = display;
+                self.segments = crate::segment::split(&self.base);
+                if self.composition.text() != self.base {
+                    self.composition.clear();
+                }
+                self.ja_manual_display = false;
+            } else if manual_ja {
                 // 顯示已由候選套用直接改好；draft 與畫面一致時用它重建
                 // composition（保留 unit 邊界），否則只清掉舊 draft。
                 self.ja_manual_display = false;

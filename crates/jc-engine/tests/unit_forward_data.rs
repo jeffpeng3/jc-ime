@@ -719,3 +719,119 @@ fn menu_page_bounds_stop_at_ends() {
     );
     shutdown(child, out);
 }
+
+fn segments(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+) -> Vec<(usize, usize)> {
+    match state(child, output) {
+        Response::State { segments, .. } => segments
+            .into_iter()
+            .map(|segment| (segment.start, segment.end))
+            .collect(),
+        other => panic!("Snapshot 應回 State，得到 {other:?}"),
+    }
+}
+
+/// 片段必須依序覆蓋整段 preedit，且不得出現零寬片段。
+fn assert_segments_cover(preedit: &str, segments: &[(usize, usize)]) {
+    let runes = preedit.chars().count();
+    let mut at = 0;
+    for &(start, end) in segments {
+        assert!(
+            start < end,
+            "出現零寬片段 ({start},{end})：preedit={preedit:?} segments={segments:?}"
+        );
+        assert_eq!(
+            start, at,
+            "片段沒有接續覆蓋：preedit={preedit:?} segments={segments:?}"
+        );
+        at = end;
+    }
+    assert_eq!(
+        at, runes,
+        "片段未覆蓋整段 preedit：preedit={preedit:?} segments={segments:?}"
+    );
+}
+
+/// 13：釘住 `た` 後按 ←，游標要移到 `た` 的起點，片段不能出現零寬。
+#[test]
+fn pinned_left_moves_to_unit_start_without_zero_width_segment() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "ta");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "た");
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+    assert_eq!(cursor(&mut child, &mut out), 2, "選完 た 游標在尾端");
+
+    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    let after = preedit(&mut child, &mut out);
+    assert_eq!(after, "わたし", "← 不能改動字串");
+    let segs = segments(&mut child, &mut out);
+    assert_segments_cover(&after, &segs);
+    assert_eq!(cursor(&mut child, &mut out), 1, "← 要移到 た 的起點");
+    shutdown(child, out);
+}
+
+/// 14：承上，按 ← 再按 ↓ 不能把字串疊成 `わtしし`。
+///
+/// 尾端 ↓ 的候選只能是游標所在 unit 的解讀；選了 `し` 的讀音也只換掉
+/// 那一個字。
+#[test]
+fn pinned_down_after_left_keeps_last_unit_only() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "ta");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "た");
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+
+    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    press(&mut child, &mut out, KeyCode::Down);
+    let after = preedit(&mut child, &mut out);
+    assert_eq!(after, "わたし", "← 再 ↓ 不能變成 わtしし");
+    let segs = segments(&mut child, &mut out);
+    assert_segments_cover(&after, &segs);
+
+    // 關掉候選窗，回到尾端的 し，↓ 只換這一個 unit。
+    press(&mut child, &mut out, KeyCode::Escape);
+    press(&mut child, &mut out, KeyCode::ArrowRight);
+    assert_eq!(cursor(&mut child, &mut out), 2, "游標回到尾端的 し");
+    press(&mut child, &mut out, KeyCode::Down);
+    let list = candidates(&mut child, &mut out);
+    assert!(
+        list.iter().any(|surface| surface == "し"),
+        "尾端 ↓ 要是 し 的候選：{list:?}"
+    );
+    assert!(
+        !list.iter().any(|surface| surface == "わtしし"),
+        "尾端 ↓ 不能出現疊字候選：{list:?}"
+    );
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+    let segs = segments(&mut child, &mut out);
+    assert_segments_cover("わたし", &segs);
+
+    select_surface(&mut child, &mut out, "氏");
+    let applied = preedit(&mut child, &mut out);
+    assert_eq!(applied, "わた氏", "只換掉 し，不能變長或疊字");
+    let segs = segments(&mut child, &mut out);
+    assert_segments_cover(&applied, &segs);
+    shutdown(child, out);
+}
