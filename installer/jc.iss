@@ -463,8 +463,9 @@ end;
 // 引擎會讓結果變成「可能還在跑」。這是刻意的 fail-closed，呼叫端會停下
 // 安裝而不是冒險覆蓋檔案。
 //
-// 回傳 False 只代表 tasklist 明確列出「沒有這兩個行程」；工具本身失敗時
-// 呼叫端仍要當成「可能還在跑」。
+// 回傳 False 只代表 tasklist 明確列出「沒有這組 jc 行程」；工具本身失敗時
+// 呼叫端仍要當成「可能還在跑」。清單要和 PowerShell 路徑一致：
+// engine、launcher、settings-ui、smoke。
 function TasklistShowsEngine(var Known: Boolean): Boolean;
 var
   Code, I: Integer;
@@ -498,14 +499,16 @@ begin
   for I := 0 to GetArrayLength(Lines) - 1 do begin
     Lower := Lowercase(Lines[I]);
     if (Pos('jc-engine.exe', Lower) > 0) or
-        (Pos('jc-engine-launcher.exe', Lower) > 0) then begin
+        (Pos('jc-engine-launcher.exe', Lower) > 0) or
+        (Pos('jc-settings-ui.exe', Lower) > 0) or
+        (Pos('jc-tsf-smoke.exe', Lower) > 0) then begin
       Result := True;
       Exit;
     end;
   end;
 end;
 
-// 引擎／啟動器是否還在執行。
+// jc 自家行程（引擎／啟動器／設定 UI／smoke）是否還在執行。
 //
 // 確認工具本身壞掉時要保守回 True（可能還在跑），不能把「不知道」當成
 // 「沒有在跑」而繼續覆蓋檔案。呼叫端會因此停下安裝，讓使用者看到訊息。
@@ -538,7 +541,7 @@ begin
   Result := TasklistShowsEngine(Known);
   if not Known then begin
     Result := True;
-    Log('無法確認 jc-engine／jc-engine-launcher 是否結束，保守視為仍在執行');
+    Log('無法確認 jc 相關行程（engine／launcher／settings-ui／smoke）是否結束，保守視為仍在執行');
   end;
 end;
 
@@ -616,6 +619,9 @@ begin
       SW_HIDE, ewWaitUntilTerminated, Code);
   // 設定 UI 與 smoke 工具也是自家行程；它們不會持有全域熱鍵，但留著會在
   // 升級時載入舊 DLL，和新引擎混用。
+  // 注意：強制結束 jc-settings-ui 會丟掉尚未儲存的設定變更；升級本來就會
+  // 換掉 DLL，留著舊 UI 更危險，這裡選擇結束並在 log 說明取捨。
+  Log('結束 jc-settings-ui：未儲存的設定變更會遺失');
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM jc-settings-ui.exe', '',
       SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM jc-tsf-smoke.exe', '',
@@ -640,14 +646,14 @@ begin
   end;
   Result := Stopped and (not EngineProcessesRunning);
   if Result then begin
-    Log('jc-engine 與 jc-engine-launcher 已結束，可以替換檔案');
+    Log('jc 相關行程（engine／launcher／settings-ui／smoke）都已結束，可以替換檔案');
     // RegisterHotKey 由載入 jc-tsf.dll 的宿主（explorer、Notepad 等）持有，
     // 安裝器不能安全關閉它們。升級後若熱鍵顯示 ALREADY_REGISTERED，記錄
     // 唯一可靠的做法，讓支援人員看得到。
     Log('提醒：若升級後熱鍵回報 ERROR_HOTKEY_ALREADY_REGISTERED，請關閉所有使用 jc 的程式或重新開機；安裝器只會停止 engine／launcher／settings-ui／smoke');
   end
   else
-    Log('警告：jc-engine 或 jc-engine-launcher 仍在執行；不覆蓋檔案');
+    Log('警告：jc 相關行程（engine／launcher／settings-ui／smoke）仍在執行；不覆蓋檔案');
 end;
 
 // 檔案複製之前唯一的動手時機。先停引擎、移除舊 MSI，再清 .old-* 殘骸，

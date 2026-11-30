@@ -25,10 +25,13 @@ use std::time::{Duration, Instant};
 
 use jc_settings::keybinds::Keybinds;
 use serde_json::json;
-use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, E_INVALIDARG, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::System::Ole::CONNECT_E_ADVISELIMIT;
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{
+    GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::System::Variant::{VariantClear, VARIANT, VT_I4};
 use windows::Win32::UI::TextServices::{
     ITfCompartment, ITfCompartmentEventSink, ITfCompartmentEventSink_Impl, ITfCompartmentMgr,
@@ -45,7 +48,7 @@ use windows::Win32::UI::TextServices::{
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowThreadProcessId, IsChild, MB_OK,
 };
-use windows_core::{implement, ComObject, IUnknownImpl, Interface, Ref, BOOL, GUID};
+use windows_core::{implement, ComObject, IUnknownImpl, Interface, Ref, BOOL, GUID, PWSTR};
 
 use crate::candidate;
 use crate::candidate_layout;
@@ -1495,13 +1498,12 @@ impl TextService_Impl {
             self.state.borrow_mut().focused_doc = Some(doc.clone());
         }
         let enumerated_ctx = enumerated.map(|(_, ctx)| ctx);
-        let decision = hotkey_focus::decide_with_foreground_thread(
+        let decision = hotkey_focus::decide(
             true,
             false,
             get_focus_ctx.is_some(),
             cached_ctx.is_some(),
             enumerated_ctx.is_some(),
-            false,
         );
         let source = match decision {
             hotkey_focus::FocusDecision::Use(source) => source,
@@ -1510,11 +1512,11 @@ impl TextService_Impl {
                     hwnd: foreground_window.0 as usize as u64,
                     thread_id: foreground_thread,
                     process_id: owner,
-                    exe: String::new(),
+                    exe: foreground_exe(owner),
                     same_process: foreground,
                 };
                 log::log(&format!(
-                    "hotkey：前景屬於本行程，但快取、GetFocus、列舉文件都沒有焦點 doc，忽略 {}；前景 {}；跨執行緒的 ITfThreadMgr 不能直接借用，已改用前景焦點視窗列舉",
+                    "hotkey：前景屬於本行程，但快取、GetFocus、GetGUIThreadInfo 列舉文件都沒有焦點 doc，忽略 {}；前景 {}；跨執行緒的 ITfThreadMgr 沒有取用",
                     hotkey.chord,
                     info.line()
                 ));
@@ -1530,7 +1532,6 @@ impl TextService_Impl {
             hotkey_focus::FocusSource::GetFocus => get_focus_ctx,
             hotkey_focus::FocusSource::Cache => cached_ctx,
             hotkey_focus::FocusSource::Enumerate => enumerated_ctx,
-            hotkey_focus::FocusSource::ForegroundThread => None,
         };
         let Some(ctx) = ctx else {
             log::log(&format!(
@@ -3265,6 +3266,33 @@ fn foreground_pid() -> u32 {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
     pid
+}
+
+/// 前景行程的執行檔名稱；取不到時回 `unknown`。
+///
+/// `PROCESS_QUERY_LIMITED_INFORMATION` 對一般使用者的前景程式可用；
+/// 提權或受保護的行程會失敗，log 要明確寫 `unknown`，不能留空字串。
+#[allow(dead_code)]
+fn foreground_exe(pid: u32) -> String {
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return "unknown".to_owned();
+        };
+        let mut buffer = [0u16; 512];
+        let mut length = buffer.len() as u32;
+        let result = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut length,
+        );
+        let _ = CloseHandle(process);
+        if result.is_err() || length == 0 {
+            return "unknown".to_owned();
+        }
+        let path = String::from_utf16_lossy(&buffer[..length as usize]);
+        path.rsplit(['\\', '/']).next().unwrap_or(&path).to_owned()
+    }
 }
 
 /// 英文模式沒有組字時，文字輸入是純 raw：按鍵不進引擎、不建組字，測試替身必須

@@ -1277,6 +1277,10 @@ impl Session {
     /// 純字串轉換，不呼叫統計解碼或模型；其他片段與讀音都不變。外殼把
     /// `F6`／`F7`／`F8`／`F9`／`F10` 對到 [`live::KanaTransform`] 即可。
     pub fn ja_transform(&mut self, transform: live::KanaTransform) -> Snapshot {
+        if !self.script_transform_applies() {
+            return self.snapshot();
+        }
+        self.clear_user_fix_for_script();
         if let Some((index, _)) = self.ja_active_span() {
             let changed = self
                 .live
@@ -1288,12 +1292,14 @@ impl Session {
                         live.lock_through(index);
                     }
                 }
-                // 使用者明確要求轉換字形，先前固定的選字不再優先。
-                self.unit_override = None;
                 self.capture_ja_users();
                 self.finish_ja_script_edit(index);
+                return self.snapshot();
             }
         }
+        // 候選套用後 segment 可能還沒同步（或 live 片段已被換掉），這時
+        // 以顯示 unit 的讀音轉換；否則 F7 會只清掉固定、畫面不變。
+        self.transform_active_unit(transform);
         self.snapshot()
     }
 
@@ -1301,6 +1307,10 @@ impl Session {
     ///
     /// 漢字片段先還原成讀音；切換後鎖定該片段，後續輸入不會改回去。
     pub fn ja_toggle_script(&mut self) -> Snapshot {
+        if !self.script_transform_applies() {
+            return self.snapshot();
+        }
+        self.clear_user_fix_for_script();
         if let Some((index, span)) = self.ja_active_span() {
             let changed = self
                 .live
@@ -1312,12 +1322,12 @@ impl Session {
                         live.lock_through(index);
                     }
                 }
-                // 使用者明確切換字形，先前固定的選字不再優先。
-                self.unit_override = None;
                 self.capture_ja_users();
                 self.finish_ja_script_edit(index);
+                return self.snapshot();
             }
         }
+        self.toggle_active_unit();
         self.snapshot()
     }
 
@@ -1343,6 +1353,149 @@ impl Session {
             }
         }
         self.snapshot()
+    }
+
+    /// 字形轉換前先讓選過的字回到 live 讀音。
+    ///
+    /// 候選選字會把 unit 固定成 `User`；F7／F8 這類明確的字形轉換要以該字
+    /// 的讀音重新轉換。清除必須發生在 `ja_active_span` 之前，並且重建一次
+    /// 讓 `segments()` 與 live 片段同步，否則固定 unit 會讓一次轉換只清掉
+    /// 固定、第二次才真的變字形。
+    fn clear_user_fix_for_script(&mut self) {
+        let has_user = self.unit_override.as_ref().is_some_and(|(units, _)| {
+            units
+                .iter()
+                .any(|unit| unit.owner == crate::composition::Owner::User)
+        });
+        if has_user {
+            self.unit_override = None;
+            self.rebuild();
+        }
+    }
+
+    /// 字形轉換是否該作用：日文 lane，或游標 unit 帶著かな讀音。
+    ///
+    /// 候選套用後 session 可能暫時離開日文 lane，但 unit 仍保有 `か` 這種
+    /// 讀音；只看 `in_ja_lane()` 會讓 F7 在這種情況什麼都不做。注音選字
+    /// （例如 `ㄨㄛˇ`）沒有かな讀音，所以不會被 F7 清掉。
+    fn script_transform_applies(&self) -> bool {
+        if self.in_ja_lane() {
+            return true;
+        }
+        let Some(index) = self.active_unit_index() else {
+            return false;
+        };
+        let Some(unit) = self.units.get(index) else {
+            return false;
+        };
+        let kana = |ch: char| {
+            ('ぁ'..='ゖ').contains(&ch)
+                || ('ァ'..='ヺ').contains(&ch)
+                || ch == 'ゝ'
+                || ch == 'ゞ'
+                || ch == 'ヽ'
+                || ch == 'ヾ'
+        };
+        unit.reading.as_deref().is_some_and(|r| r.chars().any(kana))
+            || unit.surface.chars().any(kana)
+    }
+
+    /// 游標所在顯示 unit 的索引；游標在結尾時取最後一個 unit。
+    fn active_unit_index(&self) -> Option<usize> {
+        if self.units.is_empty() {
+            return None;
+        }
+        Some(
+            self.unit_index_at_rune(self.cursor())
+                .min(self.units.len() - 1),
+        )
+    }
+
+    /// 用顯示 unit 自己的讀音做字形轉換，並把結果固定成 `User`。
+    ///
+    /// 這是 live 片段轉換的後備：候選套用後 `segments()` 可能是空的（或
+    /// 片段索引對不上），但 `units` 一定帶著選定字的讀音。沒有這個後備，
+    /// F7／F8 只會清掉固定、畫面停在原本的字。
+    fn transform_active_unit(&mut self, transform: live::KanaTransform) -> bool {
+        use crate::ja::live::KanaTransform;
+
+        let Some(index) = self.active_unit_index() else {
+            return false;
+        };
+        let Some(unit) = self.units.get(index).cloned() else {
+            return false;
+        };
+        let text = match transform {
+            KanaTransform::Hiragana | KanaTransform::Katakana | KanaTransform::HalfwidthKana => {
+                unit.reading
+                    .clone()
+                    .filter(|reading| !reading.is_empty())
+                    .unwrap_or_else(|| unit.surface.clone())
+            }
+            KanaTransform::FullwidthLatin | KanaTransform::HalfwidthLatin => unit.surface.clone(),
+        };
+        let surface = transform.apply(&text);
+        if surface == unit.surface {
+            return false;
+        }
+        let mut units = self.units.clone();
+        if let Some(unit) = units.get_mut(index) {
+            unit.surface = surface;
+            unit.owner = crate::composition::Owner::User;
+            unit.meta = match transform {
+                KanaTransform::Hiragana
+                | KanaTransform::Katakana
+                | KanaTransform::HalfwidthKana => DisplayUnitMeta::Kana,
+                KanaTransform::FullwidthLatin | KanaTransform::HalfwidthLatin => {
+                    DisplayUnitMeta::Literal
+                }
+            };
+        }
+        self.override_units(units);
+        true
+    }
+
+    /// 顯示 unit 版的平假名／片假名切換；語意和 `live::toggle_script` 相同。
+    fn toggle_active_unit(&mut self) -> bool {
+        use crate::ja::rewrite::{to_hiragana, to_katakana};
+
+        let Some(index) = self.active_unit_index() else {
+            return false;
+        };
+        let Some(unit) = self.units.get(index).cloned() else {
+            return false;
+        };
+        let reading = unit
+            .reading
+            .clone()
+            .filter(|reading| !reading.is_empty())
+            .unwrap_or_else(|| unit.surface.clone());
+        let has_katakana = unit
+            .surface
+            .chars()
+            .any(|ch| ('ァ'..='ヺ').contains(&ch) || ('｡'..='ﾟ').contains(&ch));
+        let has_hiragana = unit
+            .surface
+            .chars()
+            .any(|ch| ('ぁ'..='ゖ').contains(&ch) || ch == 'ゝ' || ch == 'ゞ');
+        let surface = if has_katakana {
+            to_hiragana(&unit.surface)
+        } else if has_hiragana {
+            to_katakana(&unit.surface)
+        } else {
+            to_hiragana(&reading)
+        };
+        if surface == unit.surface {
+            return false;
+        }
+        let mut units = self.units.clone();
+        if let Some(unit) = units.get_mut(index) {
+            unit.surface = surface;
+            unit.owner = crate::composition::Owner::User;
+            unit.meta = DisplayUnitMeta::Kana;
+        }
+        self.override_units(units);
+        true
     }
 
     /// 游標所在日文片段的索引與讀音範圍。
@@ -5073,6 +5226,44 @@ mod tests {
 
         let kata = s.ja_transform(KanaTransform::Katakana);
         assert_eq!(kata.preedit, "キョウは", "F7 由該字讀音轉全角片假名");
+    }
+
+    /// R25 追加：候選套用後按 F7，一次就要清掉固定並轉成片假名。
+    #[test]
+    fn test_f7_after_candidate_selection_transforms_in_one_press() {
+        use crate::ja::live::{KanaTransform, Trigger};
+
+        let source = LiveTestSource(vec![ja_entry("化", "か", 0), ja_entry("京", "きょう", 10)]);
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.ja = Some(Arc::new(JaDecoder::new(Arc::new(source))));
+        config.ja_only = true;
+        config.ja_live = live::Config {
+            enabled: true,
+            debounce: std::time::Duration::ZERO,
+            trigger: Trigger::EveryKey,
+            deferred_sentence: false,
+            ..live::Config::default()
+        };
+        let mut s = Session::new(config);
+
+        for (typed, surface, expected) in [("ca", "化", "カ"), ("kyou", "京", "キョウ")] {
+            type_ja(&mut s, typed);
+            s.ja_live_flush();
+            let opened = s.press(Key::new(KeyCode::Down, None, false));
+            let index = opened
+                .candidates
+                .iter()
+                .position(|candidate| candidate.surface == surface)
+                .unwrap_or_else(|| panic!("{typed} 的候選缺 {surface}：{:?}", opened.candidates));
+            let applied = s.choose_candidate(index).expect("候選要能套用");
+            assert_eq!(applied.preedit, surface);
+            let transformed = s.ja_transform(KanaTransform::Katakana);
+            assert_eq!(
+                transformed.preedit, expected,
+                "{surface} 按 F7 要一次轉成 {expected}"
+            );
+            s.commit();
+        }
     }
 
     /// 日文候選窗的 Enter：只套用 target，不送出整段。

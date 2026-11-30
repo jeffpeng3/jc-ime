@@ -11,8 +11,12 @@ use jc_proto::message::{read_message, write_message};
 use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
 
 fn spawn(root: &std::path::Path) -> Child {
+    spawn_mode(root, "mixed")
+}
+
+fn spawn_mode(root: &std::path::Path, mode: &str) -> Child {
     Command::new(env!("CARGO_BIN_EXE_jc-engine"))
-        .args(["--data", &root.to_string_lossy(), "--mode", "mixed"])
+        .args(["--data", &root.to_string_lossy(), "--mode", mode])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -87,6 +91,34 @@ fn preedit(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>)
 fn candidates(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> Vec<String> {
     match request(child, output, Request::Snapshot) {
         Response::State { candidates, .. } => candidates,
+        other => panic!("Snapshot 應回 State，得到 {other:?}"),
+    }
+}
+
+/// 取得指定字面與讀音的候選索引；找不到時列出整份候選。
+fn candidate_index(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+    surface: &str,
+    reading: &str,
+) -> usize {
+    match request(child, output, Request::Snapshot) {
+        Response::State {
+            candidates,
+            details,
+            ..
+        } => candidates
+            .iter()
+            .zip(details.iter())
+            .position(|(text, detail)| text == surface && detail.reading == reading)
+            .unwrap_or_else(|| {
+                let list: Vec<(&str, &str)> = candidates
+                    .iter()
+                    .zip(details.iter())
+                    .map(|(text, detail)| (text.as_str(), detail.reading.as_str()))
+                    .collect();
+                panic!("候選缺 {surface}／{reading}：{list:?}")
+            }),
         other => panic!("Snapshot 應回 State，得到 {other:?}"),
     }
 }
@@ -342,4 +374,89 @@ fn r26_raw_zhuyin_run_decodes_from_cursor_start() {
         Response::Committed { text: "我".into() }
     );
     shutdown(child);
+}
+
+/// R25 追加：選字後按 F7，一次就要清掉固定並轉成片假名。
+#[test]
+fn r25_f7_transforms_selected_kana_in_one_press() {
+    let Some(root) = jc_testdata::root() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "kyou");
+    key(&mut child, &mut out, Key::new(KeyCode::Down, None, false));
+    let list = candidates(&mut child, &mut out);
+    let kana = list
+        .iter()
+        .position(|surface| surface == "きょう")
+        .unwrap_or_else(|| panic!("候選缺 きょう：{list:?}"));
+    request(&mut child, &mut out, Request::Select { index: kana });
+    assert_eq!(preedit(&mut child, &mut out), "きょう");
+
+    let reply = key(&mut child, &mut out, Key::new(KeyCode::F(7), None, false));
+    let Response::State { preedit, .. } = reply else {
+        panic!("F7 應回 State，得到 {reply:?}");
+    };
+    assert_eq!(preedit, "キョウ", "F7 第一次就要轉字形，不能只清固定");
+    shutdown(child);
+}
+
+/// R25 追加：漢字候選按 F7，一次就清掉固定並轉成讀音的片假名。
+#[test]
+fn r25_f7_transforms_selected_kanji_in_one_press() {
+    let Some(root) = jc_testdata::root() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "ca");
+    key(&mut child, &mut out, Key::new(KeyCode::Down, None, false));
+    let kanji = candidate_index(&mut child, &mut out, "化", "か");
+    request(&mut child, &mut out, Request::Select { index: kanji });
+    assert_eq!(preedit(&mut child, &mut out), "化");
+
+    // F7 是平假名／片假名切換鍵：漢字要回到讀音並轉片假名，不能停在 化。
+    let reply = key(&mut child, &mut out, Key::new(KeyCode::F(7), None, false));
+    let Response::State { preedit, .. } = reply else {
+        panic!("F7 應回 State，得到 {reply:?}");
+    };
+    assert_eq!(preedit, "カ", "F7 第一次就要清掉固定並轉成片假名");
+    shutdown(child);
+}
+
+/// 協定形狀：空白鍵在注音路徑是字面空格，不會變成 `Committed`。
+///
+/// `jc-engine` 新增的 pending_commit 出口只服務「按鍵本身就把組字清空」
+/// 的路徑（Shift＋符號、選單候選）；空白鍵在 zh／mixed 都只插入空格並
+/// 保留組字，這裡釘住它仍然是 `State`，避免協定簡化誤傷既有語意。
+#[test]
+fn space_does_not_commit_zhuyin() {
+    let Some(root) = jc_testdata::root() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    for mode in ["zh", "mixed"] {
+        let mut child = spawn_mode(&root, mode);
+        let mut out = hello(&mut child);
+        type_text(&mut child, &mut out, "5j");
+        for press in 0..2 {
+            let reply = key(&mut child, &mut out, Key::new(KeyCode::Space, None, false));
+            let Response::State { preedit, .. } = reply else {
+                panic!("{mode} 第 {press} 次空白應回 State，得到 {reply:?}");
+            };
+            assert!(
+                preedit.contains('朱') || preedit.contains("ㄓㄨ"),
+                "{mode} 空白只補聲調／插入空格，不能送出：{preedit:?}"
+            );
+        }
+        let final_preedit = preedit(&mut child, &mut out);
+        assert!(
+            final_preedit.ends_with(' '),
+            "{mode} 空白要留成字面空格：{final_preedit:?}"
+        );
+        shutdown(child);
+    }
 }
