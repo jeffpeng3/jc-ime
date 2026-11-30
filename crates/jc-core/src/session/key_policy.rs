@@ -160,8 +160,11 @@ impl Session {
     /// 第三層：全域。候選介面與 lane 都沒有對應時，只留下忽略或交還。
     fn global_key(&self, key: &Key) -> KeyAction {
         match key.code {
-            // Home／End 沒有輸入法功能，直接交給應用程式。
-            KeyCode::Home | KeyCode::End => KeyAction::PassThrough,
+            // Home／End 沒有輸入法功能，直接交給應用程式；PgUp／PgDn 已
+            // 交還應用程式，候選窗開著時也不由輸入法換頁。
+            KeyCode::Home | KeyCode::End | KeyCode::PageUp | KeyCode::PageDown => {
+                KeyAction::PassThrough
+            }
             _ => KeyAction::Ignore,
         }
     }
@@ -350,6 +353,41 @@ impl Session {
             return true;
         }
         if self.in_zh_lane() {
+            // 選回原始輸入後，畫面是 Literal unit，底下的注音音節還在；
+            // 直接刪這一個字元並同步縮短音節按鍵，不能讓 zh 解碼把整串
+            // 蓋回來。
+            if self.units.get(index).is_some_and(|unit| {
+                unit.meta == DisplayUnitMeta::Literal
+                    && unit.keys.chars().all(|ch| ch.is_ascii_alphanumeric())
+            }) {
+                if let Some(unit) = self.units.get(index).cloned() {
+                    let mut desired = self.units.clone();
+                    desired.remove(index);
+                    let syllable = self
+                        .units
+                        .iter()
+                        .take(index)
+                        .filter(|item| {
+                            item.lang == Lang::Zh
+                                && !matches!(
+                                    item.meta,
+                                    DisplayUnitMeta::Literal
+                                        | DisplayUnitMeta::Unknown
+                                        | DisplayUnitMeta::Zhuyin
+                                )
+                        })
+                        .count();
+                    if let Some(keys) = self.zh_syllable_keys.get_mut(syllable) {
+                        if let Some(at) = keys.rfind(&unit.keys) {
+                            keys.replace_range(at..at + unit.keys.len(), "");
+                        }
+                    }
+                    let spans = super::units::key_spans(&desired);
+                    self.unit_pin = Some((desired, spans));
+                    self.rebuild();
+                    return true;
+                }
+            }
             return self.delete_zh_visible(rune);
         }
         let ja = self

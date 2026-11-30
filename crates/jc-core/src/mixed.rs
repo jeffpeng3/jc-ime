@@ -1785,39 +1785,48 @@ pub fn kana_for(raw: &str, cfg: &Config, english: Option<&English>) -> Option<(S
     replay_romaji(raw)
 }
 
+/// 可以完整解析成羅馬字的 ASCII run 最長字元數。
+///
+/// 短音節（`ca`、`se`）轉かな；更長的合法羅馬字只有在是英文詞典的完整
+/// 單字時才保留英文，其餘照完整解析轉かな。這個門檻只影響「不是英文詞」
+/// 的短輸入，避免長英文拼字被誤轉。
+const MAX_KANA_RUN: usize = 12;
+
 /// 回報一段獨立的 ASCII 按鍵會不會被當成照字面文字。
 ///
 /// 大寫、全角英數、網址、email、識別字、已知英文詞、學過的詞，以及打不成
 /// 合法羅馬字的情況都算照字面。
-pub fn literal_for(raw: &str, cfg: &Config, english: Option<&English>) -> bool {
+pub fn literal_for(raw: &str, _cfg: &Config, english: Option<&English>) -> bool {
     if raw.is_empty() {
         return true;
     }
-    let cfg = cfg.normalized();
-    let kana_valid = replay_romaji(raw).is_some();
     if has_fullwidth_alnum(raw) || has_ascii_upper(raw) {
         return true;
     }
-    match classify(raw, english.map(|e| e as &dyn Lookup)) {
+    let lookup: &dyn Lookup = english
+        .map(|e| e as &dyn Lookup)
+        .unwrap_or_else(|| default_english());
+    match classify(raw, Some(lookup)) {
         Kind::Url | Kind::Email | Kind::Identifier | Kind::FullWidthAlnum | Kind::Number => {
             return true;
         }
-        Kind::English => {
-            let lookup = english.map(|e| e as &dyn Lookup);
-            let borrow: &dyn Lookup = match lookup {
-                Some(l) => l,
-                None => default_english(),
-            };
-            if raw.chars().count() >= cfg.min_english_len && !cfg.prefer_kana && borrow.has(raw) {
-                return true;
-            }
-        }
         _ => {}
+    }
+    // 英文詞典的完整單字一律保留英文（case、hello）；不再看最短長度，
+    // 也不讓合法羅馬字把它搶走。
+    if lookup.has(raw) {
+        return true;
     }
     if english.is_some_and(|e| e.learned(raw)) {
         return true;
     }
-    !kana_valid
+    // 其餘只有「整段可以完整解析成羅馬字，而且長度短」才轉かな。
+    // `hellp` 這種解析不完整、又不像英文詞的輸入保留英文。
+    !matches!(
+        replay_romaji(raw),
+        Some((kana, pending))
+            if pending.is_empty() && !kana.is_empty() && raw.chars().count() <= MAX_KANA_RUN
+    )
 }
 
 fn has_ascii_upper(s: &str) -> bool {
@@ -3178,11 +3187,7 @@ fn split_score(suffix: &str, lookup: &dyn Lookup, cfg: &Config) -> i32 {
 
 /// 英文詞判定：A（切分器的
 /// [`crate::mixed_latin::SplitLexicon`]）與 B（路由）共用這一個函式。
-pub fn is_english_word(text: &str, lookup: &dyn Lookup, cfg: &Config) -> bool {
-    let cfg = cfg.clone().normalized();
-    if cfg.prefer_kana || text.chars().count() < cfg.min_english_len {
-        return false;
-    }
+pub fn is_english_word(text: &str, lookup: &dyn Lookup, _cfg: &Config) -> bool {
     lookup.has(text)
 }
 

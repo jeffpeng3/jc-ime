@@ -1346,28 +1346,6 @@ fn is_sokuon(ch: char) -> bool {
     matches!(ch, 'っ' | 'ッ' | 'ｯ')
 }
 
-/// 一串羅馬字是否只組成一個音節（拗音或促音組）。
-///
-/// 只給「字面往右可組合」的候選 target 用：`kyo`、`kka` 可以聚成一個
-/// 日文音節；`hello`、`watashi` 不是單一音節，維持一個字母一個 unit。
-pub(super) fn romaji_single_syllable(keys: &str) -> Option<String> {
-    if keys.is_empty() || !keys.chars().all(|ch| ch.is_ascii_alphabetic()) {
-        return None;
-    }
-    let mut input = RomajiInput::new();
-    for ch in keys.chars() {
-        if input.press(Key::char(ch, false)) == crate::ja::input::RomajiEvent::Rejected {
-            return None;
-        }
-    }
-    if !input.pending().is_empty() {
-        return None;
-    }
-    let kana: String = input.units().iter().map(|unit| unit.as_str()).collect();
-    let chars: Vec<char> = kana.chars().collect();
-    (kana_token_groups(&chars).len() == 1).then_some(kana)
-}
-
 fn is_kana(ch: char) -> bool {
     matches!(ch,
         '\u{3041}'..='\u{3096}'

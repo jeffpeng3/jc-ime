@@ -998,6 +998,11 @@ impl Controller {
     ///
     /// 候選只換其中一個顯示字元時，其他字元必須原樣留下；這裡直接把目前
     /// 讀音整段鎖成固定片段，套用後的畫面就是 segments 的詞面。
+    /// 目前是否還沒有任何讀音單位；候選套用前可用來補送 provenance。
+    pub fn is_empty(&self) -> bool {
+        self.seq.is_empty()
+    }
+
     pub fn fix_display(&mut self, segments: Vec<UserSegment>) -> Option<Plan> {
         if segments.is_empty() || self.seq.is_empty() {
             return None;

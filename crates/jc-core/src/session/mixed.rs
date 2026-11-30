@@ -1374,7 +1374,7 @@ impl Session {
                     .iter()
                     .map(|unit| unit.keys.as_str())
                     .collect();
-                if super::units::romaji_single_syllable(&keys).is_some() {
+                if Self::ja_keys_kana(&keys).is_some() && keys.chars().count() <= 4 {
                     end = run_end;
                 }
             }
@@ -1556,6 +1556,25 @@ impl Session {
         true
     }
 
+    /// 最長的完整羅馬字前綴與剩下的原始字母。
+    ///
+    /// `hellp` 整段不合法，但 `he` 可以完整還原成 `へ`；候選用這個前綴
+    /// 提供日文解讀，剩下的 `llp` 原樣保留。回傳 `None` 表示連第一個音節
+    /// 都解析不出來。
+    fn ja_kana_prefix(keys: &str) -> Option<(String, String)> {
+        for split in (1..keys.len()).rev() {
+            if !keys.is_char_boundary(split) || !keys[..split].is_ascii() {
+                continue;
+            }
+            if let Some(kana) = Self::ja_keys_kana(&keys[..split]) {
+                if split < keys.len() {
+                    return Some((kana, keys[split..].to_string()));
+                }
+            }
+        }
+        None
+    }
+
     /// 把羅馬字 keys 還原成かな；按鍵還沒打完時回 `None`。
     fn ja_keys_kana(keys: &str) -> Option<String> {
         if keys.is_empty() || !keys.chars().all(|ch| ch.is_ascii_alphabetic()) {
@@ -1640,6 +1659,53 @@ impl Session {
         (index < self.syllables.len()).then_some(index)
     }
 
+    /// 游標所在字面字母的整個連續 run（向左延伸到 run 開頭）。
+    ///
+    /// ↓ 的 target 仍是最後一個字母（既有契約）；英文／完整羅馬字的另一種
+    /// 解讀用這個 run 當候選動作的範圍，選了才一次換整段。
+    fn literal_run_target(&self, target: &MixedTarget) -> Option<MixedTarget> {
+        let at = self.unit_index_at_rune(target.rune_start);
+        if !self.units.get(at).is_some_and(literal_ascii_unit) {
+            return None;
+        }
+        let mut start = at;
+        while start > 0 && literal_ascii_unit(&self.units[start - 1]) {
+            start -= 1;
+        }
+        let mut end = at + 1;
+        while end < self.units.len() && literal_ascii_unit(&self.units[end]) {
+            end += 1;
+        }
+        if end.saturating_sub(start) < 2 {
+            return None;
+        }
+        let raw: String = self.units[start..end]
+            .iter()
+            .map(|unit| unit.keys.as_str())
+            .collect();
+        let rune_start = self.unit_start_rune(start);
+        let rune_len: usize = self.units[start..end]
+            .iter()
+            .map(|unit| unit.surface.chars().count())
+            .sum();
+        let typed = match (self.unit_spans.get(start), self.unit_spans.get(end - 1)) {
+            (Some(first), Some(last)) if first.0 < last.1 => (first.0, last.1),
+            _ => (0, 0),
+        };
+        Some(MixedTarget {
+            typed,
+            raw_toneless: raw.clone(),
+            raw,
+            tone_key: None,
+            rune_start,
+            rune_len,
+            syllable: None,
+            reading: None,
+            ja: false,
+            zhuyin: false,
+        })
+    }
+
     /// 為一個字元目標產生候選與套用動作。
     ///
     /// 範圍只由 `target`（顯示字元與 keys）決定；這裡不讀 lane 狀態或文節。
@@ -1712,6 +1778,46 @@ impl Session {
                 }
                 return split_choices(out);
             }
+            // 整段不是完整羅馬字（`hellp`）：先列目前字面，再列最長
+            // 完整前綴的日文解讀，剩下的字母原樣接回。
+            out.push((
+                Candidate::new(
+                    surface.clone(),
+                    target.raw.clone(),
+                    0,
+                    CandidateSource::Literal,
+                ),
+                CandidateAction {
+                    insert: surface.clone(),
+                    leftover: String::new(),
+                    force_literal: false,
+                    cursor: ChoiceCursor::AfterInsert,
+                    syllable_edit: None,
+                    ..CandidateAction::default()
+                },
+            ));
+            if let Some((kana, leftover)) = Self::ja_kana_prefix(&target.raw) {
+                let text = format!("{kana}{leftover}");
+                if text != surface {
+                    out.push((
+                        Candidate::new(
+                            text,
+                            target.raw.clone(),
+                            i32::MAX / 3,
+                            CandidateSource::Literal,
+                        ),
+                        CandidateAction {
+                            insert: kana,
+                            leftover,
+                            force_literal: false,
+                            cursor: ChoiceCursor::AfterInsert,
+                            syllable_edit: None,
+                            ..CandidateAction::default()
+                        },
+                    ));
+                }
+            }
+            return split_choices(out);
         }
         // 字面片段：只列這一個字元（英文 `hello` 的 `o`），不往左組詞。
         if target.reading.is_none() && !target.ja {
@@ -1774,9 +1880,63 @@ impl Session {
                     ));
                 }
             }
+            // 同一個字面 run 的另一種語言解讀：顯示英文時給完整羅馬字
+            // （`case` → かせ、`hellp` → へllp）；顯示かな時原始輸入已在
+            // 上面的清單裡。範圍由 action 自己帶，套用只換這一段 run。
+            if let Some(run) = self.literal_run_target(target) {
+                if run.raw != target.raw {
+                    if let Some(kana) = Self::ja_keys_kana(&run.raw) {
+                        if kana != surface {
+                            let action = CandidateAction {
+                                insert: kana.clone(),
+                                leftover: String::new(),
+                                force_literal: false,
+                                cursor: ChoiceCursor::AfterInsert,
+                                syllable_edit: None,
+                                typed_span: Some(run.typed),
+                                rune_span: Some((run.rune_start, run.rune_len)),
+                                target: Some(run.clone()),
+                                ..CandidateAction::default()
+                            };
+                            out.push((
+                                Candidate::new(
+                                    kana,
+                                    run.raw.clone(),
+                                    i32::MAX,
+                                    CandidateSource::Literal,
+                                ),
+                                action,
+                            ));
+                        }
+                    } else if let Some((kana, leftover)) = Self::ja_kana_prefix(&run.raw) {
+                        let text = format!("{kana}{leftover}");
+                        if text != surface {
+                            let action = CandidateAction {
+                                insert: kana,
+                                leftover,
+                                force_literal: false,
+                                cursor: ChoiceCursor::AfterInsert,
+                                syllable_edit: None,
+                                typed_span: Some(run.typed),
+                                rune_span: Some((run.rune_start, run.rune_len)),
+                                target: Some(run.clone()),
+                                ..CandidateAction::default()
+                            };
+                            out.push((
+                                Candidate::new(
+                                    text,
+                                    run.raw.clone(),
+                                    i32::MAX,
+                                    CandidateSource::Literal,
+                                ),
+                                action,
+                            ));
+                        }
+                    }
+                }
+            }
             return split_choices(out);
         }
-        // 日文片段：目前值、原始羅馬字，再來才是漢字／かな／カナ。
         if target.ja {
             let kana = Self::ja_decoder_reading(target);
             if let Some(kana) = kana.as_deref() {
@@ -2221,6 +2381,20 @@ impl Session {
             ChoiceCursor::TokenEnd => self.composed_text().chars().count(),
         };
         self.set_mixed_rune(cursor.min(self.composed_text().chars().count()));
+        // 選回原始羅馬字（`た` → `ta`）後，把插入範圍固定成一個字面
+        // unit：surface 是 `ta`、keys 保留原羅馬字、meta 是 Literal。
+        // 之後 ↓ 才能把 `ta` 當一個完整 target，右側かな也不會被重解。
+        if action.insert.chars().all(|ch| ch.is_ascii_alphabetic())
+            && target.raw.chars().all(|ch| ch.is_ascii_alphabetic())
+            && action.leftover.is_empty()
+        {
+            self.freeze_ascii_literal(
+                rune_start,
+                action.insert.chars().count(),
+                &action.insert,
+                &target.raw,
+            );
+        }
         // 字面羅馬字音節選了かな／詞典詞：保留原始 keys，把 target 固定成
         // 一個 unit，之後重建不會再拆回字母。
         if target.reading.is_none()
@@ -2250,6 +2424,55 @@ impl Session {
         true
     }
 
+    /// target 對應的注音音節格，只回一個音節的編輯視窗。
+    ///
+    /// 顯示 unit 起點可能落在多字詞中間；R19 要求編輯範圍最多一個詞，
+    /// 只換目標音節一定在詞內，詞外由視窗固定的前後片段保留。
+    fn unit_target_syllable_window(&self, target: &MixedTarget) -> Option<EditWindow> {
+        let unit = self.unit_index_at_rune(target.rune_start);
+        let mut syllable = 0usize;
+        for item in self.units.iter().take(unit) {
+            if item.lang == Lang::Zh
+                && !matches!(
+                    item.meta,
+                    DisplayUnitMeta::Literal | DisplayUnitMeta::Unknown | DisplayUnitMeta::Zhuyin
+                )
+            {
+                syllable += 1;
+            }
+        }
+        (syllable < self.syllables.len()).then_some(EditWindow {
+            start: syllable,
+            len: 1,
+        })
+    }
+
+    /// 把一段 ASCII 字母固定成單一 Literal unit。
+    ///
+    /// `rune_start` 是插入後的顯示起點；`len` 是插入字面的 rune 數。
+    /// keys 保留原始羅馬字，reading 清空，之後候選只讀 keys。
+    fn freeze_ascii_literal(&mut self, rune_start: usize, len: usize, surface: &str, keys: &str) {
+        self.sync_units();
+        let start_unit = self.unit_index_at_rune(rune_start);
+        let end_unit = self.unit_index_at_rune(rune_start.saturating_add(len));
+        if start_unit >= end_unit || end_unit > self.units.len() {
+            return;
+        }
+        let mut units = self.units.clone();
+        units.splice(
+            start_unit..end_unit,
+            [DisplayUnit {
+                surface: surface.to_string(),
+                keys: keys.to_string(),
+                reading: None,
+                lang: Lang::Ja,
+                owner: crate::composition::Owner::Auto,
+                meta: DisplayUnitMeta::Literal,
+            }],
+        );
+        self.override_units(units);
+    }
+
     /// 純注音 lane 的顯示字元 target：只換 target 的 keys 範圍。
     ///
     /// 按鍵流由 `compute_units()` 的 `keys` 串接而成，因此套用範圍就是
@@ -2259,6 +2482,73 @@ impl Session {
             return false;
         };
         let target = &target;
+        // 注音的已完成音節：只換游標所在的那一個音節，範圍不跨詞。
+        // 其餘 unit 用 `unit_pin` 固定，詞外的 surface／keys 不會被整句
+        // 重播成 raw 或換語言（R19）。
+        if self.in_zh_lane()
+            && !target.zhuyin
+            && action.insert_keys.is_none()
+            && action.syllable_edit.is_none()
+            && action.insert.is_ascii()
+            && (action.insert == target.raw || action.insert.chars().any(|ch| ch.is_ascii_digit()))
+        {
+            if let Some(edit) = self.unit_target_syllable_window(target) {
+                if edit.len == 1 {
+                    if let Some(keys) = self.zh_syllable_keys.get_mut(edit.start) {
+                        *keys = action.insert.clone();
+                    }
+                }
+                let before = self.units.clone();
+                let start = self.unit_index_at_rune(target.rune_start);
+                let end =
+                    self.unit_index_at_rune(target.rune_start.saturating_add(target.rune_len));
+                if start < end && end <= before.len() {
+                    let meta = if action.insert.chars().any(is_han) {
+                        DisplayUnitMeta::Han
+                    } else if action.insert.is_ascii() {
+                        DisplayUnitMeta::Literal
+                    } else {
+                        DisplayUnitMeta::Zh
+                    };
+                    let mut desired = before;
+                    if action.insert.chars().count() > 1 && action.insert.is_ascii() {
+                        // 原始輸入照舊一個字元一個 unit（`ji3` → j／i／3），
+                        // ↓ 與 Backspace 才能只作用在最後一個字元。
+                        let units: Vec<DisplayUnit> = action
+                            .insert
+                            .chars()
+                            .map(|ch| DisplayUnit {
+                                surface: ch.to_string(),
+                                keys: ch.to_string(),
+                                reading: None,
+                                lang: Lang::Mixed,
+                                owner: crate::composition::Owner::Auto,
+                                meta: DisplayUnitMeta::Literal,
+                            })
+                            .collect();
+                        desired.splice(start..end, units);
+                    } else {
+                        desired.splice(
+                            start..end,
+                            [DisplayUnit {
+                                surface: action.insert.clone(),
+                                keys: target.raw.clone(),
+                                reading: target.reading.clone(),
+                                lang: Lang::Zh,
+                                owner: crate::composition::Owner::Auto,
+                                meta,
+                            }],
+                        );
+                    }
+                    let spans = super::units::key_spans(&desired);
+                    self.unit_pin = Some((desired, spans));
+                    self.rebuild();
+                    let cursor = target.rune_start + action.insert.chars().count();
+                    self.pending_choice_cursor = Some(cursor);
+                    return true;
+                }
+            }
+        }
         let (units, _) = self.compute_units();
         let keys: String = units.iter().map(|unit| unit.keys.as_str()).collect();
         let (start, end) = action.typed_span.unwrap_or(target.typed);
@@ -2376,12 +2666,24 @@ impl Session {
         let units = self.units.clone();
         let target_start = self.unit_index_at_rune(target.rune_start);
         let target_end = self.unit_index_at_rune(target.rune_start.saturating_add(target.rune_len));
-        let romaji: Vec<String> = self
-            .romaji
-            .units()
-            .iter()
-            .map(|unit| unit.as_str().to_string())
-            .collect();
+        // 讀音單位以畫面 provenance 為準；`romaji` 可能在 live 轉換後已
+        // 清空（單一かな `ca`、候選套用後的 `わtaし`），不能因此拒絕套用。
+        // 每個 unit 的 reading 就是它在 `live` 讀音序列裡佔的單位。
+        let mut display_reading: Vec<String> = Vec::new();
+        for unit in &units {
+            if let Some(reading) = &unit.reading {
+                display_reading.extend(reading.chars().map(|ch| ch.to_string()));
+            }
+        }
+        let romaji: Vec<String> = if self.romaji.units().is_empty() {
+            display_reading
+        } else {
+            self.romaji
+                .units()
+                .iter()
+                .map(|unit| unit.as_str().to_string())
+                .collect()
+        };
         let mut segments = Vec::with_capacity(units.len());
         for (index, unit) in units.iter().enumerate() {
             // 字面尾巴不屬於日文讀音流；它會在套用後原樣接回畫面。
@@ -2412,12 +2714,38 @@ impl Session {
         let Some(live) = self.live.as_mut() else {
             return false;
         };
+        // provenance 已由畫面重建，但控制器可能還沒收到讀音（例如
+        // `ca` 由混打推斷成日文片段）。補送同一串讀音，候選才能固定在
+        // 目標範圍；控制器已有讀音時不重送，避免覆蓋既有轉換。
+        if live.is_empty() && !romaji.is_empty() {
+            let units: Vec<crate::reading::Unit> = romaji
+                .iter()
+                .map(|unit| crate::reading::Unit::new(unit.clone()))
+                .collect();
+            let _ = live.input(&units, &crate::ja::decode::JaContext::default());
+        }
         let Some(plan) = live.fix_display(segments) else {
             return false;
         };
         self.capture_ja_users();
         self.apply_live_plan(&plan, &romaji_units, &reading);
         self.sync_units();
+        // 候選只換目標片段；finish_choice 的重建不能再讓 live 舊 draft
+        // 把選定的片假名蓋回平假名。
+        self.ja_manual_display = true;
+        // 選回原始羅馬字（`た` → `ta`）時，live 只負責畫面；provenance 要
+        // 固定成一個 Literal unit，之後 ↓ 才把 `ta` 當完整 target。
+        if action.insert.chars().all(|ch| ch.is_ascii_alphabetic())
+            && target.raw.chars().all(|ch| ch.is_ascii_alphabetic())
+            && action.leftover.is_empty()
+        {
+            self.freeze_ascii_literal(
+                target.rune_start,
+                action.insert.chars().count(),
+                &action.insert,
+                &target.raw,
+            );
+        }
         if action.learn {
             if let Some(candidate) = chosen {
                 self.learn_ja_choice(action.index, &candidate, true);
@@ -5892,6 +6220,41 @@ mod tests {
         let expanded = s.press(Key::new(KeyCode::ArrowRight, None, false));
         assert_eq!(expanded.columns, 4, "→ 立刻改成四欄");
         assert_eq!(expanded.rows, 10, "列數不變");
+    }
+
+    /// R20：`わtaし` 的 `ta` 按 ↓ 要列 `た`／`ta`，選 `た` 後畫面回到
+    /// `わたし`，右側 `し` 保留，而且仍在組字。
+    #[test]
+    fn test_r20_literal_ta_offers_kana_and_keeps_composition() {
+        let mut s = pending_session();
+        mixed_type(&mut s, "watashi");
+        assert_eq!(s.snapshot().preedit, "わたし");
+
+        // 把第二個音節選回原始按鍵，畫面成為 `わtaし`。
+        s.set_mixed_rune(1);
+        let snap = s.press(Key::new(KeyCode::Down, None, false));
+        assert_eq!(snap.candidates[0].surface, "た");
+        let raw = snap
+            .candidates
+            .iter()
+            .position(|candidate| candidate.surface == "ta")
+            .expect("た 的候選要有 ta");
+        s.choose_candidate(raw).expect("選 ta");
+        assert_eq!(s.snapshot().preedit, "わtaし");
+
+        let snap = s.press(Key::new(KeyCode::Down, None, false));
+        let list = surfaces(&snap);
+        assert!(list.contains(&"た"), "候選缺 た：{list:?}");
+        assert!(list.contains(&"ta"), "候選缺 ta：{list:?}");
+        let kana = snap
+            .candidates
+            .iter()
+            .position(|candidate| candidate.surface == "た")
+            .expect("た 在候選裡");
+        let applied = s.choose_candidate(kana).expect("選 た");
+        assert_eq!(applied.preedit, "わたし", "右側的 し 要保留");
+        assert!(applied.composing(), "選字後仍在組字");
+        assert!(s.pending_commit.is_none());
     }
 
     /// 切換欄數只改版面，高亮仍停在同一個候選。

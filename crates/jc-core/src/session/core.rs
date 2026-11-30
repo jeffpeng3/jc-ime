@@ -415,6 +415,18 @@ impl Session {
                 _ => {}
             }
         }
+        // 候選窗開著時不接受 printable 輸入：只有數字選字、j／k 移動與
+        // 具名鍵（方向鍵、Enter、Esc）有效。要恢復打字先關窗（Esc 或
+        // 選定候選）。不能偷偷把字元改成 literal 塞進組字區。
+        if self.candidate_window && self.navigating && self.menu.is_none() {
+            if let Some(selected) = self.select_by_digit(ch) {
+                if selected {
+                    self.candidate_window = false;
+                }
+                return;
+            }
+            return;
+        }
         // 聲調鍵先於選字鍵：未完成的注音前綴遇到數字時先補成音節，
         // 即使外殼在單一數字鍵前補了 Down，也不會選到英文補全候選。
         if !self.in_zh_lane()
@@ -966,9 +978,15 @@ impl Session {
                             || (target.rune_len > 1 && target.reading.is_none() && !target.zhuyin)
                     });
                 if let Some(target) = &self.mixed_target {
-                    action.typed_span = Some(target.typed);
-                    action.rune_span = Some((target.rune_start, target.rune_len));
-                    action.target = Some(target.clone());
+                    if action.typed_span.is_none() {
+                        action.typed_span = Some(target.typed);
+                    }
+                    if action.rune_span.is_none() {
+                        action.rune_span = Some((target.rune_start, target.rune_len));
+                    }
+                    if action.target.is_none() {
+                        action.target = Some(target.clone());
+                    }
                 }
                 return Some(action);
             }
@@ -1009,6 +1027,12 @@ impl Session {
                 learn: true,
                 ..CandidateAction::default()
             });
+        }
+        // 選取模式中的候選窗項目沒有字元 target 時，選字不能變成 commit。
+        // 程式直接 `select()` 高亮、還沒進選取模式的路徑仍保留原本的
+        // Enter 插入行為。
+        if self.candidate_window && self.navigating {
+            return None;
         }
         // 沒有字元 target 的清單（例如外殼直接開窗）只做整段插入。
         Some(CandidateAction {
@@ -1119,6 +1143,62 @@ impl Session {
         true
     }
 
+    /// 日文 lane 的字面 unit 套用：直接換顯示範圍，不重播整段按鍵。
+    ///
+    /// `わtaし` 的 `ta` 選 `た` 只改這兩個 rune；右側的 `し` 與左側的
+    /// `わ` 保持原樣。`romaji` 已清空時沒有按鍵流可重播，只能改顯示。
+    fn apply_ja_literal_unit(&mut self, action: &CandidateAction, target: &MixedTarget) -> bool {
+        // 先依舊畫面取得要換的 unit 範圍，再改顯示字串；插入後字數可能
+        // 變少（`ta` → `た`），不能拿新座標重算。
+        self.sync_units();
+        let start = self.unit_index_at_rune(target.rune_start);
+        let end = self.unit_index_at_rune(target.rune_start.saturating_add(target.rune_len));
+        let mut units = self.units.clone();
+        let base = self.composed_text();
+        let mut insert = action.insert.clone();
+        insert.push_str(&action.leftover);
+        let next = replace_runes(&base, target.rune_start, target.rune_len, &insert);
+        self.base = next;
+        self.pending.clear();
+        self.literal.clear();
+        self.literal_anchor = 0;
+        self.literal_offset = 0;
+        self.literal_tail.clear();
+        if start < end && end <= units.len() {
+            let meta = if insert.chars().any(is_han) {
+                DisplayUnitMeta::Han
+            } else if insert.is_ascii() {
+                DisplayUnitMeta::Literal
+            } else {
+                DisplayUnitMeta::Kana
+            };
+            units.splice(
+                start..end,
+                [DisplayUnit {
+                    surface: insert.clone(),
+                    keys: target.raw.clone(),
+                    reading: target.reading.clone(),
+                    lang: Lang::Ja,
+                    owner: crate::composition::Owner::Auto,
+                    meta,
+                }],
+            );
+            self.override_units(units);
+        }
+        self.mixed_target = None;
+        self.mixed_choices.clear();
+        self.candidates.clear();
+        self.candidate_window = false;
+        self.candidate_expanded = false;
+        self.navigating = false;
+        self.keep_candidates = false;
+        self.highlighted = 0;
+        let cursor = target.rune_start + insert.chars().count();
+        self.set_mixed_rune(cursor.min(self.rune_count()));
+        self.ja_manual_display = true;
+        true
+    }
+
     /// 一般插入：字面接到組字結果後送出整段。
     fn apply_insert(&mut self, action: &CandidateAction) -> bool {
         self.remember_text(&action.insert);
@@ -1150,8 +1230,16 @@ impl Session {
                 && target.rune_len > 1
                 && target.raw.chars().all(|ch| ch.is_ascii_alphabetic())
                 && target.typed == (0, 0)
-        }) {
+        }) && !self.literal_tail.is_empty()
+        {
             return self.apply_literal_token(action);
+        }
+        if self.in_ja_lane() && self.ascii.typed().is_empty() {
+            if let Some(target) = &action.target {
+                if target.reading.is_none() && !target.ja && !target.zhuyin {
+                    return self.apply_ja_literal_unit(action, target);
+                }
+            }
         }
         if action.target.as_ref().is_some_and(|target| target.ja) {
             return self.apply_unit_fix(action);
@@ -1180,6 +1268,10 @@ impl Session {
             return false;
         }
         chars.splice(start..end, action.insert.chars());
+        if !action.leftover.is_empty() {
+            let at = (start + action.insert.chars().count()).min(chars.len());
+            chars.splice(at..at, action.leftover.chars());
+        }
         self.literal_tail = chars.into_iter().collect();
         self.candidate_window = false;
         self.candidate_expanded = false;
@@ -1222,9 +1314,16 @@ impl Session {
     pub(super) fn finish_choice(&mut self) -> Snapshot {
         self.candidate_window = false;
         self.candidate_expanded = false;
+        self.navigating = false;
+        self.keep_candidates = false;
+        self.highlighted = 0;
         self.mixed_target = None;
         self.mixed_choices.clear();
         self.rebuild();
+        if let Some(cursor) = self.pending_choice_cursor.take() {
+            let end = self.rune_count();
+            self.set_mixed_rune(cursor.min(end));
+        }
         self.snapshot()
     }
 
@@ -1327,7 +1426,10 @@ impl Session {
         // 先前已由 rebuild 列著，也在這裡換成 DisplayUnit target。其他
         // 已開的清單（英文補全、前導變體、UI select）直接移動反白。
         let pending_zh = !self.zh_pending_keys.is_empty() || !self.zh.pending().is_empty();
-        if !self.candidate_window || pending_zh {
+        // 候選窗開著而且已經有 target 時，↓ 只移動高亮；每次重開清單會把
+        // 高亮歸零，看起來就像「↓ 沒反應」（R17）。只有窗還沒開，或窗是
+        // 空白等其他路徑開的、沒有逐字元 target 時才重新建立 target。
+        if !self.candidate_window || (pending_zh && self.mixed_target.is_none()) {
             if self.open_mixed_cursor_candidates() {
                 return;
             }
@@ -2296,6 +2398,8 @@ impl Session {
             live.reset();
         }
         self.live_plan = None;
+        self.pending_choice_cursor = None;
+        self.ja_manual_display = false;
     }
 
     /// 目前畫面上的完整組字文字。
@@ -2430,7 +2534,11 @@ impl Session {
         }
         // 視窗以目前游標為中心；`base` 清掉前先換算成音節格。
         let zh_anchor = if self.zh_lane { self.zh_cell() } else { 0 };
-        self.base.clear();
+        let manual_ja = self.ja_manual_display;
+        let preserve_ja_base = manual_ja;
+        if !preserve_ja_base {
+            self.base.clear();
+        }
         self.pending.clear();
         // 日文逐字変換的純重畫（游標移動、開候選窗）讀音沒變，保留候選
         // 清單；讀音一變就清掉，交給 `apply_live_plan` 重建。
@@ -2449,7 +2557,28 @@ impl Session {
             self.literal_offset = 0;
         }
         if self.in_ja_lane() {
-            self.rebuild_ja();
+            if manual_ja {
+                // 顯示已由候選套用直接改好；draft 與畫面一致時用它重建
+                // composition（保留 unit 邊界），否則只清掉舊 draft。
+                self.ja_manual_display = false;
+                let compatible = self
+                    .live
+                    .as_ref()
+                    .and_then(|live| live.draft())
+                    .is_some_and(|draft| draft.surface() == self.base);
+                if compatible {
+                    self.sync_composition_ja();
+                } else {
+                    self.composition.clear();
+                }
+            } else {
+                self.rebuild_ja();
+            }
+        } else if manual_ja {
+            // 候選套用後 ja_run 可能已結束，但畫面仍是剛才選定的字面；
+            // 這一下重建不能再把它解成其他語言。
+            self.ja_manual_display = false;
+            self.composition.clear();
         } else if self.zh_lane {
             self.rebuild_zh(zh_anchor);
         } else {
@@ -3759,16 +3888,21 @@ mod tests {
         assert_eq!(end.cursor_rune, before.cursor_rune);
     }
 
-    /// 對照 `TestDownEntersSelectionMode...` 的「打字離開選取模式」。
+    /// 候選窗開著時 printable 一律不進組字；Esc 關窗後才恢復輸入。
     #[test]
-    fn test_typing_leaves_selection_mode() {
+    fn test_typing_is_blocked_until_selection_closes() {
         let mut s = session();
         type_syllable(&mut s, "ㄨㄛˇ");
         s.press(Key::new(KeyCode::Down, None, false));
         assert!(s.snapshot().navigating);
         type_syllable(&mut s, "ㄈㄥ");
         let snap = s.snapshot();
-        assert!(!snap.navigating, "打字後離開選取模式");
+        assert!(snap.navigating, "候選窗開著時打字不能關窗或插入");
+        assert_eq!(snap.preedit, "我", "printable 不得插入");
+        s.press(Key::new(KeyCode::Escape, None, false));
+        type_syllable(&mut s, "ㄈㄥ");
+        let snap = s.snapshot();
+        assert!(!snap.navigating);
         assert_eq!(snap.preedit, "風我");
     }
 

@@ -646,6 +646,14 @@ pub struct Session {
     pub(super) live: Option<LiveController>,
     /// 最近一次逐字変換的決定，供 debounce 到期後重畫。
     pub(super) live_plan: Option<LivePlan>,
+    /// 候選套用後要放回的游標；`finish_choice()` 重建後套用一次。
+    pub(super) pending_choice_cursor: Option<usize>,
+    /// 下一次重建保留目前的日文顯示，不重跑逐字変換。
+    ///
+    /// 候選只換一個字面 unit（`わtaし` 的 `ta` 選 `た`）時，顯示已由
+    /// `apply_ja_literal_unit` 直接改好；重建不能再讓 live 的舊 draft 蓋回去。
+    /// 只用一次，下一次按鍵照一般路徑重算。
+    pub(super) ja_manual_display: bool,
     /// 上次清理個人資料後累積的學習事件數。
     pub(super) learn_events: usize,
     /// 重播請求時暫停學習：不寫個人資料、不改統計。
@@ -789,6 +797,8 @@ impl Session {
             emoji_stats: HashMap::new(),
             live,
             live_plan: None,
+            pending_choice_cursor: None,
+            ja_manual_display: false,
             learn_events: 0,
             suppress_learn: false,
             private: false,
@@ -924,6 +934,17 @@ impl Session {
     pub fn press(&mut self, mut key: Key) -> Snapshot {
         self.key_consumed = true;
         self.expire_segment_view();
+        // 候選窗開著時 printable 在進入任何 lane 前就忽略；只有數字選字
+        // 與既有的 j／k 移動例外。這一步必須早於 `key_preprocess`，否則
+        // 注音的聲調／切音會先把窗關掉。
+        if self.candidate_window && self.navigating && self.menu.is_none() {
+            if let KeyCode::Char(ch) = key.code {
+                if self.selection_index(ch).is_none() && !matches!(ch, 'j' | 'k') {
+                    self.sync_units();
+                    return self.snapshot();
+                }
+            }
+        }
         // Caps Lock 的路由一律用基礎小寫；大小寫只在最後插入字面時套用。
         // 這樣外殼即使仍把大寫字元放進 text，也不會改變注音鍵的身分。
         if key.caps {
@@ -2704,21 +2725,18 @@ mod tests {
                 .any(|text| text.starts_with("su") && text.len() > 2),
             "未完成注音不該有英文補全候選：{surfaces:?}"
         );
-        // 外殼在單一數字鍵前補 Down。
-        s.press(Key::new(KeyCode::Down, None, false));
+        // 新外殼不再在數字前補 Down；直接打完聲調與後續音節。
         type_keys(&mut s, "3cl3");
         assert_eq!(s.snapshot().preedit, "你好");
         s.press(Key::new(KeyCode::Enter, None, false));
         assert_eq!(s.commit(), "你好");
     }
 
-    /// `5k4` 不回歸：數字是聲調鍵，即使外殼補 Down 也完成 ㄓㄜˋ。
+    /// `5k4` 不回歸：數字是聲調鍵，完成 ㄓㄜˋ。
     #[test]
     fn test_5k4_tone_key_not_regressed() {
         let mut s = mixed_zhuyin_session();
-        type_keys(&mut s, "5k");
-        s.press(Key::new(KeyCode::Down, None, false));
-        type_keys(&mut s, "4");
+        type_keys(&mut s, "5k4");
         assert_eq!(s.snapshot().preedit, "這");
         s.press(Key::new(KeyCode::Enter, None, false));
         assert_eq!(s.commit(), "這");
@@ -3444,34 +3462,30 @@ mod tests {
 
     /// 候選窗開著時按 Shift＋字母：先關窗再附加字面，preedit 長度與游標要一致。
     #[test]
-    fn test_shift_literal_with_candidate_window_keeps_cursor_invariant() {
+    fn test_shift_literal_with_candidate_window_is_ignored() {
         let mut s = session();
         type_keys(&mut s, "ji3");
         s.press(Key::new(KeyCode::Down, None, false));
         assert!(!s.snapshot().candidates.is_empty(), "↓ 要開候選窗");
 
         let snap = s.press(Key::new(KeyCode::Char('a'), Some('A'), true));
-        assert_eq!(snap.preedit, "我A");
-        assert_eq!(
-            snap.cursor_rune,
-            snap.preedit.chars().count(),
-            "候選窗開著時附加字面仍要維持游標不變量"
-        );
+        assert_eq!(snap.preedit, "我", "候選窗開著時 Shift＋字母不得插入");
+        assert!(snap.navigating, "窗仍開著");
     }
 
-    /// 候選窗開著時按 Shift＋字母要把候選窗關掉，不能留下選字狀態。
+    /// 候選窗開著時 Shift＋字母也要被擋下，不能偷偷改成 literal。
     #[test]
-    fn test_shift_literal_after_candidate_window_closes_window() {
+    fn test_shift_literal_after_candidate_window_keeps_window() {
         let mut s = session();
         type_keys(&mut s, "ji3");
         s.press(Key::new(KeyCode::Down, None, false));
         assert!(s.snapshot().navigating, "↓ 進入候選選取");
 
         let snap = s.press(Key::new(KeyCode::Char('a'), Some('A'), true));
-        assert!(snap.candidates.is_empty(), "Shift＋字母要關掉候選窗");
-        assert!(!snap.navigating);
-        assert_eq!(snap.preedit, "我A");
-        assert_eq!(snap.cursor_rune, 2);
+        assert!(!snap.candidates.is_empty(), "候選窗不能關");
+        assert!(snap.navigating);
+        assert_eq!(snap.preedit, "我");
+        assert!(!snap.preedit.contains('A'), "不得插入 literal");
     }
 
     /// 字面與一般按鍵交錯時，每段字面保有自己的位置：`abcXdYe`，不會兩段
