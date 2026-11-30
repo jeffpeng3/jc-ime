@@ -30,6 +30,8 @@ GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.m
 
 ### 變更
 
+- 模糊音變體固定由常駐 worker pool 分擔，不提供開關：符合門檻就平行解碼，
+  任務太短或 pool 忙才走序列，候選內容與排序不變。
 - 預設符號選單快捷鍵暫改為 `Ctrl+Alt+;`（原 `Ctrl+Alt+,` 被系統占用），表情選單同步改為 `Ctrl+Alt+'`；之後可能改回。
 
 ### 修正

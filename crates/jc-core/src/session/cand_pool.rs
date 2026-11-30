@@ -57,7 +57,7 @@ pub struct CandidateParallelStats {
     pub parallel_batches: usize,
     /// 真的送進 pool 的任務數。
     pub parallel_jobs: usize,
-    /// 設定已開啟、但改走序列路徑的次數（任務太短或 pool 忙）。
+    /// 改走序列路徑的次數（任務太短、pool 忙或沒有多個變體）。
     pub serial_fallbacks: usize,
 }
 

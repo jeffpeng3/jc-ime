@@ -176,11 +176,6 @@ pub struct SessionConfig {
     pub ctrl_punct: bool,
     /// 模糊音配對；每一項是兩個可互換的注音符號。預設四組全開。
     pub fuzzy_pairs: Vec<(char, char)>,
-    /// 模糊音變體是否交給常駐 worker pool 平行解碼；預設關閉。
-    ///
-    /// 只影響延遲，不影響候選內容與排序：任務太短、pool 忙或沒有多個
-    /// 變體時仍走原本的序列路徑。
-    pub candidate_parallel: bool,
     /// 神經重排的固定替身設定。
     pub rerank: Option<RerankOptions>,
     /// 提交前補標點：在最後一個漢字前插入這個字元。
@@ -245,7 +240,6 @@ impl Default for SessionConfig {
             zhuyin_error_hint: false,
             ctrl_punct: false,
             fuzzy_pairs: DEFAULT_FUZZY_PAIRS.to_vec(),
-            candidate_parallel: false,
             rerank: None,
             punct_mark: None,
             // 混合模式預設就有英文補全；舊設定檔沒有這個欄位時也走預設。

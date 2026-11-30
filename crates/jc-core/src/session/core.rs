@@ -3329,6 +3329,25 @@ impl Session {
 
     fn compute_fuzzy_candidates(&self, readings: &[String]) -> Vec<Candidate> {
         super::cand_pool::note_fuzzy_call();
+        let variants = self.fuzzy_variants(readings);
+        let original = readings.join(" ");
+        // 模糊音變體固定先試常駐 pool；任務太短、pool 忙或沒有多個變體時
+        // `try_decode_variants` 回 `None`，改走序列路徑。兩條路徑共用同一個
+        // 變體解碼，平行批次依索引回傳，下面再照序列版順序去重與排序，因此
+        // 輸出逐項相同。
+        let decoded = super::cand_pool::try_decode_variants(
+            &variants,
+            &original,
+            &self.lexicon,
+            self.zh_lm.as_ref(),
+            &self.ctx,
+        )
+        .unwrap_or_else(|| self.decode_fuzzy_variants(&variants, &original));
+        Self::finish_fuzzy(decoded)
+    }
+
+    /// 展開模糊音變體；第一項永遠是原讀音。
+    fn fuzzy_variants(&self, readings: &[String]) -> Vec<Vec<String>> {
         let mut variants: Vec<Vec<String>> = vec![Vec::new()];
         for reading in readings {
             let mut alternatives = vec![reading.clone()];
@@ -3358,23 +3377,11 @@ impl Session {
                 variants.truncate(FUZZY_COMBINATIONS);
             }
         }
-        let original = readings.join(" ");
-        // 平行與序列共用同一個變體解碼；平行批次依索引回傳，下面再照序列
-        // 版順序去重與排序，因此兩條路徑的輸出逐項相同。
-        let decoded: Vec<Option<Candidate>> = if self.config.candidate_parallel {
-            match super::cand_pool::try_decode_variants(
-                &variants,
-                &original,
-                &self.lexicon,
-                self.zh_lm.as_ref(),
-                &self.ctx,
-            ) {
-                Some(decoded) => decoded,
-                None => self.decode_fuzzy_variants(&variants, &original),
-            }
-        } else {
-            self.decode_fuzzy_variants(&variants, &original)
-        };
+        variants
+    }
+
+    /// 依序列版規則去重並穩定排序。
+    fn finish_fuzzy(decoded: Vec<Option<Candidate>>) -> Vec<Candidate> {
         let mut out: Vec<Candidate> = Vec::new();
         let mut seen: Vec<String> = Vec::new();
         for candidate in decoded.into_iter().flatten() {
@@ -3844,6 +3851,19 @@ mod tests {
                 session.press(Key::char(ch, false));
             }
         }
+    }
+
+    /// 模糊音變體固定走 pool；輸出必須與序列版逐項相同。
+    #[test]
+    fn test_fuzzy_pool_output_matches_serial_item_by_item() {
+        let s = session();
+        let readings = vec!["ㄕˋ".to_string(); 20];
+        let variants = s.fuzzy_variants(&readings);
+        let original = readings.join(" ");
+        let serial = Session::finish_fuzzy(s.decode_fuzzy_variants(&variants, &original));
+        let pooled = s.compute_fuzzy_candidates(&readings);
+        assert!(!serial.is_empty(), "測試資料要產生模糊音候選");
+        assert_eq!(pooled, serial, "pool 與序列候選必須逐項相同");
     }
 
     /// 對照 `TestDownEntersSelectionModeThenArrowsPage` 的第一段：

@@ -627,6 +627,44 @@ fn test_unusable_model_residency_value_is_kept_until_set() {
 }
 
 #[test]
+fn test_legacy_candidate_parallel_is_ignored() {
+    // 舊檔可能留有候選平行開關；欄位已退休，能讀、不進 extra、不警示、不寫回。
+    for raw in ["true", "false"] {
+        let dir = tmpdir("legacy-candidate-parallel");
+        let path = dir.join("settings.json");
+        write_settings(
+            &path,
+            &format!(r#"{{"schema":3,"candidate_parallel":{raw},"punctuation":true}}"#),
+        );
+        let report = read(&path, "linux");
+        assert!(report.error.is_none(), "{raw}: {:?}", report.error);
+        let mut expected = Settings::default_for_platform("linux");
+        expected.punctuation = true;
+        assert_eq!(
+            report.settings, expected,
+            "{raw}：舊檔行為與不含 candidate_parallel 的新檔相同"
+        );
+        assert_eq!(report.settings.value("candidate-parallel"), None, "{raw}");
+        assert!(
+            !report
+                .notes
+                .iter()
+                .any(|note| note.contains("candidate_parallel")),
+            "{raw}：退休欄位不該產生警示：{:?}",
+            report.notes
+        );
+
+        save(&path, &report.settings).expect("存檔");
+        let saved = read_text(&path);
+        assert!(
+            !saved.contains("candidate_parallel"),
+            "{raw}：退休欄位不寫回：{saved}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
 fn test_legacy_mixed_input_is_ignored() {
     // 舊檔的 mixed_input 直接忽略：能讀、不進 extra、不產生警示、不寫回。
     let dir = tmpdir("legacy-mixed");

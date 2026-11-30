@@ -15,7 +15,8 @@
   （`ok`／`missing`／`corrupt`／`unreadable`），不載入資料。
 
 缺檔不警告；壞檔、讀不到或單一欄位不合法只記警告，引擎照常啟動。未知欄位保存在
-`Settings::extra`，存檔時原樣寫回；schema 比程式新時只讀。
+`Settings::extra`，存檔時原樣寫回；已退休的欄位直接丟棄，不警示也不寫回；schema
+比程式新時只讀。
 
 ## 熱重載
 
@@ -50,7 +51,8 @@ TSF 在 `Ready` 取得 bindings，取得焦點時刷新，按鍵路徑最多每 
 | `output_variant` | 簡繁輸出；需 `opencc/` | 生效 |
 | `primary_language` | 沒給 `--mode` 時選日文或混打 | 生效 |
 | `start_mode`、`toggle_key`、`left_shift`、`mixed_input` | 舊欄位；中英切換已固定為單按 Shift，中文一律混打 | 舊檔相容／忽略 |
-| `esc_clear`、`advance_after_select`、`mode_memory`、`candidate_*`、`simplified_hotkey` | 屬外殼行為，核心沒有對應欄位 | 外殼 |
+| `candidate_parallel` | 已退休；模糊音變體固定由常駐 worker pool 分擔，不提供開關 | 舊檔相容／忽略 |
+| `esc_clear`、`advance_after_select`、`mode_memory`、`simplified_hotkey` | 屬外殼行為，核心沒有對應欄位 | 外殼 |
 | `max_candidates` | 不是設定欄位；固定 `DEFAULT_MAX_CANDIDATES = 200` | 固定值 |
 
 ## 設定程式

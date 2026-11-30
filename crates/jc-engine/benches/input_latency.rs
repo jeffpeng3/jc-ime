@@ -163,10 +163,10 @@ fn print_cand_stats(
     );
 }
 
-/// 候選平行的 A／B／C／D 對照：同一組按鍵在序列與平行 session 交錯重播。
+/// 候選 worker pool 的 A／B／C／D 量測：同一組按鍵重播多次。
 ///
 /// A 是 `su3` 單音節、B 是 20 音節、C 是 80 音節、D 是 20 音節後一個聲調鍵
-/// 完成新音節。每輪交替先跑序列或平行，降低系統漂移。
+/// 完成新音節。模糊音變體固定走 pool，沒有序列／平行開關；每輪輸出必須一致。
 fn measure_candidate_parallel() {
     use jc_core::Candidate;
 
@@ -192,73 +192,43 @@ fn measure_candidate_parallel() {
         ),
     ];
 
-    println!("\n== 候選平行 A/B/C/D（release，序列與平行交錯，n={repeats}） ==");
-    // 先把選字模型、詞典與 pool 都走過一次；否則第一組序列樣本會替後面
-    // 所有平行樣本付冷啟動成本，A 的比較就不公平。
-    for parallel in [false, true] {
-        let mut warm = session_with(&data, parallel);
-        for ch in zh_keys(&syllables[..20].join(" ")).chars() {
-            warm.press(Key::char(ch, false));
-        }
+    println!("\n== 候選 worker pool A/B/C/D（release，n={repeats}） ==");
+    // 先把選字模型、詞典與 pool 都走過一次，樣本才不會替冷啟動付成本。
+    let mut warm = session(&data);
+    for ch in zh_keys(&syllables[..20].join(" ")).chars() {
+        warm.press(Key::char(ch, false));
     }
     for (label, keys, tone) in groups {
         let before = cand_stats();
-        let mut serial_samples = Samples::default();
-        let mut parallel_samples = Samples::default();
-        let mut serial_out: Option<(String, Vec<Candidate>)> = None;
-        let mut parallel_out: Option<(String, Vec<Candidate>)> = None;
-        for round in 0..repeats {
-            let order = if round % 2 == 0 {
-                [false, true]
-            } else {
-                [true, false]
-            };
-            for parallel in order {
-                let samples = if parallel {
-                    &mut parallel_samples
-                } else {
-                    &mut serial_samples
-                };
-                let mut s = session_with(&data, parallel);
-                let mut preedit = String::new();
-                for ch in keys.chars() {
-                    let started = Instant::now();
-                    preedit = s.press(Key::char(ch, false)).preedit;
-                    if tone.is_none() {
-                        samples.push(started.elapsed());
-                    }
-                }
-                if let Some(ch) = tone {
-                    let started = Instant::now();
-                    preedit = s.press(Key::char(ch, false)).preedit;
+        let mut samples = Samples::default();
+        let mut expected: Option<(String, Vec<Candidate>)> = None;
+        for _ in 0..repeats {
+            let mut s = session(&data);
+            let mut preedit = String::new();
+            for ch in keys.chars() {
+                let started = Instant::now();
+                preedit = s.press(Key::char(ch, false)).preedit;
+                if tone.is_none() {
                     samples.push(started.elapsed());
                 }
-                let out = (preedit, s.candidates().to_vec());
-                let slot = if parallel {
-                    &mut parallel_out
-                } else {
-                    &mut serial_out
-                };
-                match slot {
-                    Some(previous) => assert_eq!(*previous, out, "{label} 輸出不同"),
-                    None => *slot = Some(out),
-                }
+            }
+            if let Some(ch) = tone {
+                let started = Instant::now();
+                preedit = s.press(Key::char(ch, false)).preedit;
+                samples.push(started.elapsed());
+            }
+            let out = (preedit, s.candidates().to_vec());
+            match &expected {
+                Some(previous) => assert_eq!(*previous, out, "{label} 輸出不同"),
+                None => expected = Some(out),
             }
         }
-        print_summary(&format!("{label} 序列"), &serial_samples.summary());
-        print_summary(&format!("{label} 平行"), &parallel_samples.summary());
+        print_summary(label, &samples.summary());
         print_cand_stats(label, before, cand_stats());
     }
 }
 
 fn session(data: &jc_engine::loader::EngineData) -> Session {
-    let parallel = std::env::var("JC_BENCH_CANDIDATE_PARALLEL")
-        .map(|value| value != "0" && !value.eq_ignore_ascii_case("off"))
-        .unwrap_or(false);
-    session_with(data, parallel)
-}
-
-fn session_with(data: &jc_engine::loader::EngineData, candidate_parallel: bool) -> Session {
     let mut config = data.session_config(Mode::Mixed);
     if std::env::var("JC_BENCH_FUZZY")
         .map(|value| value.eq_ignore_ascii_case("off"))
@@ -266,7 +236,6 @@ fn session_with(data: &jc_engine::loader::EngineData, candidate_parallel: bool) 
     {
         config.fuzzy_pairs.clear();
     }
-    config.candidate_parallel = candidate_parallel;
     Session::new(config)
 }
 
