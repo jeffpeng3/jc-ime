@@ -549,14 +549,19 @@ impl Machine {
             .join("、")
     }
 
-    /// 設定前景狀態但先不註冊；`enable` 會補上。
+    /// 設定系統前景狀態（由 `foreground_belongs_to_self()` 的結果注入）。
+    ///
+    /// `false` 時下一次 [`Self::register_missing`] 會補做反註冊；這裡沒有
+    /// sink 可以立刻呼叫 `UnregisterHotKey`。
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
 
-    /// 取得前景：標記啟用並補齊尚未註冊的組合。
+    /// 要求取得前景：只有 [`Self::set_enabled`] 已經標成 true 才補註冊。
+    ///
+    /// TSF 的 `OnSetFocus` 可能比系統前景狀態早到或晚到；`enable` 不能再
+    /// 自行把 `enabled` 設回 true，否則背景 host 會搶走別人的全域組合。
     pub fn enable(&mut self, sink: &mut dyn Sink) {
-        self.enabled = true;
         self.register_missing(sink);
     }
 
@@ -574,8 +579,12 @@ impl Machine {
     }
 
     /// 補註冊還沒成功的 id；失敗的不進 `registered`，下一次 tick 再試。
+    ///
+    /// 不是前景時反而要把還留著的註冊收掉：這樣 timer tick 就算沒收到
+    /// `OnSetFocus(false)`，背景 host 也不會繼續持有全域組合。
     pub fn register_missing(&mut self, sink: &mut dyn Sink) {
         if !self.enabled {
+            self.unregister_all(sink);
             return;
         }
         let Self {
@@ -942,8 +951,9 @@ mod win {
                 // OnSetFocus(false) 遺漏時的安全網：背景 host 不能繼續持有全域組合。
                 if self.machine.is_enabled() {
                     log::log("hotkey：tick 發現前景不是本行程，反註冊（背景不持有 global）");
+                    self.machine.set_enabled(false);
                     let Self { machine, sink, .. } = self;
-                    machine.disable(sink);
+                    machine.register_missing(sink);
                     self.log_status("tick 失去前景");
                 }
                 return;
@@ -1582,6 +1592,7 @@ mod tests {
         assert_eq!(sink.attempts, 0, "背景時只記計畫，不註冊");
         assert!(machine.registered().is_empty());
 
+        machine.set_enabled(true);
         machine.enable(&mut sink);
         let expected: Vec<(i32, String)> = default_plan()
             .iter()
@@ -1600,39 +1611,76 @@ mod tests {
         let mut machine = Machine::new();
         let mut sink = FakeSink::default();
         machine.apply(&mut sink, default_plan());
+        machine.set_enabled(true);
         machine.enable(&mut sink);
         machine.disable(&mut sink);
         assert_eq!(sink.unregistered, vec![ID_BASE, ID_BASE + 1]);
         assert!(machine.registered().is_empty());
         assert!(!machine.is_enabled());
 
+        machine.set_enabled(true);
         machine.enable(&mut sink);
         assert_eq!(machine.registered(), vec![ID_BASE, ID_BASE + 1]);
     }
 
+    /// 情境 A：TSF 要求 enable／reload，但系統前景不是自己時不能註冊。
     #[test]
-    fn foreground_state_machine_registers_unregisters_and_registers() {
+    fn background_enable_and_reload_do_not_register() {
         let mut machine = Machine::new();
         let mut sink = FakeSink::default();
         machine.apply(&mut sink, default_plan());
-        assert!(sink.registered.is_empty(), "不是前景時不註冊");
+        machine.set_enabled(false);
 
+        machine.enable(&mut sink);
+        assert_eq!(sink.attempts, 0, "背景 host 的 enable 不能 register");
+        assert!(machine.registered().is_empty());
+
+        machine.apply(&mut sink, default_plan());
+        assert_eq!(sink.attempts, 0, "背景 host 的 reload 不能 register");
+        assert!(machine.registered().is_empty());
+    }
+
+    /// 情境 B：前景 true → register；false → unregister，之後也不再 register。
+    #[test]
+    fn losing_foreground_unregisters_and_stops_registering() {
+        let mut machine = Machine::new();
+        let mut sink = FakeSink::default();
+        machine.apply(&mut sink, default_plan());
+        machine.set_enabled(true);
         machine.enable(&mut sink);
         assert_eq!(machine.registered(), vec![ID_BASE, ID_BASE + 1]);
 
-        machine.disable(&mut sink);
+        // 前景消失：tick 先用 set_enabled(false)，再靠 register_missing 收尾。
+        machine.set_enabled(false);
+        machine.register_missing(&mut sink);
         assert!(machine.registered().is_empty());
         assert_eq!(sink.unregistered, vec![ID_BASE, ID_BASE + 1]);
 
+        let attempts = sink.attempts;
         machine.enable(&mut sink);
-        assert_eq!(
-            machine.registered(),
-            vec![ID_BASE, ID_BASE + 1],
-            "再次取得前景要重新註冊"
-        );
-        assert_eq!(sink.registered.len(), 4);
+        machine.register_missing(&mut sink);
+        assert_eq!(sink.attempts, attempts, "不是前景時不能再 register");
+        assert!(machine.registered().is_empty());
     }
 
+    /// 情境 C：timer tick 發現前景已不是自己，但還持有註冊 → unregister。
+    #[test]
+    fn tick_without_foreground_unregisters_held_registration() {
+        let mut machine = Machine::new();
+        let mut sink = FakeSink::default();
+        machine.apply(&mut sink, default_plan());
+        machine.set_enabled(true);
+        machine.enable(&mut sink);
+        assert_eq!(machine.registered().len(), 2);
+
+        // 模擬 timer：沒有收到 OnSetFocus(false)，只重新問到前景=false。
+        machine.set_enabled(false);
+        machine.register_missing(&mut sink);
+        assert_eq!(sink.unregistered, vec![ID_BASE, ID_BASE + 1]);
+        assert!(machine.registered().is_empty());
+    }
+
+    /// 多 host：兩個 state 各自只有目前前景那個持有註冊。
     #[test]
     fn only_foreground_host_holds_registrations() {
         let plan = default_plan();
@@ -1646,6 +1694,7 @@ mod tests {
         host_b.apply(&mut sink_b, plan);
 
         // A 在前景：只有 A 持有。
+        host_a.set_enabled(true);
         host_a.enable(&mut sink_a);
         assert_eq!(host_a.registered(), vec![ID_BASE, ID_BASE + 1]);
         assert!(host_b.registered().is_empty());
@@ -1658,8 +1707,10 @@ mod tests {
             .expect("status b")
             .is_registered("ctrl+alt+;"));
 
-        // 切到 B：A 先放手，B 才拿到。
-        host_a.disable(&mut sink_a);
+        // 切到 B：A 的 tick 先發現前景不是自己，B 才拿到。
+        host_a.set_enabled(false);
+        host_a.register_missing(&mut sink_a);
+        host_b.set_enabled(true);
         host_b.enable(&mut sink_b);
         assert!(host_a.registered().is_empty());
         assert_eq!(host_b.registered(), vec![ID_BASE, ID_BASE + 1]);
@@ -1673,36 +1724,37 @@ mod tests {
             .is_registered("ctrl+alt+;"));
 
         // 切回 A：仍然只有前景 host 持有。
-        host_b.disable(&mut sink_b);
+        host_b.set_enabled(false);
+        host_b.register_missing(&mut sink_b);
+        host_a.set_enabled(true);
         host_a.enable(&mut sink_a);
         assert!(host_b.registered().is_empty());
         assert_eq!(host_a.registered(), vec![ID_BASE, ID_BASE + 1]);
     }
 
+    /// 背景不是前景時 shared status 也不能標成 global。
     #[test]
-    fn status_summary_reports_global_sink_and_none() {
+    fn background_host_status_is_not_registered() {
         let status = std::sync::Arc::new(std::sync::Mutex::new(RegistrationStatus::default()));
-        let mut machine = Machine::with_status(status);
-        let mut sink = FakeSink {
-            fail: vec![ID_BASE],
-            ..Default::default()
-        };
+        let mut machine = Machine::with_status(status.clone());
+        let mut sink = FakeSink::default();
         machine.apply(&mut sink, default_plan());
+        machine.set_enabled(false);
+        machine.enable(&mut sink);
         assert!(
-            machine.status_summary().contains("none（不是前景"),
-            "{}",
-            machine.status_summary()
+            !status.lock().expect("status").is_registered("ctrl+alt+;"),
+            "背景 host 不能標成 global"
         );
 
+        machine.set_enabled(true);
         machine.enable(&mut sink);
-        let summary = machine.status_summary();
-        assert!(summary.contains("ctrl+alt+;=global"), "{summary}");
-        assert!(summary.contains("ctrl+alt+'=sink"), "{summary}");
+        assert!(status.lock().expect("status").is_registered("ctrl+alt+;"));
 
-        machine.disable(&mut sink);
+        machine.set_enabled(false);
+        machine.register_missing(&mut sink);
         assert!(
-            machine.status_summary().contains("none（不是前景"),
-            "失去前景後不能再標成 global／sink"
+            !status.lock().expect("status").is_registered("ctrl+alt+;"),
+            "失去前景後 status 要清掉 global"
         );
     }
 
@@ -1711,6 +1763,7 @@ mod tests {
         let mut machine = Machine::new();
         let mut sink = FakeSink::default();
         machine.apply(&mut sink, default_plan());
+        machine.set_enabled(true);
         machine.enable(&mut sink);
         sink.registered.clear();
         let next = plan_pairs(vec![(
@@ -1734,6 +1787,7 @@ mod tests {
         machine.apply(&mut sink, default_plan());
         assert!(!machine.hotkey(&mut sink, ID_BASE), "尚未註冊時忽略");
 
+        machine.set_enabled(true);
         machine.enable(&mut sink);
         assert!(machine.hotkey(&mut sink, ID_BASE + 1));
         assert_eq!(sink.pressed, vec![default_plan()[1].chord.clone()]);
@@ -1756,6 +1810,7 @@ mod tests {
             ..Default::default()
         };
         machine.apply(&mut sink, plan);
+        machine.set_enabled(true);
         machine.enable(&mut sink);
         let registered = status.lock().expect("status").is_registered("ctrl+alt+;");
         assert!(!registered, "註冊失敗不能標成 global");
@@ -1773,6 +1828,7 @@ mod tests {
         let mut machine = Machine::with_status(status.clone());
         let mut sink = FakeSink::default();
         machine.apply(&mut sink, default_plan());
+        machine.set_enabled(true);
         machine.enable(&mut sink);
         let registered = status.lock().expect("status").is_registered("ctrl+alt+;");
         assert!(registered);
@@ -1791,6 +1847,7 @@ mod tests {
             ..Default::default()
         };
         machine.apply(&mut sink, default_plan());
+        machine.set_enabled(true);
         machine.enable(&mut sink);
         assert_eq!(sink.attempts, 2);
         assert_eq!(machine.registered(), vec![ID_BASE + 1]);
