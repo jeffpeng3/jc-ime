@@ -2547,6 +2547,11 @@ impl Session {
     /// 重建時 `base` 必須跟著釘住的字面走；否則日文後端會把 `base` 推回
     /// 舊的轉換結果，片段與候選預覽就會用錯座標。
     fn pinned_display(&self) -> Option<String> {
+        self.pinned_display_and_keys().map(|(display, _)| display)
+    }
+
+    /// 釘住的顯示字面與它覆蓋的按鍵。
+    fn pinned_display_and_keys(&self) -> Option<(String, String)> {
         let (units, _) = self.unit_override.as_ref()?;
         if !units
             .iter()
@@ -2571,7 +2576,74 @@ impl Session {
         if !current.contains(&keys) {
             return None;
         }
-        Some(units.iter().map(|unit| unit.surface.as_str()).collect())
+        Some((
+            units.iter().map(|unit| unit.surface.as_str()).collect(),
+            keys,
+        ))
+    }
+
+    /// 把釘住的字面寫回 `Composition`，讓之後的新輸入由正常重建接手。
+    ///
+    /// `unit_override` 只涵蓋已完成的字面；游標移動或新輸入讓它失效後，
+    /// 所有權仍要留在 `Composition` 的 User 標記裡，否則日文後端會把釘住
+    /// 的字重轉成別的讀音。
+    fn rebuild_pinned_composition(&mut self, display: &str, keys: &str, tail: &str) {
+        let reading = Self::ja_keys_kana(keys).unwrap_or_else(|| display.to_string());
+        let display_runes = display.chars().count();
+        let tail_runes = tail.chars().count();
+        let mut segments = vec![crate::composition::CompSegment::new(
+            0..display_runes,
+            reading.clone(),
+            reading.chars().count(),
+            crate::composition::Lang::Ja,
+            crate::composition::Owner::Auto,
+        )];
+        if tail_runes > 0 {
+            segments.push(crate::composition::CompSegment::new(
+                display_runes..display_runes + tail_runes,
+                tail.to_string(),
+                tail_runes,
+                crate::composition::Lang::Ja,
+                crate::composition::Owner::Auto,
+            ));
+        }
+        self.composition.clear();
+        self.composition
+            .replace_segments(format!("{display}{tail}"), display_runes, segments);
+        self.composition.mark_user_units(
+            crate::composition::Lang::Ja,
+            0,
+            reading.chars().count(),
+            &reading,
+            display,
+        );
+    }
+
+    /// 釘住按鍵之後、已完成的日文讀音字面。
+    ///
+    /// `keys` 是釘住字面的按鍵長度；回傳 `None` 表示切點落在一個按鍵單位
+    /// 中間，呼叫端應退回正常重建。
+    fn ja_tail_surface_after(&self, keys: usize) -> Option<String> {
+        let mut at = 0usize;
+        let mut out = String::new();
+        for (unit, raw) in self
+            .romaji
+            .units()
+            .iter()
+            .zip(self.romaji.raw_units().iter())
+        {
+            let end = at + raw.len();
+            if end <= keys {
+                at = end;
+                continue;
+            }
+            if at < keys {
+                return None;
+            }
+            out.push_str(unit.as_str());
+            at = end;
+        }
+        (at >= keys).then_some(out)
     }
 
     /// 把字面按鍵插回轉換結果的對應位置。
@@ -2636,7 +2708,15 @@ impl Session {
         // 視窗以目前游標為中心；`base` 清掉前先換算成音節格。
         let zh_anchor = if self.zh_lane { self.zh_cell() } else { 0 };
         let manual_ja = self.ja_manual_display;
-        let pinned_display = self.pinned_display();
+        // 釘住的字面是畫面唯一真相，但後面仍可能有新輸入（`わたし` + `n`
+        // 或 `わたし` + `な`）。用按鍵長度切出釘住之後的讀音接回去，不能
+        // 只留釘住字面。
+        let pinned_parts = self.pinned_display_and_keys().and_then(|(display, keys)| {
+            let current = self.romaji.raw_keys();
+            current.strip_prefix(keys.as_str())?;
+            let tail = self.ja_tail_surface_after(keys.len())?;
+            Some((display, keys, tail))
+        });
         let preserve_ja_base = manual_ja;
         if !preserve_ja_base {
             self.base.clear();
@@ -2659,14 +2739,15 @@ impl Session {
             self.literal_offset = 0;
         }
         if self.in_ja_lane() {
-            if let Some(display) = pinned_display {
-                // 使用者釘住的字面是畫面唯一真相；日文後端可能還留著舊的
-                // draft（`わtaし`），不能拿它覆蓋 `わたし`。片段直接從釘住
-                // 的字面重切，避免 byte 位移對到不同字串而產生零寬片段。
-                self.base = display;
+            if let Some((display, keys, tail)) = pinned_parts {
+                // 日文後端可能還留著舊的 draft（`わtaし`），不能拿它覆蓋
+                // `わたし`。釘住字面加上之後打進來的讀音才是完整畫面；
+                // 片段從同一份字串重切，byte 位移才不會對到別的內容。
+                self.base = format!("{display}{tail}");
                 self.segments = crate::segment::split(&self.base);
+                self.pending = self.romaji.pending().to_string();
                 if self.composition.text() != self.base {
-                    self.composition.clear();
+                    self.rebuild_pinned_composition(&display, &keys, &tail);
                 }
                 self.ja_manual_display = false;
             } else if manual_ja {

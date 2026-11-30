@@ -835,3 +835,148 @@ fn pinned_down_after_left_keeps_last_unit_only() {
     assert_segments_cover(&applied, &segs);
     shutdown(child, out);
 }
+
+fn commit(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> String {
+    let reply = press(child, output, KeyCode::Enter);
+    match reply {
+        Response::Committed { text } => text,
+        other => panic!("Enter 應回 Committed，得到 {other:?}"),
+    }
+}
+
+fn highlighted(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+) -> (usize, Vec<String>) {
+    match state(child, output) {
+        Response::State {
+            highlighted,
+            candidates,
+            ..
+        } => (highlighted, candidates),
+        other => panic!("Snapshot 應回 State，得到 {other:?}"),
+    }
+}
+
+/// 用 ↓ 移到指定候選後 Enter 套用；這是鍵盤選字路徑。
+fn apply_surface_via_down(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+    surface: &str,
+) {
+    press(child, output, KeyCode::Down);
+    for _ in 0..50 {
+        let (at, list) = highlighted(child, output);
+        if list.get(at).map(String::as_str) == Some(surface) {
+            press(child, output, KeyCode::Enter);
+            return;
+        }
+        press(child, output, KeyCode::Down);
+    }
+    panic!("↓ 找不到候選 {surface}");
+}
+
+/// 15：選完 `わたし` 後打 `n`，送出必須包含 `n`。
+#[test]
+fn pinned_watashi_then_n_commits_n() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+    let seen = type_text(&mut child, &mut out, "n");
+    assert_eq!(seen.last().map(|(_, text)| text.as_str()), Some("わたしn"));
+    assert_eq!(commit(&mut child, &mut out), "わたしn");
+    shutdown(child, out);
+}
+
+/// 16：用 ↓ 套用 `わたし` 後打 `n`，送出同樣要是 `わたしn`。
+#[test]
+fn pinned_watashi_applied_with_down_then_n_commits_n() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    apply_surface_via_down(&mut child, &mut out, "わたし");
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+    let seen = type_text(&mut child, &mut out, "n");
+    assert_eq!(seen.last().map(|(_, text)| text.as_str()), Some("わたしn"));
+    assert_eq!(commit(&mut child, &mut out), "わたしn");
+    shutdown(child, out);
+}
+
+/// 17：選回 raw `ta`（わtaし）後打 `n`，不能吞掉 `n`。
+#[test]
+fn pinned_raw_ta_then_n_commits_n() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "ta");
+    assert_eq!(preedit(&mut child, &mut out), "わtaし");
+    let seen = type_text(&mut child, &mut out, "n");
+    assert_eq!(seen.last().map(|(_, text)| text.as_str()), Some("わtaしn"));
+    assert_eq!(commit(&mut child, &mut out), "わtaしn");
+    shutdown(child, out);
+}
+
+/// 18：`橘` 釘住後打 `n`，送出必須是 `橘n`。
+#[test]
+fn pinned_tachibana_kanji_then_n_commits_n() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "tachibana");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "たちばな");
+    assert_eq!(preedit(&mut child, &mut out), "たちばな");
+    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    assert_eq!(cursor(&mut child, &mut out), 0, "游標停在 た");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "橘");
+    assert_eq!(preedit(&mut child, &mut out), "橘");
+    let seen = type_text(&mut child, &mut out, "n");
+    assert_eq!(seen.last().map(|(_, text)| text.as_str()), Some("橘n"));
+    assert_eq!(commit(&mut child, &mut out), "橘n");
+    shutdown(child, out);
+}
+
+/// 19：釘住 `た` 後打 `n`，釘住的字不能被還原成 raw `ta`，`n` 也不能掉。
+#[test]
+fn pinned_ta_then_n_commits_n() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "ta");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "た");
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+    let seen = type_text(&mut child, &mut out, "n");
+    assert_eq!(seen.last().map(|(_, text)| text.as_str()), Some("わたしn"));
+    assert_eq!(commit(&mut child, &mut out), "わたしn");
+    shutdown(child, out);
+}

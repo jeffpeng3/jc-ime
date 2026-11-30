@@ -1610,7 +1610,7 @@ impl Session {
     }
 
     /// 把羅馬字 keys 還原成かな；按鍵還沒打完時回 `None`。
-    fn ja_keys_kana(keys: &str) -> Option<String> {
+    pub(super) fn ja_keys_kana(keys: &str) -> Option<String> {
         if keys.is_empty() || !keys.chars().all(|ch| ch.is_ascii_alphabetic()) {
             return None;
         }
