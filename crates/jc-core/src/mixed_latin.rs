@@ -608,8 +608,15 @@ fn compute_cell(
             continue;
         }
         let mut piece = opts.en_word_cost;
-        if known && lexicon.english_weight(&word) >= opts.en_common_weight {
-            piece += opts.en_common_bonus;
+        if known {
+            if start == run_start && j == run_end && lexicon.english_weight(&word) >= 50.0 {
+                // 整個小寫 run 就是常見英文單字（`case`、`hello`）時優先
+                // 保持英文；`ca`＋`se` 這種較短的かな切分不能贏過它。
+                // 低頻借詞（`kanji` 權重 40）仍照原本走完整羅馬字。
+                piece += 20;
+            } else if lexicon.english_weight(&word) >= opts.en_common_weight {
+                piece += opts.en_common_bonus;
+            }
         }
         if fallback_word {
             piece -= 5;
