@@ -19,11 +19,18 @@
 //! <left> <right> <up> <down> <home> <end> <pgup> <pgdn>
 //! <enter> <esc> <bs> <del> <tab> <shift-tab> <space>
 //! <convert> <nonconvert> <f1>..<f24> <select:N> <idle> <commit>
+//! <left-ratio:1/3> <left-ratio:1/2> <left-tail:1>
 //! ```
 //!
 //! `<select:N>` 的 N 從 0 起算；`<idle>` 送 `Request::Idle`，`<commit>` 送
 //! `Request::Commit`。`<idle>`／`<commit>` 不是按鍵，但一樣輸出狀態行，讓
 //! 差異工具看得到停頓轉換與提交的結果。
+//!
+//! 位置 token 在執行時用左右鍵探測目前組字的 unit 邊界：`<left-ratio:A/B>`
+//! 移到 `floor(U*A/B)` 個 unit 之後，`<left-tail:N>` 移到 `U-N`，U 是探測
+//! 到的可見 unit 數。協定的 `segments` 是腳本分段，可能少於 unit，因此只在
+//! 完全探測不到移動時當後備。位置 token 只輸出最後一行，不把內部探測的
+//! 左右鍵混進逐鍵輸出。
 //!
 //! 多個案例共用同一個引擎行程；每個案例開始前送 `ResetPersonal`，清掉個人
 //! 學習並重建空 session，讓案例互不影響。引擎路徑由 `JC_ENGINE_BIN` 決定，
@@ -46,12 +53,21 @@ use jc_proto::message::{read_message, write_message};
 use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
 use serde::Serialize;
 
+/// 位置 token 的目標；實際 cursor 由執行時探測到的 unit 邊界決定。
+enum Position {
+    /// 目標 unit 索引 `floor(U * numerator / denominator)`。
+    Ratio(u64, u64),
+    /// 目標 unit 索引 `U - count`。
+    Tail(u64),
+}
+
 /// 一個 script token 對應的協定動作。
 enum Event {
     Key(Key, String),
     Select(usize, String),
     Idle(String),
     Commit(String),
+    Position(Position, String),
 }
 
 impl Event {
@@ -60,7 +76,8 @@ impl Event {
             Self::Key(_, label)
             | Self::Select(_, label)
             | Self::Idle(label)
-            | Self::Commit(label) => label,
+            | Self::Commit(label)
+            | Self::Position(_, label) => label,
         }
     }
 }
@@ -285,6 +302,33 @@ fn parse_named(name: &str, line: usize) -> Result<Event> {
     if lower == "select" {
         return Ok(Event::Select(0, "<select:0>".to_string()));
     }
+    if let Some(rest) = lower.strip_prefix("left-ratio:") {
+        let (numerator, denominator) = rest
+            .split_once('/')
+            .with_context(|| format!("第 {line} 行 <left-ratio:...> 需要 A/B：{name:?}"))?;
+        let numerator: u64 = numerator
+            .parse()
+            .with_context(|| format!("第 {line} 行 <left-ratio:...> 分子不是整數：{name:?}"))?;
+        let denominator: u64 = denominator
+            .parse()
+            .with_context(|| format!("第 {line} 行 <left-ratio:...> 分母不是整數：{name:?}"))?;
+        if denominator == 0 {
+            bail!("第 {line} 行 <left-ratio:...> 分母不能是 0");
+        }
+        return Ok(Event::Position(
+            Position::Ratio(numerator, denominator),
+            format!("<left-ratio:{numerator}/{denominator}>"),
+        ));
+    }
+    if let Some(rest) = lower.strip_prefix("left-tail:") {
+        let count: u64 = rest
+            .parse()
+            .with_context(|| format!("第 {line} 行 <left-tail:...> 不是整數：{name:?}"))?;
+        return Ok(Event::Position(
+            Position::Tail(count),
+            format!("<left-tail:{count}>"),
+        ));
+    }
     if let Some(rest) = lower.strip_prefix('f') {
         if let Ok(number) = rest.parse::<u8>() {
             if (1..=24).contains(&number) {
@@ -296,6 +340,30 @@ fn parse_named(name: &str, line: usize) -> Result<Event> {
         }
     }
     bail!("第 {line} 行不認得的角括號 token：<{name}>")
+}
+
+struct StateView {
+    preedit: String,
+    cursor: usize,
+    segments: Vec<jc_proto::SegmentInfo>,
+}
+
+impl StateView {
+    fn from_response(response: Response) -> Result<Self> {
+        match response {
+            Response::State {
+                preedit,
+                cursor_rune,
+                segments,
+                ..
+            } => Ok(Self {
+                preedit,
+                cursor: cursor_rune,
+                segments,
+            }),
+            other => bail!("需要 State，得到 {other:?}"),
+        }
+    }
 }
 
 struct Engine {
@@ -353,11 +421,16 @@ impl Engine {
 
     /// 送出一個 script 動作；若引擎直接提交，補一次 Snapshot 取得提交後狀態。
     fn send(&mut self, event: &Event) -> Result<KeyRecord> {
+        if let Event::Position(position, label) = event {
+            let view = self.move_to_position(position)?;
+            return Ok(record_from_view(label, view));
+        }
         let request = match event {
             Event::Key(key, _) => Request::Key { key: *key },
             Event::Select(index, _) => Request::Select { index: *index },
             Event::Idle(_) => Request::Idle { session: 0 },
             Event::Commit(_) => Request::Commit,
+            Event::Position(..) => unreachable!("Position 已在上面處理"),
         };
         let response = self.call(&request)?;
         let (record, committed) = match response {
@@ -404,6 +477,98 @@ impl Engine {
         })
     }
 
+    fn snapshot_view(&mut self) -> Result<StateView> {
+        StateView::from_response(self.call(&Request::Snapshot)?)
+    }
+
+    fn press_view(&mut self, code: KeyCode) -> Result<StateView> {
+        let key = Key::new(code, None, false);
+        StateView::from_response(self.call(&Request::Key { key })?)
+    }
+
+    /// 把游標移到目前可見 unit 的指定比例／尾端位置。
+    ///
+    /// 協定的 `segments` 是腳本分段，不保證等於顯示 unit（例如 0.1.40 的
+    /// `kyouhaiitenki` 只有 3 個 segment，實際有 5 個 unit）。因此先用左右鍵
+    /// 走完整段組字，記錄游標停得住的每一個 unit 邊界，再依邊界數算目標；
+    /// 完全探測不到移動時才退回 `segments` 數／preedit rune 數。
+    fn move_to_position(&mut self, position: &Position) -> Result<StateView> {
+        let start = self.snapshot_view()?;
+        let mut cursor = start.cursor;
+        let mut boundaries = vec![cursor];
+
+        let mut stalled = 0;
+        for _ in 0..64 {
+            if cursor == 0 {
+                break;
+            }
+            let view = self.press_view(KeyCode::ArrowLeft)?;
+            if view.cursor == cursor {
+                stalled += 1;
+                if stalled >= 2 {
+                    break;
+                }
+            } else {
+                stalled = 0;
+                cursor = view.cursor;
+                boundaries.push(cursor);
+            }
+        }
+
+        stalled = 0;
+        for _ in 0..64 {
+            let view = self.press_view(KeyCode::ArrowRight)?;
+            if view.cursor == cursor {
+                stalled += 1;
+                if stalled >= 2 {
+                    break;
+                }
+            } else {
+                stalled = 0;
+                cursor = view.cursor;
+                boundaries.push(cursor);
+            }
+        }
+
+        boundaries.sort_unstable();
+        boundaries.dedup();
+        let detected = boundaries.len().saturating_sub(1);
+        let fallback = if start.segments.is_empty() {
+            start.preedit.chars().count()
+        } else {
+            start.segments.len()
+        };
+        let units = if detected > 0 { detected } else { fallback };
+        let mut index = match position {
+            Position::Ratio(numerator, denominator) => {
+                ((units as u128 * u128::from(*numerator)) / u128::from(*denominator)) as usize
+            }
+            Position::Tail(count) => units.saturating_sub(*count as usize),
+        };
+        if units > 0 {
+            index = index.min(units - 1);
+        } else {
+            index = 0;
+        }
+        let target = boundaries.get(index).copied().unwrap_or(0);
+
+        // 探測後游標在結尾；left 回目標 unit 的起點。
+        stalled = 0;
+        while cursor > target {
+            let view = self.press_view(KeyCode::ArrowLeft)?;
+            if view.cursor == cursor {
+                stalled += 1;
+                if stalled >= 2 {
+                    break;
+                }
+            } else {
+                stalled = 0;
+                cursor = view.cursor;
+            }
+        }
+        self.snapshot_view()
+    }
+
     fn shutdown(mut self) -> Result<()> {
         // Shutdown 的回應是提交後的空快照；這裡只要求行程正常結束。
         let _ = self.call(&Request::Shutdown)?;
@@ -422,6 +587,10 @@ impl Drop for Engine {
         }
         let _ = self.child.wait();
     }
+}
+
+fn record_from_view(key: &str, view: StateView) -> KeyRecord {
+    record_from_state(key, view.preedit, view.cursor, &view.segments)
 }
 
 fn record_from_state(

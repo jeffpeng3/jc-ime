@@ -67,6 +67,16 @@ fn known_token(token: &str) -> bool {
     if let Some(rest) = name.strip_prefix("select:") {
         return rest.parse::<usize>().is_ok();
     }
+    if let Some(rest) = name.strip_prefix("left-ratio:") {
+        let Some((numerator, denominator)) = rest.split_once('/') else {
+            return false;
+        };
+        return numerator.parse::<u64>().is_ok()
+            && denominator.parse::<u64>().is_ok_and(|value| value > 0);
+    }
+    if let Some(rest) = name.strip_prefix("left-tail:") {
+        return rest.parse::<u64>().is_ok();
+    }
     if let Some(rest) = name.strip_prefix('f') {
         return rest
             .parse::<u8>()
@@ -122,28 +132,32 @@ fn required_japanese_phrases_are_present() {
 }
 
 #[test]
-fn japanese_insert_cases_cover_both_cursor_routes() {
+fn japanese_insert_cases_cover_ratio_tail_and_start_positions() {
     let cases = cases();
     let count = cases
         .iter()
         .filter(|(name, _)| name.starts_with("ja-insert-"))
         .count();
-    assert_eq!(
-        count, 70,
-        "插入案例應為 7 句 x (3 位置 x 3 字串 + Home/Right)"
-    );
+    assert_eq!(count, 70, "插入案例應為 7 句 x (3 位置 x 3 字串 + 開頭)");
     for (name, keys) in cases {
-        if name.starts_with("ja-insert-") {
-            let cursor = if name.contains("-home-") {
-                "<home> <right>"
-            } else {
-                "<left>"
-            };
-            assert!(
-                keys.contains(cursor),
-                "{name} 沒有用 {cursor} 移動游標：{keys}"
-            );
+        if !name.starts_with("ja-insert-") {
+            continue;
         }
+        let position = if name.contains("-p33-") {
+            "<left-ratio:1/3>"
+        } else if name.contains("-p50-") {
+            "<left-ratio:1/2>"
+        } else if name.contains("-ptail-") {
+            "<left-tail:1>"
+        } else if name.contains("-start-") {
+            "<left-ratio:0/1>"
+        } else {
+            panic!("{name} 沒有可辨認的位置")
+        };
+        assert!(
+            keys.contains(position),
+            "{name} 沒有用 {position} 移動游標：{keys}"
+        );
     }
 }
 
@@ -224,11 +238,12 @@ fn english_and_special_keys_are_present() {
         "<f8>",
         "<esc>",
         "<enter>",
-        "<left>",
         "<right>",
         "<down>",
-        "<home>",
-        "<end>",
+        "<left-ratio:1/3>",
+        "<left-ratio:1/2>",
+        "<left-tail:1>",
+        "<left-ratio:0/1>",
     ] {
         assert!(all.contains(token), "語料沒有用到 {token}");
     }

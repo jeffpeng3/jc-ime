@@ -14,10 +14,17 @@
 #   <idle>       Request::Idle（日文 live 轉換的停頓）
 #   <commit>     Request::Commit
 #
-# 中間插入／刪除以「按鍵字元數」定位：先送完整字串，再送 <left> 移到
-# 1/3、1/2、尾端前 1 個字元的位置。實際畫面可能已合成較少的 unit，
-# 這個差異正是 compose-* 要觀察的對象。
+# 位置 token（由 replay 在執行時決定 cursor）：
+#   <left-ratio:A/B>  目標是 floor(U*A/B) 個 unit 之後，U 是當下可見 unit 數
+#   <left-tail:N>     目標是 U-N 個 unit 之後
 #
+# U 不用按鍵數猜：replay 先送 <left>/<right> 探測游標停得住的 unit 邊界，
+# 再移到目標邊界。協定的 segments 是腳本分段，可能比 unit 少（例如
+# kyouhaiitenki 只有 3 個 segment、實際 5 個 unit），所以只當探測不到移動
+# 時的後備；segments 也空時才退回 preedit 的 rune 數。
+# 位置 token 只輸出一行最後狀態，不把內部探測的左右鍵混進逐鍵輸出。
+#
+# 中間插入／刪除先送完整字串，再用位置 token 移到 1/3、1/2、尾端前 1。
 # 每個案例由 replay 用新的 session 與空的個人學習資料執行。
 
 # ---- 純日文 ----
@@ -30,143 +37,143 @@ ja-basic-kitte | kitte
 ja-basic-ryokou | ryokou
 
 # ---- 日文中間插入：位置 x 插入字串 ----
-ja-insert-watashi-p33-ka | watashi <left> <left> <left> <left> <left> ka
-ja-insert-watashi-p33-na | watashi <left> <left> <left> <left> <left> na
-ja-insert-watashi-p33-desu | watashi <left> <left> <left> <left> <left> desu
-ja-insert-watashi-p50-ka | watashi <left> <left> <left> <left> ka
-ja-insert-watashi-p50-na | watashi <left> <left> <left> <left> na
-ja-insert-watashi-p50-desu | watashi <left> <left> <left> <left> desu
-ja-insert-watashi-ptail-ka | watashi <left> ka
-ja-insert-watashi-ptail-na | watashi <left> na
-ja-insert-watashi-ptail-desu | watashi <left> desu
-ja-insert-kyouhaiitenki-p33-ka | kyouhaiitenki <left> <left> <left> <left> <left> <left> <left> <left> <left> ka
-ja-insert-kyouhaiitenki-p33-na | kyouhaiitenki <left> <left> <left> <left> <left> <left> <left> <left> <left> na
-ja-insert-kyouhaiitenki-p33-desu | kyouhaiitenki <left> <left> <left> <left> <left> <left> <left> <left> <left> desu
-ja-insert-kyouhaiitenki-p50-ka | kyouhaiitenki <left> <left> <left> <left> <left> <left> <left> ka
-ja-insert-kyouhaiitenki-p50-na | kyouhaiitenki <left> <left> <left> <left> <left> <left> <left> na
-ja-insert-kyouhaiitenki-p50-desu | kyouhaiitenki <left> <left> <left> <left> <left> <left> <left> desu
-ja-insert-kyouhaiitenki-ptail-ka | kyouhaiitenki <left> ka
-ja-insert-kyouhaiitenki-ptail-na | kyouhaiitenki <left> na
-ja-insert-kyouhaiitenki-ptail-desu | kyouhaiitenki <left> desu
-ja-insert-tachibana-p33-ka | tachibana <left> <left> <left> <left> <left> <left> ka
-ja-insert-tachibana-p33-na | tachibana <left> <left> <left> <left> <left> <left> na
-ja-insert-tachibana-p33-desu | tachibana <left> <left> <left> <left> <left> <left> desu
-ja-insert-tachibana-p50-ka | tachibana <left> <left> <left> <left> <left> ka
-ja-insert-tachibana-p50-na | tachibana <left> <left> <left> <left> <left> na
-ja-insert-tachibana-p50-desu | tachibana <left> <left> <left> <left> <left> desu
-ja-insert-tachibana-ptail-ka | tachibana <left> ka
-ja-insert-tachibana-ptail-na | tachibana <left> na
-ja-insert-tachibana-ptail-desu | tachibana <left> desu
-ja-insert-gakkou-p33-ka | gakkou <left> <left> <left> <left> ka
-ja-insert-gakkou-p33-na | gakkou <left> <left> <left> <left> na
-ja-insert-gakkou-p33-desu | gakkou <left> <left> <left> <left> desu
-ja-insert-gakkou-p50-ka | gakkou <left> <left> <left> ka
-ja-insert-gakkou-p50-na | gakkou <left> <left> <left> na
-ja-insert-gakkou-p50-desu | gakkou <left> <left> <left> desu
-ja-insert-gakkou-ptail-ka | gakkou <left> ka
-ja-insert-gakkou-ptail-na | gakkou <left> na
-ja-insert-gakkou-ptail-desu | gakkou <left> desu
-ja-insert-shinbun-p33-ka | shinbun <left> <left> <left> <left> <left> ka
-ja-insert-shinbun-p33-na | shinbun <left> <left> <left> <left> <left> na
-ja-insert-shinbun-p33-desu | shinbun <left> <left> <left> <left> <left> desu
-ja-insert-shinbun-p50-ka | shinbun <left> <left> <left> <left> ka
-ja-insert-shinbun-p50-na | shinbun <left> <left> <left> <left> na
-ja-insert-shinbun-p50-desu | shinbun <left> <left> <left> <left> desu
-ja-insert-shinbun-ptail-ka | shinbun <left> ka
-ja-insert-shinbun-ptail-na | shinbun <left> na
-ja-insert-shinbun-ptail-desu | shinbun <left> desu
-ja-insert-kitte-p33-ka | kitte <left> <left> <left> <left> ka
-ja-insert-kitte-p33-na | kitte <left> <left> <left> <left> na
-ja-insert-kitte-p33-desu | kitte <left> <left> <left> <left> desu
-ja-insert-kitte-p50-ka | kitte <left> <left> <left> ka
-ja-insert-kitte-p50-na | kitte <left> <left> <left> na
-ja-insert-kitte-p50-desu | kitte <left> <left> <left> desu
-ja-insert-kitte-ptail-ka | kitte <left> ka
-ja-insert-kitte-ptail-na | kitte <left> na
-ja-insert-kitte-ptail-desu | kitte <left> desu
-ja-insert-ryokou-p33-ka | ryokou <left> <left> <left> <left> ka
-ja-insert-ryokou-p33-na | ryokou <left> <left> <left> <left> na
-ja-insert-ryokou-p33-desu | ryokou <left> <left> <left> <left> desu
-ja-insert-ryokou-p50-ka | ryokou <left> <left> <left> ka
-ja-insert-ryokou-p50-na | ryokou <left> <left> <left> na
-ja-insert-ryokou-p50-desu | ryokou <left> <left> <left> desu
-ja-insert-ryokou-ptail-ka | ryokou <left> ka
-ja-insert-ryokou-ptail-na | ryokou <left> na
-ja-insert-ryokou-ptail-desu | ryokou <left> desu
+ja-insert-watashi-p33-ka | watashi <left-ratio:1/3> ka
+ja-insert-watashi-p33-na | watashi <left-ratio:1/3> na
+ja-insert-watashi-p33-desu | watashi <left-ratio:1/3> desu
+ja-insert-watashi-p50-ka | watashi <left-ratio:1/2> ka
+ja-insert-watashi-p50-na | watashi <left-ratio:1/2> na
+ja-insert-watashi-p50-desu | watashi <left-ratio:1/2> desu
+ja-insert-watashi-ptail-ka | watashi <left-tail:1> ka
+ja-insert-watashi-ptail-na | watashi <left-tail:1> na
+ja-insert-watashi-ptail-desu | watashi <left-tail:1> desu
+ja-insert-kyouhaiitenki-p33-ka | kyouhaiitenki <left-ratio:1/3> ka
+ja-insert-kyouhaiitenki-p33-na | kyouhaiitenki <left-ratio:1/3> na
+ja-insert-kyouhaiitenki-p33-desu | kyouhaiitenki <left-ratio:1/3> desu
+ja-insert-kyouhaiitenki-p50-ka | kyouhaiitenki <left-ratio:1/2> ka
+ja-insert-kyouhaiitenki-p50-na | kyouhaiitenki <left-ratio:1/2> na
+ja-insert-kyouhaiitenki-p50-desu | kyouhaiitenki <left-ratio:1/2> desu
+ja-insert-kyouhaiitenki-ptail-ka | kyouhaiitenki <left-tail:1> ka
+ja-insert-kyouhaiitenki-ptail-na | kyouhaiitenki <left-tail:1> na
+ja-insert-kyouhaiitenki-ptail-desu | kyouhaiitenki <left-tail:1> desu
+ja-insert-tachibana-p33-ka | tachibana <left-ratio:1/3> ka
+ja-insert-tachibana-p33-na | tachibana <left-ratio:1/3> na
+ja-insert-tachibana-p33-desu | tachibana <left-ratio:1/3> desu
+ja-insert-tachibana-p50-ka | tachibana <left-ratio:1/2> ka
+ja-insert-tachibana-p50-na | tachibana <left-ratio:1/2> na
+ja-insert-tachibana-p50-desu | tachibana <left-ratio:1/2> desu
+ja-insert-tachibana-ptail-ka | tachibana <left-tail:1> ka
+ja-insert-tachibana-ptail-na | tachibana <left-tail:1> na
+ja-insert-tachibana-ptail-desu | tachibana <left-tail:1> desu
+ja-insert-gakkou-p33-ka | gakkou <left-ratio:1/3> ka
+ja-insert-gakkou-p33-na | gakkou <left-ratio:1/3> na
+ja-insert-gakkou-p33-desu | gakkou <left-ratio:1/3> desu
+ja-insert-gakkou-p50-ka | gakkou <left-ratio:1/2> ka
+ja-insert-gakkou-p50-na | gakkou <left-ratio:1/2> na
+ja-insert-gakkou-p50-desu | gakkou <left-ratio:1/2> desu
+ja-insert-gakkou-ptail-ka | gakkou <left-tail:1> ka
+ja-insert-gakkou-ptail-na | gakkou <left-tail:1> na
+ja-insert-gakkou-ptail-desu | gakkou <left-tail:1> desu
+ja-insert-shinbun-p33-ka | shinbun <left-ratio:1/3> ka
+ja-insert-shinbun-p33-na | shinbun <left-ratio:1/3> na
+ja-insert-shinbun-p33-desu | shinbun <left-ratio:1/3> desu
+ja-insert-shinbun-p50-ka | shinbun <left-ratio:1/2> ka
+ja-insert-shinbun-p50-na | shinbun <left-ratio:1/2> na
+ja-insert-shinbun-p50-desu | shinbun <left-ratio:1/2> desu
+ja-insert-shinbun-ptail-ka | shinbun <left-tail:1> ka
+ja-insert-shinbun-ptail-na | shinbun <left-tail:1> na
+ja-insert-shinbun-ptail-desu | shinbun <left-tail:1> desu
+ja-insert-kitte-p33-ka | kitte <left-ratio:1/3> ka
+ja-insert-kitte-p33-na | kitte <left-ratio:1/3> na
+ja-insert-kitte-p33-desu | kitte <left-ratio:1/3> desu
+ja-insert-kitte-p50-ka | kitte <left-ratio:1/2> ka
+ja-insert-kitte-p50-na | kitte <left-ratio:1/2> na
+ja-insert-kitte-p50-desu | kitte <left-ratio:1/2> desu
+ja-insert-kitte-ptail-ka | kitte <left-tail:1> ka
+ja-insert-kitte-ptail-na | kitte <left-tail:1> na
+ja-insert-kitte-ptail-desu | kitte <left-tail:1> desu
+ja-insert-ryokou-p33-ka | ryokou <left-ratio:1/3> ka
+ja-insert-ryokou-p33-na | ryokou <left-ratio:1/3> na
+ja-insert-ryokou-p33-desu | ryokou <left-ratio:1/3> desu
+ja-insert-ryokou-p50-ka | ryokou <left-ratio:1/2> ka
+ja-insert-ryokou-p50-na | ryokou <left-ratio:1/2> na
+ja-insert-ryokou-p50-desu | ryokou <left-ratio:1/2> desu
+ja-insert-ryokou-ptail-ka | ryokou <left-tail:1> ka
+ja-insert-ryokou-ptail-na | ryokou <left-tail:1> na
+ja-insert-ryokou-ptail-desu | ryokou <left-tail:1> desu
 
-# ---- 用 Home/Right 移到定點再插入（另一種游標路徑）----
-ja-insert-home-watashi | watashi <home> <right> <right> ka
-ja-insert-home-kyouhaiitenki | kyouhaiitenki <home> <right> <right> <right> <right> ka
-ja-insert-home-tachibana | tachibana <home> <right> <right> <right> ka
-ja-insert-home-gakkou | gakkou <home> <right> <right> ka
-ja-insert-home-shinbun | shinbun <home> <right> <right> ka
-ja-insert-home-kitte | kitte <home> <right> ka
-ja-insert-home-ryokou | ryokou <home> <right> <right> ka
+# ---- 移到開頭再插入（<home> 在引擎是 PassThrough，不用它移動組字游標）----
+ja-insert-start-watashi | watashi <left-ratio:0/1> ka
+ja-insert-start-kyouhaiitenki | kyouhaiitenki <left-ratio:0/1> ka
+ja-insert-start-tachibana | tachibana <left-ratio:0/1> ka
+ja-insert-start-gakkou | gakkou <left-ratio:0/1> ka
+ja-insert-start-shinbun | shinbun <left-ratio:0/1> ka
+ja-insert-start-kitte | kitte <left-ratio:0/1> ka
+ja-insert-start-ryokou | ryokou <left-ratio:0/1> ka
 
 # ---- 日文中間刪除：位置 x Backspace 1..3 次 ----
-ja-delete-watashi-p33-bs1 | watashi <left> <left> <left> <left> <left> <bs>
-ja-delete-watashi-p33-bs2 | watashi <left> <left> <left> <left> <left> <bs> <bs>
-ja-delete-watashi-p33-bs3 | watashi <left> <left> <left> <left> <left> <bs> <bs> <bs>
-ja-delete-watashi-p50-bs1 | watashi <left> <left> <left> <left> <bs>
-ja-delete-watashi-p50-bs2 | watashi <left> <left> <left> <left> <bs> <bs>
-ja-delete-watashi-p50-bs3 | watashi <left> <left> <left> <left> <bs> <bs> <bs>
-ja-delete-watashi-ptail-bs1 | watashi <left> <bs>
-ja-delete-watashi-ptail-bs2 | watashi <left> <bs> <bs>
-ja-delete-watashi-ptail-bs3 | watashi <left> <bs> <bs> <bs>
-ja-delete-kyouhaiitenki-p33-bs1 | kyouhaiitenki <left> <left> <left> <left> <left> <left> <left> <left> <left> <bs>
-ja-delete-kyouhaiitenki-p33-bs2 | kyouhaiitenki <left> <left> <left> <left> <left> <left> <left> <left> <left> <bs> <bs>
-ja-delete-kyouhaiitenki-p33-bs3 | kyouhaiitenki <left> <left> <left> <left> <left> <left> <left> <left> <left> <bs> <bs> <bs>
-ja-delete-kyouhaiitenki-p50-bs1 | kyouhaiitenki <left> <left> <left> <left> <left> <left> <left> <bs>
-ja-delete-kyouhaiitenki-p50-bs2 | kyouhaiitenki <left> <left> <left> <left> <left> <left> <left> <bs> <bs>
-ja-delete-kyouhaiitenki-p50-bs3 | kyouhaiitenki <left> <left> <left> <left> <left> <left> <left> <bs> <bs> <bs>
-ja-delete-kyouhaiitenki-ptail-bs1 | kyouhaiitenki <left> <bs>
-ja-delete-kyouhaiitenki-ptail-bs2 | kyouhaiitenki <left> <bs> <bs>
-ja-delete-kyouhaiitenki-ptail-bs3 | kyouhaiitenki <left> <bs> <bs> <bs>
-ja-delete-tachibana-p33-bs1 | tachibana <left> <left> <left> <left> <left> <left> <bs>
-ja-delete-tachibana-p33-bs2 | tachibana <left> <left> <left> <left> <left> <left> <bs> <bs>
-ja-delete-tachibana-p33-bs3 | tachibana <left> <left> <left> <left> <left> <left> <bs> <bs> <bs>
-ja-delete-tachibana-p50-bs1 | tachibana <left> <left> <left> <left> <left> <bs>
-ja-delete-tachibana-p50-bs2 | tachibana <left> <left> <left> <left> <left> <bs> <bs>
-ja-delete-tachibana-p50-bs3 | tachibana <left> <left> <left> <left> <left> <bs> <bs> <bs>
-ja-delete-tachibana-ptail-bs1 | tachibana <left> <bs>
-ja-delete-tachibana-ptail-bs2 | tachibana <left> <bs> <bs>
-ja-delete-tachibana-ptail-bs3 | tachibana <left> <bs> <bs> <bs>
-ja-delete-gakkou-p33-bs1 | gakkou <left> <left> <left> <left> <bs>
-ja-delete-gakkou-p33-bs2 | gakkou <left> <left> <left> <left> <bs> <bs>
-ja-delete-gakkou-p33-bs3 | gakkou <left> <left> <left> <left> <bs> <bs> <bs>
-ja-delete-gakkou-p50-bs1 | gakkou <left> <left> <left> <bs>
-ja-delete-gakkou-p50-bs2 | gakkou <left> <left> <left> <bs> <bs>
-ja-delete-gakkou-p50-bs3 | gakkou <left> <left> <left> <bs> <bs> <bs>
-ja-delete-gakkou-ptail-bs1 | gakkou <left> <bs>
-ja-delete-gakkou-ptail-bs2 | gakkou <left> <bs> <bs>
-ja-delete-gakkou-ptail-bs3 | gakkou <left> <bs> <bs> <bs>
-ja-delete-shinbun-p33-bs1 | shinbun <left> <left> <left> <left> <left> <bs>
-ja-delete-shinbun-p33-bs2 | shinbun <left> <left> <left> <left> <left> <bs> <bs>
-ja-delete-shinbun-p33-bs3 | shinbun <left> <left> <left> <left> <left> <bs> <bs> <bs>
-ja-delete-shinbun-p50-bs1 | shinbun <left> <left> <left> <left> <bs>
-ja-delete-shinbun-p50-bs2 | shinbun <left> <left> <left> <left> <bs> <bs>
-ja-delete-shinbun-p50-bs3 | shinbun <left> <left> <left> <left> <bs> <bs> <bs>
-ja-delete-shinbun-ptail-bs1 | shinbun <left> <bs>
-ja-delete-shinbun-ptail-bs2 | shinbun <left> <bs> <bs>
-ja-delete-shinbun-ptail-bs3 | shinbun <left> <bs> <bs> <bs>
-ja-delete-kitte-p33-bs1 | kitte <left> <left> <left> <left> <bs>
-ja-delete-kitte-p33-bs2 | kitte <left> <left> <left> <left> <bs> <bs>
-ja-delete-kitte-p33-bs3 | kitte <left> <left> <left> <left> <bs> <bs> <bs>
-ja-delete-kitte-p50-bs1 | kitte <left> <left> <left> <bs>
-ja-delete-kitte-p50-bs2 | kitte <left> <left> <left> <bs> <bs>
-ja-delete-kitte-p50-bs3 | kitte <left> <left> <left> <bs> <bs> <bs>
-ja-delete-kitte-ptail-bs1 | kitte <left> <bs>
-ja-delete-kitte-ptail-bs2 | kitte <left> <bs> <bs>
-ja-delete-kitte-ptail-bs3 | kitte <left> <bs> <bs> <bs>
-ja-delete-ryokou-p33-bs1 | ryokou <left> <left> <left> <left> <bs>
-ja-delete-ryokou-p33-bs2 | ryokou <left> <left> <left> <left> <bs> <bs>
-ja-delete-ryokou-p33-bs3 | ryokou <left> <left> <left> <left> <bs> <bs> <bs>
-ja-delete-ryokou-p50-bs1 | ryokou <left> <left> <left> <bs>
-ja-delete-ryokou-p50-bs2 | ryokou <left> <left> <left> <bs> <bs>
-ja-delete-ryokou-p50-bs3 | ryokou <left> <left> <left> <bs> <bs> <bs>
-ja-delete-ryokou-ptail-bs1 | ryokou <left> <bs>
-ja-delete-ryokou-ptail-bs2 | ryokou <left> <bs> <bs>
-ja-delete-ryokou-ptail-bs3 | ryokou <left> <bs> <bs> <bs>
+ja-delete-watashi-p33-bs1 | watashi <left-ratio:1/3> <bs>
+ja-delete-watashi-p33-bs2 | watashi <left-ratio:1/3> <bs> <bs>
+ja-delete-watashi-p33-bs3 | watashi <left-ratio:1/3> <bs> <bs> <bs>
+ja-delete-watashi-p50-bs1 | watashi <left-ratio:1/2> <bs>
+ja-delete-watashi-p50-bs2 | watashi <left-ratio:1/2> <bs> <bs>
+ja-delete-watashi-p50-bs3 | watashi <left-ratio:1/2> <bs> <bs> <bs>
+ja-delete-watashi-ptail-bs1 | watashi <left-tail:1> <bs>
+ja-delete-watashi-ptail-bs2 | watashi <left-tail:1> <bs> <bs>
+ja-delete-watashi-ptail-bs3 | watashi <left-tail:1> <bs> <bs> <bs>
+ja-delete-kyouhaiitenki-p33-bs1 | kyouhaiitenki <left-ratio:1/3> <bs>
+ja-delete-kyouhaiitenki-p33-bs2 | kyouhaiitenki <left-ratio:1/3> <bs> <bs>
+ja-delete-kyouhaiitenki-p33-bs3 | kyouhaiitenki <left-ratio:1/3> <bs> <bs> <bs>
+ja-delete-kyouhaiitenki-p50-bs1 | kyouhaiitenki <left-ratio:1/2> <bs>
+ja-delete-kyouhaiitenki-p50-bs2 | kyouhaiitenki <left-ratio:1/2> <bs> <bs>
+ja-delete-kyouhaiitenki-p50-bs3 | kyouhaiitenki <left-ratio:1/2> <bs> <bs> <bs>
+ja-delete-kyouhaiitenki-ptail-bs1 | kyouhaiitenki <left-tail:1> <bs>
+ja-delete-kyouhaiitenki-ptail-bs2 | kyouhaiitenki <left-tail:1> <bs> <bs>
+ja-delete-kyouhaiitenki-ptail-bs3 | kyouhaiitenki <left-tail:1> <bs> <bs> <bs>
+ja-delete-tachibana-p33-bs1 | tachibana <left-ratio:1/3> <bs>
+ja-delete-tachibana-p33-bs2 | tachibana <left-ratio:1/3> <bs> <bs>
+ja-delete-tachibana-p33-bs3 | tachibana <left-ratio:1/3> <bs> <bs> <bs>
+ja-delete-tachibana-p50-bs1 | tachibana <left-ratio:1/2> <bs>
+ja-delete-tachibana-p50-bs2 | tachibana <left-ratio:1/2> <bs> <bs>
+ja-delete-tachibana-p50-bs3 | tachibana <left-ratio:1/2> <bs> <bs> <bs>
+ja-delete-tachibana-ptail-bs1 | tachibana <left-tail:1> <bs>
+ja-delete-tachibana-ptail-bs2 | tachibana <left-tail:1> <bs> <bs>
+ja-delete-tachibana-ptail-bs3 | tachibana <left-tail:1> <bs> <bs> <bs>
+ja-delete-gakkou-p33-bs1 | gakkou <left-ratio:1/3> <bs>
+ja-delete-gakkou-p33-bs2 | gakkou <left-ratio:1/3> <bs> <bs>
+ja-delete-gakkou-p33-bs3 | gakkou <left-ratio:1/3> <bs> <bs> <bs>
+ja-delete-gakkou-p50-bs1 | gakkou <left-ratio:1/2> <bs>
+ja-delete-gakkou-p50-bs2 | gakkou <left-ratio:1/2> <bs> <bs>
+ja-delete-gakkou-p50-bs3 | gakkou <left-ratio:1/2> <bs> <bs> <bs>
+ja-delete-gakkou-ptail-bs1 | gakkou <left-tail:1> <bs>
+ja-delete-gakkou-ptail-bs2 | gakkou <left-tail:1> <bs> <bs>
+ja-delete-gakkou-ptail-bs3 | gakkou <left-tail:1> <bs> <bs> <bs>
+ja-delete-shinbun-p33-bs1 | shinbun <left-ratio:1/3> <bs>
+ja-delete-shinbun-p33-bs2 | shinbun <left-ratio:1/3> <bs> <bs>
+ja-delete-shinbun-p33-bs3 | shinbun <left-ratio:1/3> <bs> <bs> <bs>
+ja-delete-shinbun-p50-bs1 | shinbun <left-ratio:1/2> <bs>
+ja-delete-shinbun-p50-bs2 | shinbun <left-ratio:1/2> <bs> <bs>
+ja-delete-shinbun-p50-bs3 | shinbun <left-ratio:1/2> <bs> <bs> <bs>
+ja-delete-shinbun-ptail-bs1 | shinbun <left-tail:1> <bs>
+ja-delete-shinbun-ptail-bs2 | shinbun <left-tail:1> <bs> <bs>
+ja-delete-shinbun-ptail-bs3 | shinbun <left-tail:1> <bs> <bs> <bs>
+ja-delete-kitte-p33-bs1 | kitte <left-ratio:1/3> <bs>
+ja-delete-kitte-p33-bs2 | kitte <left-ratio:1/3> <bs> <bs>
+ja-delete-kitte-p33-bs3 | kitte <left-ratio:1/3> <bs> <bs> <bs>
+ja-delete-kitte-p50-bs1 | kitte <left-ratio:1/2> <bs>
+ja-delete-kitte-p50-bs2 | kitte <left-ratio:1/2> <bs> <bs>
+ja-delete-kitte-p50-bs3 | kitte <left-ratio:1/2> <bs> <bs> <bs>
+ja-delete-kitte-ptail-bs1 | kitte <left-tail:1> <bs>
+ja-delete-kitte-ptail-bs2 | kitte <left-tail:1> <bs> <bs>
+ja-delete-kitte-ptail-bs3 | kitte <left-tail:1> <bs> <bs> <bs>
+ja-delete-ryokou-p33-bs1 | ryokou <left-ratio:1/3> <bs>
+ja-delete-ryokou-p33-bs2 | ryokou <left-ratio:1/3> <bs> <bs>
+ja-delete-ryokou-p33-bs3 | ryokou <left-ratio:1/3> <bs> <bs> <bs>
+ja-delete-ryokou-p50-bs1 | ryokou <left-ratio:1/2> <bs>
+ja-delete-ryokou-p50-bs2 | ryokou <left-ratio:1/2> <bs> <bs>
+ja-delete-ryokou-p50-bs3 | ryokou <left-ratio:1/2> <bs> <bs> <bs>
+ja-delete-ryokou-ptail-bs1 | ryokou <left-tail:1> <bs>
+ja-delete-ryokou-ptail-bs2 | ryokou <left-tail:1> <bs> <bs>
+ja-delete-ryokou-ptail-bs3 | ryokou <left-tail:1> <bs> <bs> <bs>
 
 # ---- 選字：第 1／2 項、選後打字、選後 Backspace、連續選字 ----
 ja-select-first | watashi <down> <select:0>
@@ -188,7 +195,7 @@ zh-ji3 | ji3
 zh-su3 | su3
 zh-5k4ek4-insert-ji3 | 5k ji3 4ek4
 zh-5k4ek4-insert-ji3-mid2 | 5k4 ji3 ek4
-zh-5k4ek4-cursor-insert-ji3 | 5k4ek4 <left> <left> <left> j i 3
+zh-5k4ek4-cursor-insert-ji3 | 5k4ek4 <left-ratio:1/2> j i 3
 zh-ji394su3 | ji394su3
 mixed-zh-en | ji3 hello
 mixed-en-zh | hello ji3
@@ -210,5 +217,5 @@ ja-f6-watashi | watashi <f6>
 ja-f7-watashi | watashi <f7>
 ja-f8-watashi | watashi <f8>
 ja-escape | watashi <esc>
-ja-arrows-home-end | watashi <home> <right> <right> <end>
+ja-arrows-start-end | watashi <left-ratio:0/1> <right> <right> <left-tail:1>
 ja-idle-watashi | watashi <idle>
