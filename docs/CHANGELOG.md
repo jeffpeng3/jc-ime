@@ -4,6 +4,16 @@
 `[workspace.package] version`；release workflow 會抓 `## <version>` 段落放進
 GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.md` 可回溯。
 
+## 0.1.40 - 2026-12-02
+
+### 修正
+
+- 字面輸入改成一個字元一個單位，游標可以停在字元之間，Backspace 一次刪一個字元。
+- 候選會往游標後面找讀音：`たちばな` 選得到 `橘`，`t`+`a` 選得到 `た`。
+- 被拆成字面的整串（例如 raw `hello`）游標回到開頭按 ↓，第一項就是原字面。
+- 選字後繼續打字，Backspace 不再把字疊起來。
+- 表情與符號選單 `←`／`→` 改成整頁翻頁。
+
 ## 0.1.39 - 2026-11-30
 
 ### 修正
