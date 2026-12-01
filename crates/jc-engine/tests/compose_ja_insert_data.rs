@@ -345,3 +345,153 @@ fn split_literal_back_to_kana_then_middle_insert() {
     assert_state(&mut child, &mut out, "わかたし", 2);
     shutdown(child, out);
 }
+
+/// `わたし` 的三個 unit 狀態：選 `わたし` → 選回 raw `ta` → 選 `た`，
+/// 游標停在 `わ` 與 `た` 之間。這是所有「插入後再接其他操作」的起點。
+fn pin3(child: &mut Child, out: &mut BufReader<std::process::ChildStdout>) {
+    type_text(child, out, "watashi");
+    press(child, out, KeyCode::Down);
+    select_surface(child, out, "わたし");
+    press(child, out, KeyCode::Down);
+    select_surface(child, out, "ta");
+    press(child, out, KeyCode::Down);
+    select_surface(child, out, "た");
+    for _ in 0..12 {
+        press(child, out, KeyCode::ArrowLeft);
+    }
+    press(child, out, KeyCode::ArrowRight);
+    assert_eq!(cursor(child, out), 1);
+}
+
+/// 中間插入後選字，再從尾端接新輸入：右側的 `し` 不能被重推成 raw `shi`。
+#[test]
+fn middle_insert_select_then_type_keeps_right_units() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    pin3(&mut child, &mut out);
+    type_text(&mut child, &mut out, "ka");
+    assert_eq!(preedit(&mut child, &mut out), "わかたし");
+
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "他");
+    assert_state(&mut child, &mut out, "わか他し", 4);
+
+    type_text(&mut child, &mut out, "n");
+    assert_state(&mut child, &mut out, "わか他しn", 5);
+    shutdown(child, out);
+}
+
+/// 中間插入後 F7／F8：以模型整段轉換，不能只換目前游標的一格。
+#[test]
+fn middle_insert_then_f7_f8_transforms_whole_model() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    pin3(&mut child, &mut out);
+    type_text(&mut child, &mut out, "ka");
+    assert_eq!(preedit(&mut child, &mut out), "わかたし");
+
+    press(&mut child, &mut out, KeyCode::F(7));
+    assert_eq!(preedit(&mut child, &mut out), "ワカタシ");
+    press(&mut child, &mut out, KeyCode::F(8));
+    assert_eq!(preedit(&mut child, &mut out), "ﾜｶﾀｼ");
+    shutdown(child, out);
+}
+
+/// 插入後移到尾端打字，再移回中間打字：兩邊都只改游標所在的位置。
+#[test]
+fn middle_insert_move_tail_then_middle_again() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    pin3(&mut child, &mut out);
+    type_text(&mut child, &mut out, "ka");
+    assert_eq!(preedit(&mut child, &mut out), "わかたし");
+
+    // 移到尾端再打 `na`：前面的 `わ` 不能被 live 重轉成 `は`。
+    for _ in 0..12 {
+        press(&mut child, &mut out, KeyCode::ArrowRight);
+    }
+    assert_eq!(cursor(&mut child, &mut out), 4);
+    type_text(&mut child, &mut out, "na");
+    assert_eq!(preedit(&mut child, &mut out), "わかたしな");
+
+    // 回到 た 與 し 之間，再插入 ka。
+    left(&mut child, &mut out, 2);
+    assert_eq!(cursor(&mut child, &mut out), 3);
+    type_text(&mut child, &mut out, "ka");
+    assert_state(&mut child, &mut out, "わかたかしな", 4);
+    shutdown(child, out);
+}
+
+/// 未完成前綴後按 ↓ 不開候選；下一個按鍵要接在前綴後面。
+#[test]
+fn middle_insert_unfinished_prefix_survives_down() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    pin3(&mut child, &mut out);
+    type_text(&mut child, &mut out, "k");
+    assert_state(&mut child, &mut out, "わkたし", 2);
+
+    press(&mut child, &mut out, KeyCode::Down);
+    assert_state(&mut child, &mut out, "わkたし", 2);
+    type_text(&mut child, &mut out, "y");
+    assert_state(&mut child, &mut out, "わkyたし", 3);
+    press(&mut child, &mut out, KeyCode::Down);
+    assert_state(&mut child, &mut out, "わkyたし", 3);
+    shutdown(child, out);
+}
+
+/// 選回 raw `watashi` 後 cursor=0：打字依游標位置插在開頭。
+#[test]
+fn select_raw_multi_inserts_at_cursor() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "watashi");
+    assert_eq!(preedit(&mut child, &mut out), "watashi");
+    assert_eq!(cursor(&mut child, &mut out), 0);
+
+    type_text(&mut child, &mut out, "ka");
+    assert_state(&mut child, &mut out, "かwatashi", 1);
+    shutdown(child, out);
+}
+
+/// 一般選字後 cursor 在結尾，打字接尾端。
+#[test]
+fn selected_kana_then_tail_typing() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "私");
+    assert_eq!(preedit(&mut child, &mut out), "私");
+    assert_eq!(cursor(&mut child, &mut out), 1);
+
+    type_text(&mut child, &mut out, "n");
+    assert_eq!(preedit(&mut child, &mut out), "私n");
+    shutdown(child, out);
+}

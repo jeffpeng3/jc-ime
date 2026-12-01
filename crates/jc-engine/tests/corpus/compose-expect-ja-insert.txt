@@ -73,3 +73,6 @@ ja-insert-start-gakkou || *
 ja-insert-start-shinbun || *
 ja-insert-start-kitte || *
 ja-insert-start-ryokou || *
+
+# 選回 raw watashi 後 cursor=0：打字依游標位置插在開頭。
+ja-select-type-after || *
