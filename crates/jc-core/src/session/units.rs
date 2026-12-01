@@ -541,6 +541,7 @@ impl Session {
     }
 
     fn set_unit_override(&mut self, units: Vec<DisplayUnit>, spans: Vec<(usize, usize)>) {
+        self.adopt_ja_override_units(&units);
         self.unit_override = Some((units, spans));
     }
 

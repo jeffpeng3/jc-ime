@@ -309,6 +309,11 @@ impl Session {
         self.keep_candidates = false;
         self.edit = None;
         self.highlighted = 0;
+        // 刪除會改寫讀音流；舊的模型游標與顯示不再代表新的內容，交給
+        // 重建重新推導，下一次插入再建立模型。
+        if self.in_ja_lane() {
+            self.ja_units = super::composition_model::Composition::new();
+        }
         self.sync_units();
 
         let at = self.cursor_runes();

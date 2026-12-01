@@ -497,16 +497,13 @@ pub struct Session {
     /// 日文 lane 的 units + cursor；插入與刪除都先改這裡。
     ///
     /// 顯示 units 是推導結果，游標是 unit 索引而不是顯示 rune。中間插入
-    /// 就是 `cursor != units.len()`，沒有其他隱藏狀態。
+    /// 就是 `cursor != units.len()`，不記錄游標是怎麼來的。
     pub(super) ja_units: composition_model::Composition,
-    /// 顯示已由 [`composition_model`] 建好；下一次 [`Session::rebuild`] 只同步
-    /// units，不拿舊讀音重算。
-    pub(super) ja_skip_rebuild: bool,
-    /// 使用者用方向鍵把日文組字游標移到中間。
+    /// 剛用候選選定一段內容；下一個可列印鍵接在整段結尾。
     ///
-    /// 打字一律接在結尾的舊行為保留給「沒有明確移動游標」的情況（例如
-    /// 選字後直接輸入）；只有方向鍵造成的游標位置才走中間插入。
-    pub(super) ja_cursor_moved: bool,
+    /// 這不是游標來源的判斷：任何方向鍵、刪除或新的模型插入都會清掉，
+    /// 只有「選字後還沒動游標」的第一次輸入沿用原本的尾端接續。
+    pub(super) ja_selection_tail: bool,
     /// 刪除後固定下來的 provenance；畫面變了才清掉。
     pub(super) unit_override: Option<units::UnitSnapshot>,
     /// 刪除單一 unit 後要保留的其餘 unit；下一次注音重建套用一次。
@@ -758,8 +755,7 @@ impl Session {
             units: Vec::new(),
             unit_spans: Vec::new(),
             ja_units: composition_model::Composition::new(),
-            ja_skip_rebuild: false,
-            ja_cursor_moved: false,
+            ja_selection_tail: false,
             unit_override: None,
             unit_pin: None,
             candidate_expanded: false,
@@ -1297,6 +1293,9 @@ impl Session {
         if !self.script_transform_applies() {
             return self.snapshot();
         }
+        if self.transform_ja_model(transform) {
+            return self.snapshot();
+        }
         self.clear_user_fix_for_script();
         if let Some((index, _)) = self.ja_active_span() {
             let changed = self
@@ -1325,6 +1324,9 @@ impl Session {
     /// 漢字片段先還原成讀音；切換後鎖定該片段，後續輸入不會改回去。
     pub fn ja_toggle_script(&mut self) -> Snapshot {
         if !self.script_transform_applies() {
+            return self.snapshot();
+        }
+        if self.toggle_ja_model() {
             return self.snapshot();
         }
         self.clear_user_fix_for_script();

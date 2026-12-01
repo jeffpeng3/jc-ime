@@ -12,7 +12,8 @@
 //! - [`Composition::cursor`] 是 unit 索引，範圍 `0..=units.len()`，指在兩個
 //!   unit 之間。
 //! - [`spans`] 是每個 unit 在 [`text`] 中的 UTF-8 byte 半開區間。
-//! - [`byte_to_unit`] 取 floor：byte 落在某個 unit 內部時回傳該 unit 的索引。
+//! - 測試用的 `byte_to_unit` 取 floor：byte 落在某個 unit 內部時回傳該
+//!   unit 的索引；游標換算用 `byte_to_cursor_unit`，內部時取右側邊界。
 
 use crate::composition::Owner;
 use crate::ja::input::{RomajiEvent, RomajiInput};
@@ -101,12 +102,35 @@ pub(super) fn spans(units: &[Unit]) -> Vec<(usize, usize)> {
 ///
 /// 採 floor 語意：落在 unit 內部（包含多位元組字元中間）時回傳該 unit 的
 /// 索引；剛好落在 unit 結尾時屬於下一個 unit；超出字串時夾在結尾。
+#[cfg(test)]
 pub(super) fn byte_to_unit(units: &[Unit], byte: usize) -> usize {
     let mut at = 0usize;
     for (index, unit) in units.iter().enumerate() {
         at += unit.surface.len();
         if byte < at {
             return index;
+        }
+    }
+    units.len()
+}
+
+/// 把游標 byte 位移換成 unit 索引；落在 unit 內部時取右側邊界。
+///
+/// 游標是插入點：正好在 unit 起點時屬於該 unit，落在 unit 中間時視為
+/// 該 unit 之後（多 rune 的選字詞只有一個 unit，游標停在中間仍應接尾端）。
+pub(super) fn byte_to_cursor_unit(units: &[Unit], byte: usize) -> usize {
+    if byte == 0 {
+        return 0;
+    }
+    let mut at = 0usize;
+    for (index, unit) in units.iter().enumerate() {
+        let start = at;
+        at += unit.surface.len();
+        if byte == start {
+            return index;
+        }
+        if byte < at {
+            return index + 1;
         }
     }
     units.len()
@@ -171,20 +195,18 @@ pub(super) fn insert_key(c: &mut Composition, ch: char) {
 
 /// 把游標前可以重解的尾巴解成かな，回傳被改寫的 unit 範圍。
 ///
-/// 只看游標前、`Auto` 且按鍵仍是 ASCII 的 `Literal`／`Kana` unit；上限是
-/// [`SETTLE_UNITS`] 個 unit／[`SETTLE_BYTES`] 個位元組。已轉換的漢字與
-/// 直接かな輸入不參與，前後 unit 的字面與按鍵都不會被改寫。沒有可解的
-/// 尾巴時回傳 `None`。
+/// 只看游標前、`Auto` 且按鍵仍是 ASCII 的 `Literal` unit；範圍是以游標
+/// 為終點、向左連續的字面 run，不往右看，也不跨越 `User` unit 或已完成
+/// 的かな／漢字。上限是 [`SETTLE_UNITS`] 個 unit／[`SETTLE_BYTES`] 個
+/// 位元組。前後 unit 的字面與按鍵都不會被改寫。沒有可解的尾巴時回傳
+/// `None`。
 pub(super) fn settle(c: &mut Composition) -> Option<std::ops::Range<usize>> {
     let mut start = c.cursor;
     let mut units = 0usize;
     let mut bytes = 0usize;
     while start > 0 {
         let unit = &c.units[start - 1];
-        if unit.owner != Owner::Auto
-            || !matches!(unit.meta, UnitMeta::Literal | UnitMeta::Kana)
-            || !unit.keys.is_ascii()
-        {
+        if unit.owner != Owner::Auto || unit.meta != UnitMeta::Literal || !unit.keys.is_ascii() {
             break;
         }
         if units >= SETTLE_UNITS || bytes + unit.keys.len() > SETTLE_BYTES {
@@ -249,7 +271,20 @@ pub(super) fn decode_run(keys: &str) -> Option<(Vec<Unit>, String)> {
             });
         }
     }
-    Some((units, input.pending().to_string()))
+    let pending = input.pending().to_string();
+    // 單獨的促音還在等後面的かな；留在字面前綴，下一個按鍵才能把
+    // `っ` 和後面的音節併成同一個 unit。
+    if !pending.is_empty()
+        && units.last().is_some_and(|unit| {
+            unit.meta == UnitMeta::Kana
+                && unit.surface.chars().count() == 1
+                && unit.surface.chars().all(super::units::is_sokuon)
+        })
+    {
+        let merged = units.pop_if(|_| true).expect("剛檢查過有促音").keys;
+        return Some((units, format!("{merged}{pending}")));
+    }
+    Some((units, pending))
 }
 
 /// 下一個かな是否要併進前一個 unit（促音組與拗音）。
@@ -352,9 +387,19 @@ impl Session {
     }
 
     /// 由顯示 units 建立模型；游標用 byte 位移換算成 unit 索引。
+    ///
+    /// 畫面上的游標在未完成前綴之前，但打字實際上接在前綴之後；游標停在
+    /// 穩定字串結尾時，把模型游標放到整個顯示的結尾，尾端才會繼續走原本
+    /// 的羅馬字狀態機。游標移到前綴裡面時仍保留實際的 unit 位置。
     fn ja_model_from_display(&self) -> Composition {
         let units: Vec<Unit> = self.units.iter().map(Unit::from_display).collect();
-        let cursor = byte_to_unit(&units, self.cursor_byte()).min(units.len());
+        let mut cursor = byte_to_cursor_unit(&units, self.cursor_byte()).min(units.len());
+        if cursor < units.len()
+            && !self.pending.is_empty()
+            && self.cursor_runes() == self.base_rune_count()
+        {
+            cursor = units.len();
+        }
         Composition { units, cursor }
     }
 
@@ -365,21 +410,31 @@ impl Session {
     /// 用 [`RomajiInput::splice_units`] 接回讀音；整段顯示由模型推導，游標
     /// 停在插入的かな之後。
     pub(super) fn ja_insert_at_cursor(&mut self, ch: char) -> bool {
-        if !self.in_ja_lane() || !self.ja_cursor_moved || !ch.is_ascii() || ch == ' ' {
+        if !self.in_ja_lane() || !ch.is_ascii() || ch == ' ' {
+            return false;
+        }
+        if self.ja_selection_tail && self.ja_units.units.is_empty() {
+            self.ja_selection_tail = false;
+            return false;
+        }
+        // 字面尾巴不屬於日文 unit 流；新按鍵接在整段後面，不切開字面。
+        if !self.literal.is_empty() || !self.literal_tail.is_empty() {
             return false;
         }
         self.sync_units();
-        self.sync_ja_units();
-        if self.ja_units.units.is_empty() {
+        let base_model = self.ja_model_from_display();
+        if base_model.units.is_empty() {
             return false;
         }
-        // 尾端逐鍵輸入仍走羅馬字狀態機：游標停在未完成尾巴之前，
-        // `cursor + pending` 到達結尾就代表在尾巴打字。
-        let pending = self.pending.chars().count();
-        if self.ja_units.cursor.saturating_add(pending) >= self.ja_units.units.len() {
+        // 第一次插入前 `ja_units` 是空的；結尾仍走羅馬字狀態機。模型一旦
+        // 接手過，游標在結尾就由模型接新按鍵，不再讓 live 重推既有 unit。
+        if base_model.cursor >= base_model.units.len() && self.ja_units.units.is_empty() {
             return false;
         }
-        let mut model = self.ja_units.clone();
+        if base_model.cursor > base_model.units.len() {
+            return false;
+        }
+        let mut model = base_model.clone();
         let before = model.cursor;
         insert_key(&mut model, ch);
         let Some(range) = settle(&mut model) else {
@@ -390,7 +445,7 @@ impl Session {
             .iter()
             .map(Unit::reading_units)
             .sum();
-        let removed: usize = self.ja_units.units[range.start..before]
+        let removed: usize = base_model.units[range.start..before]
             .iter()
             .map(Unit::reading_units)
             .sum();
@@ -424,10 +479,15 @@ impl Session {
     /// 只有使用者明確把游標移到中間、而且目標是 ASCII Literal unit 時接手；
     /// 尾巴的 `k`／`ky` 仍由羅馬字狀態機刪除，已完成的かな走既有 unit 刪除。
     pub(super) fn ja_delete_middle_literal(&mut self, index: usize) -> bool {
-        if !self.in_ja_lane() || !self.ja_cursor_moved {
+        if !self.in_ja_lane() {
             return false;
         }
         self.sync_units();
+        let before_model = self.ja_model_from_display();
+        // 結尾的多鍵前綴由尾端羅馬字狀態機刪除；這裡只接手中間。
+        if before_model.cursor >= before_model.units.len() {
+            return false;
+        }
         let Some(unit) = self.units.get(index) else {
             return false;
         };
@@ -437,11 +497,6 @@ impl Session {
         // 單一按鍵的字面走既有刪除路徑；這裡只處理尚未完成的多鍵前綴
         // （`ky`），否則會和釘住的 provenance 各說各話。
         if unit.keys.chars().count() < 2 {
-            return false;
-        }
-        // 尾巴未完成的按鍵由 `delete_ja_visible` 依讀音刪除。
-        let pending = self.pending.chars().count();
-        if index.saturating_add(pending) >= self.units.len() {
             return false;
         }
         let mut model = self.ja_model_from_display();
@@ -472,7 +527,6 @@ impl Session {
         if model.units.is_empty() {
             // 刪到沒有 unit 就是取消整段組字（Escape 等價）。
             self.clear_composition();
-            self.ja_skip_rebuild = true;
             return true;
         }
         self.apply_ja_model(model);
@@ -499,9 +553,122 @@ impl Session {
         self.segments = ja_segments(&model);
         self.ja_run_keys = self.romaji.raw_keys();
         self.ja_units = model;
+        self.ja_selection_tail = false;
         self.freeze_ja_display(&display, cursor_rune);
-        // 顯示已由模型建好，這次按鍵的重建不能再拿舊讀音重算。
-        self.ja_skip_rebuild = true;
+        self.pin_live_to_model();
+    }
+
+    /// 對整個模型套用假名轉換；中間插入後 F6／F7／F8 以模型為準。
+    ///
+    /// 只有畫面仍完全等於模型時才接手；尾端已追加新輸入就留給既有的
+    /// 片段轉換。回傳 `false` 表示這次沒有改動，呼叫端照原路徑處理。
+    pub(super) fn transform_ja_model(&mut self, transform: crate::ja::live::KanaTransform) -> bool {
+        if !self.in_ja_lane() || self.ja_units.units.is_empty() {
+            return false;
+        }
+        if text(&self.ja_units.units) != self.composed_text() {
+            return false;
+        }
+        let mut model = self.ja_units.clone();
+        let mut changed = false;
+        for unit in &mut model.units {
+            if unit.reading_units() == 0 {
+                continue;
+            }
+            let source = unit
+                .reading
+                .clone()
+                .filter(|reading| !reading.is_empty())
+                .unwrap_or_else(|| unit.surface.clone());
+            let surface = transform.apply(&source);
+            if surface != unit.surface {
+                unit.surface = surface;
+                unit.meta = UnitMeta::Kana;
+                unit.owner = Owner::User;
+                changed = true;
+            }
+        }
+        if changed {
+            self.apply_ja_model(model);
+        }
+        changed
+    }
+
+    /// 依整個模型目前的字形切換平假名／片假名。
+    pub(super) fn toggle_ja_model(&mut self) -> bool {
+        if !self.in_ja_lane() || self.ja_units.units.is_empty() {
+            return false;
+        }
+        if text(&self.ja_units.units) != self.composed_text() {
+            return false;
+        }
+        let has_katakana = self.ja_units.units.iter().any(|unit| {
+            unit.surface
+                .chars()
+                .any(|ch| ('ァ'..='ヺ').contains(&ch) || ('｡'..='ﾟ').contains(&ch))
+        });
+        let transform = if has_katakana {
+            crate::ja::live::KanaTransform::Hiragana
+        } else {
+            crate::ja::live::KanaTransform::Katakana
+        };
+        self.transform_ja_model(transform)
+    }
+
+    /// 目前畫面是否仍完全由中間插入的模型產生。
+    pub(super) fn ja_model_active(&self) -> bool {
+        self.in_ja_lane()
+            && !self.ja_units.units.is_empty()
+            && text(&self.ja_units.units) == self.base
+    }
+
+    /// 候選套用後把模型跟新的顯示 units 對齊，再把整段鎖回 live。
+    ///
+    /// 只有原本就是模型產生的畫面才接手；一般尾端選字仍走原有路徑。
+    pub(super) fn adopt_ja_override_units(&mut self, units: &[DisplayUnit]) {
+        if !self.in_ja_lane() || self.ja_units.units.is_empty() {
+            return;
+        }
+        let model_units: Vec<Unit> = units.iter().map(Unit::from_display).collect();
+        let cursor = byte_to_cursor_unit(&model_units, self.cursor_byte()).min(model_units.len());
+        self.apply_ja_model(Composition {
+            units: model_units,
+            cursor,
+        });
+    }
+
+    /// 把模型整段固定進 live 控制器；完成的かな單位才能對上讀音序列。
+    ///
+    /// 每個 unit 一個 `UserSegment`，候選仍可只換其中一格；尾端新輸入只會
+    /// 轉換鎖定範圍後的讀音，不會把左邊已插入的 unit 重推。
+    fn pin_live_to_model(&mut self) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let seq: Vec<crate::reading::Unit> = self.romaji.units().to_vec();
+        let mut start = 0usize;
+        let mut users = Vec::with_capacity(self.ja_units.units.len());
+        for unit in &self.ja_units.units {
+            let units = unit.reading_units();
+            if units == 0 {
+                return;
+            }
+            let reading = unit
+                .reading
+                .clone()
+                .filter(|reading| !reading.is_empty())
+                .unwrap_or_else(|| unit.surface.clone());
+            users.push(crate::ja::live::UserSegment {
+                start,
+                units,
+                reading,
+                surface: unit.surface.clone(),
+            });
+            start += units;
+        }
+        if start == seq.len() && !users.is_empty() {
+            let _ = live.fix_seq(&seq, users);
+        }
     }
 
     /// 把模型推導出的顯示固定成 User 片段，前後 unit 不再被重轉。
@@ -511,9 +678,20 @@ impl Session {
         for unit in &self.ja_units.units {
             let width = unit.surface.chars().count();
             let reading_units = unit.reading_units();
+            // 選過的 unit 可能只剩字面（`た` 的 keys 就是「た」）；讀音仍要
+            // 用字面補齊，否則 Composition 的讀音會少一段，live 會把前後
+            // unit 重推成別的詞。
+            let reading = if reading_units > 0 {
+                unit.reading
+                    .clone()
+                    .filter(|reading| !reading.is_empty())
+                    .unwrap_or_else(|| unit.surface.clone())
+            } else {
+                String::new()
+            };
             segments.push(crate::composition::CompSegment::new(
                 at..at + width,
-                unit.reading.clone().unwrap_or_default(),
+                reading,
                 reading_units,
                 if reading_units > 0 {
                     crate::composition::Lang::Ja

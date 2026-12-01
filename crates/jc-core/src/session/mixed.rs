@@ -2695,6 +2695,7 @@ impl Session {
     /// 按鍵流由 `compute_units()` 的 `keys` 串接而成，因此套用範圍就是
     /// action 帶來的 `typed_span`；不再用 `syllables[index]` 或音節格換算。
     pub(super) fn apply_units_action(&mut self, action: &CandidateAction) -> bool {
+        let model_pinned = self.ja_model_active();
         let Some(target) = action.target.clone() else {
             return false;
         };
@@ -2827,7 +2828,10 @@ impl Session {
         // 日文 span 換成非かな字面（`わtaし` 選 `私`）時，舊的 live draft
         // 會在下一次 rebuild 把畫面蓋回原本的讀音；先結束 ja lane，讓重建
         // 使用剛 replay 的結果。選回かな（`ワ` → `わ`）仍走原本的讀音流。
-        if (self.in_ja_lane() || target.ja) && !action.insert.chars().any(is_kana) {
+        if (self.in_ja_lane() || target.ja)
+            && !action.insert.chars().any(is_kana)
+            && !(model_pinned && !action.insert.is_ascii())
+        {
             self.ja_run = false;
             self.ja_run_keys.clear();
             self.romaji.reset();
@@ -2896,11 +2900,16 @@ impl Session {
             }
         }
         let len = self.composed_text().chars().count();
-        let cursor = match action.cursor {
-            ChoiceCursor::Start => rune_start,
-            ChoiceCursor::AfterFirst => rune_start + 1,
-            ChoiceCursor::AfterInsert => rune_start + action.insert.chars().count(),
-            ChoiceCursor::TokenEnd => len,
+        let cursor = if model_pinned && self.in_ja_lane() && !action.insert.is_ascii() {
+            // 中間插入後選字：游標回到整段結尾，後續輸入才是尾端接續。
+            len
+        } else {
+            match action.cursor {
+                ChoiceCursor::Start => rune_start,
+                ChoiceCursor::AfterFirst => rune_start + 1,
+                ChoiceCursor::AfterInsert => rune_start + action.insert.chars().count(),
+                ChoiceCursor::TokenEnd => len,
+            }
         };
         self.set_mixed_rune(cursor.min(self.composed_text().chars().count()));
         true
@@ -2911,6 +2920,7 @@ impl Session {
     /// 每當前顯示字元都變成固定的 `UserSegment`，只有 target 換成候選詞面；
     /// 這樣 `わた|し` 選 `死` 只會得到 `わた死`，前面的 `わた` 不會被重轉。
     pub(super) fn apply_unit_fix(&mut self, action: &CandidateAction) -> bool {
+        let model_pinned = self.ja_model_active();
         let Some(target) = action.target.clone() else {
             return false;
         };
@@ -3048,11 +3058,16 @@ impl Session {
         self.navigating = false;
         self.keep_candidates = false;
         let rune_start = target.rune_start.min(self.composed_text().chars().count());
-        let cursor = match action.cursor {
-            ChoiceCursor::Start => rune_start,
-            ChoiceCursor::AfterFirst => rune_start + 1,
-            ChoiceCursor::AfterInsert => rune_start + action.insert.chars().count(),
-            ChoiceCursor::TokenEnd => self.composed_text().chars().count(),
+        let cursor = if model_pinned && !action.insert.is_ascii() {
+            // 中間插入後選字：游標回到整段結尾，後續輸入才是尾端接續。
+            self.composed_text().chars().count()
+        } else {
+            match action.cursor {
+                ChoiceCursor::Start => rune_start,
+                ChoiceCursor::AfterFirst => rune_start + 1,
+                ChoiceCursor::AfterInsert => rune_start + action.insert.chars().count(),
+                ChoiceCursor::TokenEnd => self.composed_text().chars().count(),
+            }
         };
         self.set_mixed_rune(cursor.min(self.composed_text().chars().count()));
         true

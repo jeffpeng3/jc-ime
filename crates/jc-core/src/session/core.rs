@@ -597,7 +597,6 @@ impl Session {
             } else {
                 // 留下原始按鍵，退回混打時用同一串按鍵重算切分。
                 self.ja_run_keys.push(ch);
-                self.ja_cursor_moved = false;
                 // 新輸入一律接在組字尾端；游標要跟著到 pending 之後。
                 // 選字後游標可能還停在釘住的 unit（`わたし` 的 た），不移動
                 // 的話 Backspace 會刪到釘住的字，pending 的 `n` 沒被處理，
@@ -1248,6 +1247,7 @@ impl Session {
 
     /// 有 target 的候選：依 action 的 keys 來源走同一條取代路徑。
     fn apply_key_action(&mut self, action: &CandidateAction) -> bool {
+        let model_pinned = self.ja_model_active();
         // 字面羅馬字音節（k、y、o 三個 unit）的 target 不在解碼器按鍵流
         // 裡；直接換掉字面尾巴上的那幾個字元，保留原始 keys。
         if action.target.as_ref().is_some_and(|target| {
@@ -1274,7 +1274,7 @@ impl Session {
             // 候補を選んでも何も起きず、Enter が元のかなを送出してしまう
             // （R25）。
             let fixed = self.live.is_some() && self.apply_unit_fix(action);
-            if fixed && self.composed_text().contains(&action.insert) {
+            let applied = if fixed && self.composed_text().contains(&action.insert) {
                 // 選過的 unit 標成 User：游標移動或下一次重建不得重推。
                 self.sync_units();
                 let index =
@@ -1284,9 +1284,24 @@ impl Session {
                     unit.owner = crate::composition::Owner::User;
                     self.override_units(units);
                 }
-                return true;
+                true
+            } else {
+                self.apply_units_action(action)
+            };
+            if applied {
+                if model_pinned && !action.insert.is_ascii() {
+                    // 中間插入後的選字回到整段結尾，之後的輸入才是尾端接續。
+                    self.pending_choice_cursor = None;
+                    self.cursor_rune = Self::MIXED_CURSOR_END;
+                } else if self.ja_units.units.is_empty()
+                    && (!action.insert.is_ascii() || self.composed_text().chars().any(is_kana_rune))
+                {
+                    // 一般選字（含選回 raw かな片段）後，第一次輸入接尾端；
+                    // 整段都是 raw 羅馬字（`watashi`）時仍照游標位置插入。
+                    self.ja_selection_tail = true;
+                }
             }
-            return self.apply_units_action(action);
+            return applied;
         }
         match action.key_source {
             KeySource::DisplayUnits => self.apply_units_action(action),
@@ -1363,8 +1378,6 @@ impl Session {
         self.highlighted = 0;
         self.mixed_target = None;
         self.mixed_choices.clear();
-        // 選字不是「把游標移到中間」：之後直接打字仍接在結尾（0.1.40）。
-        self.ja_cursor_moved = false;
         self.rebuild();
         if let Some(cursor) = self.pending_choice_cursor.take() {
             let end = self.rune_count();
@@ -1457,6 +1470,20 @@ impl Session {
 
     /// 下鍵：第一次開候選窗並進入選取模式，之後往下換一項。
     pub(super) fn down(&mut self) {
+        // 模型接手後，游標前是未完成的字面前綴時沒有有意義的候選；
+        // 直接略過，讓下一個按鍵繼續接在前綴後面。
+        if self.ja_model_active()
+            && self.ja_units.cursor > 0
+            && self
+                .ja_units
+                .units
+                .get(self.ja_units.cursor - 1)
+                .is_some_and(|unit| {
+                    unit.meta == crate::session::composition_model::UnitMeta::Literal
+                })
+        {
+            return;
+        }
         // 選單開著時上下鍵只在目前分頁內移動，不重建候選或動組字游標。
         if self.menu.is_some() {
             self.navigating = true;
@@ -2030,6 +2057,7 @@ impl Session {
     /// `きょ`、`っか`、`今日` 都是一個 unit，游標直接跨過整個字面；
     /// pending 的注音符号與羅馬字母各自是一個 unit，所以也能停在裡面。
     pub(super) fn move_cursor_by_units(&mut self, delta: isize) -> bool {
+        self.ja_selection_tail = false;
         self.sync_units();
         let count = self.units.len();
         if count == 0 {
@@ -2078,9 +2106,6 @@ impl Session {
         self.highlighted = 0;
         self.mixed_target = None;
         self.mixed_choices.clear();
-        if self.in_ja_lane() {
-            self.ja_cursor_moved = true;
-        }
         true
     }
 
@@ -2436,7 +2461,7 @@ impl Session {
         self.syllables.clear();
         self.zh_syllable_keys.clear();
         self.cursor_rune = Self::MIXED_CURSOR_END;
-        self.ja_cursor_moved = false;
+        self.ja_selection_tail = false;
         self.edit = None;
         self.keep_candidates = false;
         self.romaji.reset();
@@ -2696,9 +2721,10 @@ impl Session {
     pub(super) fn rebuild(&mut self) {
         #[cfg(test)]
         crate::engine::probe::note_rebuild();
-        // 中間插入已經由 units 模型建好顯示；這一輪只同步 provenance。
-        if self.ja_skip_rebuild {
-            self.ja_skip_rebuild = false;
+        // 中間插入開始後，畫面由 units 模型持有；重建只同步 provenance，
+        // 不再讓 live draft 重解既有 unit。模型推導的顯示等於 `base` 時，
+        // 這次按鍵已經處理完，重建不必再從讀音重算一次。
+        if self.ja_model_active() {
             self.sync_units();
             self.sync_ja_units();
             return;
@@ -3986,6 +4012,11 @@ pub(super) fn zh_scorer<'a>(
 ) -> Option<crate::score::LmScorer<'a>> {
     lm.filter(|lm| lm.bigrams() > 0)
         .map(|lm| crate::score::LmScorer::new(ctx, lm))
+}
+
+/// 是否為かな（含小書き與片假名）；只用來判斷選字結果的種類。
+fn is_kana_rune(ch: char) -> bool {
+    ('ぁ'..='ゖ').contains(&ch) || ('ァ'..='ヺ').contains(&ch)
 }
 
 /// 建立注音解碼器；有 bigram 時接上評分器並套用 beam 上限。

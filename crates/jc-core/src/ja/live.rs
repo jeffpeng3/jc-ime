@@ -1003,6 +1003,16 @@ impl Controller {
         self.seq.is_empty()
     }
 
+    /// 以指定的讀音序列重建固定片段；中間插入後把模型顯示整段鎖住。
+    ///
+    /// `fix_display` 只用控制器現有的 `seq`；插入過的讀音比舊快取長，必須
+    /// 先把新的 units 裝進來，否則整段驗證會失敗。
+    pub fn fix_seq(&mut self, seq: &[Unit], segments: Vec<UserSegment>) -> Option<Plan> {
+        self.seq.clear();
+        self.seq.extend_from_slice(seq);
+        self.fix_display(segments)
+    }
+
     pub fn fix_display(&mut self, segments: Vec<UserSegment>) -> Option<Plan> {
         if segments.is_empty() || self.seq.is_empty() {
             return None;
