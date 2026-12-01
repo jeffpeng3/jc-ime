@@ -21,6 +21,7 @@ mod cand_pool;
 mod candidate_set;
 mod command;
 mod composition;
+mod composition_model;
 mod core;
 mod input_style;
 mod key_policy;
