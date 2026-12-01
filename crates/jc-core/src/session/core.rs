@@ -592,6 +592,11 @@ impl Session {
             } else {
                 // 留下原始按鍵，退回混打時用同一串按鍵重算切分。
                 self.ja_run_keys.push(ch);
+                // 新輸入一律接在組字尾端；游標要跟著到 pending 之後。
+                // 選字後游標可能還停在釘住的 unit（`わたし` 的 た），不移動
+                // 的話 Backspace 會刪到釘住的字，pending 的 `n` 沒被處理，
+                // 重建再把舊字接回來而疊字。
+                self.cursor_rune = Self::MIXED_CURSOR_END;
             }
             return;
         }

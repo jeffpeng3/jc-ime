@@ -980,3 +980,200 @@ fn pinned_ta_then_n_commits_n() {
     assert_eq!(commit(&mut child, &mut out), "わたしn");
     shutdown(child, out);
 }
+
+fn backspace_preedit(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+) -> String {
+    let reply = press(child, output, KeyCode::Backspace);
+    let Response::State { preedit, .. } = reply else {
+        panic!("Backspace 應回 State，得到 {reply:?}");
+    };
+    preedit
+}
+
+/// 20：釘住 `わたし` 後打 `n`，游標必須在 `n` 之後。
+///
+/// 游標若停在釘住的 unit 上，Backspace 會刪到釘住的字，pending 的 `n`
+/// 沒被處理，rebuild 再把舊字接回來，preedit 就疊成 `たしnn`。
+#[test]
+fn pinned_watashi_then_n_puts_cursor_after_n() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    type_text(&mut child, &mut out, "n");
+    let preedit = preedit(&mut child, &mut out);
+    assert_eq!(preedit, "わたしn");
+    assert_eq!(
+        cursor(&mut child, &mut out),
+        preedit.chars().count(),
+        "打完 n 游標要在 n 之後：preedit={preedit:?}"
+    );
+    shutdown(child, out);
+}
+
+/// 21：`わたし` + `n` → Backspace → 只剩 `わたし`，不疊字也不掉字。
+#[test]
+fn pinned_watashi_n_backspace_keeps_watashi() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    type_text(&mut child, &mut out, "n");
+    assert_eq!(preedit(&mut child, &mut out), "わたしn");
+    let after = backspace_preedit(&mut child, &mut out);
+    assert_eq!(after, "わたし", "Backspace 只刪掉 n");
+    let segs = segments(&mut child, &mut out);
+    assert_segments_cover(&after, &segs);
+    assert_eq!(commit(&mut child, &mut out), "わたし");
+    shutdown(child, out);
+}
+
+/// 22：`わたし` + `kana` → Backspace×2 → `わたし`。
+#[test]
+fn pinned_watashi_kana_backspace_twice_keeps_watashi() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    let seen = type_text(&mut child, &mut out, "kana");
+    let typed = seen.last().map(|(_, text)| text.as_str()).unwrap_or("");
+    assert_eq!(typed, "わたしかな");
+    assert_eq!(
+        cursor(&mut child, &mut out),
+        typed.chars().count(),
+        "打完 kana 游標要在結尾"
+    );
+    let after_first = backspace_preedit(&mut child, &mut out);
+    assert_eq!(after_first, "わたしか", "第一次 Backspace 刪掉 な");
+    let after_second = backspace_preedit(&mut child, &mut out);
+    assert_eq!(after_second, "わたし", "第二次 Backspace 刪掉 か");
+    let segs = segments(&mut child, &mut out);
+    assert_segments_cover(&after_second, &segs);
+    assert_eq!(commit(&mut child, &mut out), "わたし");
+    shutdown(child, out);
+}
+
+/// 23：3 unit 的狀態（`わtaし` → `た`）打完 `n` 再 Backspace 仍是 `わたし`。
+#[test]
+fn pinned_ta_then_n_backspace_keeps_watashi() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "ta");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "た");
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+    type_text(&mut child, &mut out, "n");
+    assert_eq!(preedit(&mut child, &mut out), "わたしn");
+    let after = backspace_preedit(&mut child, &mut out);
+    assert_eq!(after, "わたし", "不得變成 わしnn，也不得完全刪不掉");
+    let segs = segments(&mut child, &mut out);
+    assert_segments_cover(&after, &segs);
+    assert_eq!(commit(&mut child, &mut out), "わたし");
+    shutdown(child, out);
+}
+
+/// 24：`わたし` + `n` → Backspace×2 不得疊字。
+///
+/// 第一次刪 `n` 回到 `わたし`；第二次照一般 unit 刪除再少一個字（`わた`），
+/// 或依實作回到 raw `watashi`。三者都不能出現 `nn` 或 `たし`。
+#[test]
+fn pinned_watashi_n_backspace_twice_does_not_stack() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    type_text(&mut child, &mut out, "n");
+    assert_eq!(backspace_preedit(&mut child, &mut out), "わたし");
+    let after = backspace_preedit(&mut child, &mut out);
+    assert!(
+        after == "watashi" || after == "わたし" || after == "わた",
+        "第二次 Backspace 只能再刪掉一個 unit 或回到 raw，實際 {after:?}"
+    );
+    assert!(
+        !after.contains("nn") && !after.contains("たし"),
+        "不得疊字：{after:?}"
+    );
+    let segs = segments(&mut child, &mut out);
+    assert_segments_cover(&after, &segs);
+    shutdown(child, out);
+}
+
+/// 25：注音路徑不受影響：`ji3` → `我` → `su` → Backspace → `我ㄋ`。
+///
+/// `su3` 會完成音節變成 `你`，Backspace 刪整個音節是既有行為；這裡用
+/// 未完成的 `su` 驗證 pending 的逐符號刪除，結果與 base 相同。
+#[test]
+fn pinned_zh_wo_then_su_backspace_keeps_pending() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "ji3");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "我");
+    assert_eq!(preedit(&mut child, &mut out), "我");
+    let seen = type_text(&mut child, &mut out, "su");
+    let typed = seen.last().map(|(_, text)| text.as_str()).unwrap_or("");
+    assert_eq!(typed, "我ㄋㄧ");
+    let after = backspace_preedit(&mut child, &mut out);
+    assert_eq!(after, "我ㄋ", "注音路徑的 Backspace 行為不變");
+    let segs = segments(&mut child, &mut out);
+    assert_segments_cover(&after, &segs);
+    assert_eq!(commit(&mut child, &mut out), "我ㄋ");
+    shutdown(child, out);
+}
+
+/// 25b：完成的注音音節仍整個刪除，`su3` → `你` → Backspace → `我`。
+#[test]
+fn pinned_zh_wo_then_su3_backspace_keeps_completed_syllable_rule() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "ji3");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "我");
+    let seen = type_text(&mut child, &mut out, "su3");
+    let typed = seen.last().map(|(_, text)| text.as_str()).unwrap_or("");
+    assert_eq!(typed, "我你");
+    let after = backspace_preedit(&mut child, &mut out);
+    assert_eq!(after, "我", "完成的音節照既有規則整個刪除");
+    let segs = segments(&mut child, &mut out);
+    assert_segments_cover(&after, &segs);
+    assert_eq!(commit(&mut child, &mut out), "我");
+    shutdown(child, out);
+}
