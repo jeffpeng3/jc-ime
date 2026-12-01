@@ -471,6 +471,31 @@ impl RomajiInput {
         true
     }
 
+    /// 用已解讀的單位取代一段讀音，其餘單位與未完成前綴保持原狀。
+    ///
+    /// 中間插入用：呼叫端已經算好新的かな，不需要重播按鍵，也就不會讓
+    /// 插入點的未完成按鍵和後面的按鍵重新組字。`raw` 的長度必須等於
+    /// `units`；同一個對照表項產生的其餘かな把按鍵留成空字串。回傳 `false`
+    /// 表示範圍不合法，狀態不變。
+    pub fn splice_units(
+        &mut self,
+        at: usize,
+        remove: usize,
+        units: Vec<Unit>,
+        raw: Vec<String>,
+    ) -> bool {
+        if at > self.units.len()
+            || units.len() != raw.len()
+            || at.saturating_add(remove) > self.units.len()
+        {
+            return false;
+        }
+        self.units.splice(at..at + remove, units);
+        self.raw.splice(at..at + remove, raw);
+        self.carry_n = false;
+        true
+    }
+
     /// 刪除未完成前綴裡的第 `index` 個按鍵。
     ///
     /// 只刪這一個可見字元；剩下字串能不能繼續組字交給下一次按鍵判斷，不在

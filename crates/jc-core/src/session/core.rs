@@ -586,12 +586,18 @@ impl Session {
         // 混打推斷出來的日文片段：羅馬字接不上的按鍵（數字、標點）結束推斷，
         // 把原始羅馬字按鍵交回混打重算，這個鍵也一起送。
         if self.in_ja_lane() {
+            // 游標不在結尾時走 units + cursor：新按鍵插在游標，前後 unit
+            // 不重解。結尾逐鍵輸入仍走原本的羅馬字狀態機。
+            if self.ja_insert_at_cursor(ch) {
+                return;
+            }
             let event = self.romaji.press(Key::char(ch, false));
             if event == crate::ja::input::RomajiEvent::Rejected {
                 self.leave_ja_run_for_mixed(ch, caps);
             } else {
                 // 留下原始按鍵，退回混打時用同一串按鍵重算切分。
                 self.ja_run_keys.push(ch);
+                self.ja_cursor_moved = false;
                 // 新輸入一律接在組字尾端；游標要跟著到 pending 之後。
                 // 選字後游標可能還停在釘住的 unit（`わたし` 的 た），不移動
                 // 的話 Backspace 會刪到釘住的字，pending 的 `n` 沒被處理，
@@ -1357,6 +1363,8 @@ impl Session {
         self.highlighted = 0;
         self.mixed_target = None;
         self.mixed_choices.clear();
+        // 選字不是「把游標移到中間」：之後直接打字仍接在結尾（0.1.40）。
+        self.ja_cursor_moved = false;
         self.rebuild();
         if let Some(cursor) = self.pending_choice_cursor.take() {
             let end = self.rune_count();
@@ -2070,6 +2078,9 @@ impl Session {
         self.highlighted = 0;
         self.mixed_target = None;
         self.mixed_choices.clear();
+        if self.in_ja_lane() {
+            self.ja_cursor_moved = true;
+        }
         true
     }
 
@@ -2425,6 +2436,7 @@ impl Session {
         self.syllables.clear();
         self.zh_syllable_keys.clear();
         self.cursor_rune = Self::MIXED_CURSOR_END;
+        self.ja_cursor_moved = false;
         self.edit = None;
         self.keep_candidates = false;
         self.romaji.reset();
@@ -2684,6 +2696,13 @@ impl Session {
     pub(super) fn rebuild(&mut self) {
         #[cfg(test)]
         crate::engine::probe::note_rebuild();
+        // 中間插入已經由 units 模型建好顯示；這一輪只同步 provenance。
+        if self.ja_skip_rebuild {
+            self.ja_skip_rebuild = false;
+            self.sync_units();
+            self.sync_ja_units();
+            return;
+        }
         // 未完成注音的游標只屬於注音 lane；離開 lane 後不能再留著，
         // 否則重建會把游標指向不存在的注音區塊。
         if !self.in_zh_lane() {

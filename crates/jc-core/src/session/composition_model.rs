@@ -1,7 +1,8 @@
-//! Unit 組字模型的最小核心：型別與純推導。
+//! Unit 組字模型的核心：型別、純推導與 `Session` 接線。
 //!
-//! 這一版只落地資料形狀與純函式，**沒有接線**：`Session` 的欄位、`press`
-//! 路徑、快照與既有 `crate::composition::Composition` 都不受影響。
+//! `Session` 用 [`Composition`] 追蹤日文組字的 unit 與游標；中間插入與
+//! 刪除都改寫這份模型，顯示文字再由模型推導。尾端逐鍵輸入仍走原本的
+//! 羅馬字狀態機，只有游標被方向鍵移到中間時才由模型接手。
 //!
 //! 唯一的不變量是 [`concat_keys`] 等於使用者按過的鍵序；顯示文字、byte
 //! 位移與游標全部由 `units` 推導，不另外保存。
@@ -13,9 +14,17 @@
 //! - [`spans`] 是每個 unit 在 [`text`] 中的 UTF-8 byte 半開區間。
 //! - [`byte_to_unit`] 取 floor：byte 落在某個 unit 內部時回傳該 unit 的索引。
 
-#![allow(dead_code)] // Task 1：先建立型別與純函式，尚未接到任何路徑。
-
 use crate::composition::Owner;
+use crate::ja::input::{RomajiEvent, RomajiInput};
+use crate::key::Key;
+
+use super::{DisplayUnit, DisplayUnitMeta, Session};
+
+/// `settle` 一次最多看幾個尾端 unit。
+pub(super) const SETTLE_UNITS: usize = 8;
+
+/// `settle` 一次最多看幾個按鍵位元組。
+pub(super) const SETTLE_BYTES: usize = 16;
 
 /// 一個組字單位。
 ///
@@ -54,7 +63,7 @@ pub(super) enum UnitMeta {
 /// 游標是 unit 索引而不是顯示 rune；中間插入就是 `cursor != units.len()`，
 /// 沒有其他隱藏狀態。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(super) struct Composition {
+pub(crate) struct Composition {
     /// 依顯示順序排列的 unit。
     pub(super) units: Vec<Unit>,
     /// 游標，指在兩個 unit 之間；範圍 `0..=units.len()`。
@@ -143,6 +152,399 @@ pub(super) fn concat_keys(units: &[Unit]) -> String {
     units.iter().map(|unit| unit.keys.as_str()).collect()
 }
 
+/// 在游標插入一個按鍵；未完成的 Literal 前綴會直接接在後面。
+///
+/// 游標前一個 unit 是這次輸入留下的未完成前綴時，按鍵加在它尾端；否則
+/// 在游標位置建立新的 Literal unit。兩種情況游標都停在新按鍵之後。
+pub(super) fn insert_key(c: &mut Composition, ch: char) {
+    if c.cursor > 0 {
+        if let Some(last) = c.units.get_mut(c.cursor - 1) {
+            if last.owner == Owner::Auto && last.meta == UnitMeta::Literal && last.keys.is_ascii() {
+                last.keys.push(ch);
+                last.surface.push(ch);
+                return;
+            }
+        }
+    }
+    insert_literal(c, ch);
+}
+
+/// 把游標前可以重解的尾巴解成かな，回傳被改寫的 unit 範圍。
+///
+/// 只看游標前、`Auto` 且按鍵仍是 ASCII 的 `Literal`／`Kana` unit；上限是
+/// [`SETTLE_UNITS`] 個 unit／[`SETTLE_BYTES`] 個位元組。已轉換的漢字與
+/// 直接かな輸入不參與，前後 unit 的字面與按鍵都不會被改寫。沒有可解的
+/// 尾巴時回傳 `None`。
+pub(super) fn settle(c: &mut Composition) -> Option<std::ops::Range<usize>> {
+    let mut start = c.cursor;
+    let mut units = 0usize;
+    let mut bytes = 0usize;
+    while start > 0 {
+        let unit = &c.units[start - 1];
+        if unit.owner != Owner::Auto
+            || !matches!(unit.meta, UnitMeta::Literal | UnitMeta::Kana)
+            || !unit.keys.is_ascii()
+        {
+            break;
+        }
+        if units >= SETTLE_UNITS || bytes + unit.keys.len() > SETTLE_BYTES {
+            break;
+        }
+        units += 1;
+        bytes += unit.keys.len();
+        start -= 1;
+    }
+    if start == c.cursor {
+        return None;
+    }
+    let keys = concat_keys(&c.units[start..c.cursor]);
+    let (mut replacement, pending) = decode_run(&keys)?;
+    if !pending.is_empty() {
+        replacement.push(literal_unit(&pending));
+    }
+    let count = replacement.len();
+    if replacement != c.units[start..c.cursor] {
+        c.units.splice(start..c.cursor, replacement);
+    }
+    c.cursor = start + count;
+    Some(start..c.cursor)
+}
+
+/// 用一個全新的羅馬字狀態機解一整串未完成按鍵。
+///
+/// 回傳解出的かな單位（拗音與促音已併成一個 unit）與剩下的前綴。任何一鍵
+/// 不合法就回傳 `None`，呼叫端維持原狀。
+pub(super) fn decode_run(keys: &str) -> Option<(Vec<Unit>, String)> {
+    if keys.is_empty() || !keys.is_ascii() {
+        return None;
+    }
+    let mut input = RomajiInput::new();
+    for ch in keys.chars() {
+        match input.press(Key::char(ch, false)) {
+            RomajiEvent::Accepted { .. } => {}
+            RomajiEvent::Rejected => return None,
+        }
+    }
+    let mut units: Vec<Unit> = Vec::new();
+    for (reading, raw) in input.units().iter().zip(input.raw_units()) {
+        let surface = reading.as_str().to_string();
+        let merge = units.last().is_some_and(|last| {
+            last.meta == UnitMeta::Kana && merges_into_previous(&last.surface, &surface)
+        });
+        if merge {
+            let last = units.last_mut().expect("merge 需要前一個 unit");
+            last.surface.push_str(&surface);
+            last.keys.push_str(raw);
+            match last.reading.as_mut() {
+                Some(reading) => reading.push_str(&surface),
+                None => last.reading = Some(surface),
+            }
+        } else {
+            units.push(Unit {
+                keys: raw.clone(),
+                surface: surface.clone(),
+                reading: Some(surface),
+                owner: Owner::Auto,
+                meta: UnitMeta::Kana,
+            });
+        }
+    }
+    Some((units, input.pending().to_string()))
+}
+
+/// 下一個かな是否要併進前一個 unit（促音組與拗音）。
+fn merges_into_previous(previous: &str, next: &str) -> bool {
+    previous.chars().last().is_some_and(super::units::is_sokuon)
+        || next
+            .chars()
+            .next()
+            .is_some_and(|ch| ch != 'っ' && super::units::is_small_kana(ch))
+}
+
+fn literal_unit(text: &str) -> Unit {
+    Unit {
+        keys: text.to_string(),
+        surface: text.to_string(),
+        reading: None,
+        owner: Owner::Auto,
+        meta: UnitMeta::Literal,
+    }
+}
+
+impl Unit {
+    /// 由顯示 unit 建立模型 unit。
+    pub(super) fn from_display(unit: &DisplayUnit) -> Self {
+        Self {
+            keys: unit.keys.clone(),
+            surface: unit.surface.clone(),
+            reading: unit.reading.clone(),
+            owner: unit.owner,
+            meta: match unit.meta {
+                DisplayUnitMeta::Kana => UnitMeta::Kana,
+                DisplayUnitMeta::Han => UnitMeta::Han,
+                DisplayUnitMeta::Zh | DisplayUnitMeta::Zhuyin => UnitMeta::Zh,
+                DisplayUnitMeta::Literal | DisplayUnitMeta::Unknown => UnitMeta::Literal,
+            },
+        }
+    }
+
+    /// 轉回顯示 unit；語言只由來源種類決定，日文 lane 不另外保存語言。
+    pub(super) fn to_display(&self) -> DisplayUnit {
+        let (meta, lang) = match self.meta {
+            UnitMeta::Kana => (DisplayUnitMeta::Kana, crate::lang::Lang::Ja),
+            UnitMeta::Han => (DisplayUnitMeta::Han, crate::lang::Lang::Ja),
+            UnitMeta::Zh => (DisplayUnitMeta::Zh, crate::lang::Lang::Zh),
+            UnitMeta::Literal => (DisplayUnitMeta::Literal, crate::lang::Lang::Mixed),
+        };
+        DisplayUnit {
+            surface: self.surface.clone(),
+            keys: self.keys.clone(),
+            reading: self.reading.clone(),
+            lang,
+            owner: self.owner,
+            meta,
+        }
+    }
+
+    /// 這個 unit 在讀音序列裡佔幾個かな。
+    ///
+    /// 已轉換的詞帶完整讀音；來源不明的漢字（例如 `良`）在既有路徑只佔一個
+    /// 讀音單位，這裡維持同樣的算法，不去猜它真正的讀音。
+    pub(super) fn reading_units(&self) -> usize {
+        if self.meta == UnitMeta::Literal {
+            return 0;
+        }
+        self.reading
+            .as_deref()
+            .map(|reading| reading.chars().count())
+            .unwrap_or(1)
+    }
+}
+
+/// 由模型推導片段；前端看到的 japanese 片段與逐字変換一致。
+fn ja_segments(model: &Composition) -> Vec<crate::segment::Segment> {
+    let mut out = Vec::with_capacity(model.units.len());
+    let mut at = 0usize;
+    for unit in &model.units {
+        let end = at + unit.surface.len();
+        let (lang, script) = if unit.meta == UnitMeta::Literal {
+            (crate::lang::Lang::Mixed, crate::segment::Script::Latin)
+        } else {
+            (crate::lang::Lang::Ja, crate::segment::Script::Kana)
+        };
+        out.push(crate::segment::Segment::new(at, end, lang, script));
+        at = end;
+    }
+    out
+}
+
+impl Session {
+    /// 由目前顯示的 units 同步日文 lane 的模型。
+    ///
+    /// 游標是 unit 索引；顯示 units 已經把拗音、促音與詞典詞併成一個
+    /// unit，所以模型與方向鍵看到的是同一組邊界。
+    pub(super) fn sync_ja_units(&mut self) {
+        if !self.in_ja_lane() {
+            self.ja_units = Composition::new();
+            return;
+        }
+        self.ja_units = self.ja_model_from_display();
+    }
+
+    /// 由顯示 units 建立模型；游標用 byte 位移換算成 unit 索引。
+    fn ja_model_from_display(&self) -> Composition {
+        let units: Vec<Unit> = self.units.iter().map(Unit::from_display).collect();
+        let cursor = byte_to_unit(&units, self.cursor_byte()).min(units.len());
+        Composition { units, cursor }
+    }
+
+    /// 日文 lane 的中間插入；游標在結尾或按鍵不是羅馬字時回傳 `false`。
+    ///
+    /// 按鍵先變成 Literal unit 插在 `cursor`，再由 [`settle`] 把游標前
+    /// 可解的尾巴併成かな。前後 unit 的 surface 與按鍵原樣保留，新的かな
+    /// 用 [`RomajiInput::splice_units`] 接回讀音；整段顯示由模型推導，游標
+    /// 停在插入的かな之後。
+    pub(super) fn ja_insert_at_cursor(&mut self, ch: char) -> bool {
+        if !self.in_ja_lane() || !self.ja_cursor_moved || !ch.is_ascii() || ch == ' ' {
+            return false;
+        }
+        self.sync_units();
+        self.sync_ja_units();
+        if self.ja_units.units.is_empty() {
+            return false;
+        }
+        // 尾端逐鍵輸入仍走羅馬字狀態機：游標停在未完成尾巴之前，
+        // `cursor + pending` 到達結尾就代表在尾巴打字。
+        let pending = self.pending.chars().count();
+        if self.ja_units.cursor.saturating_add(pending) >= self.ja_units.units.len() {
+            return false;
+        }
+        let mut model = self.ja_units.clone();
+        let before = model.cursor;
+        insert_key(&mut model, ch);
+        let Some(range) = settle(&mut model) else {
+            return false;
+        };
+        // 被改寫的範圍對應的讀音：舊的換成新的かな。
+        let reading_index: usize = model.units[..range.start]
+            .iter()
+            .map(Unit::reading_units)
+            .sum();
+        let removed: usize = self.ja_units.units[range.start..before]
+            .iter()
+            .map(Unit::reading_units)
+            .sum();
+        let mut kana = Vec::new();
+        let mut raws = Vec::new();
+        for unit in &model.units[range.clone()] {
+            for (index, kana_unit) in unit.surface.chars().enumerate() {
+                if unit.reading_units() == 0 {
+                    break;
+                }
+                kana.push(crate::reading::Unit::new(kana_unit.to_string()));
+                raws.push(if index == 0 {
+                    unit.keys.clone()
+                } else {
+                    String::new()
+                });
+            }
+        }
+        if reading_index > self.romaji.units().len()
+            || !self.romaji.splice_units(reading_index, removed, kana, raws)
+        {
+            return false;
+        }
+
+        self.apply_ja_model(model);
+        true
+    }
+
+    /// 刪掉游標所在的中間字面按鍵；尾巴的未完成前綴與其他 unit 不變。
+    ///
+    /// 只有使用者明確把游標移到中間、而且目標是 ASCII Literal unit 時接手；
+    /// 尾巴的 `k`／`ky` 仍由羅馬字狀態機刪除，已完成的かな走既有 unit 刪除。
+    pub(super) fn ja_delete_middle_literal(&mut self, index: usize) -> bool {
+        if !self.in_ja_lane() || !self.ja_cursor_moved {
+            return false;
+        }
+        self.sync_units();
+        let Some(unit) = self.units.get(index) else {
+            return false;
+        };
+        if unit.meta != DisplayUnitMeta::Literal || !unit.keys.is_ascii() {
+            return false;
+        }
+        // 單一按鍵的字面走既有刪除路徑；這裡只處理尚未完成的多鍵前綴
+        // （`ky`），否則會和釘住的 provenance 各說各話。
+        if unit.keys.chars().count() < 2 {
+            return false;
+        }
+        // 尾巴未完成的按鍵由 `delete_ja_visible` 依讀音刪除。
+        let pending = self.pending.chars().count();
+        if index.saturating_add(pending) >= self.units.len() {
+            return false;
+        }
+        let mut model = self.ja_model_from_display();
+        let target = if index >= model.cursor {
+            // Delete：目標是游標右側的 unit，先把它放到游標前再刪。
+            model.cursor = index.saturating_add(1).min(model.units.len());
+            index
+        } else {
+            index
+        };
+        if model.cursor != target.saturating_add(1) {
+            return false;
+        }
+        // 未完成前綴（`ky`）在畫面上是一個 Literal unit；退回尾端逐鍵
+        // 輸入時 Backspace 一次只刪一個按鍵，中間刪除也一樣。
+        let multi = model
+            .units
+            .get(target)
+            .is_some_and(|unit| unit.keys.chars().count() > 1);
+        if multi {
+            if let Some(unit) = model.units.get_mut(target) {
+                unit.keys.pop();
+                unit.surface.pop();
+            }
+        } else if !backspace(&mut model) {
+            return false;
+        }
+        if model.units.is_empty() {
+            // 刪到沒有 unit 就是取消整段組字（Escape 等價）。
+            self.clear_composition();
+            self.ja_skip_rebuild = true;
+            return true;
+        }
+        self.apply_ja_model(model);
+        true
+    }
+
+    /// 把模型推導出的顯示寫回 session：base、units、片段與游標都只看模型。
+    fn apply_ja_model(&mut self, model: Composition) {
+        let display = text(&model.units);
+        let units_spans = spans(&model.units);
+        let cursor_byte = units_spans
+            .get(model.cursor)
+            .map(|(start, _)| *start)
+            .unwrap_or_else(|| unit_to_byte(&model.units, model.cursor));
+        let cursor_rune = crate::output::rune_offset(&display, cursor_byte);
+        self.base = display.clone();
+        self.pending.clear();
+        self.literal.clear();
+        self.literal_offset = 0;
+        self.cursor_rune = cursor_rune;
+        self.units = model.units.iter().map(Unit::to_display).collect();
+        self.unit_spans = super::units::key_spans(&self.units);
+        self.unit_override = Some((self.units.clone(), self.unit_spans.clone()));
+        self.segments = ja_segments(&model);
+        self.ja_run_keys = self.romaji.raw_keys();
+        self.ja_units = model;
+        self.freeze_ja_display(&display, cursor_rune);
+        // 顯示已由模型建好，這次按鍵的重建不能再拿舊讀音重算。
+        self.ja_skip_rebuild = true;
+    }
+
+    /// 把模型推導出的顯示固定成 User 片段，前後 unit 不再被重轉。
+    fn freeze_ja_display(&mut self, display: &str, cursor_rune: usize) {
+        let mut segments = Vec::with_capacity(self.ja_units.units.len());
+        let mut at = 0usize;
+        for unit in &self.ja_units.units {
+            let width = unit.surface.chars().count();
+            let reading_units = unit.reading_units();
+            segments.push(crate::composition::CompSegment::new(
+                at..at + width,
+                unit.reading.clone().unwrap_or_default(),
+                reading_units,
+                if reading_units > 0 {
+                    crate::composition::Lang::Ja
+                } else {
+                    crate::composition::Lang::Literal
+                },
+                Owner::Auto,
+            ));
+            at += width;
+        }
+        let reading: String = self
+            .romaji
+            .units()
+            .iter()
+            .map(crate::reading::Unit::as_str)
+            .collect();
+        self.composition.clear();
+        self.composition
+            .replace_segments(display.to_string(), cursor_rune, segments);
+        if !reading.is_empty() {
+            self.composition.mark_user_units(
+                crate::composition::Lang::Ja,
+                0,
+                reading.chars().count(),
+                &reading,
+                display,
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, OnceLock};
@@ -216,6 +618,167 @@ mod tests {
         assert_eq!(c.cursor, 0);
         assert!(!backspace(&mut c), "游標在開頭時不得再刪");
         assert!(c.units.is_empty());
+    }
+
+    fn press_run(c: &mut Composition, keys: &str) {
+        for ch in keys.chars() {
+            insert_key(c, ch);
+            settle(c);
+        }
+    }
+
+    #[test]
+    fn insert_key_and_settle_merge_one_syllable() {
+        let mut c = Composition::new();
+        press_run(&mut c, "ta");
+        assert_eq!(text(&c.units), "た");
+        assert_eq!(concat_keys(&c.units), "ta", "かな unit 仍記得原始按鍵");
+        assert_eq!(c.cursor, 1);
+
+        press_run(&mut c, "kya");
+        assert_eq!(text(&c.units), "たきゃ", "拗音是一個 unit");
+        assert_eq!(c.units.len(), 2);
+        assert_eq!(c.units[1].keys, "kya");
+        assert_eq!(concat_keys(&c.units), "takya");
+    }
+
+    #[test]
+    fn settle_keeps_sokuon_with_the_syllable() {
+        let mut c = Composition::new();
+        press_run(&mut c, "kka");
+        assert_eq!(text(&c.units), "っか");
+        assert_eq!(c.units.len(), 1, "促音組是一個 unit");
+        assert_eq!(c.units[0].keys, "kka");
+        assert_eq!(concat_keys(&c.units), "kka");
+
+        let mut c = Composition::new();
+        press_run(&mut c, "xtu");
+        assert_eq!(text(&c.units), "っ");
+        assert_eq!(c.units[0].keys, "xtu");
+    }
+
+    #[test]
+    fn unfinished_keys_stay_literal_and_cursor_follows() {
+        let mut c = Composition::new();
+        press_run(&mut c, "k");
+        assert_eq!(text(&c.units), "k");
+        assert_eq!(c.units[0].meta, UnitMeta::Literal);
+        assert_eq!(c.cursor, 1);
+
+        insert_key(&mut c, 'y');
+        settle(&mut c);
+        assert_eq!(text(&c.units), "ky");
+        assert_eq!(c.units.len(), 1, "未完成前綴接在同一個 Literal unit");
+        assert_eq!(c.units[0].keys, "ky");
+
+        insert_key(&mut c, 'a');
+        settle(&mut c);
+        assert_eq!(text(&c.units), "きゃ");
+        assert_eq!(c.units.len(), 1);
+    }
+
+    #[test]
+    fn settle_never_touches_finished_units() {
+        let mut c = Composition {
+            units: vec![unit("ta", "た", Some("た"), UnitMeta::Kana)],
+            cursor: 1,
+        };
+        press_run(&mut c, "k");
+        assert_eq!(text(&c.units), "たk");
+        press_run(&mut c, "a");
+        assert_eq!(text(&c.units), "たか");
+        assert_eq!(c.units[0], unit("ta", "た", Some("た"), UnitMeta::Kana));
+        assert_eq!(c.units[1], unit("ka", "か", Some("か"), UnitMeta::Kana));
+        assert_eq!(c.cursor, 2);
+    }
+
+    #[test]
+    fn settle_window_is_bounded_by_units_and_bytes() {
+        // 9 個各自合法的單鍵 unit：只解尾巴 8 個，第一個維持 Literal。
+        let mut c = Composition {
+            units: (0..9)
+                .map(|_| unit("a", "a", None, UnitMeta::Literal))
+                .collect(),
+            cursor: 9,
+        };
+        assert!(settle(&mut c).is_some());
+        assert_eq!(text(&c.units), "aああああああああ");
+        assert_eq!(c.cursor, 9);
+        assert_eq!(concat_keys(&c.units), "aaaaaaaaa");
+        assert_eq!(c.units[0].meta, UnitMeta::Literal);
+
+        // 16 bytes 上限：前一個 unit 太長就不進視窗。
+        let long = "a".repeat(17);
+        let mut c = Composition {
+            units: vec![
+                unit(&long, &long, None, UnitMeta::Literal),
+                unit("a", "a", None, UnitMeta::Literal),
+            ],
+            cursor: 2,
+        };
+        assert!(settle(&mut c).is_some(), "後一個 unit 在 16 bytes 內");
+        assert_eq!(c.units[0].meta, UnitMeta::Literal);
+        assert_eq!(c.units[1].surface, "あ");
+    }
+
+    #[test]
+    fn decode_run_rejects_invalid_keys() {
+        assert!(decode_run("ka").is_some());
+        assert!(decode_run("kz").is_none(), "k 後面接 z 不是合法羅馬字");
+        assert!(decode_run("").is_none());
+        assert!(decode_run("か").is_none(), "只解 ASCII 按鍵");
+    }
+
+    #[test]
+    fn insert_key_does_not_rederive_neighbors() {
+        let mut c = Composition {
+            units: vec![
+                unit("kyou", "今日", Some("きょう"), UnitMeta::Han),
+                unit("ha", "は", Some("は"), UnitMeta::Kana),
+            ],
+            cursor: 1,
+        };
+        press_run(&mut c, "ka");
+        assert_eq!(text(&c.units), "今日かは");
+        assert_eq!(concat_keys(&c.units), "kyoukaha");
+        assert_eq!(c.cursor, 2);
+        assert_eq!(
+            c.units[0],
+            unit("kyou", "今日", Some("きょう"), UnitMeta::Han),
+            "前面的詞典詞不得被重解"
+        );
+        assert_eq!(c.units[2], unit("ha", "は", Some("は"), UnitMeta::Kana));
+        assert_eq!(spans(&c.units), [(0, 6), (6, 9), (9, 12)]);
+    }
+
+    #[test]
+    fn display_units_round_trip_through_the_model() {
+        let display = super::super::DisplayUnit {
+            surface: "今日".to_string(),
+            keys: "kyou".to_string(),
+            reading: Some("きょう".to_string()),
+            lang: crate::lang::Lang::Ja,
+            owner: Owner::Auto,
+            meta: super::super::DisplayUnitMeta::Han,
+        };
+        let model = Unit::from_display(&display);
+        assert_eq!(model.meta, UnitMeta::Han);
+        assert_eq!(model.reading_units(), 3, "今日 的讀音是 きょう 三個かな");
+        let back = model.to_display();
+        assert_eq!(back.surface, display.surface);
+        assert_eq!(back.keys, display.keys);
+        assert_eq!(back.reading, display.reading);
+        assert_eq!(back.meta, display.meta);
+        assert_eq!(back.lang, display.lang);
+
+        let literal = unit("k", "k", None, UnitMeta::Literal);
+        assert_eq!(literal.reading_units(), 0);
+        let missing = unit("良", "良", None, UnitMeta::Han);
+        assert_eq!(
+            missing.reading_units(),
+            1,
+            "既有路徑把來源不明的漢字算一個讀音"
+        );
     }
 
     #[test]

@@ -326,6 +326,11 @@ impl Session {
         if index >= self.units.len() {
             return;
         }
+        // 中間的字面按鍵一次刪一個，不動讀音與前後 unit。
+        if self.ja_delete_middle_literal(index) {
+            self.sync_units();
+            return;
+        }
         let start = self.unit_start_rune(index);
         let pending_start = self.zh_pending_start_rune();
         let pending_len = self.pending.chars().count();

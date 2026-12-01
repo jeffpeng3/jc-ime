@@ -1383,7 +1383,7 @@ fn kana_token_groups(chars: &[char]) -> Vec<(usize, usize)> {
     groups
 }
 
-fn is_sokuon(ch: char) -> bool {
+pub(super) fn is_sokuon(ch: char) -> bool {
     matches!(ch, 'っ' | 'ッ' | 'ｯ')
 }
 
@@ -1403,7 +1403,7 @@ fn is_kana_surface(ch: char) -> bool {
 }
 
 /// 小書きかな（`ゃ`、`ょ`、`っ` 等）；不能當顯示字元讀音的起點。
-fn is_small_kana(ch: char) -> bool {
+pub(super) fn is_small_kana(ch: char) -> bool {
     matches!(
         ch,
         'ぁ' | 'ぃ'

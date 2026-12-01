@@ -494,6 +494,19 @@ pub struct Session {
     pub(super) units: Vec<DisplayUnit>,
     /// 與 [`Session::units`] 平行：每個字元在 `AsciiInput::typed()` 的位元組範圍。
     pub(super) unit_spans: Vec<(usize, usize)>,
+    /// 日文 lane 的 units + cursor；插入與刪除都先改這裡。
+    ///
+    /// 顯示 units 是推導結果，游標是 unit 索引而不是顯示 rune。中間插入
+    /// 就是 `cursor != units.len()`，沒有其他隱藏狀態。
+    pub(super) ja_units: composition_model::Composition,
+    /// 顯示已由 [`composition_model`] 建好；下一次 [`Session::rebuild`] 只同步
+    /// units，不拿舊讀音重算。
+    pub(super) ja_skip_rebuild: bool,
+    /// 使用者用方向鍵把日文組字游標移到中間。
+    ///
+    /// 打字一律接在結尾的舊行為保留給「沒有明確移動游標」的情況（例如
+    /// 選字後直接輸入）；只有方向鍵造成的游標位置才走中間插入。
+    pub(super) ja_cursor_moved: bool,
     /// 刪除後固定下來的 provenance；畫面變了才清掉。
     pub(super) unit_override: Option<units::UnitSnapshot>,
     /// 刪除單一 unit 後要保留的其餘 unit；下一次注音重建套用一次。
@@ -744,6 +757,9 @@ impl Session {
             pending_cursor: None,
             units: Vec::new(),
             unit_spans: Vec::new(),
+            ja_units: composition_model::Composition::new(),
+            ja_skip_rebuild: false,
+            ja_cursor_moved: false,
             unit_override: None,
             unit_pin: None,
             candidate_expanded: false,
@@ -5006,6 +5022,101 @@ mod tests {
             .position(|candidate| candidate.surface == surface)
             .unwrap_or_else(|| panic!("找不到日文候選 {surface}：{surfaces:?}"));
         session.choose_candidate(index).expect("套用日文候選")
+    }
+
+    /// 中間插入：游標停在 わ|たし 時打 `ka`，新かな就地插入，前後 unit 不變。
+    #[test]
+    fn test_ja_middle_insert_keeps_neighbors() {
+        let mut s = ja_romaji_session();
+        type_ja(&mut s, "watashi");
+        assert_eq!(s.snapshot().preedit, "わたし");
+
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        assert_eq!(s.snapshot().cursor_rune, 1, "游標停在 た 之前");
+
+        let snap = s.press(Key::char('k', false));
+        assert_eq!(snap.preedit, "わkたし", "未完成按鍵就地顯示");
+        assert_eq!(snap.cursor_rune, 2);
+
+        let snap = s.press(Key::char('a', false));
+        assert_eq!(snap.preedit, "わかたし", "新音節插在游標，不是接在尾端");
+        assert_eq!(snap.cursor_rune, 2);
+        let surfaces: Vec<&str> = s.units().iter().map(|unit| unit.surface.as_str()).collect();
+        assert_eq!(surfaces, ["わ", "か", "た", "し"]);
+    }
+
+    /// 中間插入拗音：`ky` 留在字面，`a` 完成 きゃ 並只佔一個 unit。
+    #[test]
+    fn test_ja_middle_insert_unfinished_youon() {
+        let mut s = ja_romaji_session();
+        type_ja(&mut s, "watashi");
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+
+        assert_eq!(s.press(Key::char('k', false)).preedit, "わkたし");
+        assert_eq!(s.press(Key::char('y', false)).preedit, "わkyたし");
+        let snap = s.press(Key::char('a', false));
+        assert_eq!(snap.preedit, "わきゃたし");
+        assert_eq!(snap.cursor_rune, 3, "きゃ 是一個 unit");
+        let surfaces: Vec<&str> = s.units().iter().map(|unit| unit.surface.as_str()).collect();
+        assert_eq!(surfaces, ["わ", "きゃ", "た", "し"]);
+    }
+
+    /// 中間插入後 Backspace 只刪剛插入的 unit。
+    #[test]
+    fn test_ja_middle_insert_then_backspace() {
+        let mut s = ja_romaji_session();
+        type_ja(&mut s, "watashi");
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        type_ja(&mut s, "ka");
+        assert_eq!(s.snapshot().preedit, "わかたし");
+
+        let snap = s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(snap.preedit, "わたし", "只刪掉插入的 か");
+        assert_eq!(snap.cursor_rune, 1);
+
+        // 未完成的字面也只刪一個按鍵。
+        type_ja(&mut s, "ky");
+        assert_eq!(s.snapshot().preedit, "わkyたし");
+        let snap = s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(snap.preedit, "わkたし");
+        let snap = s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(snap.preedit, "わたし", "刪完字面前綴就回到原字");
+    }
+
+    /// 中間刪除後繼續打字：游標留在刪除的位置。
+    #[test]
+    fn test_ja_middle_delete_then_type() {
+        let mut s = ja_romaji_session();
+        type_ja(&mut s, "watashi");
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        let snap = s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(snap.preedit, "わし", "刪掉游標前的 た，後面的 し 不動");
+        assert_eq!(snap.cursor_rune, 1);
+
+        let snap = s.press(Key::char('k', false));
+        assert_eq!(snap.preedit, "わkし");
+        let snap = s.press(Key::char('a', false));
+        assert_eq!(snap.preedit, "わかし", "刪除後繼續輸入，游標留在原位置");
+        assert_eq!(snap.cursor_rune, 2);
+    }
+
+    /// 刪到空再重打：不留半截字面，新的輸入從乾淨狀態開始。
+    #[test]
+    fn test_ja_delete_to_empty_then_retype() {
+        let mut s = ja_romaji_session();
+        type_ja(&mut s, "su");
+        let first = s.snapshot().preedit;
+        let snap = s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(snap.preedit, "");
+        assert!(snap.segments.is_empty());
+        assert_eq!(snap.cursor_rune, 0);
+
+        type_ja(&mut s, "su");
+        assert!(!first.is_empty());
+        assert_eq!(s.snapshot().preedit, first, "重打要重新組字");
     }
 
     #[test]
