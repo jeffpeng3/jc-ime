@@ -16,3 +16,5 @@ ja-commit-then-ka || 12
 ja-commit-kana-then-n || 11
 ja-commit-kana-then-n || 12
 ja-commit-kana-then-n || 13
+ja-kanji-tachibana-then-n || 10
+ja-kanji-kyou-then-n || 5

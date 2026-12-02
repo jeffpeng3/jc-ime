@@ -1253,6 +1253,19 @@ impl Session {
             || self.segments.iter().any(|segment| segment.mode == Lang::Ja)
     }
 
+    /// 這次 commit 後要不要重新裝 grace；空 Commit 一律不裝。
+    fn grace_for_commit(&self, text: &str) -> bool {
+        !text.is_empty() && self.committed_is_japanese(text)
+    }
+
+    /// 丟掉日文 lane grace。
+    ///
+    /// 引擎處理不經過 `Session::press()` 的輸入（Alt 組合鍵、快捷鍵、
+    /// `Request::Literal`）時呼叫，避免 grace 跨過一個非羅馬字事件。
+    pub fn clear_ja_lane_grace(&mut self) {
+        self.ja_lane_grace = false;
+    }
+
     /// 送出目前的組字結果並清空狀態。
     ///
     /// 有 `Enter` 放進來的結果時直接回傳它；否則送出目前高亮的候選或組字
@@ -1263,7 +1276,9 @@ impl Session {
         self.private = false;
         if let Some(text) = self.pending_commit.take() {
             let text = self.output_text(text);
-            let ja = self.ja_lane_grace || self.committed_is_japanese(&text);
+            // `finalize_lane()` 已依內容決定過；這裡保留它的結果，空字串
+            // 仍然不裝 grace。
+            let ja = !text.is_empty() && (self.ja_lane_grace || self.committed_is_japanese(&text));
             self.clear_composition();
             self.ja_lane_grace = ja;
             self.remember_committed(&text);
@@ -1272,7 +1287,7 @@ impl Session {
         // 選單候選是一次插入；沒有 Enter 的 commit 仍要送出高亮項目。
         if let Some(text) = self.commit_menu_choice() {
             let text = self.output_text(text);
-            let ja = self.ja_lane_grace || self.committed_is_japanese(&text);
+            let ja = self.grace_for_commit(&text);
             self.clear_composition();
             self.ja_lane_grace = ja;
             self.remember_committed(&text);
@@ -1285,7 +1300,7 @@ impl Session {
             self.ascii.flush();
         }
         let text = self.output_text(self.finalize(self.commit_text()));
-        let ja = self.ja_lane_grace || self.committed_is_japanese(&text);
+        let ja = self.grace_for_commit(&text);
         self.clear_composition();
         self.ja_lane_grace = ja;
         self.remember_committed(&text);

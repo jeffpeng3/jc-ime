@@ -740,6 +740,7 @@ impl Engine {
                         lock(&self.shared).last_key = Some(Instant::now());
                         let logged = Some(Request::Key { key });
                         return self.with_current(logged, |session| {
+                            session.clear_ja_lane_grace();
                             let _ = session.command(action);
                             Response::state_with_handled(session.snapshot(), Some(true))
                         });
@@ -753,6 +754,9 @@ impl Engine {
                 if key.alt {
                     lock(&self.shared).last_key = Some(Instant::now());
                     return self.with_current(None, |session| {
+                        // Alt 是外殼的快捷鍵空間；即使沒命中也不進 `press()`，
+                        // 日文 lane grace 不能跨過這個非羅馬字事件。
+                        session.clear_ja_lane_grace();
                         Response::state_with_handled(session.snapshot(), Some(false))
                     });
                 }
@@ -818,7 +822,10 @@ impl Engine {
                         text: text.clone(),
                         session: 0,
                     }),
-                    |s| state(s.literal(&text)),
+                    |s| {
+                        s.clear_ja_lane_grace();
+                        state(s.literal(&text))
+                    },
                 )
             }
             Request::Idle { session } => {

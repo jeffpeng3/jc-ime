@@ -1714,7 +1714,7 @@ impl Session {
         self.learn_composition();
         let text = self.commit_text();
         let text = self.finalize(text);
-        let ja = self.ja_lane_grace || self.committed_is_japanese(&text);
+        let ja = self.grace_for_commit(&text);
         if !text.is_empty() {
             self.pending_commit = Some(text);
         }

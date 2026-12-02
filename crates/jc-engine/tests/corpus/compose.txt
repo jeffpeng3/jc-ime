@@ -235,3 +235,6 @@ ja-commit-then-left-n | kyouhaiite <commit> <left> n
 ja-commit-then-down-n | kyouhaiite <commit> <down> n
 ja-commit-then-enter-n | kyouhaiite <commit> <enter> n
 ja-commit-then-space-n | kyouhaiite <commit> <space> n
+ja-commit-empty-then-n | kyouhaiite <enter> <commit> n
+ja-kanji-tachibana-then-n | tachibana <enter> n
+ja-kanji-kyou-then-n | kyou <enter> n

@@ -72,6 +72,20 @@ fn press(
     )
 }
 
+fn press_alt(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+    ch: char,
+) -> Response {
+    request(
+        child,
+        output,
+        Request::Key {
+            key: Key::char(ch, false).with_alt(),
+        },
+    )
+}
+
 fn type_text(
     child: &mut Child,
     output: &mut BufReader<std::process::ChildStdout>,
@@ -193,6 +207,61 @@ fn committed_japanese_then_idle_clears_grace() {
     let reply = idle(&mut child, &mut out);
     assert!(matches!(reply, Response::State { .. }), "Idle 應回 State");
     assert_eq!(type_text(&mut child, &mut out, "n"), "ㄙ");
+    shutdown(child, out);
+}
+
+/// 送出日文後 Alt+n：引擎不進 `press()`，但 grace 仍要清掉。
+#[test]
+fn committed_japanese_then_alt_n_clears_grace() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
+    let reply = press_alt(&mut child, &mut out, 'n');
+    let Response::State { handled, .. } = reply else {
+        panic!("Alt+n 應回 State，得到 {reply:?}");
+    };
+    assert_eq!(handled, Some(false), "Alt+n 應交還外殼");
+    assert_eq!(type_text(&mut child, &mut out, "n"), "ㄙ");
+    shutdown(child, out);
+}
+
+/// 送出日文後再呼叫空 Commit：grace 不跨過沒有組字的 commit。
+#[test]
+fn committed_japanese_then_empty_commit_clears_grace() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
+    let reply = request(&mut child, &mut out, Request::Commit);
+    let Response::Committed { text } = reply else {
+        panic!("空 Commit 應回 Committed，得到 {reply:?}");
+    };
+    assert!(text.is_empty(), "空 Commit 不應送出文字：{text:?}");
+    assert_eq!(type_text(&mut child, &mut out, "n"), "ㄙ");
+    shutdown(child, out);
+}
+
+/// 漢字-only 的日文（`立花`）靠 segments 判定，送出後 `n` 仍是日文。
+#[test]
+fn committed_kanji_only_japanese_keeps_romaji_lane() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    commit_japanese(&mut child, &mut out, "tachibana", "立花");
+    assert_eq!(type_text(&mut child, &mut out, "n"), "ん");
     shutdown(child, out);
 }
 
