@@ -1,0 +1,11 @@
+# 0.1.41 既有問題：送出日文後 AsciiInput 清空，下一個小寫羅馬字按鍵
+# 被注音 lane 當成新音節（`n` → ㄙ、`a` → ㄇ、`ka` → ㄜㄇㄜ）。
+#
+# head 保留一次日文 lane grace，把第一個小寫羅馬字按鍵先交給混打管線；
+# `n` 變 `ん`，`na` 變 `な`，`a` 變 `あ`，`ka` 變 `か`。同一鍵的後續
+# 行為由既有英文詞前綴與 kana_for() 決定，注音與英文入口不變。
+ja-commit-then-n || *
+ja-enter-then-n || *
+ja-commit-then-na || *
+ja-commit-then-a || *
+ja-commit-then-ka || *

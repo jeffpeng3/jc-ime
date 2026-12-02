@@ -500,6 +500,20 @@ impl Session {
             self.rebuild();
             return;
         }
+        // 剛送出日文組字：下一個小寫羅馬字按鍵先交給混打管線，不要因為
+        // `AsciiInput` 已清空就讓注音引擎用 `n`→`ㄙ` 開新組字。混打管線
+        // 會用既有的英文詞前綴與 `kana_for()` 判斷這段是英文還是日文；
+        // 單獨的 `n` 完成 `ん`，`ka`／`na` 也回到 `か`／`な`。
+        // 數字、標點與其他鍵照原本的 lane 決策，注音入口不變。
+        if self.ja_lane_grace {
+            self.ja_lane_grace = false;
+            // `ja_only` 或已回到日文 lane 時不需要 grace，照原本的日文
+            // 路徑走；grace 只用來擋掉混打從空白狀態直接開注音 lane。
+            if !self.in_ja_lane() && ch.is_ascii_lowercase() {
+                self.press_char_ascii(ch, caps);
+                return;
+            }
+        }
         // 符號與表情選單改由外殼或公開 API 開啟；一般標點與等號照字面。
         // P1：先問 router。只有單一 `Claim` 或單一參與者時直接跑該 lane；
         // 多個參與者退回既有決策，行為與 base 完全相同。
@@ -1699,10 +1713,13 @@ impl Session {
         self.learn_composition();
         let text = self.commit_text();
         let text = self.finalize(text);
+        let was_ja = self.in_ja_lane() || self.ja_lane_grace;
         if !text.is_empty() {
             self.pending_commit = Some(text);
         }
         self.clear_composition();
+        // 送出的是一段日文：下一個羅馬字按鍵仍從日文 lane 開始。
+        self.ja_lane_grace = was_ja;
     }
 
     /// 這次 Enter 要套用的候選動作；沒有候選窗時回 `None`。
@@ -2440,6 +2457,7 @@ impl Session {
 
     pub(super) fn clear_composition(&mut self) {
         self.ja_run = false;
+        self.ja_lane_grace = false;
         self.ja_run_keys.clear();
         self.ja_delete_surface = None;
         self.zh.reset();

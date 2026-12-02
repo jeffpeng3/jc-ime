@@ -220,3 +220,10 @@ ja-f8-watashi | watashi <f8>
 ja-escape | watashi <esc>
 ja-arrows-start-end | watashi <left-ratio:0/1> <right> <right> <left-tail:1>
 ja-idle-watashi | watashi <idle>
+
+# ---- 送出日文後的下一個羅馬字：留在日文 lane，不重新從注音開始 ----
+ja-commit-then-n | kyouhaiite <commit> n
+ja-enter-then-n | kyouhaiite <enter> n
+ja-commit-then-na | kyouhaiite <commit> na
+ja-commit-then-a | kyouhaiite <commit> a
+ja-commit-then-ka | kyouhaiite <commit> ka

@@ -628,6 +628,12 @@ pub struct Session {
     /// 有值時 [`Session::config`] 的 `mode` 暫時是 `Mixed` 但只走羅馬字（`ja_only`），送出或取消後
     /// 回到原本的模式（對照 `ja_mixed.go` 的 `japaneseRun`）。
     pub(super) ja_run: bool,
+    /// 剛送出一段日文組字；下一個小寫羅馬字按鍵先交給混打管線判斷。
+    ///
+    /// 送出不代表使用者切換語言：`今日はいい` 送出後直接打 `n`，仍應是
+    /// `ん`，而不是重新從注音 lane 的 `ㄙ` 開始。這是一次性的 grace，
+    /// 遇到非羅馬字按鍵或真的進入日文狀態後就清掉。
+    pub(super) ja_lane_grace: bool,
     /// 日文推斷從混合模式接手時吃掉的原始羅馬字按鍵。
     ///
     /// 推斷結束要交回混打時，用這串按鍵重新走統一管線，不能直接送出已顯示
@@ -796,6 +802,7 @@ impl Session {
             zh_window: None,
             zh_window_dirty: false,
             ja_run: false,
+            ja_lane_grace: false,
             ja_run_keys: String::new(),
             ja_delete_surface: None,
             menu: None,
@@ -1222,12 +1229,16 @@ impl Session {
     /// 有 `Enter` 放進來的結果時直接回傳它；否則送出目前高亮的候選或組字
     /// 字串。沒有組字內容時回傳空字串。
     pub fn commit(&mut self) -> String {
+        // 送出的是一段日文時，下一個小寫羅馬字按鍵仍留在日文 lane；先記住
+        // 再清狀態，`clear_composition()` 才不會把這個上下文一起清掉。
+        let was_ja = self.in_ja_lane() || self.ja_lane_grace;
         // 取走這個欄位最後一個按鍵留下的私密狀態；提交後歸零，不跨欄位殘留。
         let private = self.private;
         self.private = false;
         if let Some(text) = self.pending_commit.take() {
             let text = self.output_text(text);
             self.clear_composition();
+            self.ja_lane_grace = was_ja;
             self.remember_committed(&text);
             return text;
         }
@@ -1235,6 +1246,7 @@ impl Session {
         if let Some(text) = self.commit_menu_choice() {
             let text = self.output_text(text);
             self.clear_composition();
+            self.ja_lane_grace = was_ja;
             self.remember_committed(&text);
             return text;
         }
@@ -1246,6 +1258,7 @@ impl Session {
         }
         let text = self.output_text(self.finalize(self.commit_text()));
         self.clear_composition();
+        self.ja_lane_grace = was_ja;
         self.remember_committed(&text);
         text
     }
@@ -3437,6 +3450,25 @@ mod tests {
         assert_eq!(s.snapshot().preedit, before, "切英文後日文片段仍在");
         assert_eq!(s.mode(), Mode::Mixed);
         assert_eq!(s.snapshot().preedit, before, "切回中文後日文片段仍在");
+    }
+
+    /// 送出日文後的第一個羅馬字仍走日文，不從注音 `ㄙ` 重新開始。
+    #[test]
+    fn test_committed_japanese_keeps_romaji_lane() {
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.ja = Some(Arc::new(JaDecoder::new(Arc::new(LiveTestSource(
+            Vec::new(),
+        )))));
+        let mut s = Session::new(config);
+        type_ja(&mut s, "watashi");
+        assert!(s.ja_run, "先建立日文推斷");
+        assert_eq!(s.commit(), "わたし");
+
+        let snap = s.press(Key::char('n', false));
+        assert_eq!(snap.preedit, "ん", "n 要留在日文 lane");
+        assert!(!snap.preedit.contains('ㄙ'), "n 不能變成注音 ㄙ");
+        let snap = s.press(Key::char('a', false));
+        assert_eq!(snap.preedit, "な");
     }
 
     /// 日文 lane 收到數字：結束推斷，把數字交回混打，不當成注音聲調。
