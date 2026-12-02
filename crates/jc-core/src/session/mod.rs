@@ -4769,6 +4769,81 @@ mod tests {
         assert_eq!(s.commit(), "わたsひ");
     }
 
+    /// live 開啟時，Idle 不能把 Backspace 刪掉的かな轉回來。
+    ///
+    /// 刪除後重建走釘住字面的路徑，控制器若還留著刪除前的讀音，下一次
+    /// Idle 會把 `わたしかな` 整個轉回來，下一次 Backspace 就刪錯字。
+    #[test]
+    fn test_live_on_idle_after_backspace_keeps_deleted_kana() {
+        let Some(mut s) = real_ja_live_session() else {
+            return;
+        };
+        for ch in "watashi".chars() {
+            s.press(Key::char(ch, false));
+        }
+        s.ja_live_idle();
+        // 使用者路徑：↓ 開窗、移到 わたし、Enter 選字。
+        for _ in 0..3 {
+            s.press(Key::new(KeyCode::Down, None, false));
+        }
+        s.press(Key::new(KeyCode::Enter, None, false));
+        assert_eq!(s.snapshot().preedit, "わたし");
+        s.ja_live_idle();
+        assert_eq!(s.snapshot().preedit, "わたし");
+
+        for ch in "kana".chars() {
+            s.press(Key::char(ch, false));
+        }
+        s.ja_live_idle();
+        assert_eq!(s.snapshot().preedit, "わたしかな");
+        assert_eq!(
+            s.press(Key::new(KeyCode::Backspace, None, false)).preedit,
+            "わたしか"
+        );
+        s.ja_live_idle();
+        assert_eq!(s.snapshot().preedit, "わたしか", "Idle 不能復活 な");
+        assert_eq!(
+            s.press(Key::new(KeyCode::Backspace, None, false)).preedit,
+            "わたし"
+        );
+        s.ja_live_idle();
+        assert_eq!(s.snapshot().preedit, "わたし", "Idle 不能復活 か");
+    }
+
+    /// commit 清掉快照後，下一次組字與選字要從乾淨狀態開始。
+    #[test]
+    fn test_live_off_commit_then_compose_again() {
+        let Some(mut s) = real_ja_static_session() else {
+            return;
+        };
+        for ch in "watashi".chars() {
+            s.press(Key::char(ch, false));
+        }
+        let snap = s.press(Key::new(KeyCode::Down, None, false));
+        let idx = snap
+            .candidates
+            .iter()
+            .position(|candidate| candidate.surface == "わたし")
+            .expect("要有 わたし 候選");
+        assert!(s.choose_candidate(idx).is_some());
+        s.press(Key::new(KeyCode::Enter, None, false));
+        assert_eq!(s.commit(), "わたし");
+
+        for ch in "kana".chars() {
+            s.press(Key::char(ch, false));
+        }
+        assert_eq!(s.snapshot().preedit, "かな", "commit 後不能殘留 わたし");
+        let snap = s.press(Key::new(KeyCode::Down, None, false));
+        let idx = snap
+            .candidates
+            .iter()
+            .position(|candidate| candidate.surface == "名")
+            .expect("な 要有 名 候選");
+        assert!(s.choose_candidate(idx).is_some());
+        assert_eq!(s.snapshot().preedit, "か名", "commit 後選字要換掉尾巴");
+        assert_eq!(s.commit(), "か名");
+    }
+
     /// 逐鍵輸入時，未完成的羅馬字留在尾巴，已顯示的前綴不抽動。
     #[test]
     fn test_ja_live_partial_romaji_and_stable_prefix() {

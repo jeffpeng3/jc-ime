@@ -20,6 +20,40 @@ fn spawn(root: &std::path::Path) -> Child {
         .expect("啟動 jc-engine")
 }
 
+/// 用 `--settings` 開 `ja_conversion: "sentence"`（逐字変換關閉）的引擎。
+fn spawn_live_off(root: &std::path::Path) -> Child {
+    let dir = std::env::temp_dir().join(format!("jc-live-off-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("建立暫存設定目錄");
+    let settings = dir.join("settings.json");
+    std::fs::write(
+        &settings,
+        r#"{"schema":2,"primary_language":"ja","ja_input_method":"romaji","ja_conversion":"sentence"}"#,
+    )
+    .expect("寫入暫存設定");
+    let printed = Command::new(env!("CARGO_BIN_EXE_jc-engine"))
+        .arg("--print-settings")
+        .arg("--allow-empty-data")
+        .arg("--settings")
+        .arg(&settings)
+        .output()
+        .expect("讀取生效設定");
+    let value: serde_json::Value =
+        serde_json::from_slice(&printed.stdout).expect("--print-settings 必須輸出 JSON");
+    assert_eq!(value["ja_live"], false, "測試必須在 ja_live 關閉下跑");
+    Command::new(env!("CARGO_BIN_EXE_jc-engine"))
+        .arg("--data")
+        .arg(root)
+        .arg("--mode")
+        .arg("mixed")
+        .arg("--settings")
+        .arg(&settings)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("啟動 jc-engine")
+}
+
 fn hello(child: &mut Child) -> BufReader<std::process::ChildStdout> {
     let mut input = child.stdin.take().expect("stdin");
     let mut output = BufReader::new(child.stdout.take().expect("stdout"));
@@ -67,6 +101,10 @@ fn press(
     code: KeyCode,
 ) -> Response {
     key(child, output, Key::new(code, None, false))
+}
+
+fn idle(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> Response {
+    request(child, output, Request::Idle { session: 0 })
 }
 
 fn state(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> Response {
@@ -1159,6 +1197,99 @@ fn incomplete_romaji_prefix_survives_kana_choice() {
     assert_eq!(after, "わたsひ", "不完整的 s 不能因為重建而消失");
     let segs = segments(&mut child, &mut out);
     assert_segments_cover(&after, &segs);
+    assert_eq!(commit(&mut child, &mut out), "わたsひ");
+    shutdown(child, out);
+}
+
+/// 22a：live 開啟時，Idle 不能把 Backspace 刪掉的かな轉回來。
+#[test]
+fn live_on_idle_after_backspace_keeps_deleted_kana() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    // 使用者路徑：↓ 開窗、移到 わたし、Enter 選字。
+    for _ in 0..3 {
+        press(&mut child, &mut out, KeyCode::Down);
+    }
+    press(&mut child, &mut out, KeyCode::Enter);
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+    idle(&mut child, &mut out);
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+
+    type_text(&mut child, &mut out, "kana");
+    idle(&mut child, &mut out);
+    assert_eq!(preedit(&mut child, &mut out), "わたしかな");
+    assert_eq!(backspace_preedit(&mut child, &mut out), "わたしか");
+    idle(&mut child, &mut out);
+    assert_eq!(
+        preedit(&mut child, &mut out),
+        "わたしか",
+        "Idle 不能復活 な"
+    );
+    assert_eq!(backspace_preedit(&mut child, &mut out), "わたし");
+    idle(&mut child, &mut out);
+    assert_eq!(preedit(&mut child, &mut out), "わたし", "Idle 不能復活 か");
+    shutdown(child, out);
+}
+
+/// 22b：live 關閉（`ja_conversion: "sentence"`）時，`わたし` + `kana`
+/// 的 Backspace×2 只刪尾巴。
+#[test]
+fn live_off_pinned_watashi_kana_backspace_keeps_watashi() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn_live_off(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+    let seen = type_text(&mut child, &mut out, "kana");
+    let typed = seen.last().map(|(_, text)| text.as_str()).unwrap_or("");
+    assert_eq!(typed, "わたしかな");
+    assert_eq!(
+        backspace_preedit(&mut child, &mut out),
+        "わたしか",
+        "第一次 Backspace 刪掉 な"
+    );
+    assert_eq!(
+        backspace_preedit(&mut child, &mut out),
+        "わたし",
+        "第二次 Backspace 刪掉 か"
+    );
+    assert_eq!(commit(&mut child, &mut out), "わたし");
+    shutdown(child, out);
+}
+
+/// 23c：live 關閉時，`わたs|hi` 選 `ひ` 不能吃掉不完整的 `s`。
+#[test]
+fn live_off_incomplete_romaji_prefix_survives_kana_choice() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn_live_off(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "shi");
+    assert_eq!(preedit(&mut child, &mut out), "わたshi");
+    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    assert_eq!(cursor(&mut child, &mut out), 3, "游標要停在 s 後面");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "ひ");
+    assert_eq!(preedit(&mut child, &mut out), "わたsひ");
     assert_eq!(commit(&mut child, &mut out), "わたsひ");
     shutdown(child, out);
 }

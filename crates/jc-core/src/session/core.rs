@@ -2891,6 +2891,12 @@ impl Session {
                 if self.composition.text() != self.base {
                     self.rebuild_pinned_composition(&display, &keys, &tail);
                 }
+                // 控制器只快取讀音；seq 要對齊目前的 romaji，否則下一次
+                // Idle 會拿刪除前的讀音把剛刪掉的かな轉回來。
+                let units = self.romaji.units().to_vec();
+                if let Some(live) = self.live.as_mut() {
+                    live.sync_reading(&units);
+                }
                 self.ja_manual_display = false;
             } else if manual_ja {
                 // 顯示已由候選套用直接改好；draft 與畫面一致時用它重建

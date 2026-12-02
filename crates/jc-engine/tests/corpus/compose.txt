@@ -189,6 +189,10 @@ zh-select-type-after | ji3 <down> <select:1> s u 3
 zh-select-bs-after | ji3 <down> <select:0> <bs>
 zh-select-consecutive | ji3 <down> <select:0> <down> <select:1>
 
+# ---- live 關閉（ja_conversion: sentence）的 C/D 迴歸 ----
+ja-live-off-c | watashi <down> <select:2> k a n a <bs> <bs> <enter>
+ja-live-off-d | watashi <down> <select:2> <left> <down> <select:1> <left> <left> <down> <select:3>
+
 # ---- 注音與混打 ----
 zh-5k4ek4 | 5k4ek4
 zh-ji3 | ji3

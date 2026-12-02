@@ -857,6 +857,27 @@ impl Controller {
         self.drop_locks();
     }
 
+    /// 只把讀音對齊目前畫面，不重新轉換。
+    ///
+    /// 釘住的字面（刪除後、選字後）由 units 決定；控制器若還留著已刪除的
+    /// 讀音，下一次 Idle 會把刪掉的內容轉回來。讀音相同時是 no-op。
+    pub fn sync_reading(&mut self, seq: &[Unit]) -> bool {
+        if self.seq == seq {
+            return false;
+        }
+        self.seq.clear();
+        self.seq.extend_from_slice(seq);
+        self.ctx = JaContext::default();
+        self.generation += 1;
+        self.pending_neural = None;
+        self.pending = false;
+        self.due = None;
+        self.idle_due = None;
+        self.draft = None;
+        self.drop_locks();
+        true
+    }
+
     /// 回傳目前讀音指定範圍的候選。
     ///
     /// 候選仍由原本的轉換器產生，只是把已鎖定的前綴放進 [`JaContext::left`]，

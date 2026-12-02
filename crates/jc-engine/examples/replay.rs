@@ -144,7 +144,9 @@ fn print_usage() {
     println!(
         "replay --data <dir> --mode <mixed|zh|ja> --script <file>\n\
          \n\
-         環境變數：JC_ENGINE_BIN 指定引擎執行檔；預設是同一個 target 目錄的 jc-engine。"
+         環境變數：JC_ENGINE_BIN 指定引擎執行檔；預設是同一個 target 目錄的 jc-engine。\n\
+         JC_REPLAY_LIVE_OFF=1 時用 `ja_conversion: \"sentence\"`（逐字変換關閉）啟動。\n\
+         JC_REPLAY_NEURAL=on 時把 `--neural` 開起來（預設 off）。"
     );
 }
 
@@ -166,6 +168,15 @@ fn run() -> Result<()> {
     let settings = temp.path().join("settings.json");
     let personal = temp.path().join("personal");
     fs::create_dir_all(&personal).context("建立暫存 personal 目錄")?;
+    // live 關閉的對照：`JC_REPLAY_LIVE_OFF=1` 時先寫入 sentence 模式，
+    // 兩顆引擎才會用同一份「逐字変換關閉」設定跑語料。
+    if env::var("JC_REPLAY_LIVE_OFF").is_ok_and(|value| value == "1") {
+        fs::write(
+            &settings,
+            r#"{"schema":2,"primary_language":"ja","ja_input_method":"romaji","ja_conversion":"sentence"}"#,
+        )
+        .context("寫入 live 關閉設定")?;
+    }
 
     let mut engine = Engine::spawn(&args, &settings, &personal)?;
     let stdout = std::io::stdout();
@@ -378,6 +389,7 @@ impl Engine {
         // 引擎的 warn 級 log（例如慢請求）會混進比對輸出；預設只留錯誤，
         // 需要除錯時用 JC_ENGINE_LOG=info 覆寫。
         let engine_log = env::var_os("JC_ENGINE_LOG").unwrap_or_else(|| "error".into());
+        let neural = env::var("JC_REPLAY_NEURAL").unwrap_or_else(|_| "off".into());
         let mut child = Command::new(&binary)
             .env("RUST_LOG", engine_log)
             .arg("--data")
@@ -385,7 +397,7 @@ impl Engine {
             .arg("--mode")
             .arg(&args.mode)
             .arg("--neural")
-            .arg("off")
+            .arg(&neural)
             .arg("--settings")
             .arg(settings)
             .arg("--personal-dir")
