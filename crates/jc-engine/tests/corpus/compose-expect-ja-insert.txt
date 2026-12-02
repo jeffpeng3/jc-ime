@@ -80,4 +80,4 @@ ja-select-second || 8
 ja-select-consecutive || 8
 ja-select-consecutive || 9
 # 承上：select 事件本身的游標由 0 改成 7；之後打字與 base 相同。
-ja-select-type-after || *
+ja-select-type-after || 8

@@ -488,7 +488,27 @@ fn select_raw_multi_puts_cursor_at_insert_end() {
     shutdown(child, out);
 }
 
-/// 一般選字後 cursor 在轉換段結尾，打字接尾端。
+/// 選漢字後 cursor 在轉換段結尾（單一字元），打字接尾端。
+#[test]
+fn selected_kanji_then_tail_typing() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "私");
+    assert_eq!(preedit(&mut child, &mut out), "私");
+    assert_eq!(cursor(&mut child, &mut out), 1, "選字後游標在轉換段結尾");
+
+    type_text(&mut child, &mut out, "n");
+    assert_state(&mut child, &mut out, "私n", 2);
+    shutdown(child, out);
+}
+
+/// 選かな後 cursor 在多字轉換段結尾，打字接尾端；再往左能拆回 raw。
 #[test]
 fn selected_kana_then_tail_typing() {
     let Some(root) = data() else {
