@@ -4680,6 +4680,95 @@ mod tests {
         Some(Session::new(config))
     }
 
+    /// 真實 ja pack、逐字変換關閉（使用者的 `ja_live_conversion: false`）。
+    fn real_ja_static_session() -> Option<Session> {
+        let decoder = crate::test_support::ja_decoder_copy()?.with_particle_rewrite(true);
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.ja = Some(std::sync::Arc::new(decoder));
+        config.ja_only = true;
+        config.ja_live = live::Config {
+            enabled: false,
+            ..live::Config::default()
+        };
+        Some(Session::new(config))
+    }
+
+    /// C（`ja_live_conversion: false`）：`わたし` + `kana` 後 Backspace×2
+    /// 只刪尾巴，不能把整個組字清掉。
+    #[test]
+    fn test_live_off_watashi_kana_backspace_keeps_watashi() {
+        let Some(mut s) = real_ja_static_session() else {
+            return;
+        };
+        for ch in "watashi".chars() {
+            s.press(Key::char(ch, false));
+        }
+        let snap = s.press(Key::new(KeyCode::Down, None, false));
+        let idx = snap
+            .candidates
+            .iter()
+            .position(|candidate| candidate.surface == "わたし")
+            .expect("要有 わたし 候選");
+        assert!(s.choose_candidate(idx).is_some(), "選 わたし 要生效");
+        assert_eq!(s.snapshot().preedit, "わたし");
+
+        let mut seen = Vec::new();
+        for ch in "kana".chars() {
+            seen.push(s.press(Key::char(ch, false)).preedit);
+        }
+        assert_eq!(seen, ["わたしk", "わたしか", "わたしかn", "わたしかな"]);
+
+        let after_first = s.press(Key::new(KeyCode::Backspace, None, false)).preedit;
+        assert_eq!(after_first, "わたしか", "第一次 Backspace 刪掉 な");
+        let after_second = s.press(Key::new(KeyCode::Backspace, None, false)).preedit;
+        assert_eq!(after_second, "わたし", "第二次 Backspace 刪掉 か");
+        assert_eq!(s.commit(), "わたし");
+    }
+
+    /// D（`ja_live_conversion: false`）：`わたs|hi` 選 `ひ` 不能吃掉 `s`。
+    #[test]
+    fn test_live_off_incomplete_romaji_prefix_survives_kana_choice() {
+        let Some(mut s) = real_ja_static_session() else {
+            return;
+        };
+        for ch in "watashi".chars() {
+            s.press(Key::char(ch, false));
+        }
+        s.press(Key::new(KeyCode::Down, None, false));
+        let idx = s
+            .snapshot()
+            .candidates
+            .iter()
+            .position(|candidate| candidate.surface == "わたし")
+            .expect("要有 わたし 候選");
+        assert!(s.choose_candidate(idx).is_some(), "選 わたし 要生效");
+        assert_eq!(s.snapshot().preedit, "わたし");
+
+        // 游標回到 し，選回原始按鍵 `shi`。
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        let snap = s.press(Key::new(KeyCode::Down, None, false));
+        let idx = snap
+            .candidates
+            .iter()
+            .position(|candidate| candidate.surface == "shi")
+            .expect("し 要有 shi 候選");
+        assert!(s.choose_candidate(idx).is_some(), "選 shi 要生效");
+        assert_eq!(s.snapshot().preedit, "わたshi");
+
+        // 往左兩格停在 `s` 後面；候選以 `hi` 為 target。
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        let snap = s.press(Key::new(KeyCode::Down, None, false));
+        let idx = snap
+            .candidates
+            .iter()
+            .position(|candidate| candidate.surface == "ひ")
+            .expect("hi 要有 ひ 候選");
+        assert!(s.choose_candidate(idx).is_some(), "選 ひ 要生效");
+        assert_eq!(s.snapshot().preedit, "わたsひ", "不完整的 s 不能消失");
+        assert_eq!(s.commit(), "わたsひ");
+    }
+
     /// 逐鍵輸入時，未完成的羅馬字留在尾巴，已顯示的前綴不抽動。
     #[test]
     fn test_ja_live_partial_romaji_and_stable_prefix() {
