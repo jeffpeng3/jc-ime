@@ -93,11 +93,27 @@ impl Session {
                 self.unit_spans = spans;
                 return;
             }
-            self.unit_override = None;
+            // 逐字変換關閉時快照是唯一真相：尾巴多了未完成的羅馬字或注音
+            // 也要保留，讓下一次 rebuild 用 units + tail 推導。live 開著時
+            // 仍照舊清掉，交給控制器重解，片段分類才不會變。
+            if self.live.is_some() {
+                self.unit_override = None;
+            }
         }
         let (units, spans) = self.compute_units();
+        let refresh = self.live.is_none()
+            && self.in_ja_lane()
+            && self.pending.is_empty()
+            && units
+                .iter()
+                .any(|unit| unit.owner == crate::composition::Owner::User);
         self.units = units;
         self.unit_spans = spans;
+        if refresh {
+            // 尾巴沒有未完成按鍵時，快照直接跟到最新 units。下一次重建
+            // 才能用完整字面（`わたしか`）而不是只蓋回舊前綴（`わたし`）。
+            self.unit_override = Some((self.units.clone(), self.unit_spans.clone()));
+        }
         #[cfg(test)]
         {
             let joined: String = self
@@ -1401,7 +1417,7 @@ fn is_kana(ch: char) -> bool {
 }
 
 /// 可以直接視為日文讀音的顯示字元：かな與長音符。
-fn is_kana_surface(ch: char) -> bool {
+pub(super) fn is_kana_surface(ch: char) -> bool {
     is_kana(ch) || ch == 'ー' || ch == 'ｰ'
 }
 

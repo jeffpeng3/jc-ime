@@ -1213,6 +1213,48 @@ impl Session {
                             meta,
                         })
                         .collect()
+                } else if insert.chars().all(crate::session::units::is_kana_surface) {
+                    // かな候選（`わたし`）照正常單位切：わ／た／し 各自可停
+                    // 游標、各自帶 keys。整串當一個 unit 會讓中間插入與
+                    // `わたs|hi` 的 target 對不到。
+                    let normalized = crate::ja::live::KanaTransform::Hiragana.apply(&insert);
+                    let decoded = crate::session::composition_model::decode_run(&target.raw)
+                        .filter(|(_, pending)| pending.is_empty())
+                        .map(|(units, _)| units)
+                        .filter(|units| {
+                            units
+                                .iter()
+                                .map(|unit| unit.surface.as_str())
+                                .collect::<String>()
+                                == normalized
+                        });
+                    if let Some(units) = decoded {
+                        let mut chars = insert.chars();
+                        units
+                            .iter()
+                            .map(|unit| {
+                                let width = unit.surface.chars().count();
+                                let surface: String = chars.by_ref().take(width).collect();
+                                DisplayUnit {
+                                    surface,
+                                    keys: unit.keys.clone(),
+                                    reading: Some(unit.surface.clone()),
+                                    lang: Lang::Ja,
+                                    owner: crate::composition::Owner::User,
+                                    meta: DisplayUnitMeta::Kana,
+                                }
+                            })
+                            .collect()
+                    } else {
+                        vec![DisplayUnit {
+                            surface: insert.clone(),
+                            keys: target.raw.clone(),
+                            reading: target.reading.clone(),
+                            lang: Lang::Ja,
+                            owner: crate::composition::Owner::User,
+                            meta,
+                        }]
+                    }
                 } else {
                     vec![DisplayUnit {
                         surface: insert.clone(),
@@ -1281,6 +1323,16 @@ impl Session {
         if self.in_ja_lane() && self.ascii.typed().is_empty() {
             if let Some(target) = &action.target {
                 if target.reading.is_none() && !target.ja && !target.zhuyin {
+                    return self.apply_ja_literal_unit(action, target);
+                }
+            }
+        }
+        // 逐字変換關閉時沒有 live 控制器可以套用片段；直接換掉 target 的
+        // units，其他 unit 原樣保留。沒有這條，選 わたし 會落到整段插入，
+        // 畫面仍是 私，下一次重建再從讀音重解成 は確か。
+        if self.live.is_none() && self.in_ja_lane() {
+            if let Some(target) = &action.target {
+                if target.ja {
                     return self.apply_ja_literal_unit(action, target);
                 }
             }
@@ -2512,6 +2564,9 @@ impl Session {
         self.segment_manual = None;
         self.pending_tone = None;
         self.base.clear();
+        // 釘住的字面快取不能活過一次清空，否則 commit 之後 `京` 會被
+        // 快照復活成新的組字。
+        self.unit_override = None;
         self.pending.clear();
         self.last_hypotheses.clear();
         self.last_ja_results.clear();
@@ -2612,7 +2667,13 @@ impl Session {
         if self.candidate_window {
             return None;
         }
-        self.pinned_display()
+        let pinned = self.pinned_display()?;
+        // `base` 已經由 pinned 前綴加尾巴推導出來時，讓 base 當完整字面；
+        // 只回 pinned 會把尾巴（`わたし` 後面的 `か`）吃掉。
+        if self.base.starts_with(&pinned) {
+            return None;
+        }
+        Some(pinned)
     }
 
     /// 已釘住的顯示字面，不受候選窗影響。

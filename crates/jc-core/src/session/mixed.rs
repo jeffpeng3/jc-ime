@@ -3031,6 +3031,16 @@ impl Session {
         };
         self.capture_ja_users();
         self.apply_live_plan(&plan, &romaji_units, &reading);
+        // 選字後的顯示就是新的 units 真相；舊快照（`私`）不能留下來
+        // 當 pinned 前綴，否則下一次重建會把選好的 `わたし` 蓋回去。
+        // 關掉候選預覽再同步：displayed_base 還在高亮舊候選時會把
+        // `わたし` 換成 `私たし`，units 就跟著錯。
+        self.candidate_window = false;
+        self.navigating = false;
+        self.highlighted = 0;
+        // 不要留下 User 快照：F7 的 `clear_user_fix_for_script()` 會先
+        // 重建一次，live 片段反而轉不動。
+        self.unit_override = None;
         self.sync_units();
         // 候選只換目標片段；finish_choice 的重建不能再讓 live 舊 draft
         // 把選定的片假名蓋回平假名。

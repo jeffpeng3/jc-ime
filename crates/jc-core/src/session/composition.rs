@@ -197,7 +197,15 @@ impl Session {
         let mut segments: Vec<CompSegment> = Vec::new();
         let mut at = 0usize;
         if let Some(draft) = self.live.as_ref().and_then(|live| live.draft()) {
-            for clause in &draft.clauses {
+            // draft 只是快取：字面必須是這次 base 的前綴才能拿來切片段。
+            // 選字後 draft 還是舊的 `私`，硬套會把 `わたし` 切成 `私たし`。
+            let draft_surface: String = draft
+                .clauses
+                .iter()
+                .map(|clause| clause.surface.as_str())
+                .collect();
+            let compatible = base.starts_with(&draft_surface);
+            for clause in draft.clauses.iter().filter(|_| compatible) {
                 let start = crate::output::rune_len(&base[..at.min(base.len())]);
                 at = at.saturating_add(clause.surface.len()).min(base.len());
                 let end = crate::output::rune_len(&base[..at]);
