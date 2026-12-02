@@ -363,6 +363,11 @@ impl Session {
             return true;
         }
         if self.in_zh_lane() {
+            // 注音完成後直接打的 raw 字元在字面緩衝裡；先刪它，否則下面的
+            // Literal unit 分支只動 pinned unit，重建會把字元接回來。
+            if self.delete_literal_rune(rune) {
+                return true;
+            }
             // 選回原始輸入後，畫面是 Literal unit，底下的注音音節還在；
             // 直接刪這一個字元並同步縮短音節按鍵，不能讓 zh 解碼把整串
             // 蓋回來。

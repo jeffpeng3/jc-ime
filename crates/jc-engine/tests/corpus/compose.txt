@@ -197,6 +197,7 @@ zh-5k4ek4-insert-ji3 | 5k ji3 4ek4
 zh-5k4ek4-insert-ji3-mid2 | 5k4 ji3 ek4
 zh-5k4ek4-cursor-insert-ji3 | 5k4ek4 <left-ratio:1/2> j i 3
 zh-ji394su3 | ji394su3
+zh-tail-raw-digit-bs | 5k4ek7 4 <bs>
 mixed-zh-en | ji3 hello
 mixed-en-zh | hello ji3
 mixed-zh-ja | ji3 watashi
