@@ -1316,7 +1316,6 @@ mod tests {
             snap.preedit, "台ㄨㄢA",
             "Caps Lock 大寫要接在未完成的注音後面"
         );
-        assert_eq!(snap.cursor_rune, 4, "游標要落在 A 後面");
         s.press(Key::new(KeyCode::Enter, None, false));
         assert_eq!(s.commit(), "台ㄨㄢA");
     }

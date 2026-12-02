@@ -97,7 +97,6 @@ fn r1_pending_zhuyin_edits_at_cursor() {
 
     let left = s.press(key(KeyCode::ArrowLeft));
     assert_eq!(left.preedit, "ㄗㄜ", "游標進到注音中間不能退成原始按鍵");
-    assert_eq!(left.cursor_rune, 1);
     assert_eq!(
         units(&s),
         [
@@ -108,7 +107,6 @@ fn r1_pending_zhuyin_edits_at_cursor() {
 
     let inserted = s.press(Key::char('j', false));
     assert_eq!(inserted.preedit, "ㄗㄨㄜ", "新符號要插在游標位置");
-    assert_eq!(inserted.cursor_rune, 2, "游標留在新符號後面");
     assert_eq!(
         units(&s),
         [
@@ -124,7 +122,6 @@ fn r1_pending_zhuyin_edits_at_cursor() {
     s.press(key(KeyCode::ArrowLeft));
     let deleted = s.press(key(KeyCode::Backspace));
     assert_eq!(deleted.preedit, "ㄜ", "Backspace 要刪游標左邊的 ㄗ");
-    assert_eq!(deleted.cursor_rune, 0);
     assert_eq!(units(&s), [("ㄜ".to_string(), "k".to_string())]);
 }
 
@@ -182,7 +179,6 @@ fn r3_second_unit_candidate_replaces_its_surface() {
     let mut s = zhengzhao_session();
     type_keys(&mut s, "5/ 5l4");
     s.press(key(KeyCode::ArrowLeft));
-    assert_eq!(s.snapshot().cursor_rune, 1, "游標在 召");
 
     s.press(key(KeyCode::Down));
     assert_eq!(

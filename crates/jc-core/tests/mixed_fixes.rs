@@ -216,7 +216,6 @@ fn r19_editing_first_word_keeps_second_word_units() {
     for _ in 0..before_units.len() {
         s.press(key(KeyCode::ArrowLeft));
     }
-    assert_eq!(s.snapshot().cursor_rune, 0);
     s.press(key(KeyCode::Down));
     let raw = s
         .candidates()

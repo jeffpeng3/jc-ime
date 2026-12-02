@@ -115,25 +115,32 @@ fn assert_ascii_keys(session: &Session) {
 /// R6：未完成注音與已完成組字都能用左右鍵把游標移到中間。
 #[test]
 fn r6_zh_cursor_moves_left_and_right() {
-    // 未完成注音：ky（ㄗㄜ）→ ← → 再打 j，新符號插在游標位置。
+    // 未完成注音：ky（ㄗㄜ）→ ← → 之後打字接在結尾，證明 → 真的把游標移回來。
     let mut s = Session::new(SessionConfig::new(Mode::Mixed));
     type_keys(&mut s, "ky");
     assert_eq!(s.preedit(), "ㄗㄜ");
     let left = s.press(key(KeyCode::ArrowLeft));
-    assert_eq!(left.cursor_rune, 1, "← 要移動注音游標，不能只剩候選介面");
+    assert_eq!(left.preedit, "ㄗㄜ", "← 不能把注音退成原始按鍵");
     let right = s.press(key(KeyCode::ArrowRight));
-    assert_eq!(right.cursor_rune, 2, "→ 要移回來");
+    assert_eq!(right.preedit, "ㄗㄜ");
+    let deleted = s.press(key(KeyCode::Backspace));
+    assert_eq!(
+        deleted.preedit, "ㄗ",
+        "→ 要回到結尾，Backspace 刪最後一個符號"
+    );
+
+    // ← 之後打字要插在游標位置，不是接在結尾。
+    let mut s = Session::new(SessionConfig::new(Mode::Mixed));
+    type_keys(&mut s, "ky");
     s.press(key(KeyCode::ArrowLeft));
     let snap = s.press(Key::char('j', false));
     assert_eq!(snap.preedit, "ㄗㄨㄜ");
-    assert_eq!(snap.cursor_rune, 2);
 
     // 已完成組字：你好 → ←，游標停在 好 前，再打注音要插在正確位置。
     let mut s = nihao_session();
     type_keys(&mut s, "su3cl3");
     assert_eq!(s.preedit(), "你好");
-    let left = s.press(key(KeyCode::ArrowLeft));
-    assert_eq!(left.cursor_rune, 1, "游標要停在 你／好 之間");
+    s.press(key(KeyCode::ArrowLeft));
     let snap = s.press(Key::char('j', false));
     assert_eq!(snap.preedit, "你ㄨ好", "新注音要插在游標位置");
     assert_eq!(

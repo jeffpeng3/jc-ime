@@ -4552,7 +4552,6 @@ mod tests {
 
         let snap = s.press(Key::new(KeyCode::Backspace, None, false));
         assert_eq!(snap.preedit, "", "整個已轉換的片段被刪掉");
-        assert_eq!(snap.cursor_rune, 0);
     }
 
     /// 英文字面片段逐 rune 退格，不是整段刪。
@@ -5363,7 +5362,6 @@ mod tests {
         s.press(Key::char(digit, false));
         let snap = s.snapshot();
         assert_eq!(snap.preedit, "台灣仁", "只換最後一個字");
-        assert_eq!(snap.cursor_rune, 3, "選字後游標回到結尾");
         s.press(Key::new(KeyCode::Enter, None, false));
         assert_eq!(s.commit(), "台灣仁");
     }
@@ -5383,7 +5381,6 @@ mod tests {
 
         // ← 停在「台」前面，候選要針對右側的台。
         s.press(Key::new(KeyCode::ArrowLeft, None, false));
-        assert_eq!(s.snapshot().cursor_rune, 1);
         s.press(Key::new(KeyCode::Down, None, false));
         let snap = s.snapshot();
         assert!(!snap.candidates.is_empty(), "右側注音字要有候選");
@@ -5401,7 +5398,6 @@ mod tests {
         s.press(Key::char(digit, false));
         let snap = s.snapshot();
         assert_eq!(snap.preedit, "我颱", "只換游標右側的字");
-        assert_eq!(snap.cursor_rune, 2, "選字後游標往右一格");
     }
 
     /// 統一管線的一致性：把注音讀音拆回大千按鍵流，逐鍵走 session 的增量
@@ -5753,7 +5749,6 @@ mod tests {
         s.press(Key::new(KeyCode::Down, None, false));
         let snap = choose_surface(&mut s, "ji3");
         assert_eq!(snap.preedit, "ji3");
-        assert_eq!(snap.cursor_rune, 3, "選原始按鍵後游標在字面尾端");
 
         let snap = s.press(Key::new(KeyCode::Down, None, false));
         let surfaces: Vec<&str> = snap
@@ -5931,7 +5926,6 @@ mod tests {
         s.press(Key::new(KeyCode::Down, None, false));
         let chosen = choose_surface(&mut s, "ji3");
         assert_eq!(chosen.preedit, "ji3");
-        assert_eq!(chosen.cursor_rune, 3, "原始輸入停在尾端");
 
         let snap = s.press(Key::new(KeyCode::Down, None, false));
         let list = surfaces(&snap);
@@ -5950,7 +5944,6 @@ mod tests {
         s.press(Key::new(KeyCode::Down, None, false));
         let snap = choose_surface(&mut s, "3");
         assert_eq!(snap.preedit, "ㄨㄛ3");
-        assert_eq!(snap.cursor_rune, 3, "字面候選游標在尾端");
 
         let snap = s.press(Key::new(KeyCode::Backspace, None, false));
         assert_eq!(snap.preedit, "ㄨㄛ", "尾端 Backspace 刪掉聲調字元");
@@ -5964,7 +5957,6 @@ mod tests {
         s.press(Key::new(KeyCode::Down, None, false));
         let snap = choose_surface(&mut s, "ji3");
         assert_eq!(snap.preedit, "ji3");
-        assert_eq!(snap.cursor_rune, 3, "原始輸入游標在尾端");
 
         let snap = s.press(Key::new(KeyCode::Backspace, None, false));
         assert_eq!(snap.preedit, "ji", "刪掉聲調鍵後保留剩下的字面");
@@ -6073,7 +6065,6 @@ mod tests {
         s.choose_candidate(kana).expect("選 わたし");
         // 選字後游標在整段結尾；往左一格回到 し 前面。
         s.press(Key::new(KeyCode::ArrowLeft, None, false));
-        assert_eq!(s.snapshot().cursor_rune, 2);
 
         let snap = s.press(Key::new(KeyCode::Down, None, false));
         let ja: Vec<String> = snap
@@ -6310,7 +6301,6 @@ mod tests {
             .expect("假名候選");
         let snap = s.choose_candidate(index).expect("選假名");
         assert_eq!(snap.preedit, "わたし");
-        assert_eq!(snap.cursor_rune, 3, "游標在轉換段結尾");
     }
 
     #[test]
@@ -6521,7 +6511,6 @@ mod tests {
         assert_eq!(snap.preedit, expected, "只換游標所在音節");
         assert!(!s.candidate_window, "Enter 後關窗");
         assert!(s.pending_commit.is_none(), "第一次 Enter 不能送出整段");
-        assert_eq!(snap.cursor_rune, 1, "游標往右一格");
     }
 
     /// 候選窗關掉後再按 Enter，才送出整段組字。

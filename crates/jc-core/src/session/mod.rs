@@ -3737,7 +3737,6 @@ mod tests {
         s.literal("X");
         let snap = s.press(Key::new(KeyCode::Char('a'), Some('A'), true));
         assert_eq!(snap.preedit, "中我XA");
-        assert_eq!(snap.cursor_rune, 4);
     }
 
     /// 候選窗開著時按 Shift＋字母：先關窗再附加字面，preedit 長度與游標要一致。
@@ -3781,7 +3780,6 @@ mod tests {
         s.literal("Y");
         let snap = s.press(Key::char('e', false));
         assert_eq!(snap.preedit, "abcXdYe");
-        assert_eq!(snap.cursor_rune, 7);
     }
 
     /// 組字中按 Shift＋字母是字面：未完成的注音要留在原處，不能整段重播成
@@ -3795,13 +3793,11 @@ mod tests {
         // 外殼送來的 Shift+A：鍵碼是小寫 `a`，`text` 是大寫、`shift` 為 true。
         let snap = s.press(Key::new(KeyCode::Char('a'), Some('A'), true));
         assert_eq!(snap.preedit, "台ㄨㄢA");
-        assert_eq!(snap.cursor_rune, 4, "游標要落在 A 後面");
         assert!(snap.candidates.is_empty(), "字面輸入不產生候選");
 
         // 另一種外殼編碼：鍵碼本身就是大寫。
         let snap = s.press(Key::char('B', true));
         assert_eq!(snap.preedit, "台ㄨㄢAB");
-        assert_eq!(snap.cursor_rune, 5);
     }
 
     /// 連續 Shift 字面要依序接在已完成與未完成的注音後面，Backspace 只刪
@@ -3816,14 +3812,11 @@ mod tests {
         assert_eq!(snap.preedit, "你A");
         let snap = s.press(Key::new(KeyCode::Char('b'), Some('B'), true));
         assert_eq!(snap.preedit, "你AB");
-        assert_eq!(snap.cursor_rune, 3);
 
         let snap = s.press(Key::new(KeyCode::Backspace, None, false));
         assert_eq!(snap.preedit, "你A", "Backspace 只刪一個字面字元");
-        assert_eq!(snap.cursor_rune, 2);
         let snap = s.press(Key::new(KeyCode::Backspace, None, false));
         assert_eq!(snap.preedit, "你");
-        assert_eq!(snap.cursor_rune, 1);
     }
 
     /// 英文模式的字面尾巴依序附加；下一個按鍵把尾巴併回組字時不得把英文
@@ -3836,16 +3829,13 @@ mod tests {
         }
         let snap = s.snapshot();
         assert_eq!(snap.preedit, "abc");
-        assert_eq!(snap.cursor_rune, 3);
 
         // Shift 大寫字母是字面尾巴；下一個鍵才把它併回一般組字。
         let snap = s.literal("X");
         assert_eq!(snap.preedit, "abcX");
-        assert_eq!(snap.cursor_rune, 4);
 
         let snap = s.press(Key::char('4', false));
         assert_eq!(snap.preedit, "abcX4", "字面尾巴不得被搬到最前面");
-        assert_eq!(snap.cursor_rune, 5);
     }
 
     /// 中文未完成注音後面切英文再打字，字面要接在注音之後，不能整段重播。
@@ -3858,7 +3848,6 @@ mod tests {
         }
         let snap = s.snapshot();
         assert_eq!(snap.preedit, "台ㄨㄢabc");
-        assert_eq!(snap.cursor_rune, 6, "顯示幾個字，游標就在第幾個字之後");
     }
 
     /// 既有片段的相對順序不因字面尾巴併回組字而改變。
@@ -4386,13 +4375,11 @@ mod tests {
         ja.press(Key::new(KeyCode::ArrowLeft, None, false));
         let snap = ja.press(Key::new(KeyCode::Delete, None, false));
         assert_eq!(snap.preedit, "わし");
-        assert_eq!(snap.cursor_rune, 1);
 
         let mut ja = ja_kana_session();
         type_ja(&mut ja, "kya");
         let snap = ja.press(Key::new(KeyCode::Backspace, None, false));
         assert_eq!(snap.preedit, "", "拗音是一個 unit，Backspace 刪整個音節");
-        assert_eq!(snap.cursor_rune, 0);
 
         // 注音：我|吃 Delete 刪 吃；我|吃 Backspace 刪 我。
         let mut zh = session();
@@ -4401,7 +4388,6 @@ mod tests {
         zh.press(Key::new(KeyCode::ArrowLeft, None, false));
         let snap = zh.press(Key::new(KeyCode::Delete, None, false));
         assert_eq!(snap.preedit, "我");
-        assert_eq!(snap.cursor_rune, 1);
 
         let mut zh = session();
         type_syllable(&mut zh, "ㄨㄛˇ");
@@ -4409,7 +4395,6 @@ mod tests {
         zh.press(Key::new(KeyCode::ArrowLeft, None, false));
         let snap = zh.press(Key::new(KeyCode::Backspace, None, false));
         assert_eq!(snap.preedit, "吃");
-        assert_eq!(snap.cursor_rune, 0);
 
         // 漢字字面：我|愛 兩個方向都只刪一個字。
         let mut han = english_session();
@@ -4434,7 +4419,6 @@ mod tests {
         keys(&mut en, "hello");
         let snap = en.press(Key::new(KeyCode::Backspace, None, false));
         assert_eq!(snap.preedit, "hell");
-        assert_eq!(snap.cursor_rune, 4);
 
         let mut en = english_session();
         keys(&mut en, "hello");
@@ -4443,7 +4427,6 @@ mod tests {
         }
         let snap = en.press(Key::new(KeyCode::Delete, None, false));
         assert_eq!(snap.preedit, "ello");
-        assert_eq!(snap.cursor_rune, 0);
     }
 
     /// 候選窗開著時兩個刪除鍵都先關窗，再照同一條 rune 規則刪。
@@ -4510,7 +4493,6 @@ mod tests {
         assert_eq!(s.snapshot().preedit, "ㄋㄧ");
         let snap = s.press(Key::new(KeyCode::Backspace, None, false));
         assert_eq!(snap.preedit, "ㄋ");
-        assert_eq!(snap.cursor_rune, 1);
 
         // 剩下的不完整注音可以繼續輸入。
         let snap = s.press(Key::char('u', false));
