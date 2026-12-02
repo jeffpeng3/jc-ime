@@ -82,19 +82,20 @@ fn test_bool_settings_defaults_and_persist() {
         ("ja-model", "on", "off"),
         ("allow-placeholders", "off", "on"),
     ];
+    // 預設值逐欄位驗；序列化只做一次來回，`back == settings` 已涵蓋每個
+    // 欄位，不必每個 key 各存讀一次。
+    let mut settings = Settings::default();
     for (key, default, other) in cases {
-        let path = dir.join(format!("{key}.json"));
-        let defaults = Settings::default();
-        assert_eq!(defaults.value(key).as_deref(), Some(default), "{key} 預設");
-        save(&path, &defaults).expect("存檔預設");
-        let (mut settings, error) = load(&path, "linux");
-        assert!(error.is_none(), "{key}: {error:?}");
+        assert_eq!(settings.value(key).as_deref(), Some(default), "{key} 預設");
         settings.set(key, other, "linux").expect(key);
-        save(&path, &settings).expect(key);
-        let (back, error) = load(&path, "linux");
-        assert!(error.is_none(), "{key}: {error:?}");
+    }
+    let path = dir.join("settings.json");
+    save(&path, &settings).expect("存檔");
+    let (back, error) = load(&path, "linux");
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(back, settings, "bool 欄位一次來回不一致");
+    for (key, _, other) in cases {
         assert_eq!(back.value(key).as_deref(), Some(other), "{key} 沒有保存");
-        assert_eq!(back, settings, "{key} 來回不一致");
     }
 }
 
@@ -116,19 +117,19 @@ fn test_choice_settings_defaults_and_persist() {
         ("primary-language", "zh", "ja"),
         ("shift-symbol-halfwidth", "off", "all"),
     ];
+    // 同上：預設值逐欄位驗，序列化只做一次來回。
+    let mut settings = Settings::default();
     for (key, default, other) in cases {
-        let path = dir.join(format!("{key}.json"));
-        let defaults = Settings::default();
-        assert_eq!(defaults.value(key).as_deref(), Some(default), "{key} 預設");
-        save(&path, &defaults).expect("存檔預設");
-        let (mut settings, error) = load(&path, "linux");
-        assert!(error.is_none(), "{key}: {error:?}");
+        assert_eq!(settings.value(key).as_deref(), Some(default), "{key} 預設");
         settings.set(key, other, "linux").expect(key);
-        save(&path, &settings).expect(key);
-        let (back, error) = load(&path, "linux");
-        assert!(error.is_none(), "{key}: {error:?}");
+    }
+    let path = dir.join("settings.json");
+    save(&path, &settings).expect("存檔");
+    let (back, error) = load(&path, "linux");
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(back, settings, "choice 欄位一次來回不一致");
+    for (key, _, other) in cases {
         assert_eq!(back.value(key).as_deref(), Some(other), "{key} 沒有保存");
-        assert_eq!(back, settings, "{key} 來回不一致");
     }
 }
 
