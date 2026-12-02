@@ -284,6 +284,49 @@ pub(crate) use zlog;
 #[allow(unused_imports)]
 pub(crate) use zlog_always;
 
+/// debug 診斷用的組字字串：最多 80 個字元，超過時補 `…`。
+#[cfg(any(windows, test))]
+fn clip_debug(text: &str) -> String {
+    const MAX_CHARS: usize = 80;
+    let mut chars = text.chars();
+    let mut clipped: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() {
+        clipped.push('…');
+    }
+    clipped
+}
+
+/// 一次引擎回應的單行診斷（只在 `tsf-debug` 開啟時由呼叫端輸出）。
+///
+/// 只帶組字字串與候選狀態，不含視窗標題或文件內容。
+#[cfg(any(windows, test))]
+pub(crate) fn engine_reply_line(
+    key: &str,
+    handled: bool,
+    preedit: &str,
+    cursor: usize,
+    candidates: usize,
+    selected: i64,
+    commit: &str,
+) -> String {
+    format!(
+        "組字 key={} handled={} preedit={:?} cursor={} cands={} sel={} commit={:?}",
+        key.replace(['\r', '\n'], " "),
+        handled,
+        clip_debug(preedit),
+        cursor,
+        candidates,
+        selected,
+        clip_debug(commit)
+    )
+}
+
+/// 一次 idle 回應的單行診斷；idle 只關心目前組字內容。
+#[cfg(any(windows, test))]
+pub(crate) fn idle_reply_line(preedit: &str) -> String {
+    format!("組字 idle 回應 preedit={:?}", clip_debug(preedit))
+}
+
 /// 把 Rust 字串轉成以 NUL 結尾的 UTF-16（給 Win32 的 PCWSTR 用）。
 #[cfg(windows)]
 pub(crate) fn wide(s: &str) -> Vec<u16> {
@@ -347,6 +390,42 @@ mod tests {
         let before = test_write_count();
         zlog_always!("連線失敗：測試");
         assert_eq!(test_write_count(), before + 1);
+    }
+
+    #[test]
+    fn engine_reply_line_keeps_the_diagnostic_fields_on_one_line() {
+        let line = engine_reply_line("Backspace", true, "わたし", 2, 5, 1, "");
+        assert_eq!(
+            line,
+            "組字 key=Backspace handled=true preedit=\"わたし\" cursor=2 cands=5 sel=1 commit=\"\""
+        );
+        assert!(!line.contains('\n'));
+    }
+
+    #[test]
+    fn engine_reply_line_clips_preedit_and_commit_at_80_chars() {
+        let long = "あ".repeat(81);
+        let line = engine_reply_line("a", true, &long, 0, 0, 0, &long);
+        let clipped = format!("\"{}\u{2026}\"", "あ".repeat(80));
+        assert!(line.contains(&format!("preedit={clipped}")));
+        assert!(line.contains(&format!("commit={clipped}")));
+
+        let exactly = "い".repeat(80);
+        let line = engine_reply_line("a", true, &exactly, 0, 0, 0, "");
+        assert!(!line.contains('\u{2026}'), "80 個字元不截斷");
+    }
+
+    #[test]
+    fn idle_reply_line_only_reports_the_preedit() {
+        assert_eq!(
+            idle_reply_line("わたし"),
+            "組字 idle 回應 preedit=\"わたし\""
+        );
+        let line = idle_reply_line(&"あ".repeat(81));
+        assert_eq!(
+            line,
+            format!("組字 idle 回應 preedit=\"{}\u{2026}\"", "あ".repeat(80))
+        );
     }
 
     /// 按鍵邊界 panic 要降級成「沒處理」，不是 E_FAIL：那一鍵原樣送進文件。

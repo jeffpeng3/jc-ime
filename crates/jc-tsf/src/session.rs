@@ -1732,6 +1732,12 @@ impl Session {
         self.handle(json!({"type": "literal", "text": text}))
     }
 
+    /// 目前是否持有引擎連線（只讀，不觸發重連）。
+    #[cfg(windows)]
+    pub(crate) fn connected(&self) -> bool {
+        self.client.connected()
+    }
+
     /// 停頓後請引擎立刻做日文ライブ変換。
     ///
     /// 引擎對非日文組字是 no-op，回目前快照；外殼用同一條 `present` 套用。

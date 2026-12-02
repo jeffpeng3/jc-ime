@@ -74,6 +74,24 @@ fn vk_label(vk: u32) -> String {
     }
 }
 
+/// 每次收到引擎回應後留一行組字診斷（只有 `tsf-debug` 開啟時才寫）。
+///
+/// 只記組字字串與候選狀態，不記視窗標題或文件內容。
+fn log_engine_reply(key: impl std::fmt::Display, snapshot: &Snapshot) {
+    zdebug!(
+        "{}",
+        log::engine_reply_line(
+            &key.to_string(),
+            snapshot.handled,
+            &snapshot.text(),
+            snapshot.cursor_rune,
+            snapshot.candidates.len(),
+            snapshot.highlight,
+            &snapshot.commit
+        )
+    );
+}
+
 /// `AdviseKeyEventSink` 失敗時，把 HRESULT 轉成可執行的原因說明。
 ///
 /// `E_INVALIDARG` 可能來自 client_id 不是已激活 TIP 的 id、client_id=0，或
@@ -690,6 +708,7 @@ impl TextService_Impl {
             };
             (snapshot, live, available)
         };
+        log_engine_reply("output_simplified", &snapshot);
         zlog!(
             "langbar: 輸出簡體 → {on} available={available} simplified_live={live} \
              ok={} handled={}",
@@ -1248,6 +1267,7 @@ impl TextService_Impl {
             .borrow_mut()
             .session
             .handle(json!({"type": "select", "index": id}));
+        log_engine_reply(format_args!("select#{id}"), &snapshot);
         self.present_in_edit(Some(&ctx), &snapshot, Some(ec));
     }
 
@@ -1276,6 +1296,7 @@ impl TextService_Impl {
             .borrow_mut()
             .session
             .key_with_flags(key, caps, shift);
+        log_engine_reply(key, &snapshot);
         zlog!(
             "handle_key 引擎回 key={} ok={} handled={} composing={} commit_len={} preedit={}",
             key,
@@ -1301,6 +1322,7 @@ impl TextService_Impl {
     fn handle_chord(&self, ctx: Option<&ITfContext>, key: &jc_proto::Key) -> bool {
         zlog!("handle_chord 送引擎 key={:?}", key);
         let snapshot = self.state.borrow_mut().session.key_chord(key);
+        log_engine_reply(format_args!("{key:?}"), &snapshot);
         zlog!(
             "handle_chord 引擎回 ok={} handled={} composing={} preedit={}",
             snapshot.ok,
@@ -1571,6 +1593,7 @@ impl TextService_Impl {
         }
         zlog!("handle_literal 送引擎 literal={:?}", text);
         let snapshot = self.state.borrow_mut().session.literal(text);
+        log_engine_reply("literal", &snapshot);
         zlog!(
             "handle_literal 引擎回 ok={} handled={} composing={} preedit={}",
             snapshot.ok,
@@ -1655,9 +1678,19 @@ impl TextService_Impl {
             return;
         };
         let snapshot = match self.state.try_borrow_mut() {
-            Ok(mut st) => st.session.idle(),
+            Ok(mut st) => {
+                let connected = st.session.connected();
+                if connected {
+                    zdebug!("組字 idle 送出");
+                }
+                (st.session.idle(), connected)
+            }
             Err(_) => return,
         };
+        if snapshot.1 {
+            zdebug!("{}", log::idle_reply_line(&snapshot.0.text()));
+        }
+        let snapshot = snapshot.0;
         zlog!(
             "ja idle 引擎回 ok={} composing={} preedit={}",
             snapshot.ok,
@@ -1690,6 +1723,7 @@ impl TextService_Impl {
             .borrow_mut()
             .session
             .handle(json!({"type": kind}));
+        log_engine_reply(kind, &snapshot);
         let committed = (!snapshot.commit.is_empty()).then(|| snapshot.commit.clone());
         self.present(ctx, &snapshot);
         committed
@@ -1704,6 +1738,7 @@ impl TextService_Impl {
             .borrow_mut()
             .session
             .handle(json!({"type": "commit"}));
+        log_engine_reply("commit", &snapshot);
         if !snapshot.ok || snapshot.commit.is_empty() {
             // 引擎沒回應，或沒有東西可送：引擎已經收過 commit，不再重送一次，只照快照收尾組字區。
             if self.state.borrow().composing {
@@ -2270,6 +2305,7 @@ impl TextService_Impl {
         };
         if open && !completing {
             let snapshot = self.state.borrow_mut().session.clear_candidates();
+            log_engine_reply("cancel", &snapshot);
             zlog_always!(
                 "失焦({reason})：清除引擎候選狀態 ok={} menu={} navigating={}",
                 snapshot.ok,
@@ -3094,11 +3130,12 @@ impl ITfCompositionSink_Impl for TextService_Impl {
                 zdebug!("組字由相容層完成，不送取消");
                 return Ok(());
             }
-            let _ = self
+            let snapshot = self
                 .state
                 .borrow_mut()
                 .session
                 .handle(json!({"type": "cancel"}));
+            log_engine_reply("cancel", &snapshot);
             Ok(())
         })
     }
