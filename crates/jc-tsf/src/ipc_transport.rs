@@ -69,6 +69,10 @@ impl Transport for PipeTransport {
         self.client.call(request)
     }
 
+    fn request_idle(&mut self, request: &Value) -> Option<Value> {
+        self.client.call_idle(request)
+    }
+
     fn connected(&self) -> bool {
         self.client.connected()
     }

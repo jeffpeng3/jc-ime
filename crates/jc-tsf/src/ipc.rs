@@ -118,6 +118,10 @@ pub struct Client {
     /// 上一次請求失敗是不是對方已關閉（引擎重啟），而不是單次逾時。
     /// session 依這個值決定保留或丟棄重播紀錄。
     failure_peer_closed: bool,
+    /// idle 逾時但對方還活著：連線留著，下一請求先讀掉這則遲到的回應。
+    pending_idle: bool,
+    /// 已讀到 idle 回應的長度前綴、還沒讀內容時的長度；`None` 代表連前綴都還沒讀。
+    pending_idle_body: Option<usize>,
 }
 
 impl Drop for Client {
@@ -169,6 +173,8 @@ impl Client {
             may_start: false,
             engine: None,
             failure_peer_closed: false,
+            pending_idle: false,
+            pending_idle_body: None,
         }
     }
 
@@ -298,6 +304,9 @@ impl Client {
                 let _ = CloseHandle(h);
             }
         }
+        // 遲到的 idle 回應跟著舊連線一起丟掉；新連線不會有它。
+        self.pending_idle = false;
+        self.pending_idle_body = None;
     }
 
     fn connect_once(&mut self) -> Result<(), u32> {
@@ -449,11 +458,30 @@ impl Client {
 
     /// 送出一個 Envelope 並讀回 Reply。連線失敗回傳 None，並關閉連線（下次呼叫會重連）。
     pub fn call(&mut self, envelope: &Value) -> Option<Value> {
+        self.call_with(envelope, false)
+    }
+
+    /// 停頓重繪專用：逾時只保留畫面與連線，不關線。
+    ///
+    /// 引擎的 `idle` 是同步重繪，neural 最壞接近 1.6 秒；外殼不能因為計時器
+    /// 等不到就斷線，否則下一個 Enter 要重連、重開 session，反而跟著逾時。
+    /// 遲到的回應在下一請求前由 [`Client::drain_pending_idle`] 讀掉。
+    pub fn call_idle(&mut self, envelope: &Value) -> Option<Value> {
+        self.call_with(envelope, true)
+    }
+
+    fn call_with(&mut self, envelope: &Value, keep_on_timeout: bool) -> Option<Value> {
         if !self.connect() {
             return None;
         }
-        // 按鍵／互動請求最多等 150 ms，收尾用 1 秒，未帶按鍵標記的啟動／診斷才有
-        // 10 秒；內部標記只在本行程使用，送訊框前拿掉。
+        // 上一個 idle 的回應若遲到，先讀掉；讀不到才放棄這條連線。
+        if self.pending_idle && !self.drain_pending_idle() {
+            self.failure_peer_closed = false;
+            self.close();
+            return None;
+        }
+        // 按鍵／互動請求最多等 150 ms，收尾用 1 秒，idle 用 2 秒，未帶按鍵
+        // 標記的啟動／診斷才有 10 秒；內部標記只在本行程使用，送訊框前拿掉。
         let budget = request_budget_ms(envelope);
         let payload = ipc_budget::strip_hints(envelope);
         let Some(bytes) = frame(&payload) else {
@@ -471,7 +499,19 @@ impl Client {
             return None;
         }
         let mut hdr = [0u8; 4];
-        if !read_all_until(h, &mut hdr, deadline, &peer_alive) {
+        let (header_ok, header_read) = read_all_until_count(h, &mut hdr, deadline, &peer_alive);
+        if !header_ok {
+            if keep_on_timeout && header_read == 0 && !self.peer_closed() {
+                // 引擎還在算 idle：連線與 session 都留著，下一請求前再收遲到的回應。
+                self.failure_peer_closed = false;
+                self.pending_idle = true;
+                self.pending_idle_body = None;
+                zlog_always!(
+                    "call: idle 讀取逾時 op={op} 已等待={}ms，保留連線",
+                    started.elapsed().as_millis()
+                );
+                return None;
+            }
             self.give_up(op, started, "讀取");
             return None;
         }
@@ -482,7 +522,19 @@ impl Client {
             return None;
         }
         let mut buf = vec![0u8; n as usize];
-        if !read_all_until(h, &mut buf, deadline, &peer_alive) {
+        let (body_ok, body_read) = read_all_until_count(h, &mut buf, deadline, &peer_alive);
+        if !body_ok {
+            if keep_on_timeout && body_read == 0 && !self.peer_closed() {
+                // 前綴已讀、內容還沒到：記下長度，下一請求先補讀再送。
+                self.failure_peer_closed = false;
+                self.pending_idle = true;
+                self.pending_idle_body = Some(n as usize);
+                zlog_always!(
+                    "call: idle 內容逾時 op={op} 已等待={}ms，保留連線",
+                    started.elapsed().as_millis()
+                );
+                return None;
+            }
             self.give_up(op, started, "讀取");
             return None;
         }
@@ -506,6 +558,44 @@ impl Client {
                 None
             }
         }
+    }
+}
+
+impl Client {
+    /// 讀掉上一個逾時 idle 的遲到回應。
+    ///
+    /// 只在下一個請求前嘗試，等不到就讓呼叫端關線重連；最多等一個按鍵預算，
+    /// 不把停頓重繪的 2 秒帶進按鍵手感。
+    fn drain_pending_idle(&mut self) -> bool {
+        let Some(h) = self.handle else {
+            self.pending_idle = false;
+            self.pending_idle_body = None;
+            return false;
+        };
+        let deadline = Instant::now() + Duration::from_millis(KEY_TIMEOUT_MS as u64);
+        let peer_alive = || !self.peer_closed();
+        let body_len = match self.pending_idle_body {
+            Some(len) => len,
+            None => {
+                let mut hdr = [0u8; 4];
+                let (ok, _) = read_all_until_count(h, &mut hdr, deadline, &peer_alive);
+                if !ok {
+                    return false;
+                }
+                u32::from_le_bytes(hdr) as usize
+            }
+        };
+        if body_len > MAX_FRAME {
+            return false;
+        }
+        let mut body = vec![0u8; body_len];
+        let (ok, _) = read_all_until_count(h, &mut body, deadline, &peer_alive);
+        if !ok {
+            return false;
+        }
+        self.pending_idle = false;
+        self.pending_idle_body = None;
+        true
     }
 }
 
@@ -591,13 +681,17 @@ pub fn write_all_until(
     true
 }
 
-/// 在整體期限內讀滿；單次逾時後只要對方還活著就重試同一個請求。
-fn read_all_until(
+/// 在整體期限內讀滿，並回報逾時前已讀到的位元組數。
+///
+/// idle 逾時要判斷能不能保留連線：只有「完全沒讀到內容」才能安全留著，
+/// 否則已讀的前綴會讓下一個訊框錯位。
+fn read_all_until_count(
     h: HANDLE,
     mut buf: &mut [u8],
     deadline: Instant,
     peer_alive: &dyn Fn() -> bool,
-) -> bool {
+) -> (bool, usize) {
+    let mut total = 0usize;
     while !buf.is_empty() {
         let chunk: &mut [u8] = buf;
         let Some(n) = ipc_retry::run(
@@ -612,14 +706,15 @@ fn read_all_until(
                 Io::Error => Step::Failed,
             },
         ) else {
-            return false;
+            return (false, total);
         };
         if n == 0 {
-            return false;
+            return (false, total);
         }
+        total += n as usize;
         buf = &mut buf[n as usize..];
     }
-    true
+    (true, total)
 }
 
 #[cfg(test)]

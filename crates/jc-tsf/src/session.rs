@@ -666,6 +666,10 @@ pub fn to_jc_request(envelope: &Value) -> Value {
 pub trait Transport {
     /// 送出 jc 請求，回傳 jc `Response` 的 JSON；擴充 op 可回 0c 形狀的 reply。
     fn request(&mut self, request: &Value) -> Option<Value>;
+    /// 停頓重繪：預設與一般請求相同，正式 transport 會保留逾時後的連線。
+    fn request_idle(&mut self, request: &Value) -> Option<Value> {
+        self.request(request)
+    }
     /// 目前是否持有連線。
     fn connected(&self) -> bool;
     /// 建立連線；成功後 [`Client`] 會遞增 generation。
@@ -847,6 +851,20 @@ impl Client {
 
     /// 送出請求並讀回 0c 形狀的 reply；翻譯與轉換都在 `parse()` 之前。
     pub fn call(&mut self, envelope: &Value) -> Option<Value> {
+        self.call_with(envelope, false)
+    }
+
+    /// 停頓重繪：逾時不關連線，下一請求沿用同一個 session。
+    pub fn call_idle(&mut self, envelope: &Value) -> Option<Value> {
+        self.call_with(envelope, true)
+    }
+
+    /// 上一次失敗是不是對方關線（而不是只是慢）。
+    pub fn failed_peer_closed(&self) -> bool {
+        self.transport.failed_peer_closed()
+    }
+
+    fn call_with(&mut self, envelope: &Value, keep_on_failure: bool) -> Option<Value> {
         if !self.connect() {
             // 對端已經關掉連線（引擎退出／重啟）時，連不上的這一次就要記下重啟期限；
             // 和 alive() 與 close_after_failure() 的判斷一致，讓 Preflight 立刻知道要等。
@@ -867,7 +885,17 @@ impl Client {
         {
             request[TEARDOWN_HINT] = Value::Bool(true);
         }
-        let Some(raw) = self.transport.request(&request) else {
+        let raw = if keep_on_failure {
+            self.transport.request_idle(&request)
+        } else {
+            self.transport.request(&request)
+        };
+        let Some(raw) = raw else {
+            if keep_on_failure {
+                // idle 逾時只保留畫面；連線由 transport 自己留著，下一次請求
+                // 前再讀掉遲到的回應。對方真的關線時由呼叫端處理重連。
+                return None;
+            }
             if self.transport.failed_peer_closed() {
                 self.expect_restart();
             } else {
@@ -1630,6 +1658,8 @@ impl Session {
         // 一個換行。保留最後一次成功的組字快照當退路。
         let keep_enter =
             kind == "key" && is_enter_request(&request) && self.english_state.composing();
+        let idle = kind == "idle";
+        let keep_idle = idle && self.english_state.composing();
         // jc 的 State 只有組字片段帶模式，Committed 完全不帶；外殼的中英
         // 模式得自己記住，成功後補回快照。
         #[cfg(test)]
@@ -1641,6 +1671,13 @@ impl Session {
             self.client.connect_existing()
         };
         if !connected || !self.ensure_open() {
+            // idle 只是這次沒重繪：保留畫面。對方真的關線也留著，下一次按鍵
+            // 再重連；計時器不該把使用者的組字清掉。
+            if idle {
+                zlog_always!("handle op={kind} 暫時沒有回應：保留組字");
+                self.down = self.client.failed_peer_closed();
+                return self.keep_or_default(keep_idle);
+            }
             // 引擎還活著只是這次沒回：不要在同一個按鍵上重試到整體期限，
             // 直接放行，下一次按鍵重連後用 snapshot 對齊。
             self.note_transport_failure();
@@ -1660,10 +1697,18 @@ impl Session {
             self.id,
             request
         );
-        let reply = self
-            .client
-            .call_key(json!({"op": "handle", "session": self.id, "req": request}));
+        let envelope = json!({"op": "handle", "session": self.id, "req": request});
+        let reply = if idle {
+            self.client.call_idle(&envelope)
+        } else {
+            self.client.call_key(envelope)
+        };
         let Some(reply) = reply else {
+            if idle {
+                zlog_always!("handle op={kind} 逾時：保留組字與連線");
+                self.down = self.client.failed_peer_closed();
+                return self.keep_or_default(keep_idle);
+            }
             self.note_transport_failure();
             zlog_always!("handle op={kind} 引擎沒有回應（忙碌或重啟中）：放行這一鍵");
             self.down = true;
@@ -1677,7 +1722,7 @@ impl Session {
             );
             self.id = 0;
             self.down = true;
-            return self.keep_or_default(keep_enter);
+            return self.keep_or_default(if idle { keep_idle } else { keep_enter });
         }
         let mut s = parse(&reply);
         // 停頓重繪沒有結果時保留目前組字。空 preedit 只能是「本來就沒有
@@ -2821,6 +2866,8 @@ mod tests {
         handoff_commit: Option<String>,
         /// 下一次 idle 回空的 State（模擬引擎換到空 session 或重繪失敗）。
         idle_empty: bool,
+        /// 下一次 idle 成功回這個 preedit（驗證停頓轉換有套用）。
+        idle_replace: Option<String>,
         /// 下一次 Enter 回空的 State（模擬上游組字已被清掉）。
         enter_drops_composition: bool,
         /// toggle 清掉的注音，restore 時放回。
@@ -2848,6 +2895,7 @@ mod tests {
                 commit_keys: false,
                 handoff_commit: None,
                 idle_empty: false,
+                idle_replace: None,
                 enter_drops_composition: false,
                 cleared_keys: Vec::new(),
             }
@@ -3001,7 +3049,42 @@ mod tests {
                 st.idle_empty = false;
                 Some(json!(empty_toy_state()))
             }
+            "idle" if st.idle_replace.is_some() => {
+                let text = st.idle_replace.take().unwrap_or_default();
+                Some(json!(toy_state_with_preedit(&text)))
+            }
             _ => Some(json!({"ok": true})),
+        }
+    }
+
+    /// 指定 preedit 的 State；模擬停頓重繪成功換上不同的轉換結果。
+    fn toy_state_with_preedit(text: &str) -> Response {
+        let cursor = text.chars().count();
+        let segments = if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![jc_proto::SegmentInfo {
+                start: 0,
+                end: cursor,
+                mode: "zhuyin".to_string(),
+                script: "han".to_string(),
+            }]
+        };
+        Response::State {
+            preedit: text.to_string(),
+            cursor,
+            cursor_rune: cursor,
+            candidates: Vec::new(),
+            details: Vec::new(),
+            segments,
+            highlighted: 0,
+            suggestion: None,
+            label: None,
+            navigating: false,
+            rows: 0,
+            columns: 0,
+            handled: None,
+            menu: None,
         }
     }
 
@@ -3512,6 +3595,37 @@ mod tests {
         assert!(snap.ok && snap.composing(), "idle 逾時要保留組字：{snap:?}");
         assert_eq!(snap.text(), "你");
         assert!(snap.commit.is_empty(), "保留畫面不得重送提交");
+        assert!(
+            st.lock().unwrap().connected,
+            "idle 逾時不得關連線，否則下一個按鍵要重開 session"
+        );
+        // 下一個按鍵沿用同一條連線與 session，不再送 hello。
+        let hellos = || {
+            st.lock()
+                .unwrap()
+                .requests
+                .iter()
+                .filter(|request| request["op"] == "hello")
+                .count()
+        };
+        let before = hellos();
+        let next = s.key("i");
+        assert!(next.ok, "idle 逾時後下一個按鍵仍要能用：{next:?}");
+        assert_eq!(hellos(), before, "不得因為 idle 逾時重開 session");
+    }
+
+    /// 停頓重繪在預算內成功時，轉換結果要真的套用到畫面。
+    #[test]
+    fn idle_success_applies_the_new_preedit() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).ok, "{k}");
+        }
+        st.lock().unwrap().idle_replace = Some("変換".to_string());
+        let snap = s.idle();
+        assert!(snap.ok && snap.composing(), "{snap:?}");
+        assert_eq!(snap.text(), "変換", "停頓後的轉換結果要生效");
+        assert!(snap.commit.is_empty());
     }
 
     /// 組字中按 Enter，引擎逾時也要吃掉這一鍵，不能讓宿主收到換行。

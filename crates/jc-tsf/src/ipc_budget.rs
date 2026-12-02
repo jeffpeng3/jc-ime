@@ -24,6 +24,14 @@ pub const KEY_TIMEOUT_MS: u32 = 150;
 /// 不讓宿主關窗或 TIP 卸載卡住。
 pub const TEARDOWN_TIMEOUT_MS: u32 = 1_000;
 
+/// 停頓重繪（`idle`）的整體預算。
+///
+/// `idle` 不是按鍵：使用者沒有在等這一鍵，外殼卻需要等模型跑完才能把
+/// 轉換結果畫上去。實測 neural on 的一次 idle 是 912–1596 ms，150 ms
+/// 一定逾時；停頓重繪因此永遠不會生效。2 秒大於最壞值，又仍讓計時器
+/// 有上限。按鍵路徑不受影響，一律維持 [`KEY_TIMEOUT_MS`]。
+pub const IDLE_TIMEOUT_MS: u32 = 2_000;
+
 /// 啟動／診斷請求的整體預算。
 ///
 /// 只有不在按鍵回呼上的請求能用 10 秒：引擎第一次啟動要載入資料與模型，
@@ -33,6 +41,7 @@ pub const STARTUP_TIMEOUT_MS: u32 = 10_000;
 /// 這個請求要用哪一個整體預算（毫秒）。
 ///
 /// - 帶 [`KEY_HINT`]：按鍵路徑，[`KEY_TIMEOUT_MS`]，優先於其他分類。
+/// - `idle`（沒有按鍵標記）：停頓重繪，[`IDLE_TIMEOUT_MS`]。
 /// - `close`／`display`（含 [`TEARDOWN_HINT`]）：[`TEARDOWN_TIMEOUT_MS`]。
 /// - `hello`、`open`、`health`：啟動或診斷，[`STARTUP_TIMEOUT_MS`]。
 /// - 其餘沒有標記的請求：保守起見仍用 [`KEY_TIMEOUT_MS`]。
@@ -45,6 +54,9 @@ pub fn request_budget_ms(request: &Value) -> u32 {
         return KEY_TIMEOUT_MS;
     }
     let op = request["op"].as_str().unwrap_or("");
+    if op == "idle" {
+        return IDLE_TIMEOUT_MS;
+    }
     let teardown =
         request[TEARDOWN_HINT].as_bool() == Some(true) || matches!(op, "close" | "display");
     if teardown {
@@ -88,6 +100,28 @@ mod tests {
             request_budget_ms(&json!({"op": "snapshot", TEARDOWN_HINT: true})),
             TEARDOWN_TIMEOUT_MS
         );
+    }
+
+    /// 停頓重繪有自己的預算；按鍵仍維持 150 ms。
+    #[test]
+    fn idle_gets_its_own_budget_but_keys_do_not() {
+        assert_eq!(
+            request_budget_ms(&json!({"op": "idle", "session": 0})),
+            IDLE_TIMEOUT_MS
+        );
+        assert_eq!(IDLE_TIMEOUT_MS, 2_000);
+        // 就算 idle 誤帶按鍵標記，也不能把停頓重繪放大到按鍵路徑。
+        assert_eq!(
+            request_budget_ms(&json!({"op": "idle", KEY_HINT: true})),
+            KEY_TIMEOUT_MS
+        );
+        for op in ["key", "commit", "literal", "select", "snapshot"] {
+            assert_eq!(
+                request_budget_ms(&json!({"op": op, KEY_HINT: true})),
+                KEY_TIMEOUT_MS,
+                "{op} 仍走按鍵預算"
+            );
+        }
     }
 
     /// 按鍵路徑不得再等 10 秒：所有互動請求共用同一個短上限。
