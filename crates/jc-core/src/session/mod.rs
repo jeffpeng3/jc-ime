@@ -499,9 +499,16 @@ pub struct Session {
     /// 顯示 units 是推導結果，游標是 unit 索引而不是顯示 rune。中間插入
     /// 就是 `cursor != units.len()`，不記錄游標是怎麼來的。
     pub(super) ja_units: composition_model::Composition,
-    /// 刪除後固定下來的 provenance；畫面變了才清掉。
+    /// 重建用的 units 快照（純快取）：串接字面等於目前畫面時直接沿用。
+    ///
+    /// 不是第二份真相：keys 仍由各 lane 的按鍵流決定，畫面一變就丟掉重算。
+    /// 選字、刪除與關閉 live 快取後用它保留已完成 unit，避免從讀音重解。
     pub(super) unit_override: Option<units::UnitSnapshot>,
-    /// 刪除單一 unit 後要保留的其餘 unit；下一次注音重建套用一次。
+    /// 注音候選套用後保留其餘 unit 的一次性快照。
+    ///
+    /// 只服務注音 lane 的單一音節替換（`unit_target_syllable_window`）；
+    /// 日文改用 [`Session::unit_override`] 與 `Owner::User`。留著是因為注音
+    /// 候選路徑還會消費一次，不是多餘狀態。
     pub(super) unit_pin: Option<units::UnitSnapshot>,
     /// 候選窗是否已展開成四欄；第一次按 → 展開，Esc 或重新開窗時重設。
     pub(super) candidate_expanded: bool,
