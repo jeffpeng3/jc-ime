@@ -242,65 +242,9 @@ fn test_ja_clause_display_matches_commit() {
     assert_commit_matches_display(&mut s, "日文文節送出");
 }
 
-/// 真實資料的長串：游標移到中間的顯示字元再開候選，預覽只換那一個字元，
-/// 前後文與其他片段都留在畫面上；套用後才真正取代。
-#[test]
-fn test_ja_long_clause_preview_only_replaces_target() {
-    let Some(mut s) = ja_session() else {
-        jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
-        return;
-    };
-    press_chars(&mut s, "watashihanihongowotukatteimasu");
-    let before = s.display_text();
-    assert_eq!(before, "私は日本語を使っています", "真實資料的長串");
-
-    let target = "使";
-    let target_start = before.find(target).expect("長串要有目標文節");
-    let target_rune = before[..target_start].chars().count();
-    // 游標以 unit 移動；`使` 是一個漢字詞 unit，左移它後面的 unit 數。
-    let target_unit = s
-        .units()
-        .iter()
-        .position(|unit| unit.surface == target)
-        .expect("目標 unit");
-    let tail_units = s.units().len() - target_unit;
-    for _ in 0..tail_units {
-        press(&mut s, Key::new(KeyCode::ArrowLeft, None, false));
-    }
-    assert_eq!(
-        s.snapshot().cursor_rune,
-        target_rune,
-        "游標要停在目標文節開頭"
-    );
-
-    down(&mut s);
-    let opened = s.snapshot();
-    assert!(opened.navigating, "目標文節的 ↓ 要進入選取模式");
-    assert_eq!(opened.preedit, before, "開窗時顯示目前的詞面");
-
-    let at = s
-        .candidates()
-        .iter()
-        .position(|candidate| candidate.surface != target)
-        .expect("目標文節要有替代候選");
-    s.select(at);
-    let surface = s.candidates()[at].surface.clone();
-    let preview = s.snapshot();
-    let want = format!(
-        "{}{}{}",
-        &before[..target_start],
-        surface,
-        &before[target_start + target.len()..]
-    );
-    assert_eq!(preview.preedit, want, "預覽只換目標字元");
-    assert!(preview.preedit.starts_with("私は日本語を"), "前文不變");
-    assert!(preview.preedit.ends_with("っています"), "後文不變");
-    assert_eq!(s.display_text(), want, "組字區與高亮候選一致");
-
-    let applied = s.choose_candidate(at).expect("套用長串字元候選");
-    assert_eq!(applied.preedit, want, "套用後才真正取代");
-    assert_commit_matches_display(&mut s, "長串文節送出");
-}
+// 真實資料的長串預覽由 `jc-engine/tests/display_commit_data.rs::
+// long_japanese_clause_preview_only_replaces_target` 走引擎子行程驗同一條
+// 長串、同一個目標與 commit；core 不再重複。
 
 /// 英文補全候選：還沒套用前，移動高亮不會提前把候選塞進組字區。
 #[test]

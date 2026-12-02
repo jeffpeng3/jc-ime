@@ -287,7 +287,13 @@ fn r19_editing_one_zh_word_does_not_switch_language() {
     );
 }
 
-/// R21：英文詞典的完整單字保持英文；完整短羅馬字轉かな；不完整又不像/// 英文詞的 `hellp` 保持英文。
+// R21 英文／羅馬字判定由
+// `jc-engine/tests/mixed_fixes_data.rs::r21_real_dictionary_word_resolution`
+// 用出貨詞典在引擎子行程驗同一組輸入與候選；core 這三條是 R21 實機回歸，
+// 依鐵則保留，不因重複而刪。
+
+/// R21：英文詞典的完整單字保持英文；完整短羅馬字轉かな；不完整又不像
+/// 英文詞的 `hellp` 保持英文。
 #[test]
 fn r21_english_and_romaji_resolution() {
     for (input, want) in [
