@@ -1132,7 +1132,38 @@ fn pinned_watashi_kana_backspace_twice_keeps_watashi() {
     shutdown(child, out);
 }
 
-/// 23：3 unit 的狀態（`わtaし` → `た`）打完 `n` 再 Backspace 仍是 `わたし`。
+/// 23：`わたshi` 游標在 `s` 後面選 `ひ`；`s` 是未完成的羅馬字前綴，必須留著。
+#[test]
+fn incomplete_romaji_prefix_survives_kana_choice() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "watashi");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "わたし");
+    // 選字後游標在轉換段結尾；往左回到 し，選回原始按鍵 `shi`。
+    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "shi");
+    assert_eq!(preedit(&mut child, &mut out), "わたshi");
+    // 往左兩格停在 `s` 後面；候選以 `hi` 為 target，選 `ひ`。
+    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    assert_eq!(cursor(&mut child, &mut out), 3, "游標要停在 s 後面");
+    press(&mut child, &mut out, KeyCode::Down);
+    select_surface(&mut child, &mut out, "ひ");
+    let after = preedit(&mut child, &mut out);
+    assert_eq!(after, "わたsひ", "不完整的 s 不能因為重建而消失");
+    let segs = segments(&mut child, &mut out);
+    assert_segments_cover(&after, &segs);
+    assert_eq!(commit(&mut child, &mut out), "わたsひ");
+    shutdown(child, out);
+}
+
+/// 23b：3 unit 的狀態（`わtaし` → `た`）打完 `n` 再 Backspace 仍是 `わたし`。
 #[test]
 fn pinned_ta_then_n_backspace_keeps_watashi() {
     let Some(root) = data() else {
