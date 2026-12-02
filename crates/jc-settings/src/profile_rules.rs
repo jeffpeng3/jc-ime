@@ -73,13 +73,6 @@ pub(crate) fn rule_specs() -> Vec<RuleSpec> {
             set: |rules, value| rules.candidate_space = value.to_string(),
         },
         RuleSpec {
-            key: "style-candidate-enter",
-            values: &["select", "commit"],
-            labels: &[("select", "選字並保留組字"), ("commit", "選字並送出")],
-            get: |rules| rules.candidate_enter.clone(),
-            set: |rules, value| rules.candidate_enter = value.to_string(),
-        },
-        RuleSpec {
             key: "style-page-size",
             values: &["9", "10"],
             labels: &[],

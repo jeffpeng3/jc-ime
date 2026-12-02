@@ -129,7 +129,7 @@ pub const START_ENGLISH: &str = "english";
 /// `extra`、不產生警示、也不寫回。引擎對中文使用者一律用混打模式；Caps Lock
 /// 只改字面大小寫，不切換模式；模糊音固定四組全開，模糊音變體固定由常駐
 /// worker pool 分擔；注音鍵盤固定標準大千。
-const RETIRED_KEYS: [&str; 9] = [
+const RETIRED_KEYS: [&str; 10] = [
     "preview_0_2",
     "language_memory",
     "language_hotkey",
@@ -139,6 +139,7 @@ const RETIRED_KEYS: [&str; 9] = [
     "fuzzy",
     "candidate_parallel",
     "keyboard_layout",
+    "candidate_enter",
 ];
 
 /// 讀取結果的檔案狀態。

@@ -55,6 +55,39 @@ fn test_defaults_missing_fields_and_round_trip() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// 舊檔的 `candidate_enter` 已移除；載入時要忽略它，其他設定照常生效。
+#[test]
+fn test_old_settings_with_candidate_enter_still_loads() {
+    let dir = tmpdir("retired-candidate-enter");
+    let path = dir.join("settings.json");
+    let mut raw = serde_json::to_value(fresh_settings("linux")).expect("序列化預設設定");
+    raw["candidate_enter"] = serde_json::json!("select");
+    raw["punctuation"] = serde_json::json!(true);
+    let items = raw["input_profile"]["items"]
+        .as_array_mut()
+        .expect("風格陣列");
+    for item in items {
+        item["rules"]["candidate_enter"] = serde_json::json!("select");
+    }
+    write_settings(&path, &serde_json::to_string(&raw).expect("序列化舊檔"));
+
+    let (settings, error) = load(&path, "linux");
+    assert!(error.is_none(), "舊檔不得報錯：{error:?}");
+    assert!(!settings.read_only(), "舊檔不得被鎖成唯讀");
+    assert!(settings.punctuation, "其他設定要照常載入");
+    assert_eq!(
+        settings.profile_rules("linux").candidate_space,
+        "page",
+        "其他規則要照常載入"
+    );
+    save(&path, &settings).expect("存檔");
+    assert!(
+        !read_text(&path).contains("candidate_enter"),
+        "退休欄位不能寫回設定檔"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn test_space_selects_default_off_and_only_explicit_true_is_flagged() {
     let dir = tmpdir("space-selects");

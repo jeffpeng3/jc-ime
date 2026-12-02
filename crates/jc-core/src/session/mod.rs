@@ -3127,7 +3127,7 @@ mod tests {
 
     /// 移到 `hell` 後套用：第一次 Enter 的 preedit 是 `hell`，第二次才 commit。
     #[test]
-    fn test_english_candidate_enter_is_two_stage() {
+    fn test_english_enter_is_two_stage() {
         let mut s = english_completion_session(true);
         type_keys(&mut s, "hellp");
         s.press(Key::new(KeyCode::Tab, None, false));

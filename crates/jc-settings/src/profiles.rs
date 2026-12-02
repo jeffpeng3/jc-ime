@@ -210,8 +210,10 @@ fn parse_store(raw: &Value) -> Option<ProfileStore> {
             rules,
             &[
                 // 已退休欄位：舊 store 一定含它，讀取時忽略，不能因此把使用者的
-                // 風格判成無效並鎖成唯讀。
+                // 風格判成無效並鎖成唯讀。candidate_enter 已移除，Enter 一律走
+                // 兩段式選字。
                 "caps_letter",
+                "candidate_enter",
                 "candidate_navigation",
                 "shift_delete",
                 "up",
@@ -222,7 +224,6 @@ fn parse_store(raw: &Value) -> Option<ProfileStore> {
                 "shift_space",
                 "tab",
                 "candidate_space",
-                "candidate_enter",
                 "shift_letter",
             ],
         ) {
@@ -661,6 +662,38 @@ mod tests {
         assert!(
             !settings.profile_invalid,
             "讀得懂舊 store 時不能標成 invalid"
+        );
+    }
+
+    /// 舊版 store 的 rules 一定有 `candidate_enter`；欄位已移除，但讀取時要
+    /// 忽略它，不能讓整個風格變成 invalid／唯讀，也不能寫回。
+    #[test]
+    fn old_store_with_candidate_enter_stays_readable() {
+        let mut settings = fresh_settings("linux");
+        let mut raw = serde_json::to_value(settings.profile_store()).expect("序列化風格");
+        let items = raw["items"].as_array_mut().expect("items 陣列");
+        assert!(!items.is_empty(), "預設 store 要有風格");
+        for item in items {
+            item["rules"]["candidate_enter"] = serde_json::json!("select");
+        }
+        settings.load_profiles(raw);
+        assert!(
+            !settings.read_only(),
+            "舊 store 的 candidate_enter 只能被忽略，不能鎖成唯讀"
+        );
+        assert!(
+            !settings.profile_invalid,
+            "讀得懂舊 store 時不能標成 invalid"
+        );
+        assert_eq!(
+            settings.profile_rules("linux").candidate_space,
+            "page",
+            "其他規則要保留"
+        );
+        let saved = serde_json::to_string(&settings.profile_store()).expect("序列化風格");
+        assert!(
+            !saved.contains("candidate_enter"),
+            "退休欄位不能寫回：{saved}"
         );
     }
 }

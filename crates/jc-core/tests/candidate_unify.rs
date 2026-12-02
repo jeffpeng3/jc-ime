@@ -74,7 +74,7 @@ fn test_down_up_tab_share_the_same_candidate_list() {
 
 /// `↑` 開的窗仍是兩段式 Enter：第一次只套用、第二次才送出。
 #[test]
-fn test_up_candidate_enter_stays_two_stage() {
+fn test_up_enter_stays_two_stage() {
     let mut s = wo_session();
     type_keys(&mut s, "ji3");
     let up = code(&mut s, KeyCode::Up);

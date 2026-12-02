@@ -63,9 +63,6 @@ pub struct Rules {
     /// 候選清單的空白鍵行為。
     #[serde(default)]
     pub candidate_space: String,
-    /// 候選清單的 Enter 行為。
-    #[serde(default)]
-    pub candidate_enter: String,
     /// Shift+字母的行為。
     #[serde(default)]
     pub shift_letter: String,
@@ -83,7 +80,7 @@ impl Rules {
         if self.version != VERSION {
             return Err(InputStyleError::Version(self.version));
         }
-        let checks: [(&'static str, &str, &[&str]); 10] = [
+        let checks: [(&'static str, &str, &[&str]); 9] = [
             (
                 "candidate_navigation",
                 &self.candidate_navigation,
@@ -111,11 +108,6 @@ impl Rules {
                 "candidate_space",
                 &self.candidate_space,
                 &["page", "select"],
-            ),
-            (
-                "candidate_enter",
-                &self.candidate_enter,
-                &["select", "commit"],
             ),
             (
                 "shift_letter",
@@ -247,7 +239,6 @@ pub fn get_for_platform(id: &str, goos: &str) -> Option<Preset> {
         shift_space: "disabled".to_string(),
         tab: "0c".to_string(),
         candidate_space: "page".to_string(),
-        candidate_enter: "select".to_string(),
         shift_letter: "inline".to_string(),
     };
     let mut preset = Preset {
