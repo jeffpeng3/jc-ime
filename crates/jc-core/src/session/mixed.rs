@@ -5362,6 +5362,14 @@ mod tests {
         s.press(Key::char(digit, false));
         let snap = s.snapshot();
         assert_eq!(snap.preedit, "台灣仁", "只換最後一個字");
+
+        // 選字後游標在結尾：字面接在後面，Backspace 再刪掉它。停在開頭
+        // 會得到 A台灣仁，刪除也會落到別的欄位。
+        let snap = s.literal("A");
+        assert_eq!(snap.preedit, "台灣仁A", "選字後游標在結尾");
+        let snap = s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(snap.preedit, "台灣仁", "Backspace 刪掉尾端字面");
+
         s.press(Key::new(KeyCode::Enter, None, false));
         assert_eq!(s.commit(), "台灣仁");
     }
@@ -6301,6 +6309,11 @@ mod tests {
             .expect("假名候選");
         let snap = s.choose_candidate(index).expect("選假名");
         assert_eq!(snap.preedit, "わたし");
+
+        // 選字後游標在轉換段結尾：Backspace 必須刪掉最後的 し，停在開頭
+        // 則會是 no-op。
+        let snap = s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(snap.preedit, "わた", "選字後游標必須在轉換段結尾");
     }
 
     #[test]
@@ -6511,6 +6524,11 @@ mod tests {
         assert_eq!(snap.preedit, expected, "只換游標所在音節");
         assert!(!s.candidate_window, "Enter 後關窗");
         assert!(s.pending_commit.is_none(), "第一次 Enter 不能送出整段");
+
+        // 套用後游標要停在套用音節的結尾：Backspace 必須刪掉剛套用的字，
+        // 停在開頭則會是 no-op。
+        let snap = s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(snap.preedit, "", "套用後游標必須在音節後面");
     }
 
     /// 候選窗關掉後再按 Enter，才送出整段組字。

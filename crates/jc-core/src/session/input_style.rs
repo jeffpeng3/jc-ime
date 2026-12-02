@@ -1316,6 +1316,11 @@ mod tests {
             snap.preedit, "台ㄨㄢA",
             "Caps Lock 大寫要接在未完成的注音後面"
         );
+        // 游標要在字面之後：Backspace 刪掉 A，再打一次才會回到原位。
+        let snap = s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(snap.preedit, "台ㄨㄢ", "Backspace 要刪掉尾端字面 A");
+        let snap = s.press(Key::char('A', false));
+        assert_eq!(snap.preedit, "台ㄨㄢA", "字面 A 接回注音尾巴");
         s.press(Key::new(KeyCode::Enter, None, false));
         assert_eq!(s.commit(), "台ㄨㄢA");
     }
