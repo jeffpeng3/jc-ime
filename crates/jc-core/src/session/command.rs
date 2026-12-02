@@ -56,6 +56,9 @@ impl Session {
 
         let live_enabled = self.config.ja_live.enabled;
         if live_was_enabled && !live_enabled {
+            // 逐字変換只是快取：關掉之前先把目前畫面固定成 units，後續重建
+            // 才不會拿舊讀音重解已選過的字（`わたし` + `kana`）。
+            self.freeze_live_display();
             self.live = None;
             self.live_plan = None;
         } else if !live_was_enabled && live_enabled {

@@ -510,12 +510,14 @@ impl Session {
                 live.invalidate_for_edit();
             }
             self.leave_empty_japanese_run();
+            // 刪除後的 units 就是新的真相：先固定下來再重建，live 快取
+            // 關閉時才不會從原始讀音把整段重解（`わたしか` → `は確か`）。
+            let spans = key_spans(&desired);
+            self.set_unit_override(desired, spans);
             self.rebuild();
             if self.composed_text() != expected {
                 return false;
             }
-            let spans = key_spans(&desired);
-            self.set_unit_override(desired, spans);
             return true;
         }
 

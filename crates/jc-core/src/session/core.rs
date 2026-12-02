@@ -1441,6 +1441,29 @@ impl Session {
         }
     }
 
+    /// 關閉逐字変換快取前，把目前顯示固定成 units。
+    ///
+    /// `live` 只負責把讀音轉成結果；結果一旦顯示過，就必須留在 units 裡。
+    /// 少了這一步，下一次重建會從原始讀音重解，選過的字會被統計轉換蓋掉
+    /// （`わたし` + `kana` 變成 `は確かな`）。
+    pub(super) fn freeze_live_display(&mut self) {
+        self.sync_units();
+        if self.units.is_empty() {
+            return;
+        }
+        let mut units = self.units.clone();
+        let mut pinned = false;
+        for unit in &mut units {
+            if unit.lang == Lang::Ja && unit.meta != DisplayUnitMeta::Literal {
+                unit.owner = crate::composition::Owner::User;
+                pinned = true;
+            }
+        }
+        if pinned {
+            self.override_units(units);
+        }
+    }
+
     /// 依控制器目前的結果重畫日文組字字串與片段，不動游標以外的狀態。
     pub(super) fn refresh_ja_live(&mut self) {
         let Some(result) = self.live.as_ref().and_then(|live| live.draft().cloned()) else {

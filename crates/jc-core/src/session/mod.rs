@@ -5912,4 +5912,48 @@ mod tests {
         assert_eq!(s.snapshot().preedit, "今日");
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
+
+    /// 逐字変換只是快取：關掉之後重建，選過的字與新打的かな都要留著。
+    ///
+    /// `わたし` 選完再打 `kana`，畫面上的 units 已經是 `わたしかな`。
+    /// 重建若回頭拿原始讀音重解，會變成 `は確かな`（選過的字整段消失）。
+    #[test]
+    fn test_live_cache_off_keeps_selected_kana() {
+        let Some(mut s) = real_ja_live_session() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            return;
+        };
+        type_ja(&mut s, "watashi");
+        s.press(Key::new(KeyCode::Down, None, false));
+        let index = s
+            .snapshot()
+            .candidates
+            .iter()
+            .position(|candidate| candidate.surface == "わたし")
+            .expect("候選缺 わたし");
+        s.choose_candidate(index).expect("選 わたし");
+        assert_eq!(s.snapshot().preedit, "わたし");
+        type_ja(&mut s, "kana");
+        assert_eq!(s.snapshot().preedit, "わたしかな");
+
+        let mut config = s.config_snapshot();
+        config.ja_live = live::Config {
+            enabled: false,
+            ..live::Config::default()
+        };
+        s.apply_config(config);
+        // 游標移動觸發重建；關掉快取不能改變顯示。
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        assert_eq!(s.snapshot().preedit, "わたしかな", "快取關掉後重建遺失選字");
+        s.press(Key::new(KeyCode::ArrowRight, None, false));
+        assert_eq!(
+            s.press(Key::new(KeyCode::Backspace, None, false)).preedit,
+            "わたしか"
+        );
+        assert_eq!(
+            s.press(Key::new(KeyCode::Backspace, None, false)).preedit,
+            "わたし"
+        );
+        assert_eq!(s.commit(), "わたし");
+    }
 }
