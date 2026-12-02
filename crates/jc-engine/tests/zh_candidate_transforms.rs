@@ -395,6 +395,8 @@ fn candidate_lists_survive_every_transform() {
             press_all(&mut s, &chars("watashi"));
             press_all(&mut s, &[down()]);
             choose(&mut s, "わたし");
+            // 選字後游標在轉換段結尾；往左回到 た 再重開候選。
+            press_all(&mut s, &[key(KeyCode::ArrowLeft), key(KeyCode::ArrowLeft)]);
             s
         }),
         "た",

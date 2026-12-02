@@ -74,5 +74,10 @@ ja-insert-start-shinbun || *
 ja-insert-start-kitte || *
 ja-insert-start-ryokou || *
 
-# 選回 raw watashi 後 cursor=0：打字依游標位置插在開頭。
+# 選字後游標移到轉換段結尾（本次語意變更）。
+# raw `watashi` 的 span 結尾是 7；後續 Down 從結尾回退到最後一個 unit。
+ja-select-second || 8
+ja-select-consecutive || 8
+ja-select-consecutive || 9
+# 承上：select 事件本身的游標由 0 改成 7；之後打字與 base 相同。
 ja-select-type-after || *

@@ -43,6 +43,10 @@ fn right(session: &mut Session) {
     session.press(Key::new(KeyCode::ArrowRight, None, false));
 }
 
+fn left(session: &mut Session) {
+    session.press(Key::new(KeyCode::ArrowLeft, None, false));
+}
+
 fn escape(session: &mut Session) {
     session.press(Key::new(KeyCode::Escape, None, false));
 }
@@ -122,7 +126,7 @@ fn real_ja_decoder_down_targets_one_display_unit() {
     s.ja_live_idle();
     assert_eq!(s.preedit(), "私");
 
-    // 停頓轉換後選回かな，游標停在 `わ|たし`。
+    // 停頓轉換後選回かな，游標停在轉換段結尾。
     let opened = down(&mut s);
     let kana = opened
         .candidates
@@ -131,9 +135,11 @@ fn real_ja_decoder_down_targets_one_display_unit() {
         .expect("候選要有 わたし");
     s.choose_candidate(kana).expect("選 わたし");
     assert_eq!(s.preedit(), "わたし");
-    assert_eq!(s.snapshot().cursor_rune, 1, "選完かな游標在第一個字之後");
+    assert_eq!(s.snapshot().cursor_rune, 3, "選完かな游標在轉換段結尾");
 
-    // わ|たし：只列 た 與它的按鍵，不列整段 わたし。
+    // 往左回到 わ|たし：只列 た 與它的按鍵，不列整段 わたし。
+    left(&mut s);
+    left(&mut s);
     let snap = down(&mut s);
     assert_eq!(snap.preedit, "わたし");
     assert_eq!(snap.cursor_rune, 1, "↓ 不移動游標");

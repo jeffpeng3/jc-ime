@@ -279,7 +279,14 @@ fn r26_literal_kana_unit_decodes_back_and_stays() {
         .unwrap_or_else(|| panic!("候選缺 わたし：{list:?}"));
     request(&mut child, &mut out, Request::Select { index: kana });
 
-    // 游標在第一個假名後：↓ 的 target 是 `た`，選回原始 `ta`。
+    // 選字後游標在轉換段結尾；往左回到 た 再開候選。
+    for _ in 0..2 {
+        key(
+            &mut child,
+            &mut out,
+            Key::new(KeyCode::ArrowLeft, None, false),
+        );
+    }
     key(&mut child, &mut out, Key::new(KeyCode::Down, None, false));
     let list = candidates(&mut child, &mut out);
     let raw = list

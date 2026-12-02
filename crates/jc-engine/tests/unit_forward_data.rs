@@ -190,7 +190,11 @@ fn watashi_split_literal_is_four_units() {
     select_surface(&mut child, &mut out, "わたし");
     assert_eq!(preedit(&mut child, &mut out), "わたし");
 
-    // 游標在 た：↓ 選回原始 `ta`，把 た 拆成 t、a 兩個字面 unit。
+    // 選字後游標在結尾；往左回到 た，↓ 選回原始 `ta`，把 た 拆成
+    // t、a 兩個字面 unit。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "ta");
     assert_eq!(preedit(&mut child, &mut out), "わtaし", "左右鄰居要保留");
@@ -216,6 +220,10 @@ fn watashi_cursor_on_t_offers_ta() {
     type_text(&mut child, &mut out, "watashi");
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "わたし");
+    // 選字後游標在轉換段結尾；往左回到 た 再開候選。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "ta");
     assert_eq!(preedit(&mut child, &mut out), "わtaし");
@@ -287,8 +295,10 @@ fn tachibana_cursor_on_ta_offers_kanji() {
     select_surface(&mut child, &mut out, "たちばな");
     assert_eq!(preedit(&mut child, &mut out), "たちばな");
 
-    // 選完カーソルは た の後ろ；← で た の前に戻す。
-    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    // 選完カーソルは轉換段結尾；← 四次で た の前に戻す。
+    for _ in 0..4 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     assert_eq!(cursor(&mut child, &mut out), 0, "游標要停在 た");
     press(&mut child, &mut out, KeyCode::Down);
     let list = candidates(&mut child, &mut out);
@@ -532,11 +542,19 @@ fn backspace_on_watashi_deletes_one_character() {
     type_text(&mut child, &mut out, "watashi");
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "わたし");
+    // 選字後游標在轉換段結尾；往左回到 た 再開候選。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "ta");
     assert_eq!(preedit(&mut child, &mut out), "わtaし");
 
-    // 游標在 t：往右兩格到 し 前面（越過 t、a）。
+    // 選回 raw `ta` 後游標在 `ta` 之後；先往左回到 t，再往右兩格到
+    // し 前面（越過 t、a）。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::ArrowRight);
     press(&mut child, &mut out, KeyCode::ArrowRight);
     assert_eq!(cursor(&mut child, &mut out), 3);
@@ -565,8 +583,16 @@ fn pinned_unit_is_not_restored_by_forward_span() {
     type_text(&mut child, &mut out, "watashi");
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "わたし");
+    // 選字後游標在轉換段結尾；往左回到 た 再開候選。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "ta");
+    // 選回 raw 後游標在 `ta` 之後；往左回到 `ta` 再開候選。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "た");
     assert_eq!(preedit(&mut child, &mut out), "わたし");
@@ -603,7 +629,9 @@ fn tachibana_candidate_count_is_bounded() {
     type_text(&mut child, &mut out, "tachibana");
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "たちばな");
-    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    for _ in 0..4 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     assert_eq!(cursor(&mut child, &mut out), 0);
     press(&mut child, &mut out, KeyCode::Down);
     let list = candidates(&mut child, &mut out);
@@ -766,8 +794,16 @@ fn pinned_left_moves_to_unit_start_without_zero_width_segment() {
     type_text(&mut child, &mut out, "watashi");
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "わたし");
+    // 選字後游標在轉換段結尾；往左回到 た 再開候選。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "ta");
+    // 選回 raw 後游標在 `ta` 之後；往左回到 `ta` 再開候選。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "た");
     assert_eq!(preedit(&mut child, &mut out), "わたし");
@@ -797,8 +833,16 @@ fn pinned_down_after_left_keeps_last_unit_only() {
     type_text(&mut child, &mut out, "watashi");
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "わたし");
+    // 選字後游標在轉換段結尾；往左回到 た 再開候選。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "ta");
+    // 選回 raw 後游標在 `ta` 之後；往左回到 `ta` 再開候選。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "た");
     assert_eq!(preedit(&mut child, &mut out), "わたし");
@@ -925,9 +969,15 @@ fn pinned_raw_ta_then_n_commits_n() {
     type_text(&mut child, &mut out, "watashi");
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "わたし");
+    // 選字後游標在轉換段結尾；往左回到 た 再開候選。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "ta");
     assert_eq!(preedit(&mut child, &mut out), "わtaし");
+    // 選字後游標在 span 結尾；要接整段尾端先按 →。
+    press(&mut child, &mut out, KeyCode::ArrowRight);
     let seen = type_text(&mut child, &mut out, "n");
     assert_eq!(seen.last().map(|(_, text)| text.as_str()), Some("わtaしn"));
     assert_eq!(commit(&mut child, &mut out), "わtaしn");
@@ -947,7 +997,9 @@ fn pinned_tachibana_kanji_then_n_commits_n() {
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "たちばな");
     assert_eq!(preedit(&mut child, &mut out), "たちばな");
-    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    for _ in 0..4 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     assert_eq!(cursor(&mut child, &mut out), 0, "游標停在 た");
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "橘");
@@ -970,11 +1022,21 @@ fn pinned_ta_then_n_commits_n() {
     type_text(&mut child, &mut out, "watashi");
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "わたし");
+    // 選字後游標在轉換段結尾；往左回到 た 再開候選。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "ta");
+    // 選回 raw 後游標在 `ta` 之後；往左回到 `ta` 再開候選。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "た");
     assert_eq!(preedit(&mut child, &mut out), "わたし");
+    // 選字後游標在 span 結尾（た 之後）；要接整段尾端先按 →。
+    press(&mut child, &mut out, KeyCode::ArrowRight);
     let seen = type_text(&mut child, &mut out, "n");
     assert_eq!(seen.last().map(|(_, text)| text.as_str()), Some("わたしn"));
     assert_eq!(commit(&mut child, &mut out), "わたしn");
@@ -1082,11 +1144,21 @@ fn pinned_ta_then_n_backspace_keeps_watashi() {
     type_text(&mut child, &mut out, "watashi");
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "わたし");
+    // 選字後游標在轉換段結尾；往左回到 た 再開候選。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "ta");
+    // 選回 raw 後游標在 `ta` 之後；往左回到 `ta` 再開候選。
+    for _ in 0..2 {
+        press(&mut child, &mut out, KeyCode::ArrowLeft);
+    }
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "た");
     assert_eq!(preedit(&mut child, &mut out), "わたし");
+    // 選字後游標在 span 結尾（た 之後）；要接整段尾端先按 →。
+    press(&mut child, &mut out, KeyCode::ArrowRight);
     type_text(&mut child, &mut out, "n");
     assert_eq!(preedit(&mut child, &mut out), "わたしn");
     let after = backspace_preedit(&mut child, &mut out);

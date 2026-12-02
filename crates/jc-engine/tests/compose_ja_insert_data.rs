@@ -322,13 +322,17 @@ fn split_literal_back_to_kana_then_middle_insert() {
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "わたし");
     assert_eq!(preedit(&mut child, &mut out), "わたし");
+    assert_eq!(cursor(&mut child, &mut out), 3, "選字後游標在轉換段結尾");
 
-    // 把 た 選回原始按鍵，畫面成為 わtaし。
+    // 把 た 選回原始按鍵，畫面成為 わtaし；先往左回到 た。
+    left(&mut child, &mut out, 2);
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "ta");
     assert_eq!(preedit(&mut child, &mut out), "わtaし");
+    assert_eq!(cursor(&mut child, &mut out), 3, "游標在 raw ta 之後");
 
     // 再把 t 這一格選回 た，左右鄰居不變。
+    left(&mut child, &mut out, 2);
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "た");
     assert_eq!(preedit(&mut child, &mut out), "わたし");
@@ -352,8 +356,15 @@ fn pin3(child: &mut Child, out: &mut BufReader<std::process::ChildStdout>) {
     type_text(child, out, "watashi");
     press(child, out, KeyCode::Down);
     select_surface(child, out, "わたし");
+    // 選字後游標在轉換段結尾；往左回到 た 再拆字。
+    for _ in 0..2 {
+        press(child, out, KeyCode::ArrowLeft);
+    }
     press(child, out, KeyCode::Down);
     select_surface(child, out, "ta");
+    for _ in 0..2 {
+        press(child, out, KeyCode::ArrowLeft);
+    }
     press(child, out, KeyCode::Down);
     select_surface(child, out, "た");
     for _ in 0..12 {
@@ -378,10 +389,11 @@ fn middle_insert_select_then_type_keeps_right_units() {
 
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "他");
-    assert_state(&mut child, &mut out, "わか他し", 4);
+    // 選字後游標停在被替換 span 的結尾（他 之後），不是整段結尾。
+    assert_state(&mut child, &mut out, "わか他し", 3);
 
     type_text(&mut child, &mut out, "n");
-    assert_state(&mut child, &mut out, "わか他しn", 5);
+    assert_state(&mut child, &mut out, "わか他nし", 4);
     shutdown(child, out);
 }
 
@@ -456,9 +468,9 @@ fn middle_insert_unfinished_prefix_survives_down() {
     shutdown(child, out);
 }
 
-/// 選回 raw `watashi` 後 cursor=0：打字依游標位置插在開頭。
+/// 選回 raw 多 unit 字面後，游標在插入字面結尾；打字接在後面。
 #[test]
-fn select_raw_multi_inserts_at_cursor() {
+fn select_raw_multi_puts_cursor_at_insert_end() {
     let Some(root) = data() else {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
@@ -469,14 +481,14 @@ fn select_raw_multi_inserts_at_cursor() {
     press(&mut child, &mut out, KeyCode::Down);
     select_surface(&mut child, &mut out, "watashi");
     assert_eq!(preedit(&mut child, &mut out), "watashi");
-    assert_eq!(cursor(&mut child, &mut out), 0);
+    assert_eq!(cursor(&mut child, &mut out), 7, "游標在 raw watashi 結尾");
 
     type_text(&mut child, &mut out, "ka");
-    assert_state(&mut child, &mut out, "かwatashi", 1);
+    assert_state(&mut child, &mut out, "watashiか", 8);
     shutdown(child, out);
 }
 
-/// 一般選字後 cursor 在結尾，打字接尾端。
+/// 一般選字後 cursor 在轉換段結尾，打字接尾端。
 #[test]
 fn selected_kana_then_tail_typing() {
     let Some(root) = data() else {
@@ -487,11 +499,24 @@ fn selected_kana_then_tail_typing() {
     let mut out = hello(&mut child);
     type_text(&mut child, &mut out, "watashi");
     press(&mut child, &mut out, KeyCode::Down);
-    select_surface(&mut child, &mut out, "私");
-    assert_eq!(preedit(&mut child, &mut out), "私");
-    assert_eq!(cursor(&mut child, &mut out), 1);
+    select_surface(&mut child, &mut out, "わたし");
+    assert_eq!(preedit(&mut child, &mut out), "わたし");
+    assert_eq!(cursor(&mut child, &mut out), 3, "選字後游標在轉換段結尾");
 
     type_text(&mut child, &mut out, "n");
-    assert_eq!(preedit(&mut child, &mut out), "私n");
+    assert_state(&mut child, &mut out, "わたしn", 4);
+
+    // 刪掉 n 回到 わたし；← ← 回到 た 再 ↓，仍能拆出 raw `ta`。
+    press(&mut child, &mut out, KeyCode::Backspace);
+    assert_state(&mut child, &mut out, "わたし", 3);
+    left(&mut child, &mut out, 2);
+    press(&mut child, &mut out, KeyCode::Down);
+    let list = candidates(&mut child, &mut out);
+    assert!(
+        list.iter().any(|surface| surface == "ta"),
+        "わ 與 た 之間 ↓ 要能拆出 ta：{list:?}"
+    );
+    select_surface(&mut child, &mut out, "ta");
+    assert_state(&mut child, &mut out, "わtaし", 3);
     shutdown(child, out);
 }
