@@ -3977,11 +3977,30 @@ impl Session {
         }
     }
 
+    /// 這次 plan 是否等同「沒有重繪結果」。
+    ///
+    /// 只有同時滿足「畫面上已有字」、「目前沒有讀音」、「沒有可顯示的結果」
+    /// 才算；任何一項有內容時都照原本流程更新畫面。
+    fn live_plan_is_blank(&self, plan: &LivePlan, reading: &str) -> bool {
+        if self.base.is_empty() || !reading.is_empty() {
+            return false;
+        }
+        plan.result
+            .as_ref()
+            .is_none_or(|result| result.surface().is_empty())
+    }
+
     /// 套用逐字変換的決定。
     ///
     /// 有新結果時整段換成新轉換；只有 draft 時顯示前次結果再加上尚未轉換的
     /// かな，讓畫面不會先退回かな。debounce 等待中的新かな因此仍可看見。
     pub(super) fn apply_live_plan(&mut self, plan: &LivePlan, units: &[Unit], reading: &str) {
+        // 停頓重繪沒有結果（模型失敗、逾時、空 plan）時不能把畫面換成空字串。
+        // 正常清空組字走 `commit`／`cancel`，不會經過這裡；因此「目前有字、
+        // 這次沒有讀音也沒有結果」只可能是重繪失敗，保留原本的 units 與畫面。
+        if self.live_plan_is_blank(plan, reading) {
+            return;
+        }
         self.live_plan = Some(plan.clone());
         // 只有讀音真的改變（打字、倒退）才把游標移到結尾；單純左右移動觸發
         // 的重畫要保留游標，否則片段選字永遠選到最後一段。

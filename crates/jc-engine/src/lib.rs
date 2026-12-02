@@ -793,6 +793,12 @@ impl Engine {
                         if !text.is_empty() {
                             return Response::Committed { text };
                         }
+                        // 第二道防線：進來時明明在組字，這一鍵卻沒有組字也沒有
+                        // 可送出文字（例如上游剛被清空）。不能回 handled=false，
+                        // 否則外殼會把 Enter 交給應用程式而多出一個換行。
+                        if composing {
+                            return Response::state_with_handled(snapshot, Some(true));
+                        }
                     }
                     if composing && deleting {
                         return Response::state_with_handled(snapshot, Some(true));
@@ -831,7 +837,14 @@ impl Engine {
             Request::Idle { session } => {
                 // 外殼的停頓計時器：沒有日文組字時 ja_live_idle 只回目前快照。
                 self.with_current(Some(Request::Idle { session }), |session| {
-                    state(session.ja_live_idle())
+                    let before = session.snapshot();
+                    let after = session.ja_live_idle();
+                    // 重繪失敗（模型失敗、逾時、沒有結果）不得清空非空組字。
+                    // 空字串只能是「本來就沒有組字」；有組字時回報目前的畫面。
+                    if before.composing() && !after.composing() && after.preedit.is_empty() {
+                        return Response::state_with_handled(before, Some(false));
+                    }
+                    state(after)
                 })
             }
             Request::Snapshot => self.with_current(None, |session| state(session.snapshot())),

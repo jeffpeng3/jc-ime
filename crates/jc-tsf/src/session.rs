@@ -579,6 +579,14 @@ pub fn response_to_reply(response: &Response) -> Value {
     }
 }
 
+/// 這個 handle 請求是不是 Enter（0c 字串鍵或 jc 結構化 Key 都認得）。
+fn is_enter_request(request: &Value) -> bool {
+    if request["key"].as_str() == Some("Enter") {
+        return true;
+    }
+    request["key"]["code"]["kind"].as_str() == Some("enter")
+}
+
 /// 0c envelope → jc 請求。
 ///
 /// `open` 是唯一在 [`open_request`] 已经改成 hello 的地方；其餘 op 依
@@ -1578,6 +1586,30 @@ impl Session {
         true
     }
 
+    /// 最後一次成功組字快照；沒有組字時回預設值。
+    ///
+    /// `commit`、提示與 bell 都是一次性事件，重放時要清掉，避免同一次提交
+    /// 被送進文件兩次。`ok` 設為 true 讓外殼照常套用（內容等於目前畫面）。
+    fn kept_snapshot(&self, handled: bool) -> Snapshot {
+        let mut kept = self.english_state.clone();
+        kept.ok = true;
+        kept.handled = handled;
+        kept.commit.clear();
+        kept.notices.clear();
+        kept.bell = false;
+        kept.reconnected = false;
+        kept
+    }
+
+    /// 失敗時要保留組字還是照舊回空快照。
+    fn keep_or_default(&self, keep: bool) -> Snapshot {
+        if keep {
+            self.kept_snapshot(true)
+        } else {
+            Snapshot::default()
+        }
+    }
+
     /// 送出一個 proto.Request。連線中斷時自動重連、重開 session 並重播。
     pub fn handle(&mut self, request: Value) -> Snapshot {
         self.handle_retrying(request, true)
@@ -1594,6 +1626,10 @@ impl Session {
         }
         let generation_before = self.client.generation();
         let kind = request["type"].as_str().unwrap_or("").to_string();
+        // 組字中按 Enter 時，這一鍵無論引擎成敗都不能交還宿主：交還就會多
+        // 一個換行。保留最後一次成功的組字快照當退路。
+        let keep_enter =
+            kind == "key" && is_enter_request(&request) && self.english_state.composing();
         // jc 的 State 只有組字片段帶模式，Committed 完全不帶；外殼的中英
         // 模式得自己記住，成功後補回快照。
         #[cfg(test)]
@@ -1610,7 +1646,7 @@ impl Session {
             self.note_transport_failure();
             zlog_always!("handle op={kind} 引擎忙碌或不可用：放行這一鍵");
             self.down = true;
-            return Snapshot::default();
+            return self.keep_or_default(keep_enter);
         }
         // 重開 session 可能剛學到新的能力，按鍵請求要用重連後的模式，
         // 而不是進迴圈前的快照。
@@ -1631,7 +1667,7 @@ impl Session {
             self.note_transport_failure();
             zlog_always!("handle op={kind} 引擎沒有回應（忙碌或重啟中）：放行這一鍵");
             self.down = true;
-            return Snapshot::default();
+            return self.keep_or_default(keep_enter);
         };
         if !reply["ok"].as_bool().unwrap_or(false) {
             zlog_always!(
@@ -1641,9 +1677,28 @@ impl Session {
             );
             self.id = 0;
             self.down = true;
-            return Snapshot::default();
+            return self.keep_or_default(keep_enter);
         }
         let mut s = parse(&reply);
+        // 停頓重繪沒有結果時保留目前組字。空 preedit 只能是「本來就沒有
+        // 組字」；引擎忙碌、逾時或剛換到空 session 都不該讓畫面變空。
+        if kind == "idle" && self.english_state.composing() && !s.composing() {
+            zlog_always!(
+                "idle 沒有結果，保留目前組字 preedit={:?}",
+                self.english_state.text()
+            );
+            return self.kept_snapshot(false);
+        }
+        // 組字中的 Enter 即使引擎回空組字或 handled=false，也要由輸入法吃下；
+        // 同時把畫面上的組字留著，不能因為上游狀態有問題就換行。
+        if keep_enter {
+            if s.commit.is_empty() && !s.composing() {
+                zlog_always!("Enter 沒有結果，保留目前組字並吃掉這一鍵");
+                self.down = false;
+                return self.kept_snapshot(true);
+            }
+            s.handled = true;
+        }
         s.reconnected = generation_before != self.client.generation();
         // 引擎的片段模式只描述組字語言，不是外殼的中英模式。外殼模式
         // 一律由自己保存；片段語言留在 `preedit` 樣式與 suggestion 來源。
@@ -1743,11 +1798,17 @@ impl Session {
     /// 引擎對非日文組字是 no-op，回目前快照；外殼用同一條 `present` 套用。
     /// 計時器路徑不重試、不主動啟動引擎，連不上就放棄這一次。
     pub fn idle(&mut self) -> Snapshot {
+        let composing = self.english_state.composing();
         if !self.client.connected() {
             zlog!("idle 略過：沒有連線");
-            return Snapshot::default();
+            return self.keep_or_default(composing);
         }
-        self.handle_retrying(json!({"type": "idle"}), false)
+        let snapshot = self.handle_retrying(json!({"type": "idle"}), false);
+        if composing && (!snapshot.ok || !snapshot.composing()) {
+            zlog_always!("idle 沒有回應，保留目前組字");
+            return self.kept_snapshot(false);
+        }
+        snapshot
     }
 
     /// 為游標所在片段重開候選。
@@ -2758,6 +2819,10 @@ mod tests {
         commit_keys: bool,
         /// 交接後第一個按鍵直接提交這段文字。
         handoff_commit: Option<String>,
+        /// 下一次 idle 回空的 State（模擬引擎換到空 session 或重繪失敗）。
+        idle_empty: bool,
+        /// 下一次 Enter 回空的 State（模擬上游組字已被清掉）。
+        enter_drops_composition: bool,
         /// toggle 清掉的注音，restore 時放回。
         cleared_keys: Vec<String>,
     }
@@ -2782,6 +2847,8 @@ mod tests {
                 ready_wire: false,
                 commit_keys: false,
                 handoff_commit: None,
+                idle_empty: false,
+                enter_drops_composition: false,
                 cleared_keys: Vec::new(),
             }
         }
@@ -2900,6 +2967,11 @@ mod tests {
                         }
                     }
                 };
+                if st.enter_drops_composition && key == "Enter" {
+                    st.enter_drops_composition = false;
+                    st.keys.clear();
+                    return Some(json!(empty_toy_state()));
+                }
                 if st.commit_keys {
                     st.keys.push(key.clone()); // 假引擎照 Go 的 RestartServer 記下收到的鍵
                     return Some(json!(Response::Committed { text: key }));
@@ -2925,7 +2997,31 @@ mod tests {
                 Some(json!(toy_state(st)))
             }
             "snapshot" => Some(json!(toy_state(st))),
+            "idle" if st.idle_empty => {
+                st.idle_empty = false;
+                Some(json!(empty_toy_state()))
+            }
             _ => Some(json!({"ok": true})),
+        }
+    }
+
+    /// 空組字的 State；模擬引擎換到新 session 或重繪後沒有結果。
+    fn empty_toy_state() -> Response {
+        Response::State {
+            preedit: String::new(),
+            cursor: 0,
+            candidates: Vec::new(),
+            details: Vec::new(),
+            segments: Vec::new(),
+            highlighted: 0,
+            cursor_rune: 0,
+            suggestion: None,
+            label: None,
+            navigating: false,
+            rows: 0,
+            columns: 0,
+            handled: None,
+            menu: None,
         }
     }
 
@@ -3380,6 +3476,78 @@ mod tests {
             before,
             "Shift 切換不得送任何 IPC"
         );
+    }
+
+    /// 停頓重繪回空組字時不能把畫面上的字清掉。
+    ///
+    /// 實機症狀：neural on 的 idle 很慢（模型推論），外殼用 150 ms 預算等不到
+    /// 回應或重連到空 session，就把空 preedit 套進文件；接著 Enter 變成
+    /// handled=false，記事本多一個換行。
+    #[test]
+    fn idle_empty_reply_keeps_composition() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).ok, "{k}");
+        }
+        st.lock().unwrap().idle_empty = true;
+        let snap = s.idle();
+        assert!(snap.ok, "失敗的 idle 要回可套用的目前畫面：{snap:?}");
+        assert!(snap.composing(), "組字不能被清空：{snap:?}");
+        assert_eq!(snap.text(), "你");
+    }
+
+    /// idle 逾時（引擎還活著只是慢）同樣不得清空組字。
+    #[test]
+    fn idle_timeout_keeps_composition() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).ok, "{k}");
+        }
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 1;
+            state.timeout = true;
+        }
+        let snap = s.idle();
+        assert!(snap.ok && snap.composing(), "idle 逾時要保留組字：{snap:?}");
+        assert_eq!(snap.text(), "你");
+        assert!(snap.commit.is_empty(), "保留畫面不得重送提交");
+    }
+
+    /// 組字中按 Enter，引擎逾時也要吃掉這一鍵，不能讓宿主收到換行。
+    #[test]
+    fn enter_with_composition_is_handled_when_engine_times_out() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).ok, "{k}");
+        }
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 1;
+            state.timeout = true;
+        }
+        let snap = s.key("Enter");
+        assert!(snap.ok, "Enter 失敗仍要回可套用的狀態：{snap:?}");
+        assert!(snap.handled, "組字中的 Enter 不得放行：{snap:?}");
+        assert_eq!(snap.text(), "你", "組字要留著");
+        assert!(snap.commit.is_empty(), "逾時不得提交");
+    }
+
+    /// 組字中按 Enter，上游回空組字也要當成已處理並保留畫面。
+    #[test]
+    fn enter_with_composition_is_handled_when_engine_drops_composition() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).ok, "{k}");
+        }
+        st.lock().unwrap().enter_drops_composition = true;
+        let snap = s.key("Enter");
+        assert!(
+            snap.ok && snap.handled,
+            "上游清空時仍要吃下 Enter：{snap:?}"
+        );
+        assert_eq!(snap.text(), "你", "不得把空組字套進文件");
+        assert!(snap.commit.is_empty());
     }
 
     #[test]
