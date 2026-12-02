@@ -108,6 +108,10 @@ fn commit_japanese(
     assert_eq!(text, want);
 }
 
+fn idle(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> Response {
+    request(child, output, Request::Idle { session: 0 })
+}
+
 fn shutdown(mut child: Child, mut output: BufReader<std::process::ChildStdout>) {
     if let Some(input) = child.stdin.as_mut() {
         let _ = write_message(input, &Request::Shutdown, DEFAULT_MAX_FRAME);
@@ -135,6 +139,60 @@ fn committed_japanese_keeps_romaji_lane() {
     commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
     assert_eq!(type_text(&mut child, &mut out, "n"), "ん");
     assert_eq!(type_text(&mut child, &mut out, "a"), "な");
+    shutdown(child, out);
+}
+
+/// 送出短かな `ん` 後再打 `n`：第二段仍留在日文，不回到注音。
+#[test]
+fn committed_short_kana_then_n_stays_japanese() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
+    assert_eq!(type_text(&mut child, &mut out, "n"), "ん");
+    let reply = press(&mut child, &mut out, KeyCode::Enter);
+    assert!(
+        matches!(reply, Response::Committed { ref text } if text == "ん"),
+        "Enter 應送出 ん，得到 {reply:?}"
+    );
+    assert_eq!(type_text(&mut child, &mut out, "n"), "ん");
+    shutdown(child, out);
+}
+
+/// 送出日文後打孤立聲調鍵 `4`：grace 要在 `segments_press()` 前就清掉。
+#[test]
+fn committed_japanese_then_tone_digit_clears_grace() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
+    assert_eq!(type_text(&mut child, &mut out, "4"), "4");
+    assert_eq!(type_text(&mut child, &mut out, "n"), "4ㄙ");
+    shutdown(child, out);
+}
+
+/// 送出日文後 Idle：grace 不跨停頓，下一個 `n` 與 base 一樣走注音。
+#[test]
+fn committed_japanese_then_idle_clears_grace() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+
+    let mut child = spawn(&root);
+    let mut out = hello(&mut child);
+    commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
+    let reply = idle(&mut child, &mut out);
+    assert!(matches!(reply, Response::State { .. }), "Idle 應回 State");
+    assert_eq!(type_text(&mut child, &mut out, "n"), "ㄙ");
     shutdown(child, out);
 }
 

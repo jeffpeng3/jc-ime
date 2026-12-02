@@ -227,3 +227,11 @@ ja-enter-then-n | kyouhaiite <enter> n
 ja-commit-then-na | kyouhaiite <commit> na
 ja-commit-then-a | kyouhaiite <commit> a
 ja-commit-then-ka | kyouhaiite <commit> ka
+ja-commit-kana-then-n | kyouhaiite <commit> n <enter> n
+ja-commit-then-4-n | kyouhaiite <commit> 4 n
+ja-commit-then-idle-n | kyouhaiite <commit> <idle> n
+ja-commit-then-bs-n | kyouhaiite <commit> <bs> n
+ja-commit-then-left-n | kyouhaiite <commit> <left> n
+ja-commit-then-down-n | kyouhaiite <commit> <down> n
+ja-commit-then-enter-n | kyouhaiite <commit> <enter> n
+ja-commit-then-space-n | kyouhaiite <commit> <space> n

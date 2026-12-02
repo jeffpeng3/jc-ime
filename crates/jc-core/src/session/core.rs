@@ -504,7 +504,8 @@ impl Session {
         // `AsciiInput` 已清空就讓注音引擎用 `n`→`ㄙ` 開新組字。混打管線
         // 會用既有的英文詞前綴與 `kana_for()` 判斷這段是英文還是日文；
         // 單獨的 `n` 完成 `ん`，`ka`／`na` 也回到 `か`／`な`。
-        // 數字、標點與其他鍵照原本的 lane 決策，注音入口不變。
+        // 非小寫鍵已在 `press()` 入口清掉 grace，數字、標點與其他鍵照
+        // 原本的 lane 決策，注音入口不變。
         if self.ja_lane_grace {
             self.ja_lane_grace = false;
             // `ja_only` 或已回到日文 lane 時不需要 grace，照原本的日文
@@ -1713,13 +1714,13 @@ impl Session {
         self.learn_composition();
         let text = self.commit_text();
         let text = self.finalize(text);
-        let was_ja = self.in_ja_lane() || self.ja_lane_grace;
+        let ja = self.ja_lane_grace || self.committed_is_japanese(&text);
         if !text.is_empty() {
             self.pending_commit = Some(text);
         }
         self.clear_composition();
         // 送出的是一段日文：下一個羅馬字按鍵仍從日文 lane 開始。
-        self.ja_lane_grace = was_ja;
+        self.ja_lane_grace = ja;
     }
 
     /// 這次 Enter 要套用的候選動作；沒有候選窗時回 `None`。

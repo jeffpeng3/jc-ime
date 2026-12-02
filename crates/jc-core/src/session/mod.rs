@@ -631,8 +631,14 @@ pub struct Session {
     /// 剛送出一段日文組字；下一個小寫羅馬字按鍵先交給混打管線判斷。
     ///
     /// 送出不代表使用者切換語言：`今日はいい` 送出後直接打 `n`，仍應是
-    /// `ん`，而不是重新從注音 lane 的 `ㄙ` 開始。這是一次性的 grace，
-    /// 遇到非羅馬字按鍵或真的進入日文狀態後就清掉。
+    /// `ん`，而不是重新從注音 lane 的 `ㄙ` 開始。生命週期：
+    ///
+    /// - 送出內容含かな，或送出的 segments 有日文片段時重新裝上。
+    /// - 只有第一個小寫 ASCII 字母（無 Ctrl／Alt／Shift／Caps）會消費。
+    /// - 其他任何按鍵在 `press()` 入口就清掉，包含被 `segments_press()`
+    ///   吃掉的孤立聲調鍵、方向鍵、Enter 與空白。
+    /// - `Idle` 與 `clear_composition()`／`reset()` 也會清掉。
+    /// - 焦點切換沒有協定事件可測；外殼若送 `Idle`，會走同一條清理路徑。
     pub(super) ja_lane_grace: bool,
     /// 日文推斷從混合模式接手時吃掉的原始羅馬字按鍵。
     ///
@@ -949,6 +955,18 @@ impl Session {
     /// Tab 是 no-op：英文模式是 raw input，沒有東西可以補全。
     pub fn press(&mut self, mut key: Key) -> Snapshot {
         self.key_consumed = true;
+        // grace 只留給送出日文後的第一個小寫 ASCII 字母。其他按鍵在這裡
+        // 就清掉，包含 `segments_press()` 會直接吃掉的孤立聲調鍵與空白；
+        // 不能等到 `press_char()`，否則 `4`、方向鍵、Enter 會讓 grace 殘留。
+        if self.ja_lane_grace
+            && !(matches!(key.code, KeyCode::Char(ch) if ch.is_ascii_lowercase())
+                && !key.ctrl
+                && !key.alt
+                && !key.shift
+                && !key.caps)
+        {
+            self.ja_lane_grace = false;
+        }
         self.expire_segment_view();
         // 候選窗開著時 printable 在進入任何 lane 前就忽略；只有數字選字
         // 與既有的 j／k 移動例外。這一步必須早於 `key_preprocess`，否則
@@ -1224,29 +1242,39 @@ impl Session {
         self.pending_commit.is_some()
     }
 
+    /// 送出的文字是否為日文；grace 的重新安裝只看內容，不看當下 lane。
+    ///
+    /// 單鍵 `n` 的 `ん` 是混打管線推斷出來的，`try_japanese_run()` 要求
+    /// 至少兩個按鍵，因此送出時 `ja_run` 可能仍是 false；只看 lane 會漏掉
+    /// 這種短かな。內容有かな，或 segments 有日文片段，都算日文。
+    fn committed_is_japanese(&self, text: &str) -> bool {
+        text.chars()
+            .any(|ch| crate::segment::detect(ch) == Script::Kana)
+            || self.segments.iter().any(|segment| segment.mode == Lang::Ja)
+    }
+
     /// 送出目前的組字結果並清空狀態。
     ///
     /// 有 `Enter` 放進來的結果時直接回傳它；否則送出目前高亮的候選或組字
     /// 字串。沒有組字內容時回傳空字串。
     pub fn commit(&mut self) -> String {
-        // 送出的是一段日文時，下一個小寫羅馬字按鍵仍留在日文 lane；先記住
-        // 再清狀態，`clear_composition()` 才不會把這個上下文一起清掉。
-        let was_ja = self.in_ja_lane() || self.ja_lane_grace;
         // 取走這個欄位最後一個按鍵留下的私密狀態；提交後歸零，不跨欄位殘留。
         let private = self.private;
         self.private = false;
         if let Some(text) = self.pending_commit.take() {
             let text = self.output_text(text);
+            let ja = self.ja_lane_grace || self.committed_is_japanese(&text);
             self.clear_composition();
-            self.ja_lane_grace = was_ja;
+            self.ja_lane_grace = ja;
             self.remember_committed(&text);
             return text;
         }
         // 選單候選是一次插入；沒有 Enter 的 commit 仍要送出高亮項目。
         if let Some(text) = self.commit_menu_choice() {
             let text = self.output_text(text);
+            let ja = self.ja_lane_grace || self.committed_is_japanese(&text);
             self.clear_composition();
-            self.ja_lane_grace = was_ja;
+            self.ja_lane_grace = ja;
             self.remember_committed(&text);
             return text;
         }
@@ -1257,8 +1285,9 @@ impl Session {
             self.ascii.flush();
         }
         let text = self.output_text(self.finalize(self.commit_text()));
+        let ja = self.ja_lane_grace || self.committed_is_japanese(&text);
         self.clear_composition();
-        self.ja_lane_grace = was_ja;
+        self.ja_lane_grace = ja;
         self.remember_committed(&text);
         text
     }
@@ -1582,6 +1611,8 @@ impl Session {
 
     /// 立即觸發日文停頓轉換；外殼計時器與測試共用。
     pub fn ja_live_idle(&mut self) -> Snapshot {
+        // 停頓代表使用者離開剛才的輸入節奏；grace 不跨 Idle。
+        self.ja_lane_grace = false;
         let plan = match &mut self.live {
             Some(live) => {
                 let (plan, changed) = live.idle();
