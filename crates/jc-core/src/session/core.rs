@@ -1220,7 +1220,10 @@ impl Session {
         self.keep_candidates = false;
         self.highlighted = 0;
         let cursor = target.rune_start + insert.chars().count();
-        self.set_mixed_rune(cursor.min(self.rune_count()));
+        let cursor = cursor.min(self.rune_count());
+        self.set_mixed_rune(cursor);
+        // 重建後仍要把游標放回插入 span 的結尾，不能讓它回到整段尾端。
+        self.pending_choice_cursor = Some(cursor);
         self.ja_manual_display = true;
         true
     }
@@ -1247,7 +1250,6 @@ impl Session {
 
     /// 有 target 的候選：依 action 的 keys 來源走同一條取代路徑。
     fn apply_key_action(&mut self, action: &CandidateAction) -> bool {
-        let model_pinned = self.ja_model_active();
         // 字面羅馬字音節（k、y、o 三個 unit）的 target 不在解碼器按鍵流
         // 裡；直接換掉字面尾巴上的那幾個字元，保留原始 keys。
         if action.target.as_ref().is_some_and(|target| {
@@ -1288,19 +1290,6 @@ impl Session {
             } else {
                 self.apply_units_action(action)
             };
-            if applied {
-                if model_pinned && !action.insert.is_ascii() {
-                    // 中間插入後的選字回到整段結尾，之後的輸入才是尾端接續。
-                    self.pending_choice_cursor = None;
-                    self.cursor_rune = Self::MIXED_CURSOR_END;
-                } else if self.ja_units.units.is_empty()
-                    && (!action.insert.is_ascii() || self.composed_text().chars().any(is_kana_rune))
-                {
-                    // 一般選字（含選回 raw かな片段）後，第一次輸入接尾端；
-                    // 整段都是 raw 羅馬字（`watashi`）時仍照游標位置插入。
-                    self.ja_selection_tail = true;
-                }
-            }
             return applied;
         }
         match action.key_source {
@@ -1365,7 +1354,9 @@ impl Session {
         }
         self.sync_units();
         let cursor = target.rune_start + action.insert.chars().count();
-        self.set_mixed_rune(cursor.min(self.rune_count()));
+        let cursor = cursor.min(self.rune_count());
+        self.set_mixed_rune(cursor);
+        self.pending_choice_cursor = Some(cursor);
         true
     }
 
@@ -2057,7 +2048,6 @@ impl Session {
     /// `きょ`、`っか`、`今日` 都是一個 unit，游標直接跨過整個字面；
     /// pending 的注音符号與羅馬字母各自是一個 unit，所以也能停在裡面。
     pub(super) fn move_cursor_by_units(&mut self, delta: isize) -> bool {
-        self.ja_selection_tail = false;
         self.sync_units();
         let count = self.units.len();
         if count == 0 {
@@ -2461,7 +2451,6 @@ impl Session {
         self.syllables.clear();
         self.zh_syllable_keys.clear();
         self.cursor_rune = Self::MIXED_CURSOR_END;
-        self.ja_selection_tail = false;
         self.edit = None;
         self.keep_candidates = false;
         self.romaji.reset();
@@ -4012,11 +4001,6 @@ pub(super) fn zh_scorer<'a>(
 ) -> Option<crate::score::LmScorer<'a>> {
     lm.filter(|lm| lm.bigrams() > 0)
         .map(|lm| crate::score::LmScorer::new(ctx, lm))
-}
-
-/// 是否為かな（含小書き與片假名）；只用來判斷選字結果的種類。
-fn is_kana_rune(ch: char) -> bool {
-    ('ぁ'..='ゖ').contains(&ch) || ('ァ'..='ヺ').contains(&ch)
 }
 
 /// 建立注音解碼器；有 bigram 時接上評分器並套用 beam 上限。

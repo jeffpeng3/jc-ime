@@ -2900,9 +2900,10 @@ impl Session {
             }
         }
         let len = self.composed_text().chars().count();
-        let cursor = if model_pinned && self.in_ja_lane() && !action.insert.is_ascii() {
-            // 中間插入後選字：游標回到整段結尾，後續輸入才是尾端接續。
-            len
+        // 日文候選套用後游標一律停在插入字面的結尾；其他 lane 維持原動作
+        // 指定的游標（注音在音節結尾、英文補全在整段結尾）。
+        let cursor = if target.ja || self.in_ja_lane() {
+            rune_start + action.insert.chars().count() + action.leftover.chars().count()
         } else {
             match action.cursor {
                 ChoiceCursor::Start => rune_start,
@@ -2911,7 +2912,11 @@ impl Session {
                 ChoiceCursor::TokenEnd => len,
             }
         };
-        self.set_mixed_rune(cursor.min(self.composed_text().chars().count()));
+        let cursor = cursor.min(len);
+        self.set_mixed_rune(cursor);
+        if target.ja || self.in_ja_lane() {
+            self.pending_choice_cursor = Some(cursor);
+        }
         true
     }
 
@@ -2920,7 +2925,6 @@ impl Session {
     /// 每當前顯示字元都變成固定的 `UserSegment`，只有 target 換成候選詞面；
     /// 這樣 `わた|し` 選 `死` 只會得到 `わた死`，前面的 `わた` 不會被重轉。
     pub(super) fn apply_unit_fix(&mut self, action: &CandidateAction) -> bool {
-        let model_pinned = self.ja_model_active();
         let Some(target) = action.target.clone() else {
             return false;
         };
@@ -3058,18 +3062,12 @@ impl Session {
         self.navigating = false;
         self.keep_candidates = false;
         let rune_start = target.rune_start.min(self.composed_text().chars().count());
-        let cursor = if model_pinned && !action.insert.is_ascii() {
-            // 中間插入後選字：游標回到整段結尾，後續輸入才是尾端接續。
-            self.composed_text().chars().count()
-        } else {
-            match action.cursor {
-                ChoiceCursor::Start => rune_start,
-                ChoiceCursor::AfterFirst => rune_start + 1,
-                ChoiceCursor::AfterInsert => rune_start + action.insert.chars().count(),
-                ChoiceCursor::TokenEnd => self.composed_text().chars().count(),
-            }
-        };
-        self.set_mixed_rune(cursor.min(self.composed_text().chars().count()));
+        // 候選套用後游標一律停在插入字面的結尾；選回 raw 羅馬字也一樣，
+        // 想再轉換同一段要自己把游標移回去。
+        let cursor = rune_start + action.insert.chars().count() + action.leftover.chars().count();
+        let cursor = cursor.min(self.composed_text().chars().count());
+        self.set_mixed_rune(cursor);
+        self.pending_choice_cursor = Some(cursor);
         true
     }
 
@@ -6063,7 +6061,8 @@ mod tests {
             .position(|candidate| candidate.surface == "わたし")
             .expect("候選要有 わたし");
         s.choose_candidate(kana).expect("選 わたし");
-        s.press(Key::new(KeyCode::ArrowRight, None, false));
+        // 選字後游標在整段結尾；往左一格回到 し 前面。
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
         assert_eq!(s.snapshot().cursor_rune, 2);
 
         let snap = s.press(Key::new(KeyCode::Down, None, false));
@@ -6301,7 +6300,7 @@ mod tests {
             .expect("假名候選");
         let snap = s.choose_candidate(index).expect("選假名");
         assert_eq!(snap.preedit, "わたし");
-        assert_eq!(snap.cursor_rune, 1, "游標在第一個假名之後");
+        assert_eq!(snap.cursor_rune, 3, "游標在轉換段結尾");
     }
 
     #[test]
@@ -6622,6 +6621,9 @@ mod tests {
         s.choose_candidate(raw).expect("選 ta");
         assert_eq!(s.snapshot().preedit, "わtaし");
 
+        // 選字後游標在 `ta` 之後；往左兩格回到 `ta` 再開候選。
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
         let snap = s.press(Key::new(KeyCode::Down, None, false));
         let list = surfaces(&snap);
         assert!(list.contains(&"た"), "候選缺 た：{list:?}");

@@ -413,10 +413,6 @@ impl Session {
         if !self.in_ja_lane() || !ch.is_ascii() || ch == ' ' {
             return false;
         }
-        if self.ja_selection_tail && self.ja_units.units.is_empty() {
-            self.ja_selection_tail = false;
-            return false;
-        }
         // 字面尾巴不屬於日文 unit 流；新按鍵接在整段後面，不切開字面。
         if !self.literal.is_empty() || !self.literal_tail.is_empty() {
             return false;
@@ -553,7 +549,6 @@ impl Session {
         self.segments = ja_segments(&model);
         self.ja_run_keys = self.romaji.raw_keys();
         self.ja_units = model;
-        self.ja_selection_tail = false;
         self.freeze_ja_display(&display, cursor_rune);
         self.pin_live_to_model();
     }

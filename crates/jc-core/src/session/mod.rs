@@ -499,11 +499,6 @@ pub struct Session {
     /// 顯示 units 是推導結果，游標是 unit 索引而不是顯示 rune。中間插入
     /// 就是 `cursor != units.len()`，不記錄游標是怎麼來的。
     pub(super) ja_units: composition_model::Composition,
-    /// 剛用候選選定一段內容；下一個可列印鍵接在整段結尾。
-    ///
-    /// 這不是游標來源的判斷：任何方向鍵、刪除或新的模型插入都會清掉，
-    /// 只有「選字後還沒動游標」的第一次輸入沿用原本的尾端接續。
-    pub(super) ja_selection_tail: bool,
     /// 刪除後固定下來的 provenance；畫面變了才清掉。
     pub(super) unit_override: Option<units::UnitSnapshot>,
     /// 刪除單一 unit 後要保留的其餘 unit；下一次注音重建套用一次。
@@ -755,7 +750,6 @@ impl Session {
             units: Vec::new(),
             unit_spans: Vec::new(),
             ja_units: composition_model::Composition::new(),
-            ja_selection_tail: false,
             unit_override: None,
             unit_pin: None,
             candidate_expanded: false,
@@ -5338,6 +5332,8 @@ mod tests {
         let picked = s.press(Key::new(KeyCode::Enter, None, false));
         assert_eq!(picked.preedit, "きょうは", "選字只換游標所在字元");
 
+        // 選字後游標在轉換段結尾；往左一格回到該段再轉換。
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
         let kata = s.ja_transform(KanaTransform::Katakana);
         assert_eq!(kata.preedit, "キョウは", "F7 由該字讀音轉全角片假名");
     }
