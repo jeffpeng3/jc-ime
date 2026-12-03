@@ -218,6 +218,13 @@ impl Session {
 
     /// 空白：三個 lane 共用同一個入口，只差在 `SpaceLane`。
     pub(super) fn space(&mut self) {
+        // restore 的 en／mixed 字面沒有原本的按鍵流：空白當組字結束，
+        // 直接送出目前字面。照一般混打路徑會把空白放進 ascii 前綴，
+        // 變成 `" 你k"`。
+        if self.restore_literal_ascii {
+            self.finish_composition();
+            return;
+        }
         match self.space_lane() {
             SpaceLane::Zh => self.space_zh(),
             SpaceLane::Ja => self.space_ja(),

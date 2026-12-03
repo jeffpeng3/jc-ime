@@ -378,6 +378,46 @@ fn restore_keeps_mixed_literal_ascii() {
     shutdown(child);
 }
 
+/// mixed restore 之後的聲調鍵與空白要照字面處理，不能跑到最前面。
+#[test]
+fn restore_mixed_tone_and_space_are_literal() {
+    let Some(root) = jc_testdata::root() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn("on", &root.into_os_string());
+    let mut output = hello(&mut child);
+
+    let restore = |child: &mut Child, output: &mut BufReader<std::process::ChildStdout>| {
+        let reply = send(
+            child,
+            output,
+            Request::Restore {
+                preedit: "你k".into(),
+                lane: "mixed".into(),
+                japanese: None,
+            },
+        );
+        let (preedit, _) = state(reply);
+        assert_eq!(preedit, "你k");
+    };
+
+    restore(&mut child, &mut output);
+    let typed = type_text(&mut child, &mut output, "3");
+    assert_eq!(typed, "你k3", "聲調鍵要接字面，不能變前綴");
+    restore(&mut child, &mut output);
+    let typed = type_text(&mut child, &mut output, "ji3");
+    assert_eq!(typed, "你kji3", "字母與聲調鍵都要接字面");
+
+    restore(&mut child, &mut output);
+    let reply = key(&mut child, &mut output, KeyCode::Space);
+    let Response::Committed { text } = reply else {
+        panic!("空白要結束組字並提交，得到 {reply:?}");
+    };
+    assert_eq!(text, "你k", "提交不得含前導空白");
+    shutdown(child);
+}
+
 /// 舊外殼只送 `japanese: true` 時要當成 ja lane，日文才不會掉回注音。
 #[test]
 fn restore_legacy_japanese_field_keeps_ja_lane() {

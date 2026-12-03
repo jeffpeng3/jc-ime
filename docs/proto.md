@@ -119,7 +119,13 @@ op 與原因。握手完成後同樣的 op 才生效。
 | `mixed` | 混打字面，不進注音 | ASCII 與漢字混合的 preedit |
 
 `en`／`mixed` 的 preedit 原樣放回，不再進按鍵流重播；restore 之後的 ASCII
-按鍵也接成字面，`你k` + `a` 得到 `你ka`，不會被重解成 `你ㄜ`。
+按鍵（含聲調鍵）也接成字面，`你k` + `a` 得到 `你ka`，不會被重解成 `你ㄜ`。
+空白會結束組字並提交目前字面，提交內容不含前導空白。
+
+已知限制：外殼的中英 toggle 只改外殼狀態，不送引擎（引擎沒有 `mode`／
+`toggle` op）。restore 之後切到英文再切回中文時，引擎的
+`restore_literal_ascii` 仍會保留到 commit 或 Escape，這段期間字母與聲調鍵
+都繼續接字面。Stage E 會處理這個跨外殼的狀態同步。
 
 `preedit` 上限是 `MAX_RESTORE_BYTES`（256 bytes，與 `MAX_LITERAL_BYTES` 相同）。
 超過時引擎回 `bad_frame`，外殼放棄重建、保留畫面並把按鍵直接送出。舊引擎不認得

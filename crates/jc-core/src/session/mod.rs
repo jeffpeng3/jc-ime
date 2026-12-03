@@ -3649,6 +3649,31 @@ mod tests {
         );
     }
 
+    /// restore 的 en／mixed 字面：聲調鍵與空白也要接在後面，不能變前綴。
+    #[test]
+    fn test_restore_mixed_tone_and_space_are_literal() {
+        let mut tone = Session::new(SessionConfig::new(Mode::Mixed));
+        assert_eq!(tone.restore("你k", "mixed").preedit, "你k");
+        assert_eq!(
+            tone.press(Key::char('3', false)).preedit,
+            "你k3",
+            "聲調鍵要接字面"
+        );
+
+        let mut space = Session::new(SessionConfig::new(Mode::Mixed));
+        assert_eq!(space.restore("你k", "mixed").preedit, "你k");
+        let snap = space.press(Key::new(KeyCode::Space, None, false));
+        assert!(snap.preedit.is_empty(), "空白不得變前綴：{snap:?}");
+        assert_eq!(space.commit(), "你k", "空白要結束組字，且不含前導空白");
+
+        let mut typed = Session::new(SessionConfig::new(Mode::Mixed));
+        typed.restore("你k", "mixed");
+        for ch in "ji3".chars() {
+            typed.press(Key::char(ch, false));
+        }
+        assert_eq!(typed.preedit(), "你kji3", "字母與聲調鍵都要接字面");
+    }
+
     /// 日文 lane 收到數字：結束推斷，把數字交回混打，不當成注音聲調。
     #[test]
     fn test_nontone_digit_in_japanese_run_returns_to_mixed() {
