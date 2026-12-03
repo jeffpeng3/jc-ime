@@ -4377,6 +4377,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "jc-infer"
+version = "0.1.43"
+dependencies = [
+ "candle-core",
+ "candle-nn",
+ "rayon",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "jc-jadic"
 version = "0.1.43"
 dependencies = [
@@ -4409,6 +4419,7 @@ dependencies = [
  "candle-core",
  "candle-nn",
  "candle-transformers",
+ "jc-infer",
  "jc-testdata",
  "log",
  "prost",

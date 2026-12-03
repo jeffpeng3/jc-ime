@@ -1,9 +1,9 @@
 //! 錯誤型別。
 //!
-//! 模型缺席不是錯誤：那由 [`crate::Availability::Unavailable`] 表示。
-//! 這裡只涵蓋設定檔損壞、I/O 失敗與推論失敗。
+//! 模型缺席不是錯誤：那由模型集合的 `Unavailable` 表示。這裡只涵蓋設定檔
+//! 損壞、I/O 失敗與推論失敗。
 
-/// jc-model 的錯誤。
+/// 模型推論層的錯誤。
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
     /// 讀寫檔案失敗。
@@ -36,5 +36,5 @@ impl ModelError {
     }
 }
 
-/// jc-model 的結果別名。
+/// 模型推論層的結果別名。
 pub type Result<T> = std::result::Result<T, ModelError>;

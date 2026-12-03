@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+jc-infer = { path = "../jc-infer" }
 # SentencePiece 的 `.model` 是 protobuf；只解推論需要的欄位，不引入 C++ 相依。
 prost = "0.14"
 serde = { workspace = true }

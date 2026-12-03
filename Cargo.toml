@@ -4,6 +4,7 @@ members = [
     "crates/jc-core",
     "crates/jc-testdata",
     "crates/jc-data",
+    "crates/jc-infer",
     "crates/jc-model",
     "crates/jc-proto",
     "crates/jc-platform",

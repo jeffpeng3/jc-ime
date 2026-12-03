@@ -15,7 +15,6 @@
 //! （`0c.sentencepiece.vocab/1`，退回最長前綴匹配）。
 
 pub mod candle;
-pub mod error;
 pub mod layout;
 pub mod manifest;
 pub mod rerank;
@@ -24,8 +23,9 @@ pub mod spm;
 pub mod tokenizer;
 
 pub use candle::jinen::{Generation, Jinen};
-pub use candle::{CandleReranker, QuantDtype, BACKEND_NAME};
-pub use error::{ModelError, Result};
+pub use candle::CandleReranker;
+pub use jc_infer::error;
+pub use jc_infer::{ModelError, QuantDtype, Result, BACKEND_NAME};
 pub use manifest::{
     Availability, ModelSet, ModelSpec, DEFAULT_BOS_ID, DEFAULT_CANDIDATE_SLOT,
     DEFAULT_CONTEXT_TOKENS, DEFAULT_EOS_ID, DEFAULT_MODEL_FILE, DEFAULT_PAD_ID, DEFAULT_SEQ_LEN,
