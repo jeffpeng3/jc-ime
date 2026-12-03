@@ -336,6 +336,19 @@ impl Default for Engine {
     }
 }
 
+/// `with_current` 要留下的痕跡：`last_key` 與 replay log 的分類。
+///
+/// 所有請求都從同一個入口進來，由這裡決定要不要算一次使用者輸入、要不要
+/// 寫進重連用的 log；各分支不再自己更新。
+enum Record {
+    /// 查詢／設定類：不更新 `last_key`，也不進 replay log。
+    Nothing,
+    /// 使用者輸入，但不進 replay log（Alt 交給外殼處理）。
+    Input,
+    /// 寫進 replay log；`last_key` 由請求類別（key／literal／restore）決定。
+    Request(Request),
+}
+
 impl Engine {
     /// 建立一個尚未握手、沒有額外資料的引擎。
     pub fn new() -> Self {
@@ -607,15 +620,23 @@ impl Engine {
                             state(session.press(key))
                         }
                     }
-                    Request::Literal { text, .. } => state(session.literal(&text)),
+                    Request::Literal { text, .. } => {
+                        match check_len("literal", text.len(), MAX_LITERAL_BYTES) {
+                            Ok(()) => state(session.literal(&text)),
+                            Err(response) => response,
+                        }
+                    }
                     Request::Restore {
                         preedit,
                         lane,
                         japanese,
-                    } => {
-                        let lane = effective_restore_lane(&lane, japanese);
-                        state(session.restore(&preedit, lane))
-                    }
+                    } => match check_len("restore", preedit.len(), MAX_RESTORE_BYTES) {
+                        Ok(()) => {
+                            let lane = effective_restore_lane(&lane, japanese);
+                            state(session.restore(&preedit, lane))
+                        }
+                        Err(response) => response,
+                    },
                     Request::Idle { .. } => state(session.ja_live_idle()),
                     Request::Commit => Response::Committed {
                         text: session.commit(),
@@ -714,15 +735,11 @@ impl Engine {
             self.last_personal_flush = Instant::now();
             self.flush_all();
         }
-        // 未握手只能做 hello／ping／health。其他 op（含會清學習資料與關引擎的
-        // 破壞性操作）一律在同一個地方擋掉，不要在各分支重複一套規則。
+        // 未握手只能做 hello／ping／health／unknown。其他 op（含會清學習資料
+        // 與關引擎的破壞性操作）一律在同一個地方擋掉；哪些 op 例外由
+        // `Request::requires_hello` 單獨維護，不要在各分支重複一套規則。
         let op = request_op(&request);
-        if !self.hello
-            && !matches!(
-                &request,
-                Request::Hello { .. } | Request::Ping | Request::Health | Request::Unknown
-            )
-        {
+        if !self.hello && request.requires_hello() {
             return not_handshaked(op);
         }
         match request {
@@ -758,13 +775,14 @@ impl Engine {
                     let action = config_watch::chord_of_key(&key)
                         .and_then(|chord| lock(&self.shared).settings_keymap.get(&chord).copied());
                     if let Some(action) = action {
-                        lock(&self.shared).last_key = Some(Instant::now());
-                        let logged = Some(Request::Key { key });
-                        return self.with_current(logged, |session| {
-                            session.clear_ja_lane_grace();
-                            let _ = session.command(action);
-                            Response::state_with_handled(session.snapshot(), Some(true))
-                        });
+                        return self.with_current(
+                            Record::Request(Request::Key { key }),
+                            |session| {
+                                session.clear_ja_lane_grace();
+                                let _ = session.command(action);
+                                Response::state_with_handled(session.snapshot(), Some(true))
+                            },
+                        );
                     }
                 }
                 let enters = key.code == KeyCode::Enter;
@@ -773,17 +791,14 @@ impl Engine {
                 // 不要先 press：Ctrl+Alt+, 之類的組合若還有 Ctrl 標點副作用，
                 // 會變成「引擎沒處理」但字元已插入，與放行語意矛盾。
                 if key.alt {
-                    lock(&self.shared).last_key = Some(Instant::now());
-                    return self.with_current(None, |session| {
+                    return self.with_current(Record::Input, |session| {
                         // Alt 是外殼的快捷鍵空間；即使沒命中也不進 `press()`，
                         // 日文 lane grace 不能跨過這個非羅馬字事件。
                         session.clear_ja_lane_grace();
                         Response::state_with_handled(session.snapshot(), Some(false))
                     });
                 }
-                lock(&self.shared).last_key = Some(Instant::now());
-                let logged = Some(Request::Key { key });
-                self.with_current(logged, |session| {
+                self.with_current(Record::Request(Request::Key { key }), |session| {
                     // 這一鍵進來前是否在組字。刪除鍵把組字刪光時 preedit 會變空，
                     // 外殼不能再靠「preedit 非空」推斷這一鍵有沒有被吃掉。候選窗／
                     // 選單開著時 preedit 也是空，所以要和 TSF 的 `composing()` 一樣
@@ -837,15 +852,11 @@ impl Engine {
                 })
             }
             Request::Literal { text, session: _ } => {
-                if text.len() > MAX_LITERAL_BYTES {
-                    return Response::error(
-                        ErrorCode::BadFrame,
-                        format!("literal 超過 {MAX_LITERAL_BYTES} bytes：{}", text.len()),
-                    );
+                if let Err(response) = check_len("literal", text.len(), MAX_LITERAL_BYTES) {
+                    return response;
                 }
-                lock(&self.shared).last_key = Some(Instant::now());
                 self.with_current(
-                    Some(Request::Literal {
+                    Record::Request(Request::Literal {
                         text: text.clone(),
                         session: 0,
                     }),
@@ -860,16 +871,12 @@ impl Engine {
                 lane,
                 japanese,
             } => {
-                if preedit.len() > MAX_RESTORE_BYTES {
-                    return Response::error(
-                        ErrorCode::BadFrame,
-                        format!("restore 超過 {MAX_RESTORE_BYTES} bytes：{}", preedit.len()),
-                    );
+                if let Err(response) = check_len("restore", preedit.len(), MAX_RESTORE_BYTES) {
+                    return response;
                 }
                 let lane = effective_restore_lane(&lane, japanese).to_string();
-                lock(&self.shared).last_key = Some(Instant::now());
                 self.with_current(
-                    Some(Request::Restore {
+                    Record::Request(Request::Restore {
                         preedit: preedit.clone(),
                         lane: lane.clone(),
                         japanese,
@@ -879,7 +886,7 @@ impl Engine {
             }
             Request::Idle { session } => {
                 // 外殼的停頓計時器：沒有日文組字時 ja_live_idle 只回目前快照。
-                self.with_current(Some(Request::Idle { session }), |session| {
+                self.with_current(Record::Request(Request::Idle { session }), |session| {
                     let before = session.snapshot();
                     let after = session.ja_live_idle();
                     // 重繪失敗（模型失敗、逾時、沒有結果）不得清空非空組字。
@@ -890,14 +897,16 @@ impl Engine {
                     state(after)
                 })
             }
-            Request::Snapshot => self.with_current(None, |session| state(session.snapshot())),
-            Request::Commit => {
-                self.with_current(Some(Request::Commit), |session| Response::Committed {
-                    text: session.commit(),
-                })
+            Request::Snapshot => {
+                self.with_current(Record::Nothing, |session| state(session.snapshot()))
             }
+            Request::Commit => self.with_current(Record::Request(Request::Commit), |session| {
+                Response::Committed {
+                    text: session.commit(),
+                }
+            }),
             Request::Select { index } => {
-                self.with_current(Some(Request::Select { index }), |session| {
+                self.with_current(Record::Request(Request::Select { index }), |session| {
                     match session.choose_candidate(index) {
                         Some(snapshot) => state(snapshot),
                         // 越界是合法的「點到已消失的候選」：保留目前組字，
@@ -906,12 +915,13 @@ impl Engine {
                     }
                 })
             }
-            Request::OutputSimplified { on } => {
-                self.with_current(Some(Request::OutputSimplified { on }), |session| {
+            Request::OutputSimplified { on } => self.with_current(
+                Record::Request(Request::OutputSimplified { on }),
+                |session| {
                     session.set_output_simplified(on);
                     state(session.snapshot())
-                })
-            }
+                },
+            ),
             Request::Close { session } => self.close_session(session),
             Request::Ping => Response::Acknowledged { session: 0 },
             Request::Health => Response::Health {
@@ -955,7 +965,7 @@ impl Engine {
 
     /// 目前的完整快照。
     fn snapshot(&mut self) -> Response {
-        self.with_current(None, |session| state(session.snapshot()))
+        self.with_current(Record::Nothing, |session| state(session.snapshot()))
     }
 
     /// 為這條連線開一個 session；已有 current session 時直接沿用。
@@ -1032,13 +1042,28 @@ impl Engine {
     }
 
     /// 對這條連線目前的 session 套用 `f`。不持任何共享 Mutex 計算。
-    fn with_current<F>(&mut self, request: Option<Request>, f: F) -> Response
+    ///
+    /// `last_key` 與 replay log 只由 `record` 決定，呼叫端不自行更新。
+    fn with_current<F>(&mut self, record: Record, f: F) -> Response
     where
         F: FnOnce(&mut Session) -> Response,
     {
         let id = match lock(&self.shared).current.get(&self.conn).copied() {
             Some(id) => id,
             None => return not_handshaked("current"),
+        };
+        let request = match record {
+            Record::Nothing => None,
+            Record::Input => {
+                lock(&self.shared).last_key = Some(Instant::now());
+                None
+            }
+            Record::Request(request) => {
+                if is_user_input(&request) {
+                    lock(&self.shared).last_key = Some(Instant::now());
+                }
+                Some(request)
+            }
         };
         self.apply_to_session(id, request, f)
     }
@@ -1389,6 +1414,29 @@ fn not_handshaked(op: &str) -> Response {
     Response::error(ErrorCode::Internal, "尚未完成握手")
 }
 
+/// 輸入長度上限檢查；訊息帶實際長度，讓外殼看得出送了多長。
+///
+/// `Response` 本身就是協定回應，直接當 `Err` 回傳比再多一層 `Box` 直觀；
+/// 這裡的錯誤路徑只在超長輸入時走一次。
+#[allow(clippy::result_large_err)]
+fn check_len(op: &str, len: usize, max: usize) -> Result<(), Response> {
+    if len > max {
+        return Err(Response::error(
+            ErrorCode::BadFrame,
+            format!("{op} 超過 {max} bytes：{len}"),
+        ));
+    }
+    Ok(())
+}
+
+/// 這次請求是否算一次使用者輸入（health 的 `idle_seconds` 用）。
+fn is_user_input(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Key { .. } | Request::Literal { .. } | Request::Restore { .. }
+    )
+}
+
 fn ownership_error() -> Response {
     Response::error(ErrorCode::Internal, "session 不存在或不屬於這個連線")
 }
@@ -1615,10 +1663,14 @@ mod tests {
             text: too_long,
             session: 0,
         });
-        let Response::Error { code, .. } = response else {
+        let Response::Error { code, message } = response else {
             panic!("超長 literal 要回錯誤");
         };
         assert_eq!(code, ErrorCode::BadFrame);
+        assert!(
+            message.contains(&(jc_proto::MAX_LITERAL_BYTES + 1).to_string()),
+            "訊息要帶實際長度：{message}"
+        );
         assert_eq!(engine.composition(), "ㄇㄚhello");
     }
 
@@ -1865,6 +1917,87 @@ mod tests {
             Response::error(ErrorCode::Internal, "尚未完成握手")
         );
         assert_eq!(engine.composition(), "");
+    }
+
+    /// 握手前的 allowlist 只有 hello／ping／health／unknown；其餘 op 一律回
+    /// 同一個錯誤。這份清單現在由 `Request::requires_hello` 單獨維護。
+    #[test]
+    fn pre_hello_allowlist_matches_dispatch() {
+        for (request, op) in [
+            (
+                Request::Key {
+                    key: Key::char('a', false),
+                },
+                "key",
+            ),
+            (
+                Request::Literal {
+                    text: "a".into(),
+                    session: 0,
+                },
+                "literal",
+            ),
+            (
+                Request::Restore {
+                    preedit: "a".into(),
+                    lane: "en".into(),
+                    japanese: None,
+                },
+                "restore",
+            ),
+            (Request::Snapshot, "snapshot"),
+            (Request::Commit, "commit"),
+            (Request::Select { index: 0 }, "select"),
+            (Request::Idle { session: 0 }, "idle"),
+            (Request::OutputSimplified { on: true }, "output_simplified"),
+            (
+                Request::ApplySettings {
+                    settings: BTreeMap::new(),
+                },
+                "apply_settings",
+            ),
+            (Request::Drain, "drain"),
+            (
+                Request::Vocab {
+                    directive: "status".into(),
+                    vocab: None,
+                },
+                "vocab",
+            ),
+            (Request::ResetPersonal, "reset_personal"),
+            (Request::Close { session: 0 }, "close"),
+            (Request::Shutdown, "shutdown"),
+        ] {
+            let mut engine = Engine::new();
+            assert_eq!(
+                engine.handle(request),
+                Response::error(ErrorCode::Internal, "尚未完成握手"),
+                "{op} 未握手應被拒絕"
+            );
+            assert!(!engine.is_closing(), "{op} 未握手不得關閉連線");
+            assert!(!engine.is_shutdown(), "{op} 未握手不得關引擎");
+        }
+
+        let mut engine = Engine::new();
+        assert_eq!(
+            engine.handle(Request::Ping),
+            Response::Acknowledged { session: 0 }
+        );
+        assert!(matches!(
+            engine.handle(Request::Health),
+            Response::Health { .. }
+        ));
+        assert_eq!(
+            engine.handle(Request::Unknown),
+            Response::error(ErrorCode::UnknownOp, "未知的操作")
+        );
+        assert!(matches!(
+            engine.handle(Request::Hello {
+                protocol: PROTOCOL_VERSION,
+                client: "test".into(),
+            }),
+            Response::Ready { .. }
+        ));
     }
 
     #[test]
@@ -2357,21 +2490,21 @@ mod tests {
     fn restore_rejects_oversized_preedit() {
         let mut engine = Engine::new();
         hello(&mut engine);
+        let too_long = "a".repeat(MAX_RESTORE_BYTES + 1);
         let response = engine.handle(Request::Restore {
-            preedit: "a".repeat(MAX_RESTORE_BYTES + 1),
+            preedit: too_long.clone(),
             lane: "en".into(),
             japanese: None,
         });
+        let Response::Error { code, message } = response else {
+            panic!("超長 restore 要回 bad_frame：{response:?}");
+        };
+        assert_eq!(code, ErrorCode::BadFrame);
         assert!(
-            matches!(
-                response,
-                Response::Error {
-                    code: ErrorCode::BadFrame,
-                    ..
-                }
-            ),
-            "超長 restore 要回 bad_frame：{response:?}"
+            message.contains(&too_long.len().to_string()),
+            "訊息要帶實際長度：{message}"
         );
+        assert_eq!(engine.composition(), "", "超長 restore 不得改動組字");
     }
 
     #[test]

@@ -396,6 +396,19 @@ pub enum Request {
     Unknown,
 }
 
+impl Request {
+    /// 未完成握手時，這個請求是否仍要處理。
+    ///
+    /// 只有握手本身、存活檢查、健康檢查與未知 op 可以在握手前進來；未知 op
+    /// 回 [`ErrorCode::UnknownOp`]，外殼才分得出「協定不認識」與「還沒握手」。
+    pub fn requires_hello(&self) -> bool {
+        !matches!(
+            self,
+            Request::Hello { .. } | Request::Ping | Request::Health | Request::Unknown
+        )
+    }
+}
+
 /// 引擎回給 wrapper 的結果。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -629,6 +642,29 @@ mod tests {
     fn toggle_op_is_unknown() {
         let request: Request = serde_json::from_str(r#"{"op":"toggle"}"#).unwrap();
         assert_eq!(request, Request::Unknown);
+    }
+
+    #[test]
+    fn only_liveness_ops_skip_hello() {
+        for request in [
+            Request::Hello {
+                protocol: PROTOCOL_VERSION,
+                client: "test".into(),
+            },
+            Request::Ping,
+            Request::Health,
+            Request::Unknown,
+        ] {
+            assert!(!request.requires_hello(), "{request:?} 不該要求握手");
+        }
+        for request in [
+            Request::Snapshot,
+            Request::Commit,
+            Request::Idle { session: 0 },
+            Request::OutputSimplified { on: false },
+        ] {
+            assert!(request.requires_hello(), "{request:?} 應要求握手");
+        }
     }
 
     #[test]
