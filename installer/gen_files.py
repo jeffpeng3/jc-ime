@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from pathlib import Path, PureWindowsPath
 
 PAYLOAD_VAR = "{#PayloadDir}"
@@ -97,19 +98,22 @@ def block_sources(text: str) -> list[str]:
 def check_block(iss_text: str, manifest: dict) -> list[str]:
     """比對 `jc.iss` 的產生區塊與 manifest；回傳錯誤清單。
 
-    只比對集合，不比順序：`[Files]` 的安裝結果與宣告順序無關，CI 提供的
-    manifest 也可能用不同順序列出同一批檔案。
+    用多重集合比對，不比順序：`[Files]` 的安裝結果與宣告順序無關，CI 提供的
+    manifest 也可能用不同順序列出同一批檔案；但重複的 `Source` 行仍會被抓到。
     """
     if not block_sources(iss_text):
         return ["jc.iss 缺少產生區塊標記，或區塊內沒有任何 Source 行"]
-    expected = set(render(manifest, newline_of(iss_text)).splitlines())
-    actual = set(block_sources(iss_text))
-    expected = {line for line in expected if line.startswith("Source:")}
+    expected = Counter(
+        line
+        for line in render(manifest, newline_of(iss_text)).splitlines()
+        if line.startswith("Source:")
+    )
+    actual = Counter(block_sources(iss_text))
     errors = []
-    for line in sorted(expected - actual):
-        errors.append(f"jc.iss 的資料區塊缺少：{line}")
-    for line in sorted(actual - expected):
-        errors.append(f"jc.iss 的資料區塊多出：{line}")
+    for line, count in sorted((expected - actual).items()):
+        errors.append(f"jc.iss 的資料區塊缺少 {count} 行：{line}")
+    for line, count in sorted((actual - expected).items()):
+        errors.append(f"jc.iss 的資料區塊多出 {count} 行：{line}")
     if errors:
         errors.append(
             "執行 installer/gen_files.py <manifest> --write 重新產生資料區塊"
