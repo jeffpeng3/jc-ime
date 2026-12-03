@@ -595,6 +595,9 @@ impl Engine {
                         }
                     }
                     Request::Literal { text, .. } => state(session.literal(&text)),
+                    Request::Restore { preedit, japanese } => {
+                        state(session.restore(&preedit, japanese))
+                    }
                     Request::Idle { .. } => state(session.ja_live_idle()),
                     Request::Commit => Response::Committed {
                         text: session.commit(),
@@ -834,6 +837,16 @@ impl Engine {
                     },
                 )
             }
+            Request::Restore { preedit, japanese } => {
+                lock(&self.shared).last_key = Some(Instant::now());
+                self.with_current(
+                    Some(Request::Restore {
+                        preedit: preedit.clone(),
+                        japanese,
+                    }),
+                    |s| state(s.restore(&preedit, japanese)),
+                )
+            }
             Request::Idle { session } => {
                 // 外殼的停頓計時器：沒有日文組字時 ja_live_idle 只回目前快照。
                 self.with_current(Some(Request::Idle { session }), |session| {
@@ -1045,9 +1058,14 @@ impl Engine {
 
     /// 發現 personal epoch 改變時，清空共用資料，並用 factory 重建自己的 session。
     fn sync_epoch(&mut self) {
-        let (epoch, factory) = {
+        let (epoch, factory, effective, default_simplified) = {
             let registry = lock(&self.shared);
-            (registry.personal_epoch, Arc::clone(&registry.factory))
+            (
+                registry.personal_epoch,
+                Arc::clone(&registry.factory),
+                registry.settings_effective.clone(),
+                registry.default_output_simplified,
+            )
         };
         if epoch == self.local.epoch {
             return;
@@ -1063,7 +1081,15 @@ impl Engine {
         }
         let ids: Vec<u64> = self.local.sessions.keys().copied().collect();
         for id in ids {
-            self.local.sessions.insert(id, factory());
+            let mut session = factory();
+            // factory 綁的是啟動時設定；重建後要再套一次最新設定，
+            // 否則 ja_only／primary_language／rules 會退回預設。
+            session.set_output_simplified(default_simplified);
+            if let Some(effective) = &effective {
+                let config = config::session_config(session.config_snapshot(), effective);
+                session.apply_config(config);
+            }
+            self.local.sessions.insert(id, session);
             self.local
                 .personal_baseline
                 .insert(id, PersonalStore::new());
@@ -1348,6 +1374,7 @@ fn request_op(request: &Request) -> &'static str {
         Request::Hello { .. } => "hello",
         Request::Key { .. } => "key",
         Request::Literal { .. } => "literal",
+        Request::Restore { .. } => "restore",
         Request::Idle { .. } => "idle",
         Request::Snapshot => "snapshot",
         Request::Commit => "commit",
@@ -2734,6 +2761,34 @@ mod tests {
         let mut engine = Engine::new();
         engine.set_settings(effective, path, goos, config::Overrides::default());
         engine
+    }
+
+    /// ResetPersonal 重建 session 後要再套一次最新設定，不能退回啟動值。
+    #[test]
+    fn rebuilt_session_keeps_hot_reloaded_config() {
+        let dir = temp_data_dir("epoch-config");
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"primary_language":"ja"}"#).unwrap();
+        let mut engine = engine_with_settings(Some(path));
+        hello(&mut engine);
+        for ch in ['k', 'a'] {
+            engine.handle(Request::Key {
+                key: Key::char(ch, false),
+            });
+        }
+        assert_eq!(engine.composition(), "か", "啟動設定是 ja_only");
+
+        engine.handle(Request::ResetPersonal);
+        for ch in ['k', 'a'] {
+            engine.handle(Request::Key {
+                key: Key::char(ch, false),
+            });
+        }
+        assert_eq!(
+            engine.composition(),
+            "か",
+            "重建 session 仍要套用最新 ja_only 設定"
+        );
     }
 
     fn write_keybinds(path: &PathBuf, symbol: &str, emoji: &str) {

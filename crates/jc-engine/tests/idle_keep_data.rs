@@ -81,6 +81,25 @@ fn type_keys(child: &mut Child, output: &mut BufReader<std::process::ChildStdout
     }
 }
 
+fn type_text(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+    text: &str,
+) -> String {
+    let mut preedit = String::new();
+    for ch in text.chars() {
+        let (now, _) = state(send(
+            child,
+            output,
+            Request::Key {
+                key: Key::char(ch, false),
+            },
+        ));
+        preedit = now;
+    }
+    preedit
+}
+
 fn key(
     child: &mut Child,
     output: &mut BufReader<std::process::ChildStdout>,
@@ -202,5 +221,103 @@ fn enter_with_composition_is_handled() {
     let (preedit, handled) = state(key(&mut child, &mut output, KeyCode::Enter));
     assert_eq!(handled, Some(true), "候選窗開著時 Enter 不得放行");
     assert!(!preedit.is_empty(), "Enter 後組字要留著：{preedit:?}");
+    shutdown(child);
+}
+
+/// `t`、`e` 之後各插入一次停頓重繪：整句仍接得起來，不被切段。
+fn paused_idle_keeps_sentence(neural: &str) {
+    let Some(root) = jc_testdata::root() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn(neural, &root.into_os_string());
+    let mut output = hello(&mut child);
+    let mut preedit = String::new();
+    for ch in "kyouhaiitenki".chars() {
+        let (now, _) = state(send(
+            &mut child,
+            &mut output,
+            Request::Key {
+                key: Key::char(ch, false),
+            },
+        ));
+        preedit = now;
+        if matches!(ch, 't' | 'e') {
+            let (after_idle, _) = state(idle(&mut child, &mut output));
+            assert!(
+                after_idle.contains("今日はいい"),
+                "neural {neural}：停頓後不得切掉前面的 {preedit:?}，得到 {after_idle:?}"
+            );
+            assert!(
+                !after_idle.contains('ㄜ'),
+                "neural {neural}：停頓後不得退回注音：{after_idle:?}"
+            );
+            preedit = after_idle;
+        }
+    }
+    assert!(
+        preedit.contains("今日は") && preedit.contains("天気") && !preedit.contains('ㄜ'),
+        "neural {neural}：整句要接得起來：{preedit:?}"
+    );
+    match key(&mut child, &mut output, KeyCode::Enter) {
+        Response::Committed { text } => assert!(
+            text.contains("今日は") && text.contains("天気"),
+            "neural {neural}：Enter 要送出完整句子：{text:?}"
+        ),
+        Response::State { handled, .. } => {
+            assert_eq!(handled, Some(true), "組字中的 Enter 要標成已處理")
+        }
+        other => panic!("Enter 應提交或標成已處理，得到 {other:?}"),
+    }
+    shutdown(child);
+}
+
+#[test]
+fn paused_idle_keeps_sentence_neural_on() {
+    paused_idle_keeps_sentence("on");
+}
+
+#[test]
+fn paused_idle_keeps_sentence_neural_off() {
+    paused_idle_keeps_sentence("off");
+}
+
+/// 重連後用 restore 重建：preedit 保留，ja lane 仍回日文而不是注音。
+#[test]
+fn restore_keeps_japanese_lane() {
+    let Some(root) = jc_testdata::root() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn("on", &root.into_os_string());
+    let mut output = hello(&mut child);
+
+    let reply = send(
+        &mut child,
+        &mut output,
+        Request::Restore {
+            preedit: "今日はいい".into(),
+            japanese: true,
+        },
+    );
+    let (preedit, _) = state(reply);
+    assert_eq!(preedit, "今日はいい", "restore 要保留畫面");
+
+    let preedit = type_text(&mut child, &mut output, "ka");
+    assert_eq!(preedit, "今日はいいか", "ja lane 要接上，不是 ㄜ");
+
+    // 空白 session 重來一次：不帶 ja lane 時 k 仍是注音，證明上面不是巧合。
+    let reply = send(
+        &mut child,
+        &mut output,
+        Request::Restore {
+            preedit: String::new(),
+            japanese: false,
+        },
+    );
+    let (preedit, _) = state(reply);
+    assert!(preedit.is_empty());
+    let preedit = type_text(&mut child, &mut output, "k");
+    assert_eq!(preedit, "ㄜ", "沒有 ja lane 時回到預設注音");
     shutdown(child);
 }

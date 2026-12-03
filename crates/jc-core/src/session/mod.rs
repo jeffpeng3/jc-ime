@@ -1126,6 +1126,26 @@ impl Session {
         self.snapshot()
     }
 
+    /// 重連後用畫面上的組字重建 session。
+    ///
+    /// 新 session 沒有舊的按鍵流，無法重跑注音或羅馬字狀態機；這裡把
+    /// `preedit` 原樣放回字面尾巴，並依 `japanese` 指定後續按鍵的 lane。
+    /// 畫面與引擎因此從同一段文字接上，下一個按鍵不會退回預設注音。
+    pub fn restore(&mut self, preedit: &str, japanese: bool) -> Snapshot {
+        self.clear_composition();
+        if preedit.is_empty() {
+            return self.snapshot();
+        }
+        if japanese {
+            self.ja_run = true;
+        } else {
+            self.zh_lane = true;
+        }
+        self.literal(preedit);
+        self.sync_units();
+        self.snapshot()
+    }
+
     /// 把 `text` 原樣接在目前組字最後，不進混打規劃。
     ///
     /// 這是英文模式與 Shift＋可列印鍵的唯一入口。字面尾巴顯示在未完成的

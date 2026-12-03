@@ -292,6 +292,17 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "is_zero_u64")]
         session: u64,
     },
+    /// 重連後用畫面上的組字重建新 session。
+    ///
+    /// 引擎收到時先清空目前組字，再把 `preedit` 原樣放回組字尾巴；`japanese`
+    /// 指定後續按鍵要走日文 lane，避免新 session 從預設注音重新開始。
+    Restore {
+        /// 畫面上目前的組字字串。
+        preedit: String,
+        /// `true` 代表這段組字是日文 lane。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        japanese: bool,
+    },
     /// 取得目前組字狀態。
     Snapshot,
     /// 送出目前的組字結果。

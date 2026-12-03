@@ -318,6 +318,8 @@ pub struct Snapshot {
     pub navigating: bool,
     /// 外殼的英文模式。jc wire 沒有整體模式；由外殼保存並在每個回覆補回。
     pub english: bool,
+    /// 目前組字是否走日文 lane；重連重建時要沿用，不能退回注音。
+    pub japanese: bool,
     /// jc 尚無對應；false。
     pub full_width: bool,
     /// 由 session 的 generation 變化計算，不來自 jc。
@@ -527,6 +529,7 @@ pub fn state_to_snapshot_value(response: &Response) -> Value {
 
     json!({
         "handled": handled,
+        "japanese": segments.iter().any(|segment| segment.mode == "japanese"),
         "preedit": preedit_segments,
         "cursor": {"rune": cursor_rune, "utf16": utf16_at_rune(preedit, cursor_rune)},
         "suggestion": suggestion.clone().unwrap_or_default(),
@@ -1114,6 +1117,7 @@ fn parse(reply: &Value) -> Snapshot {
     s.clause_index = j["clause_index"].as_i64().unwrap_or(0);
     s.clause_count = j["clause_count"].as_i64().unwrap_or(0);
     s.full_width = j["full_width"].as_bool().unwrap_or(false);
+    s.japanese = j["japanese"].as_bool().unwrap_or(false);
     s.reading_hint = j["reading_hint"]["text"].as_str().unwrap_or("").to_string();
     s.output_simplified = j["output_simplified"].as_bool().unwrap_or(false);
     s.bell = j["bell"].as_bool().unwrap_or(false);
@@ -1202,6 +1206,13 @@ struct ApplyReply<'a> {
     keep_composition: bool,
 }
 
+/// 重連後要重建的畫面：preedit 與它原本的語言 lane。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RestorePending {
+    preedit: String,
+    japanese: bool,
+}
+
 /// 一個輸入欄位在 server 上的 session：請求、重連後的重播、快照的解讀。
 pub struct Session {
     client: Client,
@@ -1216,6 +1227,8 @@ pub struct Session {
     log: Vec<Value>,
     /// 傳輸失敗後，下一次連上先送 display 對齊引擎目前的組字，不重播按鍵。
     align_pending: bool,
+    /// 傳輸失敗時畫面上還有組字：下一次連上先用 restore 重建它。
+    restore_pending: Option<RestorePending>,
     private: bool,
     vocab_keys: bool,
     mode_known: bool,
@@ -1281,6 +1294,7 @@ impl Session {
             down: false,
             log: Vec::new(),
             align_pending: false,
+            restore_pending: None,
             private: false,
             vocab_keys: false,
             mode_known: false,
@@ -1315,7 +1329,13 @@ impl Session {
     }
 
     /// 從 health／open 的 info 記下日文能力旗標。
+    ///
+    /// `Ready` 的真實線路沒有 `info`（舊引擎或精簡回覆）；空物件不能用來
+    /// 清掉已學到的能力，重連後要另外補一次 health。
     fn learn_capabilities(&mut self, info: &Value) {
+        if info.as_object().is_none_or(|info| info.is_empty()) {
+            return;
+        }
         self.japanese_cap = info["japanese"] == "true";
         self.convert_keys_cap = info["convert_keys"] == "true";
         self.clause_display_cap = info["clause_display"] == "true";
@@ -1659,15 +1679,38 @@ impl Session {
         // 舊引擎或手工偽造的 reply 沒有 session 時退回 1，與原本的固定值相同。
         self.id = reply["session"].as_u64().filter(|id| *id != 0).unwrap_or(1);
         self.generation = self.client.generation();
-        self.vocab_keys = reply["info"]["vocab_keys"] == "true";
-        self.learn_capabilities(&reply["info"]);
+        let ready_info = &reply["info"];
+        let has_ready_info = ready_info.as_object().is_some_and(|info| !info.is_empty());
+        // `Ready.bindings` 不論有沒有 info 都要學；能力旗標才需要補 health。
         self.learn_bindings(&reply);
-        let _ = self.learn_simplified(&reply["info"]);
-        let start_english = reply["info"]["start_mode"] == "english";
-        // 開機直接英文只套用在還沒學過模式的第一次開 session；重連後保留
-        // 使用者自己切換的狀態。
-        if start_english && !self.mode_known {
-            self.english = true;
+        if has_ready_info {
+            self.vocab_keys = ready_info["vocab_keys"] == "true";
+            self.learn_capabilities(ready_info);
+            let _ = self.learn_simplified(ready_info);
+            let start_english = ready_info["start_mode"] == "english";
+            // 開機直接英文只套用在還沒學過模式的第一次開 session；重連後保留
+            // 使用者自己切換的狀態。
+            if start_english && !self.mode_known {
+                self.english = true;
+            }
+        } else {
+            // 真實引擎的 `Response::Ready` 沒有 info；重連後不能因此把能力
+            // 清成 false，補一次 health 把 japanese／convert_keys／簡體等
+            // 旗標與 start_mode 拿回來。失敗時保留上一次學到的值。
+            if let Some(health) = self
+                .client
+                .call_key(json!({"op": "health"}))
+                .filter(|reply| reply["ok"] == true)
+            {
+                let info = &health["info"];
+                self.vocab_keys = info["vocab_keys"] == "true";
+                self.learn_capabilities(info);
+                self.learn_bindings(&health);
+                let _ = self.learn_simplified(info);
+                if info["start_mode"] == "english" && !self.mode_known {
+                    self.english = true;
+                }
+            }
         }
         if let Some(info) = reply["info"].as_object() {
             zlog_always!(
@@ -1693,9 +1736,54 @@ impl Session {
                 return false;
             }
         }
+        if let Some(pending) = self.restore_pending.clone() {
+            // 新 session 沒有舊的組字狀態：用畫面上的 preedit 重建，並保留
+            // 原本的語言 lane。重建失敗就保留畫面與 restore_pending，下一次
+            // 按鍵再試；不要送出會把畫面清空的按鍵。
+            let reply = self.client.call_key(json!({
+                "op": "restore",
+                "preedit": pending.preedit,
+                "japanese": pending.japanese,
+            }));
+            let Some(reply) = reply else {
+                zlog_always!("重建組字失敗：保留畫面，下一次按鍵再接上");
+                self.id = 0;
+                return false;
+            };
+            if !reply["ok"].as_bool().unwrap_or(false) {
+                let error = reply["error"].as_str().unwrap_or("?");
+                if error.contains("未知的操作") || error.contains("不支援") {
+                    // 舊引擎沒有 restore：退回 display 對齊，但不覆蓋非空畫面。
+                    zlog_always!("引擎不支援 restore，改用 snapshot 對齊");
+                    self.restore_pending = None;
+                    self.align_pending = true;
+                } else {
+                    zlog_always!("重建組字失敗（{error}）：保留畫面，下一次按鍵再接上");
+                    self.id = 0;
+                    return false;
+                }
+            } else {
+                let snapshot = parse(&reply);
+                if !snapshot.ok || (!pending.preedit.is_empty() && snapshot.text().is_empty()) {
+                    zlog_always!("重建組字沒有結果：保留畫面，下一次按鍵再接上");
+                    self.id = 0;
+                    return false;
+                }
+                let mut snapshot = snapshot;
+                snapshot.japanese = pending.japanese;
+                zlog!(
+                    "重建：preedit={} japanese={}",
+                    snapshot.text(),
+                    snapshot.japanese
+                );
+                self.english_state = snapshot;
+                self.restore_pending = None;
+            }
+        }
         if self.align_pending {
             // 上次是逾時而不是重啟：引擎可能已經處理過那個請求，重播會重複輸入。
-            // 只問目前組字，讓外殼狀態與引擎一致；對不上時下一鍵的 snapshot 會收掉組字。
+            // 只問目前組字，讓外殼狀態與引擎一致；引擎回空但本地還有組字時
+            // 保留畫面，下一次按鍵再重建。
             let reply = self
                 .client
                 .call_key(json!({"op": "handle", "session": self.id, "req": {"type": "display"}}));
@@ -1706,6 +1794,19 @@ impl Session {
             if reply["ok"].as_bool().unwrap_or(false) {
                 let snapshot = parse(&reply);
                 if snapshot.ok {
+                    if self.english_state.composing() && snapshot.text().is_empty() {
+                        // 引擎回空但畫面還有組字：不要套用空 snapshot，保留
+                        // 畫面並記下要重建的內容，下一次按鍵再 restore。
+                        zlog_always!("對齊：引擎回空組字，保留目前畫面，下一次按鍵重建");
+                        let pending = RestorePending {
+                            preedit: self.english_state.text(),
+                            japanese: self.english_state.japanese,
+                        };
+                        self.align_pending = false;
+                        self.restore_pending = Some(pending);
+                        self.id = 0;
+                        return false;
+                    }
                     zlog!(
                         "對齊：重連後 snapshot preedit={} candidates={}",
                         snapshot.text(),
@@ -1719,19 +1820,34 @@ impl Session {
         true
     }
 
-    /// 傳輸失敗（引擎還活著）：丟棄重播紀錄，下一次連上改用 snapshot 對齊。
+    /// 傳輸失敗（引擎還活著）：丟棄重播紀錄，下一次連上重建畫面。
     fn note_transport_failure(&mut self) -> bool {
         if !self.client.take_transport_failure() {
             return false;
         }
-        if !self.log.is_empty() {
+        let restore = self.english_state.composing().then(|| RestorePending {
+            preedit: self.english_state.text(),
+            japanese: self.english_state.japanese,
+        });
+        if let Some(pending) = &restore {
             zlog_always!(
-                "傳輸失敗：丟棄 {} 筆重播紀錄，改用 snapshot 對齊",
-                self.log.len()
+                "傳輸失敗：丟棄 {} 筆重播紀錄，改重建組字 preedit={:?} japanese={}",
+                self.log.len(),
+                pending.preedit,
+                pending.japanese
             );
+            self.align_pending = false;
+        } else {
+            if !self.log.is_empty() {
+                zlog_always!(
+                    "傳輸失敗：丟棄 {} 筆重播紀錄，改用 snapshot 對齊",
+                    self.log.len()
+                );
+            }
+            self.align_pending = true;
         }
         self.log.clear();
-        self.align_pending = true;
+        self.restore_pending = restore;
         true
     }
 
@@ -1953,6 +2069,7 @@ impl Session {
     pub fn reset(&mut self) {
         self.log.clear();
         self.align_pending = false;
+        self.restore_pending = None;
         self.english_state = Snapshot::default();
         if self.id != 0 && self.generation == self.client.generation() {
             let _ = self
@@ -2445,20 +2562,19 @@ mod parse_tests {
     }
 
     #[test]
-    fn japanese_capabilities_gate_the_new_keys() {
+    fn japanese_capabilities_survive_empty_info() {
         let mut s = Session::new();
-        s.learn_capabilities(&json!({}));
         assert!(!s.japanese_supported() && !s.convert_keys() && !s.clause_display());
         s.learn_capabilities(
             &json!({"japanese": "true", "convert_keys": "true", "clause_display": "true"}),
         );
         assert!(s.japanese_supported() && s.convert_keys() && s.clause_display());
-        s.set_japanese_for_test(true);
-        assert!(s.japanese_supported());
+        // Ready 沒有 info 時會送空物件；不能用它把能力清掉。重連時另外
+        // 補一次 health（見 reconnect_refreshes_capabilities_from_health）。
         s.learn_capabilities(&json!({}));
-        assert!(!s.japanese_supported() && !s.convert_keys() && !s.clause_display());
-        s.learn_capabilities(&json!({"japanese": "true"}));
+        assert!(s.japanese_supported() && s.convert_keys() && s.clause_display());
         s.set_japanese_for_test(false);
+        assert!(s.japanese_supported());
         assert!(!s.convert_keys() && !s.clause_display());
     }
 
@@ -3145,12 +3261,19 @@ mod tests {
         idle_replace: Option<String>,
         /// 下一次請求在送出前就失敗（模擬補讀遲到 idle 時對方關線）。
         not_sent_once: bool,
+        /// idle 已送出但回應還沒到（模擬非同步 pipe）。
+        idle_pending: bool,
         /// 上一次失敗發生在送出之前；session 讀過就清掉。
         not_sent_pending: bool,
         /// 下一次 Enter 回空的 State（模擬上游組字已被清掉）。
         enter_drops_composition: bool,
         /// toggle 清掉的注音，restore 時放回。
         cleared_keys: Vec<String>,
+        /// 重連後由 `restore` 重建的畫面與語言 lane。
+        restore_text: String,
+        restore_japanese: bool,
+        /// 接下來幾個 restore 請求直接失敗（模擬引擎仍忙碌）。
+        restore_fail_left: usize,
     }
 
     impl MockState {
@@ -3176,9 +3299,13 @@ mod tests {
                 idle_empty: false,
                 idle_replace: None,
                 not_sent_once: false,
+                idle_pending: false,
                 not_sent_pending: false,
                 enter_drops_composition: false,
                 cleared_keys: Vec::new(),
+                restore_text: String::new(),
+                restore_japanese: false,
+                restore_fail_left: 0,
             }
         }
     }
@@ -3206,6 +3333,25 @@ mod tests {
         fn request_not_sent(&self) -> bool {
             let mut st = self.state.lock().unwrap();
             std::mem::take(&mut st.not_sent_pending)
+        }
+        fn send_idle(&mut self, request: &Value) -> IdleSend {
+            let mut st = self.state.lock().unwrap();
+            if st.idle_pending {
+                st.requests.push(request.clone());
+                return IdleSend::Pending;
+            }
+            st.requests.push(request.clone());
+            (self.respond)(request, &mut st)
+                .map(IdleSend::Ready)
+                .unwrap_or(IdleSend::Failed)
+        }
+        fn poll_idle(&mut self) -> IdlePoll {
+            let st = self.state.lock().unwrap();
+            if st.idle_pending {
+                IdlePoll::Pending
+            } else {
+                IdlePoll::Gone
+            }
         }
         fn connected(&self) -> bool {
             self.state.lock().unwrap().connected
@@ -3270,6 +3416,8 @@ mod tests {
                 st.english = st.info["initial_mode"] == "english" || st.start_english;
                 st.keys.clear();
                 st.cleared_keys.clear();
+                st.restore_text.clear();
+                st.restore_japanese = false;
                 if st.ready_wire {
                     // T12d：驗證 session id 流轉時回真正的 jc Ready 訊框。
                     let ready = Response::Ready {
@@ -3283,6 +3431,16 @@ mod tests {
                 Some(json!({"ok": true, "session": st.session, "info": mock_info(st)}))
             }
             "health" => Some(json!({"ok": true, "info": mock_info(st)})),
+            "restore" => {
+                if st.restore_fail_left > 0 {
+                    st.restore_fail_left -= 1;
+                    return None;
+                }
+                st.restore_text = request["preedit"].as_str().unwrap_or("").to_string();
+                st.restore_japanese = request["japanese"].as_bool().unwrap_or(false);
+                st.keys.clear();
+                Some(json!(toy_state(st)))
+            }
             "mode" => {
                 st.english = request["on"].as_bool().unwrap_or(false);
                 st.keys.clear();
@@ -3346,6 +3504,17 @@ mod tests {
             }
             _ => Some(json!({"ok": true})),
         }
+    }
+
+    /// 日文組字的本地快照；模擬重連前畫面已有非空 preedit。
+    fn japanese_snapshot(text: &str) -> Snapshot {
+        let runes = text.chars().count();
+        parse(&json!({"snapshot": {
+            "handled": true,
+            "japanese": true,
+            "preedit": [{"text": text, "style": "clause"}],
+            "cursor": {"rune": runes, "utf16": runes},
+        }}))
     }
 
     /// 指定 preedit 的 State；模擬停頓重繪成功換上不同的轉換結果。
@@ -3414,9 +3583,25 @@ mod tests {
             .collect();
         let joined = seq.concat();
         let last = st.keys.last().map(String::as_str).unwrap_or("");
+        let restored = st.restore_text.clone();
+        let restored_japanese = st.restore_japanese;
         // 英文模式的大寫字面：直接交給應用程式（不進自動補全）。
         let passthrough = st.english && last.len() == 1 && last.as_bytes()[0].is_ascii_uppercase();
-        let mut preedit = if passthrough {
+        let mut preedit = if !restored.is_empty() {
+            let tail = if restored_japanese {
+                match joined.as_str() {
+                    "k" | "ka" => "か",
+                    "n" => "ん",
+                    _ => "",
+                }
+            } else {
+                match joined.as_str() {
+                    "k" => "ㄜ",
+                    _ => "",
+                }
+            };
+            format!("{restored}{tail}")
+        } else if passthrough {
             String::new()
         } else if st.english {
             joined.clone()
@@ -3481,7 +3666,14 @@ mod tests {
             vec![jc_proto::SegmentInfo {
                 start: 0,
                 end: cursor,
-                mode: if st.english { "english" } else { "zhuyin" }.to_string(),
+                mode: if restored_japanese {
+                    "japanese"
+                } else if st.english {
+                    "english"
+                } else {
+                    "zhuyin"
+                }
+                .to_string(),
                 script: "han".to_string(),
             }]
         };
@@ -3868,6 +4060,25 @@ mod tests {
         assert!(snap.ok, "失敗的 idle 要回可套用的目前畫面：{snap:?}");
         assert!(snap.composing(), "組字不能被清空：{snap:?}");
         assert_eq!(snap.text(), "你");
+    }
+
+    /// idle 還在飛時連續按鍵：按鍵照常送出，組字完整、不被切段或提交。
+    #[test]
+    fn keys_while_idle_is_pending_do_not_split_composition() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).ok, "{k}");
+        }
+        st.lock().unwrap().idle_pending = true;
+        let ticket = s.idle_start().expect("idle 要送得出去");
+        for k in ["c", "l", "3"] {
+            let snap = s.key(k);
+            assert!(snap.ok, "idle 未回時按鍵 {k} 要成功：{snap:?}");
+            assert!(snap.composing(), "組字不得被切斷：{snap:?}");
+            assert!(snap.commit.is_empty(), "不得提前送出：{snap:?}");
+        }
+        assert_eq!(s.english_state.text(), "你好", "三個鍵都要接上");
+        assert!(matches!(s.idle_poll(&ticket), IdleOutcome::Stale));
     }
 
     /// 非同步 idle：送出後狀態沒變才套用結果。
@@ -4363,8 +4574,152 @@ mod tests {
         assert!(snap.commit.is_empty(), "不得重送提交");
     }
 
+    /// 重連後用畫面上的 preedit 重建，日文 lane 不能退回注音。
     #[test]
-    fn transport_timeout_aligns_with_snapshot_instead_of_replaying() {
+    fn reconnect_restores_preedit_and_japanese_lane() {
+        let (mut s, st) = toy_session();
+        assert!(s.key("a").ok);
+        s.english_state = japanese_snapshot("今日はいい");
+        s.log = vec![json!({"type": "key", "key": "k"})];
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 1;
+            state.timeout = true;
+        }
+        let failed = s.key("n");
+        assert!(failed.ok && failed.composing(), "先保留畫面：{failed:?}");
+        assert_eq!(failed.text(), "今日はいい");
+
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 0;
+            state.timeout = false;
+            state.requests.clear();
+        }
+        let snap = s.key("k");
+        assert!(snap.ok && snap.composing(), "{snap:?}");
+        assert_eq!(snap.text(), "今日はいいか", "日文 lane 要接上，不是 ㄜ");
+        assert!(snap.japanese, "重連後仍是日文組字");
+
+        let requests = st.lock().unwrap().requests.clone();
+        let restore = requests
+            .iter()
+            .find(|request| request["op"] == "restore")
+            .expect("重連後要送 restore");
+        assert_eq!(restore["preedit"], "今日はいい");
+        assert_eq!(restore["japanese"], true);
+    }
+
+    /// 重建失敗時保留畫面；下一次按鍵再接上同一個 preedit 與 lane。
+    #[test]
+    fn restore_failure_keeps_screen_and_next_key_retries() {
+        let (mut s, st) = toy_session();
+        assert!(s.key("a").ok);
+        s.english_state = japanese_snapshot("今日はいい");
+        s.log = vec![json!({"type": "key", "key": "k"})];
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 1;
+            state.timeout = true;
+        }
+        assert!(s.key("n").composing());
+
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 0;
+            state.timeout = false;
+            state.restore_fail_left = 1;
+            state.requests.clear();
+        }
+        let kept = s.key("k");
+        assert!(kept.ok && kept.composing(), "重建失敗要保留畫面：{kept:?}");
+        assert_eq!(kept.text(), "今日はいい");
+        assert!(kept.commit.is_empty());
+
+        let snap = s.key("k");
+        assert!(snap.ok && snap.composing(), "下一次按鍵要成功：{snap:?}");
+        assert_eq!(snap.text(), "今日はいいか");
+        assert!(snap.japanese);
+        let restores = st
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .filter(|request| request["op"] == "restore")
+            .count();
+        assert_eq!(restores, 2, "失敗後下一次按鍵要再重建一次");
+    }
+
+    /// R1：真實 `Ready` 沒有 info，重連後要補 health，不能把能力清成 false。
+    #[test]
+    fn reconnect_refreshes_capabilities_from_health() {
+        let (mut s, st) = toy_session();
+        {
+            let mut state = st.lock().unwrap();
+            state.ready_wire = true;
+            state.info = json!({
+                "japanese": "true",
+                "convert_keys": "true",
+                "clause_display": "true",
+                "output_simplified_live": "true",
+                "output_simplified": "true",
+                "mode_memory": "shared",
+            });
+        }
+        assert!(s.key("j").ok);
+        assert!(s.japanese_cap);
+        assert!(s.convert_keys_cap);
+        assert!(s.clause_display_cap);
+        assert!(s.simplified_live);
+        assert_eq!(s.simplified(), Some(true));
+
+        s.client.disconnect_for_test();
+        assert!(s.key("i").ok);
+        assert!(s.japanese_cap, "重連後 japanese 能力不能清掉");
+        assert!(s.convert_keys_cap);
+        assert!(s.clause_display_cap);
+        assert!(s.simplified_live);
+        assert_eq!(s.simplified(), Some(true));
+        let healths = st
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .filter(|request| request["op"] == "health")
+            .count();
+        assert!(healths >= 2, "每次重連都要補一次 health：{healths}");
+    }
+
+    /// R8：舊的 align 路徑收到空 snapshot 時不得清掉非空 preedit。
+    #[test]
+    fn align_empty_reply_keeps_preedit_for_next_key() {
+        let (mut s, st) = toy_session();
+        assert!(s.key("a").ok);
+        s.english_state = japanese_snapshot("今日はいい");
+        s.log.clear();
+        s.align_pending = true;
+        s.client.disconnect_for_test();
+        st.lock().unwrap().requests.clear();
+
+        let kept = s.key("k");
+        assert!(kept.ok && kept.composing(), "對齊失敗要保留畫面：{kept:?}");
+        assert_eq!(kept.text(), "今日はいい");
+        assert!(kept.commit.is_empty());
+
+        let snap = s.key("k");
+        assert!(snap.ok && snap.composing(), "下一次按鍵要重建：{snap:?}");
+        assert_eq!(snap.text(), "今日はいいか");
+        let requests = st.lock().unwrap().requests.clone();
+        let ops: Vec<&str> = requests
+            .iter()
+            .filter_map(|request| request["op"].as_str())
+            .collect();
+        assert!(ops.contains(&"snapshot"), "先走 align：{ops:?}");
+        assert!(ops.contains(&"restore"), "空對齊後改用 restore：{ops:?}");
+    }
+
+    #[test]
+    fn transport_timeout_restores_instead_of_replaying() {
         let (mut s, st) = toy_session();
         for k in ["s", "u", "3"] {
             assert!(s.key(k).handled, "{k}");
@@ -4395,7 +4750,7 @@ mod tests {
         }
         let snap = s.key("c");
         assert!(snap.ok && snap.reconnected, "{snap:?}");
-        assert_eq!(snap.text(), "ㄏ", "重連後只送這次的鍵");
+        assert_eq!(snap.text(), "你", "重連後用 preedit 重建畫面");
         let requests = st.lock().unwrap().requests.clone();
         let ops: Vec<&str> = requests
             .iter()
@@ -4403,9 +4758,15 @@ mod tests {
             .collect();
         assert_eq!(ops.first(), Some(&"hello"));
         assert!(
-            ops.contains(&"snapshot"),
-            "重連後先送 display 對齊：{ops:?}"
+            ops.contains(&"restore"),
+            "重連後先送 restore 重建組字：{ops:?}"
         );
+        let restore = requests
+            .iter()
+            .find(|request| request["op"] == "restore")
+            .expect("要送 restore");
+        assert_eq!(restore["preedit"], "你");
+        assert_eq!(restore["japanese"], false);
         let keys = st.lock().unwrap().keys.clone();
         assert_eq!(
             keys,

@@ -514,7 +514,7 @@ impl Client {
     ///
     /// 引擎的 `idle` 是同步重繪，neural 最壞接近 1.6 秒；外殼不能因為計時器
     /// 等不到就斷線，否則下一個 Enter 要重連、重開 session，反而跟著逾時。
-    /// 遲到的回應在下一請求前由 [`Client::drain_pending_idle`] 讀掉。
+    /// 遲到的回應在下一個請求前由 [`crate::pending::drain_pending`] 讀掉。
     pub fn call_idle(&mut self, envelope: &Value) -> Option<Value> {
         self.call_with(envelope, true)
     }

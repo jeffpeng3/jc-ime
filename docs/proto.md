@@ -70,6 +70,7 @@ op 與原因。握手完成後同樣的 op 才生效。
 ```json
 { "op": "hello", "protocol": 3, "client": "jc-tsf/<version>" }
 { "op": "key", "key": { ... } }
+{ "op": "restore", "preedit": "今日はいい", "japanese": true }
 { "op": "snapshot" }
 { "op": "commit" }
 { "op": "ping" }
@@ -90,6 +91,7 @@ op 與原因。握手完成後同樣的 op 才生效。
 | `op` | 狀態 | 回應 | 程式 |
 |---|---|---|---|
 | `ping` | 已實作 | `Acknowledged` | `crates/jc-engine/src/lib.rs` |
+| `restore` | 已實作，用畫面上的 preedit 重建新 session；`japanese` 保留日文 lane | `State` | 同上 |
 | `health` | 已實作，回連線數、session 數、pid 與能力旗標 | `Health` | 同上 |
 | `close` | 已實作，只允許關自己的 session | `Acknowledged`／`Error` | 同上 |
 | `reset_personal` | 已實作，清空共用學習紀錄並存檔 | `Acknowledged` | 同上 |
@@ -246,6 +248,7 @@ UTF-16 位移的外殼請自己從 `cursor_rune` 換算，不要假設 `cursor` 
 |---|---|
 | `hello` | `ready`；版本不符時 `error` 後關線 |
 | `key` | `state`；Enter 且有可提交的文字時 `committed` |
+| `restore` | `state` |
 | `snapshot` | `state` |
 | `commit` | `committed`，`text` 可為空字串 |
 | `ping`／`close`／`reset_personal` | `acknowledged` |
