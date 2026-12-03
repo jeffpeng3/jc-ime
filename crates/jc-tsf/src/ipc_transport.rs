@@ -11,7 +11,7 @@
 use serde_json::Value;
 
 use crate::ipc::{Client, EngineCommand};
-use crate::session::Transport;
+use crate::session::{IdlePoll, IdleSend, Transport};
 
 /// 正式 TIP 使用的 transport。
 pub struct PipeTransport {
@@ -71,6 +71,22 @@ impl Transport for PipeTransport {
 
     fn request_idle(&mut self, request: &Value) -> Option<Value> {
         self.client.call_idle(request)
+    }
+
+    fn send_idle(&mut self, request: &Value) -> IdleSend {
+        if self.client.send_idle(request) {
+            IdleSend::Pending
+        } else {
+            IdleSend::Failed
+        }
+    }
+
+    fn poll_idle(&mut self) -> IdlePoll {
+        self.client.poll_idle()
+    }
+
+    fn request_not_sent(&self) -> bool {
+        self.client.request_not_sent()
     }
 
     fn connected(&self) -> bool {

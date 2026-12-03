@@ -27,8 +27,13 @@ use self::keys::from_protocol as protocol_key;
 #[cfg(windows)]
 use crate::keys::from_protocol as protocol_key;
 
+#[cfg(any(windows, test))]
+use crate::ipc_budget::IDLE_TIMEOUT_MS;
 /// debug-keypath：0c 的 `zlog` 改接 crate 層，讓按鍵路徑的 log 寫進 tsf.log。
 use crate::log::{zlog, zlog_always};
+/// 非 Windows 的正式建置不編 `ipc_budget`；上限與它一致。
+#[cfg(not(any(windows, test)))]
+const IDLE_TIMEOUT_MS: u32 = 2_000;
 
 /// jc 協定版本（0c 的 open 原本帶 0，這裡改帶 hello 的 3）。
 pub const PROTOCOL_VERSION: u32 = JC_PROTOCOL_VERSION;
@@ -662,6 +667,43 @@ pub fn to_jc_request(envelope: &Value) -> Value {
     }
 }
 
+/// 非同步 idle 送出的結果。
+pub enum IdleSend {
+    /// 已寫出去，等 [`Transport::poll_idle`] 收回應。
+    Pending,
+    /// mock／同步 transport：回應已經到了。
+    Ready(Value),
+    /// 沒送出去。
+    Failed,
+}
+
+/// 非同步 idle 的回應狀態。
+pub enum IdlePoll {
+    Pending,
+    Ready(Value),
+    /// 連線沒了或狀態已丟棄。
+    Gone,
+}
+
+/// 一次非同步 idle 的憑證；只在同一個 session 內有效。
+#[derive(Clone, Copy)]
+pub struct IdleTicket {
+    token: u64,
+}
+
+/// [`Session::idle_poll`] 的結果。
+#[allow(clippy::large_enum_variant)] // Snapshot 大，但一次只有一個在手上
+pub enum IdleOutcome {
+    /// 引擎還在算。
+    Pending,
+    /// 收到了，而且組字狀態沒變。
+    Complete(Snapshot),
+    /// 送出後狀態已變（按鍵、重連、另一個 idle），這次結果丟棄。
+    Stale,
+    /// 連線斷了。
+    Lost,
+}
+
 /// IPC transport。T2 在這裡接 windows-rs 0.62 的 overlapped I/O。
 pub trait Transport {
     /// 送出 jc 請求，回傳 jc `Response` 的 JSON；擴充 op 可回 0c 形狀的 reply。
@@ -669,6 +711,24 @@ pub trait Transport {
     /// 停頓重繪：預設與一般請求相同，正式 transport 會保留逾時後的連線。
     fn request_idle(&mut self, request: &Value) -> Option<Value> {
         self.request(request)
+    }
+    /// 非同步停頓重繪：送出後立刻返回。
+    ///
+    /// 預設實作直接把同步結果當成已到齊的回應，讓 mock 不必實作輪詢；
+    /// 正式管道會覆寫成「只寫出去，之後用 [`Transport::poll_idle`] 收」。
+    fn send_idle(&mut self, request: &Value) -> IdleSend {
+        match self.request_idle(request) {
+            Some(reply) => IdleSend::Ready(reply),
+            None => IdleSend::Failed,
+        }
+    }
+    /// 收非同步 idle 的回應；預設沒有東西可收。
+    fn poll_idle(&mut self) -> IdlePoll {
+        IdlePoll::Gone
+    }
+    /// 上一次失敗是否發生在送出請求之前，可以安全重送。
+    fn request_not_sent(&self) -> bool {
+        false
     }
     /// 目前是否持有連線。
     fn connected(&self) -> bool;
@@ -726,6 +786,8 @@ pub struct Client {
     closing_writer: bool,
     /// 上一次請求是逾時／I/O 失敗（對端還活著），不是引擎重啟。
     transport_failure: bool,
+    /// 上一次失敗發生在送出請求之前，可以安全重送。
+    request_not_sent: bool,
 }
 
 impl Default for Client {
@@ -748,6 +810,7 @@ impl Client {
             restart_until: None,
             closing_writer: false,
             transport_failure: false,
+            request_not_sent: false,
         }
     }
 
@@ -795,6 +858,16 @@ impl Client {
     /// 上一次請求失敗是逾時／I/O 失敗（對端還活著），不是重啟。
     pub fn take_transport_failure(&mut self) -> bool {
         std::mem::take(&mut self.transport_failure)
+    }
+
+    /// 上一次失敗是否發生在送出請求之前。
+    pub fn request_not_sent(&self) -> bool {
+        self.request_not_sent
+    }
+
+    /// 取走「請求還沒送出」的標記；用來決定重連後是否重送。
+    pub fn take_request_not_sent(&mut self) -> bool {
+        std::mem::take(&mut self.request_not_sent)
     }
 
     /// 目前是否持有連線。
@@ -859,12 +932,31 @@ impl Client {
         self.call_with(envelope, true)
     }
 
+    /// 非同步停頓重繪：只送出，不等人。
+    pub fn send_idle(&mut self, envelope: &Value) -> IdleSend {
+        let request = to_jc_request(envelope);
+        match self.transport.send_idle(&request) {
+            IdleSend::Ready(raw) => IdleSend::Ready(self.decode_reply(raw)),
+            IdleSend::Pending => IdleSend::Pending,
+            IdleSend::Failed => IdleSend::Failed,
+        }
+    }
+
+    /// 收非同步停頓重繪的回應。
+    pub fn poll_idle(&mut self) -> IdlePoll {
+        match self.transport.poll_idle() {
+            IdlePoll::Ready(raw) => IdlePoll::Ready(self.decode_reply(raw)),
+            other => other,
+        }
+    }
+
     /// 上一次失敗是不是對方關線（而不是只是慢）。
     pub fn failed_peer_closed(&self) -> bool {
         self.transport.failed_peer_closed()
     }
 
     fn call_with(&mut self, envelope: &Value, keep_on_failure: bool) -> Option<Value> {
+        self.request_not_sent = false;
         if !self.connect() {
             // 對端已經關掉連線（引擎退出／重啟）時，連不上的這一次就要記下重啟期限；
             // 和 alive() 與 close_after_failure() 的判斷一致，讓 Preflight 立刻知道要等。
@@ -896,6 +988,7 @@ impl Client {
                 // 前再讀掉遲到的回應。對方真的關線時由呼叫端處理重連。
                 return None;
             }
+            self.request_not_sent = self.transport.request_not_sent();
             if self.transport.failed_peer_closed() {
                 self.expect_restart();
             } else {
@@ -906,10 +999,8 @@ impl Client {
             return None;
         };
         self.transport_failure = false;
-        let reply = match serde_json::from_value::<Response>(raw.clone()) {
-            Ok(response) => response_to_reply(&response),
-            Err(_) => raw, // T3 之前的 health／close 等擴充 op
-        };
+        self.request_not_sent = false;
+        let reply = self.decode_reply(raw);
         // health 帶回慢請求時留一行診斷；沒有慢請求的 health 不寫，避免洗版。
         if envelope["op"].as_str() == Some("health") {
             let info = &reply["info"];
@@ -929,6 +1020,15 @@ impl Client {
                 );
             }
         }
+        Some(reply)
+    }
+
+    /// 把 transport 回來的原始 JSON 轉成 0c 形狀的 reply，並更新重啟期限。
+    fn decode_reply(&mut self, raw: Value) -> Value {
+        let reply = match serde_json::from_value::<Response>(raw.clone()) {
+            Ok(response) => response_to_reply(&response),
+            Err(_) => raw, // T3 之前的 health／close 等擴充 op
+        };
         if reply["ok"].as_bool() == Some(false) && reply["error"].as_str() == Some("引擎正在切換")
         {
             self.expect_restart();
@@ -937,7 +1037,7 @@ impl Client {
         } else if reply["ok"].as_bool() == Some(true) {
             self.abandon_restart();
         }
-        Some(reply)
+        reply
     }
 }
 
@@ -1091,6 +1191,16 @@ fn parse(reply: &Value) -> Snapshot {
     s
 }
 
+/// 套用 reply 需要的上下文；`apply_reply` 的參數太多，集中在這裡。
+struct ApplyReply<'a> {
+    request: Value,
+    kind: &'a str,
+    want_english: bool,
+    generation_before: u32,
+    keep_enter: bool,
+    keep_idle: bool,
+}
+
 /// 一個輸入欄位在 server 上的 session：請求、重連後的重播、快照的解讀。
 pub struct Session {
     client: Client,
@@ -1117,6 +1227,14 @@ pub struct Session {
     simplified_at: Option<Instant>,
     idle_info: Option<Value>,
     idle_generation: u32,
+    /// 本地狀態版次：每套用一則回應就加一，用來丟棄遲到的非同步 idle。
+    epoch: u64,
+    /// 正在等回應的非同步 idle；token 不符就代表已作廢。
+    idle_token: u64,
+    idle_request: Option<Value>,
+    idle_ready: Option<Value>,
+    idle_conn_generation: u32,
+    idle_epoch: u64,
     /// 引擎回報的 action → 正規化 chord；只在本地比對，命中才送按鍵。
     bindings: BTreeMap<String, String>,
     /// 上次學到的 `settings_revision`。
@@ -1175,6 +1293,12 @@ impl Session {
             simplified_at: None,
             idle_info: None,
             idle_generation: 0,
+            epoch: 0,
+            idle_token: 0,
+            idle_request: None,
+            idle_ready: None,
+            idle_conn_generation: 0,
+            idle_epoch: 0,
             bindings: BTreeMap::new(),
             bindings_revision: 0,
             bindings_at: None,
@@ -1645,10 +1769,22 @@ impl Session {
 
     /// 送出一個請求；`retry` 為 `false` 時只連已在執行的引擎。
     ///
-    /// 只嘗試一次：這個函式在 TSF 的 UI 執行緒上跑，不能為了等引擎重啟而
-    /// sleep 或反覆重連。失敗就放行這一次，保留重播紀錄，下一次按鍵或 timer
-    /// 再重連、重開 session 並重播。
-    fn handle_retrying(&mut self, mut request: Value, retry: bool) -> Snapshot {
+    /// 只有「請求還沒送出」的失敗（pending idle 的遲到回應讀不到）會在同一個
+    /// 呼叫內重連並重送一次，避免使用者的按鍵被吃掉。真正送出後才失敗的請求
+    /// 仍不重送，避免重複輸入。
+    fn handle_retrying(&mut self, request: Value, retry: bool) -> Snapshot {
+        let retry_request = request.clone();
+        let kind = retry_request["type"].as_str().unwrap_or("");
+        let snapshot = self.handle_once(request, retry);
+        if kind != "idle" && self.client.take_request_not_sent() {
+            zlog_always!("handle op={kind} 請求還沒送出：重連後重送一次");
+            return self.handle_once(retry_request, true);
+        }
+        snapshot
+    }
+
+    /// 單次送出；重送政策在 [`Session::handle_retrying`]。
+    fn handle_once(&mut self, mut request: Value, retry: bool) -> Snapshot {
         if self.private {
             request["private"] = Value::Bool(true);
         }
@@ -1679,8 +1815,11 @@ impl Session {
                 return self.keep_or_default(keep_idle);
             }
             // 引擎還活著只是這次沒回：不要在同一個按鍵上重試到整體期限，
-            // 直接放行，下一次按鍵重連後用 snapshot 對齊。
-            self.note_transport_failure();
+            // 直接放行，下一次按鍵重連後用 snapshot 對齊。請求還沒送出時
+            // 保留重播紀錄，外層會重連後重送。
+            if !self.client.request_not_sent() {
+                self.note_transport_failure();
+            }
             zlog_always!("handle op={kind} 引擎忙碌或不可用：放行這一鍵");
             self.down = true;
             return self.keep_or_default(keep_enter);
@@ -1709,11 +1848,41 @@ impl Session {
                 self.down = self.client.failed_peer_closed();
                 return self.keep_or_default(keep_idle);
             }
-            self.note_transport_failure();
+            if !self.client.request_not_sent() {
+                self.note_transport_failure();
+            }
             zlog_always!("handle op={kind} 引擎沒有回應（忙碌或重啟中）：放行這一鍵");
             self.down = true;
             return self.keep_or_default(keep_enter);
         };
+        self.apply_reply(
+            reply,
+            ApplyReply {
+                request,
+                kind: &kind,
+                want_english,
+                generation_before,
+                keep_enter,
+                keep_idle,
+            },
+        )
+    }
+
+    /// 套用一則解碼成功的 reply；按鍵與非同步 idle 共用同一條路徑。
+    ///
+    /// 任何一則請求完成都算一次狀態變更：之前送出的 idle 回應就算遲到，
+    /// 也不能再覆蓋現在的畫面。
+    fn apply_reply(&mut self, reply: Value, ctx: ApplyReply<'_>) -> Snapshot {
+        let ApplyReply {
+            request,
+            kind,
+            want_english,
+            generation_before,
+            keep_enter,
+            keep_idle,
+        } = ctx;
+        let idle = kind == "idle";
+        self.epoch = self.epoch.wrapping_add(1);
         if !reply["ok"].as_bool().unwrap_or(false) {
             zlog_always!(
                 "handle op={} 引擎回 ok=false error={}",
@@ -1832,28 +2001,134 @@ impl Session {
         self.handle(json!({"type": "literal", "text": text}))
     }
 
-    /// 目前是否持有引擎連線（只讀，不觸發重連）。
-    #[cfg(windows)]
-    pub(crate) fn connected(&self) -> bool {
-        self.client.connected()
-    }
-
     /// 停頓後請引擎立刻做日文ライブ変換。
     ///
     /// 引擎對非日文組字是 no-op，回目前快照；外殼用同一條 `present` 套用。
     /// 計時器路徑不重試、不主動啟動引擎，連不上就放棄這一次。
+    ///
+    /// UI 執行緒不該走這條同步路徑；正式服務用 [`Session::idle_start`] 送出、
+    /// 再以 WM_TIMER 呼叫 [`Session::idle_poll`] 收結果。這裡保留同步版本給
+    /// 測試與非互動呼叫端。
     pub fn idle(&mut self) -> Snapshot {
         let composing = self.english_state.composing();
+        let Some(ticket) = self.idle_start() else {
+            return self.keep_or_default(composing);
+        };
+        let started = Instant::now();
+        loop {
+            match self.idle_poll(&ticket) {
+                IdleOutcome::Complete(snapshot) => return snapshot,
+                IdleOutcome::Pending => {
+                    if started.elapsed() >= Duration::from_millis(IDLE_TIMEOUT_MS as u64) {
+                        self.idle_abandon(&ticket);
+                        zlog_always!("idle 逾時：保留組字與連線");
+                        self.down = self.client.failed_peer_closed();
+                        return self.keep_or_default(composing);
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                IdleOutcome::Stale | IdleOutcome::Lost => {
+                    return self.keep_or_default(composing);
+                }
+            }
+        }
+    }
+
+    /// 非同步停頓重繪：送出後立刻返回，UI 執行緒不必等引擎算完。
+    pub fn idle_start(&mut self) -> Option<IdleTicket> {
         if !self.client.connected() {
             zlog!("idle 略過：沒有連線");
-            return self.keep_or_default(composing);
+            return None;
         }
-        let snapshot = self.handle_retrying(json!({"type": "idle"}), false);
-        if composing && (!snapshot.ok || !snapshot.composing()) {
-            zlog_always!("idle 沒有回應，保留目前組字");
-            return self.kept_snapshot(false);
+        if !self.client.connect_existing() || !self.ensure_open() {
+            zlog_always!("idle 暫時沒有回應：保留組字");
+            self.down = self.client.failed_peer_closed();
+            return None;
         }
-        snapshot
+        let mut request = json!({"type": "idle"});
+        if self.private {
+            request["private"] = Value::Bool(true);
+        }
+        if !self.vocab_keys {
+            downgrade_vocab_key(&mut request);
+        }
+        let envelope = json!({"op": "handle", "session": self.id, "req": request.clone()});
+        #[cfg(test)]
+        self.sent.push("idle".to_string());
+        let generation = self.client.generation();
+        let epoch = self.epoch;
+        match self.client.send_idle(&envelope) {
+            IdleSend::Pending => {}
+            IdleSend::Ready(reply) => self.idle_ready = Some(reply),
+            IdleSend::Failed => {
+                zlog_always!("idle 沒有送出：保留組字");
+                self.down = self.client.failed_peer_closed();
+                return None;
+            }
+        }
+        self.idle_token = self.idle_token.wrapping_add(1);
+        self.idle_request = Some(request);
+        self.idle_conn_generation = generation;
+        self.idle_epoch = epoch;
+        zlog!("idle 已非同步送出 session={}", self.id);
+        Some(IdleTicket {
+            token: self.idle_token,
+        })
+    }
+
+    /// 收非同步 idle 的回應；狀態在送出後變過就丟棄。
+    pub fn idle_poll(&mut self, ticket: &IdleTicket) -> IdleOutcome {
+        if ticket.token != self.idle_token {
+            return IdleOutcome::Stale;
+        }
+        if self.client.generation() != self.idle_conn_generation || self.epoch != self.idle_epoch {
+            self.idle_token = self.idle_token.wrapping_add(1);
+            self.idle_request = None;
+            self.idle_ready = None;
+            zlog_always!("idle 回應遲到：組字狀態已變，丟棄");
+            return IdleOutcome::Stale;
+        }
+        let reply = match self.idle_ready.take() {
+            Some(reply) => reply,
+            None => match self.client.poll_idle() {
+                IdlePoll::Pending => return IdleOutcome::Pending,
+                IdlePoll::Ready(reply) => reply,
+                IdlePoll::Gone => {
+                    self.idle_token = self.idle_token.wrapping_add(1);
+                    self.idle_request = None;
+                    self.down = self.client.failed_peer_closed();
+                    zlog_always!("idle 連線沒了：保留組字");
+                    return IdleOutcome::Lost;
+                }
+            },
+        };
+        let request = self
+            .idle_request
+            .take()
+            .unwrap_or_else(|| json!({"type": "idle"}));
+        let keep_idle = self.english_state.composing();
+        let want_english = self.english;
+        let generation_before = self.idle_conn_generation;
+        IdleOutcome::Complete(self.apply_reply(
+            reply,
+            ApplyReply {
+                request,
+                kind: "idle",
+                want_english,
+                generation_before,
+                keep_enter: false,
+                keep_idle,
+            },
+        ))
+    }
+
+    /// 放棄這次非同步 idle；連線上遲到的回應留給下一個按鍵補讀。
+    pub fn idle_abandon(&mut self, ticket: &IdleTicket) {
+        if ticket.token == self.idle_token {
+            self.idle_token = self.idle_token.wrapping_add(1);
+            self.idle_request = None;
+            self.idle_ready = None;
+        }
     }
 
     /// 為游標所在片段重開候選。
@@ -2868,6 +3143,10 @@ mod tests {
         idle_empty: bool,
         /// 下一次 idle 成功回這個 preedit（驗證停頓轉換有套用）。
         idle_replace: Option<String>,
+        /// 下一次請求在送出前就失敗（模擬補讀遲到 idle 時對方關線）。
+        not_sent_once: bool,
+        /// 上一次失敗發生在送出之前；session 讀過就清掉。
+        not_sent_pending: bool,
         /// 下一次 Enter 回空的 State（模擬上游組字已被清掉）。
         enter_drops_composition: bool,
         /// toggle 清掉的注音，restore 時放回。
@@ -2896,6 +3175,8 @@ mod tests {
                 handoff_commit: None,
                 idle_empty: false,
                 idle_replace: None,
+                not_sent_once: false,
+                not_sent_pending: false,
                 enter_drops_composition: false,
                 cleared_keys: Vec::new(),
             }
@@ -2913,8 +3194,18 @@ mod tests {
     impl Transport for MockTransport {
         fn request(&mut self, request: &Value) -> Option<Value> {
             let mut st = self.state.lock().unwrap();
+            if st.not_sent_once {
+                st.not_sent_once = false;
+                st.not_sent_pending = true;
+                st.connected = false;
+                return None;
+            }
             st.requests.push(request.clone());
             (self.respond)(request, &mut st)
+        }
+        fn request_not_sent(&self) -> bool {
+            let mut st = self.state.lock().unwrap();
+            std::mem::take(&mut st.not_sent_pending)
         }
         fn connected(&self) -> bool {
             self.state.lock().unwrap().connected
@@ -3577,6 +3868,70 @@ mod tests {
         assert!(snap.ok, "失敗的 idle 要回可套用的目前畫面：{snap:?}");
         assert!(snap.composing(), "組字不能被清空：{snap:?}");
         assert_eq!(snap.text(), "你");
+    }
+
+    /// 非同步 idle：送出後狀態沒變才套用結果。
+    #[test]
+    fn async_idle_applies_when_state_is_unchanged() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).ok, "{k}");
+        }
+        st.lock().unwrap().idle_replace = Some("変換".to_string());
+        let ticket = s.idle_start().expect("連線還在，idle 要送得出去");
+        let IdleOutcome::Complete(snap) = s.idle_poll(&ticket) else {
+            panic!("mock 的回應已在手邊，第一次輪詢就要完成");
+        };
+        assert!(snap.ok && snap.composing(), "{snap:?}");
+        assert_eq!(snap.text(), "変換", "停頓後的轉換結果要生效");
+    }
+
+    /// 非同步 idle：送出後又按了鍵，遲到的結果一律丟棄。
+    #[test]
+    fn async_idle_reply_is_discarded_after_a_key() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).ok, "{k}");
+        }
+        st.lock().unwrap().idle_replace = Some("変換".to_string());
+        let ticket = s.idle_start().expect("idle 要送得出去");
+        let after = s.key("4");
+        assert!(after.ok, "{after:?}");
+        let text_after_key = after.text();
+        assert!(
+            matches!(s.idle_poll(&ticket), IdleOutcome::Stale),
+            "按鍵已改狀態，idle 結果不能覆蓋"
+        );
+        assert_eq!(
+            s.english_state.text(),
+            text_after_key,
+            "組字要保持按鍵後的結果"
+        );
+    }
+
+    /// 放棄的 idle 不能再被套用；遲到回應留給下一個按鍵補讀。
+    #[test]
+    fn abandoned_idle_is_stale() {
+        let (mut s, _st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).ok, "{k}");
+        }
+        let ticket = s.idle_start().expect("idle 要送得出去");
+        s.idle_abandon(&ticket);
+        assert!(matches!(s.idle_poll(&ticket), IdleOutcome::Stale));
+    }
+
+    /// 補讀遲到 idle 時對方關線：觸發的按鍵要在重連後重送，不能遺失。
+    #[test]
+    fn key_is_resent_after_drain_fails_before_send() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).ok, "{k}");
+        }
+        st.lock().unwrap().not_sent_once = true;
+        let snap = s.key("4");
+        assert!(snap.ok, "重連後重送要成功：{snap:?}");
+        assert_eq!(snap.text(), "su34", "觸發 drain 的按鍵不能遺失");
     }
 
     /// idle 逾時（引擎還活著只是慢）同樣不得清空組字。

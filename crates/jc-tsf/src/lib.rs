@@ -75,6 +75,7 @@ pub mod keys;
 pub mod langbar;
 #[cfg(windows)]
 pub mod msctf;
+pub(crate) mod pending;
 #[cfg(windows)]
 pub mod privacy;
 #[cfg(windows)]

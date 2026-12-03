@@ -36,6 +36,9 @@ const SETTLE_FOCUS_MS: u32 = 50;
 /// 計時，轉換時機仍由核心的停頓設定決定。
 const JA_LIVE_IDLE_TIMER: usize = 0x0c19;
 const JA_LIVE_IDLE_MS: u32 = 300;
+/// 非同步 idle 的輪詢計時器：每 tick 只讀管道裡已經到的位元組，不阻塞 UI。
+const JA_IDLE_POLL_TIMER: usize = 0x0c1a;
+const JA_IDLE_POLL_MS: u32 = 10;
 
 /// windows-rs 0.62 在 32-bit target 把 `SetWindowLongPtrW` alias 成 `SetWindowLongW`
 /// （收 `i32`），64-bit 才是真函式（收 `isize`）。這兩個 helper 把差異封在這裡，
@@ -130,10 +133,18 @@ impl CandidateWindow {
         }
     }
 
+    /// 開始輪詢非同步 idle 的回應；每次 tick 都不等待。
+    pub fn ja_live_idle_poll_later(&self) {
+        unsafe {
+            let _ = SetTimer(Some(self.hwnd), JA_IDLE_POLL_TIMER, JA_IDLE_POLL_MS, None);
+        }
+    }
+
     /// 取消ライブ変換的停頓：下一個按鍵、組字結束與 Deactivate 都用得到。
     pub fn cancel_ja_live_idle(&self) {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), JA_LIVE_IDLE_TIMER);
+            let _ = KillTimer(Some(self.hwnd), JA_IDLE_POLL_TIMER);
         }
     }
 }
@@ -171,6 +182,14 @@ unsafe extern "system" fn callback(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         let _ = crate::guarded("JaIdle", || {
             if let Some(service) = service_at(hwnd) {
                 service.ja_live_idle();
+            }
+            Ok(())
+        });
+        LRESULT(0)
+    } else if msg == WM_TIMER && wp.0 == JA_IDLE_POLL_TIMER {
+        let _ = crate::guarded("JaIdlePoll", || {
+            if let Some(service) = service_at(hwnd) {
+                service.ja_live_idle_poll();
             }
             Ok(())
         });

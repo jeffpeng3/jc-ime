@@ -62,7 +62,7 @@ use crate::langbar;
 use crate::log::{self, zdebug, zlog, zlog_always};
 use crate::privacy;
 use crate::route::{english_route, EnglishRoute};
-use crate::session::{Session, Snapshot};
+use crate::session::{IdleOutcome, IdleTicket, Session, Snapshot};
 use crate::ui::{self, UiCandidate, UiMessage};
 
 /// 按鍵路徑 debug log 用：vk 轉可讀字元（可列印 ASCII 才轉，其餘顯示 `-`）。
@@ -367,6 +367,8 @@ struct State {
     left_from: Option<ITfContext>,
     hotkey_tested: keys::Tested,
     key_tested: keys::Tested,
+    /// 已送出、還在等回應的非同步 idle；WM_TIMER 每 10ms 輪詢一次。
+    idle_ticket: Option<(IdleTicket, Instant)>,
 }
 
 /// 按鍵判斷的 helper 都放在 `State` 上（與 0c 相同）：呼叫端持有單一 `borrow_mut()`
@@ -495,6 +497,7 @@ impl TextService {
                 left_from: None,
                 hotkey_tested: keys::Tested::default(),
                 key_tested: keys::Tested::default(),
+                idle_ticket: None,
             }),
             applying: Cell::new(0),
             layout_missed: Cell::new(false),
@@ -1627,7 +1630,14 @@ impl TextService_Impl {
     /// 每字都多一次 IPC。候選窗開著（`navigating`／`shown`）或組字結束就取消。
     /// 300ms 沿用 `jc_core::ja::live::Config::idle_delay` 的預設值。
     fn schedule_ja_live_idle(&self, snapshot: &Snapshot) {
-        let st = self.state.borrow();
+        let Ok(mut st) = self.state.try_borrow_mut() else {
+            return;
+        };
+        // 按鍵已經處理完：之前送出的非同步 idle 結果一律作廢，停止輪詢。
+        // 遲到的回應由按鍵路徑的 drain 讀掉，不會錯位。
+        if let Some((ticket, _)) = st.idle_ticket.take() {
+            st.session.idle_abandon(&ticket);
+        }
         let Some(window) = st.callback.as_ref() else {
             return;
         };
@@ -1644,18 +1654,24 @@ impl TextService_Impl {
     }
 
     /// 取消排定的ライブ変換停頓；計時器在候選窗的訊息視窗上。
+    ///
+    /// 還在等回應的非同步 idle 一併作廢，否則下一次停頓會以為前一次還沒回來。
     fn cancel_ja_live_idle(&self) {
-        if let Ok(st) = self.state.try_borrow() {
+        if let Ok(mut st) = self.state.try_borrow_mut() {
+            if let Some((ticket, _)) = st.idle_ticket.take() {
+                st.session.idle_abandon(&ticket);
+            }
             if let Some(window) = st.callback.as_ref() {
                 window.cancel_ja_live_idle();
             }
         }
     }
 
-    /// 停頓計時器到期：送 `idle` 並用與按鍵相同的 `present` 套用結果。
+    /// 停頓計時器到期：把 `idle` 非同步送出去，UI 執行緒立刻返回。
     ///
-    /// 候選窗開著、已經離開組字或沒有焦點時不送。連不上時 `Session::idle`
-    /// 直接回空快照，不重試；下一次按鍵會重連。
+    /// 候選窗開著、已經離開組字或沒有焦點時不送。連不上時 `Session::idle_start`
+    /// 直接回 `None`，不重試；下一次按鍵會重連。回應由訊息視窗的輪詢計時器
+    /// 呼叫 [`Self::ja_live_idle_poll`] 收，結果在狀態變過時丟棄。
     pub(crate) fn ja_live_idle(&self) {
         let (composing, shown, english) = {
             let st = self.state.borrow();
@@ -1670,34 +1686,100 @@ impl TextService_Impl {
             );
             return;
         }
-        let Some(ctx) = self
+        if self
             .composition_context()
             .or_else(|| self.focused_context())
-        else {
+            .is_none()
+        {
             zdebug!("ja idle 略過：沒有組字 context");
             return;
-        };
-        let snapshot = match self.state.try_borrow_mut() {
+        }
+        let started = Instant::now();
+        let ticket = match self.state.try_borrow_mut() {
             Ok(mut st) => {
-                let connected = st.session.connected();
-                if connected {
-                    zdebug!("組字 idle 送出");
+                if st.idle_ticket.is_some() {
+                    return; // 前一次還在等
                 }
-                (st.session.idle(), connected)
+                st.session.idle_start()
             }
             Err(_) => return,
         };
-        if snapshot.1 {
-            zdebug!("{}", log::idle_reply_line(&snapshot.0.text()));
+        let Some(ticket) = ticket else {
+            return;
+        };
+        if let Ok(mut st) = self.state.try_borrow_mut() {
+            st.idle_ticket = Some((ticket, started));
+            if let Some(window) = st.callback.as_ref() {
+                window.ja_live_idle_poll_later();
+            }
         }
-        let snapshot = snapshot.0;
-        zlog!(
-            "ja idle 引擎回 ok={} composing={} preedit={}",
-            snapshot.ok,
-            snapshot.composing(),
-            snapshot.text()
-        );
-        self.present(Some(&ctx), &snapshot);
+    }
+
+    /// 輪詢非同步 idle：只讀管道裡已經到的位元組，不阻塞 UI 執行緒。
+    ///
+    /// 回應到達且組字狀態沒變才套用；等超過 [`crate::ipc_budget::IDLE_TIMEOUT_MS`]
+    /// 就停止輪詢，把遲到的回應留給下一個按鍵補讀。
+    pub(crate) fn ja_live_idle_poll(&self) {
+        let (ticket, started) = {
+            let Ok(st) = self.state.try_borrow() else {
+                return;
+            };
+            match st.idle_ticket.as_ref() {
+                Some((ticket, started)) => (*ticket, *started),
+                None => {
+                    if let Some(window) = st.callback.as_ref() {
+                        window.cancel_ja_live_idle();
+                    }
+                    return;
+                }
+            }
+        };
+        if started.elapsed() >= Duration::from_millis(crate::ipc_budget::IDLE_TIMEOUT_MS as u64) {
+            let Ok(mut st) = self.state.try_borrow_mut() else {
+                return;
+            };
+            st.idle_ticket = None;
+            if let Some(window) = st.callback.as_ref() {
+                window.cancel_ja_live_idle();
+            }
+            st.session.idle_abandon(&ticket);
+            zlog_always!("ja idle 等太久：停止輪詢，保留組字");
+            return;
+        }
+        let outcome = match self.state.try_borrow_mut() {
+            Ok(mut st) => st.session.idle_poll(&ticket),
+            Err(_) => return,
+        };
+        match outcome {
+            IdleOutcome::Pending => {} // 下一個 tick 再收
+            IdleOutcome::Complete(snapshot) => {
+                if let Ok(mut st) = self.state.try_borrow_mut() {
+                    st.idle_ticket = None;
+                    if let Some(window) = st.callback.as_ref() {
+                        window.cancel_ja_live_idle();
+                    }
+                }
+                zlog!(
+                    "ja idle 引擎回 ok={} composing={} preedit={}",
+                    snapshot.ok,
+                    snapshot.composing(),
+                    snapshot.text()
+                );
+                zlog!("{}", log::idle_reply_line(&snapshot.text()));
+                let ctx = self
+                    .composition_context()
+                    .or_else(|| self.focused_context());
+                self.present(ctx.as_ref(), &snapshot);
+            }
+            IdleOutcome::Stale | IdleOutcome::Lost => {
+                if let Ok(mut st) = self.state.try_borrow_mut() {
+                    st.idle_ticket = None;
+                    if let Some(window) = st.callback.as_ref() {
+                        window.cancel_ja_live_idle();
+                    }
+                }
+            }
+        }
     }
 
     /// 結束目前組字：commit（失焦、停用）或 cancel（應用程式自行終止組字）。
