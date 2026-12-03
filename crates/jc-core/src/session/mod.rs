@@ -1348,8 +1348,10 @@ impl Session {
         // 取走這個欄位最後一個按鍵留下的私密狀態；提交後歸零，不跨欄位殘留。
         let private = self.private;
         self.private = false;
-        let text = if let Some(text) = self.pending_commit.take() {
-            // `finalize_lane()` 已套過標點與中英空格，這裡只做輸出轉換。
+        let pending = self.pending_commit.take();
+        let from_pending = pending.is_some();
+        let text = if let Some(text) = pending {
+            // `stage_final_lane()` 已套過標點與中英空格，這裡只做輸出轉換。
             text
         } else if let Some(text) = self.commit_menu_choice() {
             text
@@ -1363,8 +1365,13 @@ impl Session {
             self.finalize(self.commit_text())
         };
         let text = self.output_text(text);
-        // 清狀態前先看這次的片段，日文轉換成漢字時才不會漏掉 grace。
-        let ja = self.grace_for_commit(&text);
+        // pending 路徑的 grace 已在清狀態前排進 `ja_lane_grace`；其餘路徑
+        // 仍看目前的片段，日文轉換成漢字時才不會漏掉。
+        let ja = if from_pending {
+            !text.is_empty() && (self.ja_lane_grace || self.committed_is_japanese(&text))
+        } else {
+            self.grace_for_commit(&text)
+        };
         self.clear_composition();
         self.ja_lane_grace = ja;
         self.remember_committed(&text);
@@ -1748,16 +1755,6 @@ impl Session {
 
     /// 目前的完整快照。
     pub fn snapshot(&self) -> Snapshot {
-        // 待提交結果代表這一鍵已決定送出，組字不再對外顯示；commit 取走前
-        // 的快照要和已清空組字的路徑完全相同。
-        if self.pending_commit.is_some() {
-            let layout = self.candidate_layout();
-            return Snapshot {
-                rows: layout.rows(),
-                columns: layout.columns(),
-                ..Snapshot::empty()
-            };
-        }
         let preedit = self.composed_text();
         let byte = self.cursor_byte();
         let segments = self.segments();

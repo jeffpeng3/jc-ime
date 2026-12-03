@@ -1750,7 +1750,7 @@ impl Session {
             // 決定，直接送出整段。其他動作一律交給同一個 `apply()`。
             if action.kind == ApplyKind::Replace && self.highlighted_choice_is_current_literal() {
                 if action.skip_when_current_literal {
-                    self.finalize_lane();
+                    self.stage_final_lane();
                 } else {
                     self.close_mixed_choice_window();
                 }
@@ -1761,22 +1761,32 @@ impl Session {
                 return;
             }
         }
-        self.finalize_lane();
+        self.stage_final_lane();
     }
 
     /// 沒有要先套用的候選時，把整段組字收成待提交字串。
     ///
-    /// 這裡只產生 pending；`output_text`、grace 與清狀態都由
-    /// [`Session::commit`] 一次處理。
-    fn finalize_lane(&mut self) {
+    /// 這裡只產生字串，不碰 pending、grace 或組字狀態。
+    fn finalize_lane(&mut self) -> String {
         if !self.in_zh_lane() && !self.in_ja_lane() {
             self.ascii.flush();
             self.trim_mixed_candidate_space();
         }
         self.remember_selection();
         self.learn_composition();
-        let text = self.finalize(self.commit_text());
+        self.finalize(self.commit_text())
+    }
+
+    /// 把 `finalize_lane()` 的結果排進待提交區，並關閉這次組字。
+    ///
+    /// grace 必須在清狀態前算，日文轉換成漢字時才不會漏掉；`commit()` 只
+    /// 負責取走 pending 並送出。
+    fn stage_final_lane(&mut self) {
+        let text = self.finalize_lane();
+        let ja = self.grace_for_commit(&text);
         self.pending_commit = Some(text);
+        self.clear_composition();
+        self.ja_lane_grace = ja;
     }
 
     /// 這次 Enter 要套用的候選動作；沒有候選窗時回 `None`。
