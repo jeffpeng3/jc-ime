@@ -1,20 +1,19 @@
-//! 錯誤型別。
+//! 共用推論層的錯誤型別。
 //!
-//! 模型缺席不是錯誤：那由模型集合的 `Unavailable` 表示。這裡只涵蓋設定檔
-//! 損壞、I/O 失敗與推論失敗。
+//! 模型缺席不是錯誤，由呼叫端表示。這裡只涵蓋 I/O、格式解析與推論失敗。
 
-/// 模型推論層的錯誤。
+/// 共用推論層的錯誤。
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
     /// 讀寫檔案失敗。
     #[error("I/O 失敗：{0}")]
     Io(#[from] std::io::Error),
-    /// manifest.json 不是合法 JSON 或違反格式契約。
-    #[error("模型 manifest 錯誤：{0}")]
-    Manifest(String),
-    /// vocab.json 不是合法 JSON 或違反格式契約。
-    #[error("tokenizer 錯誤：{0}")]
-    Tokenizer(String),
+    /// 設定或格式違反契約。
+    #[error("格式錯誤：{0}")]
+    Format(String),
+    /// 內容解析失敗。
+    #[error("解析錯誤：{0}")]
+    Parse(String),
     /// 推論輸入或輸出違反契約
     /// （候選數過多、分數長度不符、分數不是有限值）。
     #[error("推論失敗：{0}")]
@@ -25,16 +24,16 @@ pub enum ModelError {
 }
 
 impl ModelError {
-    /// 建立 manifest 錯誤。
-    pub fn manifest(msg: impl Into<String>) -> Self {
-        Self::Manifest(msg.into())
+    /// 建立格式錯誤。
+    pub fn format(msg: impl Into<String>) -> Self {
+        Self::Format(msg.into())
     }
 
-    /// 建立 tokenizer 錯誤。
-    pub fn tokenizer(msg: impl Into<String>) -> Self {
-        Self::Tokenizer(msg.into())
+    /// 建立解析錯誤。
+    pub fn parse(msg: impl Into<String>) -> Self {
+        Self::Parse(msg.into())
     }
 }
 
-/// 模型推論層的結果別名。
+/// 共用推論層的結果別名。
 pub type Result<T> = std::result::Result<T, ModelError>;

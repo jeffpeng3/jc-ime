@@ -302,7 +302,7 @@ impl Kind {
 ///
 /// [`Dictionary`] 與 [`English`] 都符合這個介面，可以直接傳給 [`classify`]
 /// 與 [`scan`]。
-pub trait Lookup {
+pub trait WordLookup {
     /// 回報 `text` 是否為認得的英文詞（不分大小寫）。
     fn has(&self, text: &str) -> bool;
 }
@@ -321,7 +321,7 @@ pub struct Token {
 }
 
 /// 判斷一段文字在混合輸入裡的種類；`lookup` 可以是 `None`。
-pub fn classify(text: &str, lookup: Option<&dyn Lookup>) -> Kind {
+pub fn classify(text: &str, lookup: Option<&dyn WordLookup>) -> Kind {
     let text = trim_token_right(text);
     if text.is_empty() {
         return Kind::Other;
@@ -360,7 +360,7 @@ pub fn classify(text: &str, lookup: Option<&dyn Lookup>) -> Kind {
 /// 空白會被跳過；英數詞尾端不屬於詞的標點會切成 [`Kind::Other`]，因此
 /// `hello.` 會得到 `hello` 與句點兩段。網址、email 與識別字的內部標點保留
 /// 在同一段。
-pub fn scan(text: &str, lookup: Option<&dyn Lookup>) -> Vec<Token> {
+pub fn scan(text: &str, lookup: Option<&dyn WordLookup>) -> Vec<Token> {
     let mut tokens = Vec::new();
     let mut i = 0usize;
     while i < text.len() {
@@ -1254,7 +1254,7 @@ impl Dictionary {
     }
 }
 
-impl Lookup for Dictionary {
+impl WordLookup for Dictionary {
     fn has(&self, text: &str) -> bool {
         self.has(text)
     }
@@ -1731,7 +1731,7 @@ pub fn default_english() -> &'static English {
     ENGLISH.get_or_init(|| English::new(None))
 }
 
-impl Lookup for English {
+impl WordLookup for English {
     fn has(&self, text: &str) -> bool {
         self.has(text)
     }
@@ -1803,8 +1803,8 @@ pub fn literal_for(raw: &str, _cfg: &Config, english: Option<&English>) -> bool 
     if has_fullwidth_alnum(raw) || has_ascii_upper(raw) {
         return true;
     }
-    let lookup: &dyn Lookup = english
-        .map(|e| e as &dyn Lookup)
+    let lookup: &dyn WordLookup = english
+        .map(|e| e as &dyn WordLookup)
         .unwrap_or_else(|| default_english());
     match classify(raw, Some(lookup)) {
         Kind::Url | Kind::Email | Kind::Identifier | Kind::FullWidthAlnum | Kind::Number => {
@@ -2006,7 +2006,7 @@ impl<'a> Router<'a> {
     }
 
     /// 查詢層：指定的英文查詢層，否則用系統詞表（載不到時是內建原型）。
-    fn lookup(&self) -> &dyn Lookup {
+    fn lookup(&self) -> &dyn WordLookup {
         match self.english {
             Some(e) => e,
             None => default_english(),
@@ -2153,7 +2153,7 @@ impl<'a> Router<'a> {
 
     fn plan(&self, input: &str) -> Vec<Plan> {
         let cfg = self.config.normalized();
-        let lookup: &dyn Lookup = self.lookup();
+        let lookup: &dyn WordLookup = self.lookup();
         let adapter = crate::mixed_latin::LexiconAdapter {
             zh: self.zh.as_ref().map(|route| route.lexicon),
             english: Some(self.english()),
@@ -2210,7 +2210,7 @@ fn convert_zh_group(
 /// 唯一的管線：tokenize（R1、R2、R3）→ 每個 run 的 DP（R4）→ 後處理（R5）。
 pub(crate) fn plan_input(
     input: &str,
-    lookup: &dyn Lookup,
+    lookup: &dyn WordLookup,
     cfg: &Config,
     split_lex: Option<&dyn crate::mixed_latin::SplitLexicon>,
 ) -> Vec<Plan> {
@@ -2332,7 +2332,7 @@ pub struct PlanView {
 /// 跑一次管線並留下三個階段。
 pub fn explain(
     input: &str,
-    lookup: &dyn Lookup,
+    lookup: &dyn WordLookup,
     cfg: &Config,
     split_lex: Option<&dyn crate::mixed_latin::SplitLexicon>,
 ) -> Explain {
@@ -2504,7 +2504,7 @@ fn zhuyin_syllables(text: &str) -> Vec<String> {
 
 fn build_atoms(
     input: &str,
-    lookup: &dyn Lookup,
+    lookup: &dyn WordLookup,
     cfg: &Config,
     split_lex: Option<&dyn crate::mixed_latin::SplitLexicon>,
     mut trace: Option<&mut Explain>,
@@ -2681,7 +2681,7 @@ fn push_token_run(
     run: &str,
     offset: usize,
     next: &str,
-    lookup: &dyn Lookup,
+    lookup: &dyn WordLookup,
     cfg: &Config,
     split_lex: Option<&dyn crate::mixed_latin::SplitLexicon>,
     last_lang: &mut Option<crate::mixed_latin::SplitLang>,
@@ -2715,7 +2715,7 @@ fn push_run_text(
     atoms: &mut Vec<Atom>,
     text: &str,
     offset: usize,
-    lookup: &dyn Lookup,
+    lookup: &dyn WordLookup,
     cfg: &Config,
     split_lex: Option<&dyn crate::mixed_latin::SplitLexicon>,
     last_lang: &mut Option<crate::mixed_latin::SplitLang>,
@@ -2971,7 +2971,7 @@ fn push_latin_segment(
     atoms: &mut Vec<Atom>,
     core: &str,
     offset: usize,
-    lookup: &dyn Lookup,
+    lookup: &dyn WordLookup,
     cfg: &Config,
     split_lex: Option<&dyn crate::mixed_latin::SplitLexicon>,
     last_lang: &mut Option<crate::mixed_latin::SplitLang>,
@@ -3005,7 +3005,7 @@ fn push_literal_piece(
     atoms: &mut Vec<Atom>,
     core: &str,
     offset: usize,
-    lookup: &dyn Lookup,
+    lookup: &dyn WordLookup,
     cfg: &Config,
     last_lang: &mut Option<crate::mixed_latin::SplitLang>,
 ) -> bool {
@@ -3086,7 +3086,7 @@ fn latin_literal_atom(start: usize, end: usize, text: &str) -> Atom {
 }
 
 /// 整段英數詞能不能當成一個完整的かな讀音。
-fn latin_piece(core: &str, lookup: &dyn Lookup, cfg: &Config) -> Option<(String, bool)> {
+fn latin_piece(core: &str, lookup: &dyn WordLookup, cfg: &Config) -> Option<(String, bool)> {
     if has_fullwidth_alnum(core) || has_ascii_upper(core) || !is_plain_ascii_lower(core) {
         return None;
     }
@@ -3104,7 +3104,7 @@ fn latin_piece(core: &str, lookup: &dyn Lookup, cfg: &Config) -> Option<(String,
 ///
 /// 後綴必須從英數字開始，而且本身還不該是完整的かな；多個合法切點取後綴
 /// 最像英數段開頭者，分數相同時取較長的かな前綴。
-fn split_kana_prefix(core: &str, lookup: &dyn Lookup, cfg: &Config) -> Option<(usize, String)> {
+fn split_kana_prefix(core: &str, lookup: &dyn WordLookup, cfg: &Config) -> Option<(usize, String)> {
     if has_fullwidth_alnum(core) {
         return None;
     }
@@ -3153,7 +3153,7 @@ fn split_kana_prefix(core: &str, lookup: &dyn Lookup, cfg: &Config) -> Option<(u
 }
 
 /// 後綴有多像一個英數段的開頭。
-fn split_score(suffix: &str, lookup: &dyn Lookup, cfg: &Config) -> i32 {
+fn split_score(suffix: &str, lookup: &dyn WordLookup, cfg: &Config) -> i32 {
     let Some(first) = suffix.chars().next() else {
         return 0;
     };
@@ -3187,7 +3187,7 @@ fn split_score(suffix: &str, lookup: &dyn Lookup, cfg: &Config) -> i32 {
 
 /// 英文詞判定：A（切分器的
 /// [`crate::mixed_latin::SplitLexicon`]）與 B（路由）共用這一個函式。
-pub fn is_english_word(text: &str, lookup: &dyn Lookup, _cfg: &Config) -> bool {
+pub fn is_english_word(text: &str, lookup: &dyn WordLookup, _cfg: &Config) -> bool {
     lookup.has(text)
 }
 
@@ -3455,7 +3455,7 @@ mod tests {
         ];
         for &(text, want) in cases {
             assert_eq!(
-                classify(text, Some(&e as &dyn Lookup)),
+                classify(text, Some(&e as &dyn WordLookup)),
                 want,
                 "classify({text:?})"
             );
@@ -3541,7 +3541,7 @@ mod tests {
     fn test_scan() {
         let e = english();
         let text = "今日はhello. APIとpython3の話。";
-        let tokens = scan(text, Some(&e as &dyn Lookup));
+        let tokens = scan(text, Some(&e as &dyn WordLookup));
         let mut got = Vec::new();
         for tok in &tokens {
             assert_eq!(&text[tok.start..tok.end], tok.text, "token offset 不一致");
@@ -3564,7 +3564,7 @@ mod tests {
     fn test_scan_url_and_email_boundaries() {
         let e = english();
         let text = "URLはhttps://example.com/a?b=1です。mailはfoo@example.com, まで。";
-        let tokens = scan(text, Some(&e as &dyn Lookup));
+        let tokens = scan(text, Some(&e as &dyn WordLookup));
         let kinds: HashMap<&str, Kind> = tokens.iter().map(|t| (t.text.as_str(), t.kind)).collect();
         assert_eq!(kinds.get("https://example.com/a?b=1"), Some(&Kind::Url));
         assert_eq!(kinds.get("foo@example.com"), Some(&Kind::Email));

@@ -153,17 +153,17 @@ impl Reranker {
 }
 
 fn validate(spec: &ModelSpec) -> Result<()> {
-    validate_layout(spec).map_err(ModelError::Manifest)?;
+    validate_layout(spec).map_err(ModelError::Format)?;
     let timeout = spec.timeout();
     if timeout.is_zero() || timeout > MAX_TIMEOUT {
-        return Err(ModelError::Manifest(format!(
+        return Err(ModelError::Format(format!(
             "timeout 必須落在 1..={} ms，實際為 {} ms",
             MAX_TIMEOUT.as_millis(),
             timeout.as_millis()
         )));
     }
     if spec.threads() > MAX_THREADS {
-        return Err(ModelError::Manifest(format!(
+        return Err(ModelError::Format(format!(
             "threads 最多 {MAX_THREADS}，實際為 {}",
             spec.threads()
         )));

@@ -53,7 +53,7 @@ pub fn run(
         english: Some(&english),
         config: config.clone(),
     };
-    let lookup: &dyn mixed::Lookup = &english;
+    let lookup: &dyn mixed::WordLookup = &english;
 
     let opts = Options::default();
     let mut reports = Vec::new();

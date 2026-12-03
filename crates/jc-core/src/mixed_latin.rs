@@ -217,7 +217,7 @@ impl SplitLexicon for LexiconAdapter<'_> {
         let Some(english) = self.english else {
             return false;
         };
-        let lookup: &dyn crate::mixed::Lookup = english;
+        let lookup: &dyn crate::mixed::WordLookup = english;
         crate::mixed::is_english_word(text, lookup, &self.config)
     }
 

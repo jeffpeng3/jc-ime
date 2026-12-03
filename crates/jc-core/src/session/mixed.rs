@@ -884,7 +884,7 @@ impl AsciiInput {
         let cfg = crate::mixed::Config::default();
         let plans = crate::mixed::plan_input(
             text,
-            english as &dyn crate::mixed::Lookup,
+            english as &dyn crate::mixed::WordLookup,
             &cfg,
             Some(&adapter),
         );
@@ -3493,7 +3493,7 @@ impl Session {
             ..Default::default()
         };
         let cfg = crate::mixed::Config::default();
-        let lookup = english as &dyn crate::mixed::Lookup;
+        let lookup = english as &dyn crate::mixed::WordLookup;
         let split_lex = &adapter as &dyn crate::mixed_latin::SplitLexicon;
 
         // 長字面 run 一律只規劃尾巴；短組字維持原本的完整規劃。
@@ -3570,7 +3570,7 @@ impl Session {
     fn completed_zh_prefix_plans(
         &self,
         text: &str,
-        lookup: &dyn crate::mixed::Lookup,
+        lookup: &dyn crate::mixed::WordLookup,
         cfg: &crate::mixed::Config,
         split_lex: &dyn crate::mixed_latin::SplitLexicon,
     ) -> Option<(usize, Vec<crate::mixed::Plan>)> {
@@ -3611,7 +3611,7 @@ impl Session {
         &self,
         text: &str,
         tail_start: usize,
-        lookup: &dyn crate::mixed::Lookup,
+        lookup: &dyn crate::mixed::WordLookup,
         cfg: &crate::mixed::Config,
         split_lex: &dyn crate::mixed_latin::SplitLexicon,
     ) -> Vec<crate::mixed::Plan> {
@@ -3638,7 +3638,7 @@ impl Session {
         text: &str,
         chain_start: usize,
         chain_end: usize,
-        lookup: &dyn crate::mixed::Lookup,
+        lookup: &dyn crate::mixed::WordLookup,
         cfg: &crate::mixed::Config,
         split_lex: &dyn crate::mixed_latin::SplitLexicon,
     ) -> Vec<crate::mixed::Plan> {

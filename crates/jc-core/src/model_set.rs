@@ -143,7 +143,7 @@ impl ModelSet {
     /// 讀取模型集合目錄。
     ///
     /// 目錄或 `manifest.json` 缺席時回傳全部 `Unavailable` 的集合，
-    /// 不視為錯誤；manifest 損壞才回傳 [`ModelError::Manifest`]。
+    /// 不視為錯誤；manifest 損壞才回傳 [`ModelError::Format`]。
     ///
     /// manifest 可能由較新或較舊的版本寫入，含有不支援的角色。`drop-punct`
     /// 移除的 [`Role::is_legacy_role`] 條目直接跳過且不印警告；其他不認得的
@@ -155,10 +155,10 @@ impl ModelSet {
         match fs::read(&path) {
             Ok(raw) => {
                 let m: SetManifest = serde_json::from_slice(&raw)
-                    .map_err(|e| ModelError::manifest(format!("{}：{e}", path.display())))?;
+                    .map_err(|e| ModelError::format(format!("{}：{e}", path.display())))?;
                 if let Some(schema) = &m.schema {
                     if schema != SET_SCHEMA {
-                        return Err(ModelError::manifest(format!(
+                        return Err(ModelError::format(format!(
                             "schema 應為 {SET_SCHEMA}，實際為 {schema}"
                         )));
                     }
@@ -404,7 +404,7 @@ mod tests {
     fn malformed_manifest_is_an_error() {
         let dir = tempdir("bad");
         fs::write(dir.join("manifest.json"), b"not json").unwrap();
-        assert!(matches!(ModelSet::load(&dir), Err(ModelError::Manifest(_))));
+        assert!(matches!(ModelSet::load(&dir), Err(ModelError::Format(_))));
         fs::remove_dir_all(&dir).unwrap();
     }
 

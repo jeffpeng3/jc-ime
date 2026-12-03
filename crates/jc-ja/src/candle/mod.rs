@@ -278,7 +278,7 @@ impl<L: LinearOp> Layer<L> {
         config: &CandleConfig,
     ) -> Result<Tensor> {
         let (batch, seq, _) = hidden.dims3().map_err(inference)?;
-        let head_dim = config.head_dim().map_err(ModelError::Manifest)?;
+        let head_dim = config.head_dim().map_err(ModelError::Format)?;
         let normed = layer_norm(hidden, &self.norm1_weight, &self.norm1_bias, LAYER_NORM_EPS)
             .map_err(inference)?;
         let projected = self.attn_in.apply(&normed)?;
@@ -415,7 +415,7 @@ impl CandleReranker {
     /// 從 safetensors 載入權重。
     pub fn load(weights: &Path, spec: &ModelSpec) -> Result<Self> {
         let config = CandleConfig::for_spec(spec);
-        let positions = position_ids(spec).map_err(ModelError::Manifest)?;
+        let positions = position_ids(spec).map_err(ModelError::Format)?;
         let device = Device::Cpu;
         // SAFETY: 權重檔在行程生命週期內不會被改寫；mmap 只讀取。
         let vb = unsafe {

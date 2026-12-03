@@ -91,8 +91,8 @@ pub fn inference(err: candle_core::Error) -> ModelError {
 
 /// 載入 safetensors 權重，回傳裝置與 [`VarBuilder`]。
 ///
-/// 供注音選字模型使用：它與 encoder 共用同一份權重檔載入邏輯，但分類頭與
-/// embedding 的綁定方式不同，所以只共用這一步。
+/// 供 forward 實作共用權重檔載入；分類頭與 embedding 的綁定方式由各語言
+/// crate 決定，所以只共用這一步。
 pub fn load_weights(weights: &Path) -> Result<(Device, VarBuilder<'static>)> {
     // VarBuilder 內含 mmap 的 tensor 資料，與 `weights` 的 lifetime 無關；
     // 這裡延長成 'static 讓呼叫端能把 encoder 與分類頭一起載入。

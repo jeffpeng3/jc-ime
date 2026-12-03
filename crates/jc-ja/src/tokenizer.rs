@@ -90,8 +90,7 @@ impl Tokenizer {
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let raw = fs::read(path)?;
-        Self::from_bytes(&raw)
-            .map_err(|e| ModelError::tokenizer(format!("{}：{e}", path.display())))
+        Self::from_bytes(&raw).map_err(|e| ModelError::parse(format!("{}：{e}", path.display())))
     }
 
     /// 從檔案內容載入，自動判斷格式。
@@ -100,7 +99,7 @@ impl Tokenizer {
         match head {
             Some(b'{') => Self::from_json(raw),
             Some(_) => Self::from_spm_bytes(raw),
-            None => Err(ModelError::tokenizer("tokenizer 檔是空的")),
+            None => Err(ModelError::parse("tokenizer 檔是空的")),
         }
     }
 
@@ -151,20 +150,20 @@ impl Tokenizer {
     /// 從 `vocab.json` 載入，使用最長前綴匹配。
     pub fn from_json(raw: &[u8]) -> Result<Self> {
         let v: RawVocab = serde_json::from_slice(raw)
-            .map_err(|e| ModelError::tokenizer(format!("JSON 解析失敗：{e}")))?;
+            .map_err(|e| ModelError::parse(format!("JSON 解析失敗：{e}")))?;
         if let Some(format) = &v.format {
             if format != VOCAB_SCHEMA {
-                return Err(ModelError::tokenizer(format!(
+                return Err(ModelError::parse(format!(
                     "格式應為 {VOCAB_SCHEMA}，實際為 {format}"
                 )));
             }
         }
         if v.id_to_piece.is_empty() {
-            return Err(ModelError::tokenizer("id_to_piece 是空的"));
+            return Err(ModelError::parse("id_to_piece 是空的"));
         }
         if let Some(size) = v.vocab_size {
             if size != v.id_to_piece.len() {
-                return Err(ModelError::tokenizer(format!(
+                return Err(ModelError::parse(format!(
                     "vocab_size 為 {size}，但 id_to_piece 有 {}",
                     v.id_to_piece.len()
                 )));
@@ -182,7 +181,7 @@ impl Tokenizer {
             ("pad", pad_id),
         ] {
             if id as usize >= n {
-                return Err(ModelError::tokenizer(format!(
+                return Err(ModelError::parse(format!(
                     "special token {name} 的 id {id} 超出詞表"
                 )));
             }
@@ -774,7 +773,7 @@ mod tests {
     fn bad_schema_is_rejected() {
         let raw = br#"{"format":"something-else","id_to_piece":["<pad>"]}"#;
         match Tokenizer::from_json(raw) {
-            Err(ModelError::Tokenizer(msg)) => assert!(msg.contains("0c.sentencepiece.vocab/1")),
+            Err(ModelError::Parse(msg)) => assert!(msg.contains("0c.sentencepiece.vocab/1")),
             other => panic!("未預期結果：{other:?}"),
         }
     }
@@ -784,7 +783,7 @@ mod tests {
         let raw = br#"{"format":"0c.sentencepiece.vocab/1","vocab_size":5,
             "id_to_piece":["<pad>","<unk>","<s>","</s>"]}"#;
         match Tokenizer::from_json(raw) {
-            Err(ModelError::Tokenizer(msg)) => assert!(msg.contains("vocab_size"), "{msg}"),
+            Err(ModelError::Parse(msg)) => assert!(msg.contains("vocab_size"), "{msg}"),
             other => panic!("未預期結果：{other:?}"),
         }
     }
@@ -802,7 +801,7 @@ mod tests {
         assert!(t.byte_fallback());
         assert!(matches!(
             Tokenizer::from_bytes(b""),
-            Err(ModelError::Tokenizer(_))
+            Err(ModelError::Parse(_))
         ));
     }
 

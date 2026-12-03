@@ -109,7 +109,7 @@ impl Jinen {
 
         let model = ModelWeights::from_gguf(content, &mut file, &device).map_err(candle_err)?;
         let tokenizer = Tokenizer::from_file(tokenizer_path)
-            .map_err(|err| ModelError::Tokenizer(format!("{}：{err}", tokenizer_path.display())))?;
+            .map_err(|err| ModelError::Parse(format!("{}：{err}", tokenizer_path.display())))?;
         Ok(Self {
             model,
             tokenizer,
@@ -202,7 +202,7 @@ impl Jinen {
         let text = self
             .tokenizer
             .decode(&generated, true)
-            .map_err(|err| ModelError::Tokenizer(format!("decode：{err}")))?;
+            .map_err(|err| ModelError::Parse(format!("decode：{err}")))?;
         Ok((
             Generation {
                 text,
@@ -219,7 +219,7 @@ impl Jinen {
         let encoding = self
             .tokenizer
             .encode(prompt, false)
-            .map_err(|err| ModelError::Tokenizer(format!("encode：{err}")))?;
+            .map_err(|err| ModelError::Parse(format!("encode：{err}")))?;
         let mut ids = Vec::with_capacity(encoding.len() + 1);
         ids.push(self.bos_id);
         ids.extend_from_slice(encoding.get_ids());
@@ -230,7 +230,7 @@ impl Jinen {
     pub fn decode(&self, ids: &[u32]) -> Result<String> {
         self.tokenizer
             .decode(ids, true)
-            .map_err(|err| ModelError::Tokenizer(format!("decode：{err}")))
+            .map_err(|err| ModelError::Parse(format!("decode：{err}")))
     }
 }
 

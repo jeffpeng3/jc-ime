@@ -1,8 +1,7 @@
-//! 共用推論 primitive：不知道語言、角色或模型集合。
+//! 共用推論 primitive：不含語言專屬的模型或 forward。
 //!
 //! 提供 candle 的 linear／lookup 介面、張量 helper、GGUF 量化格式與匯出
-//! 報告型別。日文 reranker、注音選字與 Jinen 各自在自己的語言 crate 組
-//! forward。
+//! 報告型別。各語言 crate 在自己的 forward 組裝模型。
 
 pub mod candle;
 pub mod error;

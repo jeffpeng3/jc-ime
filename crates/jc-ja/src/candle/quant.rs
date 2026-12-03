@@ -227,7 +227,7 @@ impl QuantReranker {
     /// 邊界，量化區塊以列為單位，切開不影響數值。
     pub fn load(weights: &Path, spec: &ModelSpec) -> Result<Self> {
         let config = CandleConfig::for_spec(spec);
-        let positions = position_ids(spec).map_err(ModelError::Manifest)?;
+        let positions = position_ids(spec).map_err(ModelError::Format)?;
         let device = Device::Cpu;
         let mut file = File::open(weights)?;
         let content = gguf_file::Content::read(&mut file).map_err(inference)?;

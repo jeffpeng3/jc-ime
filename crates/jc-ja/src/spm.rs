@@ -284,15 +284,15 @@ impl Model {
     /// 解析 `.model` 檔的內容。
     pub fn parse(raw: &[u8]) -> Result<Self> {
         let proto = ModelProto::decode(raw)
-            .map_err(|e| ModelError::tokenizer(format!("SentencePiece protobuf 解析失敗：{e}")))?;
+            .map_err(|e| ModelError::parse(format!("SentencePiece protobuf 解析失敗：{e}")))?;
         if proto.pieces.is_empty() {
-            return Err(ModelError::tokenizer("SentencePiece 模型的 piece 表是空的"));
+            return Err(ModelError::parse("SentencePiece 模型的 piece 表是空的"));
         }
         let trainer = proto.trainer_spec.clone().unwrap_or_default();
         // 只支援 unigram；BPE、WORD、CHAR 的分數語意不同，硬編會錯。
         if let Some(kind) = trainer.model_type {
             if kind != 1 {
-                return Err(ModelError::tokenizer(format!(
+                return Err(ModelError::parse(format!(
                     "只支援 unigram 模型，這個模型的 model_type 是 {kind}"
                 )));
             }
@@ -300,7 +300,7 @@ impl Model {
         let normalizer = Normalizer::from_spec(proto.normalizer_spec.as_ref());
         if let Some(spec) = proto.normalizer_spec.as_ref() {
             if !spec.precompiled_charsmap.is_empty() && !normalizer.nfkc {
-                return Err(ModelError::tokenizer(format!(
+                return Err(ModelError::parse(format!(
                     "不支援 precompiled charsmap（正規化規則 {}）",
                     normalizer.rule
                 )));
@@ -732,7 +732,7 @@ mod tests {
         let mut buf = Vec::new();
         spec.encode(&mut buf).unwrap();
         match Model::parse(&buf) {
-            Err(ModelError::Tokenizer(msg)) => assert!(msg.contains("unigram"), "{msg}"),
+            Err(ModelError::Parse(msg)) => assert!(msg.contains("unigram"), "{msg}"),
             other => panic!("未預期結果：{other:?}"),
         }
     }
@@ -747,7 +747,7 @@ mod tests {
         let mut buf = Vec::new();
         spec.encode(&mut buf).unwrap();
         match Model::parse(&buf) {
-            Err(ModelError::Tokenizer(msg)) => assert!(msg.contains("charsmap"), "{msg}"),
+            Err(ModelError::Parse(msg)) => assert!(msg.contains("charsmap"), "{msg}"),
             other => panic!("未預期結果：{other:?}"),
         }
     }
