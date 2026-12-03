@@ -43,7 +43,9 @@ use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use crate::ipc_budget::{self, request_budget_ms, KEY_TIMEOUT_MS};
 use crate::ipc_retry::{self, Step};
 use crate::log::{zlog, zlog_always};
-use crate::pending::{drain_pending, exchange, poll_frame, Exchange, FrameIo, PendingIdle, Polled};
+use crate::pending::{
+    drain_pending, exchange, poll_response, Exchange, FrameIo, PendingIdle, Polled,
+};
 /// 由 workspace 的別名匯入，避免 ipc 依賴 service。
 use crate::session::IdlePoll;
 
@@ -310,8 +312,12 @@ impl Client {
         let ok = unsafe { PeekNamedPipe(h, None, 0, None, Some(&mut available), None) }.is_ok();
         if !ok {
             self.expect_restart(); // 引擎關掉了連線：多半正在重啟（#216）
+            self.close();
+            return false;
         }
-        if !ok || available != 0 {
+        // 有還在等回應的請求時，管道裡有資料是正常的（遲到的 idle／按鍵
+        // 回應），不能當成訊框錯位而斷線。
+        if available != 0 && !self.pending_idle.active() {
             self.close();
             return false;
         }
@@ -515,8 +521,8 @@ impl Client {
 
     /// 非同步 idle：只把請求寫出去就返回，回應由 [`Client::poll_idle`] 收。
     ///
-    /// UI 執行緒不必等引擎算完，按鍵手感不受停頓重繪影響。還沒讀完的上一個
-    /// idle 回應先用按鍵預算補讀；補讀不到就關線，這次 idle 直接放棄。
+    /// UI 執行緒不必等引擎算完，按鍵手感不受停頓重繪影響。管線裡已經到齊的
+    /// 舊回應先讀掉；還沒到的直接排在自己的回應前面，之後讀按鍵答案時跳過。
     pub fn send_idle(&mut self, envelope: &Value) -> bool {
         self.request_not_sent = false;
         if !self.connect() {
@@ -526,10 +532,8 @@ impl Client {
             return false;
         };
         if self.pending_idle.active() {
-            let deadline = Instant::now() + Duration::from_millis(KEY_TIMEOUT_MS as u64);
-            let peer_alive = || !peer_closed(h);
             let mut io = PipeIo(h);
-            if !drain_pending(&mut io, &mut self.pending_idle, deadline, &peer_alive) {
+            if !drain_pending(&mut io, &mut self.pending_idle) {
                 self.failure_peer_closed = false;
                 self.close();
                 return false;
@@ -563,7 +567,7 @@ impl Client {
             return IdlePoll::Gone;
         };
         let mut io = PipeIo(h);
-        match poll_frame(&mut io, &mut self.pending_idle) {
+        match poll_response(&mut io, &mut self.pending_idle) {
             Polled::Pending => IdlePoll::Pending,
             Polled::Closed => {
                 self.failure_peer_closed = self.peer_closed();
@@ -611,14 +615,11 @@ impl Client {
         let op = envelope["op"].as_str().unwrap_or("?").to_string();
         let started = Instant::now();
         let deadline = started + Duration::from_millis(budget as u64);
-        // idle 只用一個按鍵預算補讀遲到回應，不把停頓重繪的 2 秒帶進按鍵。
-        let drain_deadline = started + Duration::from_millis(KEY_TIMEOUT_MS as u64);
         let peer_alive = || !peer_closed(h);
         let mut io = PipeIo(h);
-        // 上一個 idle 的回應若遲到，先讀掉；讀不到才放棄這條連線。
-        if self.pending_idle.active()
-            && !drain_pending(&mut io, &mut self.pending_idle, drain_deadline, &peer_alive)
-        {
+        // 上一個 idle 的回應若已經到了，先讀掉；還沒到的話不等待，直接送
+        // 這個請求，讓按鍵預算用在按鍵自己的答案上。
+        if self.pending_idle.active() && !drain_pending(&mut io, &mut self.pending_idle) {
             self.failure_peer_closed = false;
             // 連新請求都還沒寫出去：呼叫端可以安全地在重連後重送同一個按鍵。
             self.request_not_sent = true;

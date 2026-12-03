@@ -1199,6 +1199,7 @@ struct ApplyReply<'a> {
     generation_before: u32,
     keep_enter: bool,
     keep_idle: bool,
+    keep_composition: bool,
 }
 
 /// 一個輸入欄位在 server 上的 session：請求、重連後的重播、快照的解讀。
@@ -1792,6 +1793,9 @@ impl Session {
             kind == "key" && is_enter_request(&request) && self.english_state.composing();
         let idle = kind == "idle";
         let keep_idle = idle && self.english_state.composing();
+        // 任何按鍵失敗都不能用空 snapshot 讓宿主以為組字結束；保留畫面上的
+        // 組字，下一次按鍵再重連／重建。Enter 額外要求 handled=true。
+        let keep_composition = self.english_state.composing();
         // jc 的 State 只有組字片段帶模式，Committed 完全不帶；外殼的中英
         // 模式得自己記住，成功後補回快照。
         #[cfg(test)]
@@ -1816,9 +1820,9 @@ impl Session {
             if !self.client.request_not_sent() {
                 self.note_transport_failure();
             }
-            zlog_always!("handle op={kind} 引擎忙碌或不可用：放行這一鍵");
+            zlog_always!("handle op={kind} 引擎忙碌或不可用：保留組字，下一鍵再試");
             self.down = true;
-            return self.keep_or_default(keep_enter);
+            return self.keep_or_default(keep_composition);
         }
         // 重開 session 可能剛學到新的能力，按鍵請求要用重連後的模式，
         // 而不是進迴圈前的快照。
@@ -1847,9 +1851,9 @@ impl Session {
             if !self.client.request_not_sent() {
                 self.note_transport_failure();
             }
-            zlog_always!("handle op={kind} 引擎沒有回應（忙碌或重啟中）：放行這一鍵");
+            zlog_always!("handle op={kind} 引擎沒有回應（忙碌或重啟中）：保留組字，下一鍵再試");
             self.down = true;
-            return self.keep_or_default(keep_enter);
+            return self.keep_or_default(keep_composition);
         };
         self.apply_reply(
             reply,
@@ -1860,6 +1864,7 @@ impl Session {
                 generation_before,
                 keep_enter,
                 keep_idle,
+                keep_composition,
             },
         )
     }
@@ -1876,6 +1881,7 @@ impl Session {
             generation_before,
             keep_enter,
             keep_idle,
+            keep_composition,
         } = ctx;
         let idle = kind == "idle";
         self.epoch = self.epoch.wrapping_add(1);
@@ -1887,7 +1893,7 @@ impl Session {
             );
             self.id = 0;
             self.down = true;
-            return self.keep_or_default(if idle { keep_idle } else { keep_enter });
+            return self.keep_or_default(if idle { keep_idle } else { keep_composition });
         }
         let mut s = parse(&reply);
         // 停頓重繪沒有結果時保留目前組字。空 preedit 只能是「本來就沒有
@@ -2111,6 +2117,7 @@ impl Session {
                 generation_before,
                 keep_enter: false,
                 keep_idle,
+                keep_composition: keep_idle,
             },
         ))
     }
@@ -4294,8 +4301,9 @@ mod tests {
         s.client
             .set_restart_until_for_test(Instant::now() + Duration::from_millis(30));
         let start = Instant::now();
-        assert!(!s.key("g").ok);
+        let kept = s.key("g");
         let waited = start.elapsed();
+        assert!(kept.ok && kept.composing(), "保留畫面上的組字：{kept:?}");
         assert!(
             waited < Duration::from_millis(100),
             "單次嘗試，不在 UI 執行緒等重啟：{waited:?}"
@@ -4305,7 +4313,8 @@ mod tests {
             "重啟期限留給下一次按鍵，不在這裡耗完"
         );
         let start = Instant::now();
-        assert!(!s.key("4").ok);
+        let kept = s.key("4");
+        assert!(kept.ok && kept.composing(), "之後仍保留組字：{kept:?}");
         assert!(!s.available());
         assert!(
             start.elapsed() < Duration::from_millis(100),
@@ -4321,12 +4330,37 @@ mod tests {
         assert!(s.key("a").handled);
         st.lock().unwrap().hang = true;
         let start = Instant::now();
-        assert!(!s.key("g").ok);
+        let kept = s.key("g");
+        assert!(kept.ok && kept.composing(), "保留畫面上的組字：{kept:?}");
+        assert_eq!(kept.text(), "a", "不得回空組字");
         assert!(
             start.elapsed() < RESTART_WAIT,
             "逾時不記成重啟：{:?}",
             start.elapsed()
         );
+    }
+
+    /// 按鍵在引擎忙碌時失敗，也不能用空 snapshot 讓宿主終止組字。
+    ///
+    /// 實機 log：`key=n` 逾時後回 `handled=false preedit=""`，宿主接著送
+    /// `cancel`，畫面上的日文組字就被切斷送出。
+    #[test]
+    fn key_timeout_keeps_composition_for_the_host() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).handled, "{k}");
+        }
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 1;
+            state.timeout = true;
+        }
+        let snap = s.key("c");
+        assert!(snap.ok, "失敗仍要回可套用的畫面：{snap:?}");
+        assert!(snap.handled, "組字中的按鍵要吃掉，不能放給宿主：{snap:?}");
+        assert!(snap.composing(), "不得回空組字：{snap:?}");
+        assert_eq!(snap.text(), "你", "要保留畫面上的組字");
+        assert!(snap.commit.is_empty(), "不得重送提交");
     }
 
     #[test]
@@ -4343,15 +4377,15 @@ mod tests {
         }
         let writes_before = crate::log::test_write_count();
         let failed = s.key("c");
-        assert!(!failed.ok, "這次請求要失敗");
+        assert!(failed.ok, "失敗仍要回可套用的畫面：{failed:?}");
         assert!(
             crate::log::test_write_count() > writes_before,
             "逾時要被 zlog_always 記進 tsf.log"
         );
-        assert!(!failed.handled, "引擎忙時按鍵要放給宿主");
+        assert!(failed.handled, "引擎忙時按鍵仍要吃掉，不能交給宿主");
         assert!(
-            failed.commit.is_empty() && failed.text().is_empty(),
-            "傳輸失敗不得提交或保留組字：{failed:?}"
+            failed.commit.is_empty() && failed.text() == "你",
+            "傳輸失敗不得提交，且要保留組字：{failed:?}"
         );
         assert!(s.log.is_empty(), "逾時後不得保留重播按鍵");
         {
@@ -4392,7 +4426,11 @@ mod tests {
             state.timeout = false;
         }
         let first = s.key("c");
-        assert!(!first.ok, "關線的這一鍵先放行");
+        assert!(
+            first.ok && first.composing(),
+            "關線的這一鍵先保留畫面：{first:?}"
+        );
+        assert_eq!(first.text(), "你");
         assert_eq!(s.log.len(), 3, "重播紀錄保留給下一次按鍵");
         let snap = s.key("c");
         assert!(snap.ok && snap.reconnected, "{snap:?}");
