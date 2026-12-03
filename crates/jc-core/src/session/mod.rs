@@ -542,6 +542,11 @@ pub struct Session {
     /// 只有這種字面可以在下一個一般按鍵前併回按鍵流，取得自己的插入點；
     /// 一般標點與數字字面仍留在 `literal`，不能提前混進混打規劃。
     pub(super) literal_tail_absorbed: bool,
+    /// `restore` 用 `en`／`mixed` lane 重建後，後續 ASCII 按鍵一律照字面接上。
+    ///
+    /// 新 session 沒有原本的按鍵流，若把 ASCII 交給混打重解，`你k` 會被讀成
+    /// `你ㄜ`；這個旗標讓 restore 之後的英數字元維持字面，直到組字結束。
+    pub(super) restore_literal_ascii: bool,
     pub(super) candidates: Vec<Candidate>,
     pub(super) highlighted: usize,
     /// 候選視窗是否由 Tab／方向鍵開啟；數字鍵只在開啟時選字。
@@ -784,6 +789,7 @@ impl Session {
             literal_offset: 0,
             literal_tail: String::new(),
             literal_tail_absorbed: false,
+            restore_literal_ascii: false,
             candidates: Vec::new(),
             highlighted: 0,
             candidate_window: false,
@@ -1139,6 +1145,16 @@ impl Session {
         if preedit.is_empty() {
             return self.snapshot();
         }
+        // 省略 lane 時不看按鍵流：純 ASCII 走英文字面，其餘照舊走注音。
+        let lane = if lane.is_empty() {
+            if preedit.is_ascii() {
+                "en"
+            } else {
+                "zh"
+            }
+        } else {
+            lane
+        };
         match lane {
             "ja" => {
                 self.ja_run = true;
@@ -1148,11 +1164,12 @@ impl Session {
                 self.zh_lane = true;
                 self.literal(preedit);
             }
-            // 英文與混合字面要回到 AsciiInput；只放 literal_tail 會讓下一個
-            // 字母仍走注音路由（`hello` + `k` → `helloㄜ`）。
+            // 英文與混合字面原樣放回，不再進 AsciiInput 重播：新 session
+            // 沒有原本的按鍵流，`你k` 重播會被解成 `你ㄜ`。改由旗標讓後續
+            // ASCII 也接成字面。
             _ => {
-                self.ascii.seed_literal(preedit);
-                self.rebuild();
+                self.literal(preedit);
+                self.restore_literal_ascii = true;
             }
         }
         self.sync_units();
@@ -3598,6 +3615,37 @@ mod tests {
             mixed.press(Key::char('k', false)).preedit,
             "abck",
             "mixed lane 不得變成注音"
+        );
+
+        // CJK 與 ASCII 交錯：restore 當下與後續 ASCII 都要保持字面。
+        let mut mixed = Session::new(SessionConfig::new(Mode::Mixed));
+        assert_eq!(mixed.restore("你k", "mixed").preedit, "你k");
+        assert_eq!(
+            mixed.press(Key::char('a', false)).preedit,
+            "你ka",
+            "restore 的 k 不能被重解"
+        );
+
+        let mut mixed = Session::new(SessionConfig::new(Mode::Mixed));
+        assert_eq!(mixed.restore("a你b", "mixed").preedit, "a你b");
+        assert_eq!(
+            mixed.press(Key::char('k', false)).preedit,
+            "a你bk",
+            "後續 ASCII 也要接字面"
+        );
+
+        let mut mixed = Session::new(SessionConfig::new(Mode::Mixed));
+        assert_eq!(
+            mixed.restore("今日はいいk", "mixed").preedit,
+            "今日はいいk",
+            "日文加 ASCII 尾巴不得被重解"
+        );
+
+        let mut mixed = Session::new(SessionConfig::new(Mode::Mixed));
+        assert_eq!(
+            mixed.restore("k你", "mixed").preedit,
+            "k你",
+            "前置 ASCII 也不得被重解"
         );
     }
 

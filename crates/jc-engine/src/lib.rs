@@ -33,6 +33,19 @@ use jc_proto::{
     MAX_RESTORE_BYTES, PROTOCOL_VERSION,
 };
 
+/// restore 的實際 lane：空字串代表舊外殼沒指定，`japanese` 是 0.1.43
+/// 以前的欄位，只在沒有 `lane` 時當別名使用。
+fn effective_restore_lane(lane: &str, japanese: Option<bool>) -> &str {
+    if !lane.is_empty() {
+        return lane;
+    }
+    match japanese {
+        Some(true) => "ja",
+        Some(false) => "zh",
+        None => "",
+    }
+}
+
 /// 回報給 wrapper 的引擎識別字串。
 pub fn engine_label() -> String {
     format!("jc-engine {}", env!("CARGO_PKG_VERSION"))
@@ -595,7 +608,14 @@ impl Engine {
                         }
                     }
                     Request::Literal { text, .. } => state(session.literal(&text)),
-                    Request::Restore { preedit, lane } => state(session.restore(&preedit, &lane)),
+                    Request::Restore {
+                        preedit,
+                        lane,
+                        japanese,
+                    } => {
+                        let lane = effective_restore_lane(&lane, japanese);
+                        state(session.restore(&preedit, lane))
+                    }
                     Request::Idle { .. } => state(session.ja_live_idle()),
                     Request::Commit => Response::Committed {
                         text: session.commit(),
@@ -835,18 +855,24 @@ impl Engine {
                     },
                 )
             }
-            Request::Restore { preedit, lane } => {
+            Request::Restore {
+                preedit,
+                lane,
+                japanese,
+            } => {
                 if preedit.len() > MAX_RESTORE_BYTES {
                     return Response::error(
                         ErrorCode::BadFrame,
                         format!("restore 超過 {MAX_RESTORE_BYTES} bytes：{}", preedit.len()),
                     );
                 }
+                let lane = effective_restore_lane(&lane, japanese).to_string();
                 lock(&self.shared).last_key = Some(Instant::now());
                 self.with_current(
                     Some(Request::Restore {
                         preedit: preedit.clone(),
                         lane: lane.clone(),
+                        japanese,
                     }),
                     |s| state(s.restore(&preedit, &lane)),
                 )
@@ -2283,6 +2309,49 @@ mod tests {
         );
     }
 
+    /// 舊外殼的 `japanese` 欄位要當成 lane 的別名，日文才不會掉回注音。
+    #[test]
+    fn restore_lane_accepts_legacy_japanese_alias() {
+        assert_eq!(effective_restore_lane("", Some(true)), "ja");
+        assert_eq!(effective_restore_lane("", Some(false)), "zh");
+        assert_eq!(effective_restore_lane("", None), "");
+        assert_eq!(effective_restore_lane("mixed", Some(true)), "mixed");
+    }
+
+    /// mixed lane 的 CJK＋ASCII preedit 不得在 restore 時被重解。
+    #[test]
+    fn restore_mixed_keeps_ascii_literal() {
+        let mut engine = Engine::new();
+        hello(&mut engine);
+        engine.handle(Request::Restore {
+            preedit: "你k".into(),
+            lane: "mixed".into(),
+            japanese: None,
+        });
+        assert_eq!(engine.composition(), "你k");
+        engine.handle(Request::Key {
+            key: Key::char('a', false),
+        });
+        assert_eq!(engine.composition(), "你ka");
+    }
+
+    /// 省略 lane 的純 ASCII preedit 走英文字面，不是注音。
+    #[test]
+    fn restore_without_lane_keeps_ascii_literal() {
+        let mut engine = Engine::new();
+        hello(&mut engine);
+        engine.handle(Request::Restore {
+            preedit: "hello".into(),
+            lane: String::new(),
+            japanese: None,
+        });
+        assert_eq!(engine.composition(), "hello");
+        engine.handle(Request::Key {
+            key: Key::char('k', false),
+        });
+        assert_eq!(engine.composition(), "hellok");
+    }
+
     /// restore 的 preedit 上限與 literal 相同，超過要明確拒絕。
     #[test]
     fn restore_rejects_oversized_preedit() {
@@ -2291,6 +2360,7 @@ mod tests {
         let response = engine.handle(Request::Restore {
             preedit: "a".repeat(MAX_RESTORE_BYTES + 1),
             lane: "en".into(),
+            japanese: None,
         });
         assert!(
             matches!(

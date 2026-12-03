@@ -304,8 +304,15 @@ pub enum Request {
         /// 畫面上目前的組字字串；上限是 [`MAX_RESTORE_BYTES`]。
         preedit: String,
         /// 後續按鍵的語言 lane：`ja`、`zh`、`en` 或 `mixed`。
+        ///
+        /// 省略時由核心依 `preedit` 判斷：純 ASCII 走英文字面，其餘照舊
+        /// 走注音。
         #[serde(default, skip_serializing_if = "String::is_empty")]
         lane: String,
+        /// 0.1.43 以前的舊欄位；`true` 等於 `lane: "ja"`，`false` 等於
+        /// `lane: "zh"`。新外殼不再送這個欄位。
+        #[serde(default, skip_serializing)]
+        japanese: Option<bool>,
     },
     /// 取得目前組字狀態。
     Snapshot,
@@ -1111,6 +1118,45 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&hello).unwrap(),
             r#"{"op":"hello","protocol":3,"client":"old"}"#
+        );
+    }
+
+    #[test]
+    fn restore_accepts_lane_and_legacy_japanese() {
+        let new: Request =
+            serde_json::from_str(r#"{"op":"restore","preedit":"你k","lane":"mixed"}"#).unwrap();
+        match new {
+            Request::Restore {
+                preedit,
+                lane,
+                japanese,
+            } => {
+                assert_eq!(preedit, "你k");
+                assert_eq!(lane, "mixed");
+                assert_eq!(japanese, None);
+            }
+            other => panic!("應是 Restore：{other:?}"),
+        }
+
+        let old: Request =
+            serde_json::from_str(r#"{"op":"restore","preedit":"今日はいい","japanese":true}"#)
+                .unwrap();
+        match old {
+            Request::Restore { lane, japanese, .. } => {
+                assert!(lane.is_empty(), "舊外殼沒有 lane");
+                assert_eq!(japanese, Some(true));
+            }
+            other => panic!("應是 Restore：{other:?}"),
+        }
+        assert_eq!(
+            serde_json::to_string(&Request::Restore {
+                preedit: "x".into(),
+                lane: "ja".into(),
+                japanese: Some(true),
+            })
+            .unwrap(),
+            r#"{"op":"restore","preedit":"x","lane":"ja"}"#,
+            "舊欄位不再序列化"
         );
     }
 

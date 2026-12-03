@@ -374,6 +374,13 @@ impl Session {
     }
 
     pub(super) fn press_char(&mut self, ch: char, caps: bool) {
+        // restore 用 en／mixed lane 重建的字面：後續 ASCII 照字面接上。
+        // 沒有原本的按鍵流可重播，交給混打會把 `你k` 再解成 `你ㄜ`。
+        if self.restore_literal_ascii && ch.is_ascii() && !ch.is_ascii_control() {
+            self.literal(&ch.to_string());
+            self.cursor_rune = Self::MIXED_CURSOR_END;
+            return;
+        }
         // 新字元讓先前的片段候選失效；Tab 用自動轉換開的窗不能沿用。
         // 字面尾巴要先併回組字，下一個按鍵才會接在它後面。
         if !self.literal_tail.is_empty() && !self.candidate_window {
@@ -2533,6 +2540,7 @@ impl Session {
 
     pub(super) fn clear_composition(&mut self) {
         self.ja_run = false;
+        self.restore_literal_ascii = false;
         self.ja_lane_grace = false;
         self.ja_run_keys.clear();
         self.ja_delete_surface = None;

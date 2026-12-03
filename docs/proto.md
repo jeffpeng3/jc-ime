@@ -106,8 +106,10 @@ op 與原因。握手完成後同樣的 op 才生效。
 
 ### restore 的 lane 與上限
 
-`restore` 沿用協定版本 3，只新增 `lane` 欄位；省略時視為空字串，引擎照舊放回
-字面，後續按鍵走預設注音。`lane` 的值：
+`restore` 沿用協定版本 3，只新增 `lane` 欄位。省略 `lane` 代表未指定：引擎
+依 `preedit` 判斷，純 ASCII 走英文字面（`en`），其餘照舊走注音（`zh`）。
+0.1.43 以前的舊外殼只送 `japanese`：`true` 當成 `lane: "ja"`，`false` 當成
+`lane: "zh"`；`lane` 有值時以 `lane` 為準。`lane` 的值：
 
 | `lane` | 後續按鍵 | 典型來源 |
 |---|---|---|
@@ -115,6 +117,9 @@ op 與原因。握手完成後同樣的 op 才生效。
 | `zh` | 注音 lane | 注音組字中的 preedit |
 | `en` | 英文字面，不進注音 | 英文模式或全 ASCII 的 preedit |
 | `mixed` | 混打字面，不進注音 | ASCII 與漢字混合的 preedit |
+
+`en`／`mixed` 的 preedit 原樣放回，不再進按鍵流重播；restore 之後的 ASCII
+按鍵也接成字面，`你k` + `a` 得到 `你ka`，不會被重解成 `你ㄜ`。
 
 `preedit` 上限是 `MAX_RESTORE_BYTES`（256 bytes，與 `MAX_LITERAL_BYTES` 相同）。
 超過時引擎回 `bad_frame`，外殼放棄重建、保留畫面並把按鍵直接送出。舊引擎不認得

@@ -4688,7 +4688,7 @@ mod tests {
             state.timeout = false;
             state.requests.clear();
         }
-        let snap = s.key("k");
+        let snap = s.key("ka");
         assert!(snap.ok && snap.composing(), "{snap:?}");
         assert_eq!(snap.text(), "今日はいいか", "日文 lane 要接上，不是 ㄜ");
         assert!(snap.japanese, "重連後仍是日文組字");
@@ -4728,7 +4728,7 @@ mod tests {
         assert_eq!(kept.text(), "今日はいい");
         assert!(kept.commit.is_empty());
 
-        let snap = s.key("k");
+        let snap = s.key("ka");
         assert!(snap.ok && snap.composing(), "下一次按鍵要成功：{snap:?}");
         assert_eq!(snap.text(), "今日はいいか");
         assert!(snap.japanese);
@@ -4865,7 +4865,7 @@ mod tests {
             state.fail_left = 0;
             state.timeout = false;
         }
-        let typed = s.key("k");
+        let typed = s.key("ka");
         assert_eq!(typed.text(), "今日はいいか");
         assert_eq!(s.log.len(), 1, "只記錄 restore 之後的按鍵");
 
@@ -4916,6 +4916,46 @@ mod tests {
             .find(|request| request["op"] == "restore")
             .expect("要送 restore");
         assert_eq!(restore["lane"], "en");
+    }
+
+    /// CJK＋ASCII 的 preedit 要選 mixed lane，restore 後畫面與後續 ASCII 不變。
+    #[test]
+    fn mixed_preedit_restores_with_mixed_lane() {
+        let (mut s, st) = toy_session();
+        assert!(s.key("a").ok);
+        s.english_state = ascii_snapshot("你k");
+        s.log.clear();
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 1;
+            state.timeout = true;
+        }
+        assert!(s.key("n").composing());
+
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 0;
+            state.timeout = false;
+            state.requests.clear();
+        }
+        let snap = s.key("a");
+        assert_eq!(snap.text(), "你ka", "restore 的 k 不得變 ㄜ");
+        let requests = st.lock().unwrap().requests.clone();
+        let restore = requests
+            .iter()
+            .find(|request| request["op"] == "restore")
+            .expect("要送 restore");
+        assert_eq!(restore["preedit"], "你k");
+        assert_eq!(restore["lane"], "mixed");
+    }
+
+    /// `restore_lane()` 要把 CJK＋ASCII 判成 mixed，其他維持 en／zh。
+    #[test]
+    fn restore_lane_detects_mixed_text() {
+        assert_eq!(restore_lane(&ascii_snapshot("你k")), "mixed");
+        assert_eq!(restore_lane(&ascii_snapshot("今日はいいk")), "mixed");
+        assert_eq!(restore_lane(&ascii_snapshot("hello")), "en");
+        assert_eq!(restore_lane(&ascii_snapshot("你好")), "zh");
     }
 
     /// 超長 preedit：放棄 restore、保留畫面，下一次按鍵仍要能送出。

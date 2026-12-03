@@ -65,6 +65,20 @@ fn send(
         .expect("要有回應")
 }
 
+/// 送原始 JSON，用來模擬舊外殼的欄位（`japanese` 不再由 `Request` 序列化）。
+fn send_raw(
+    child: &mut Child,
+    output: &mut BufReader<std::process::ChildStdout>,
+    request: &serde_json::Value,
+) -> Response {
+    let input = child.stdin.as_mut().expect("stdin");
+    write_message(input, request, DEFAULT_MAX_FRAME).unwrap();
+    input.flush().unwrap();
+    read_message(output, DEFAULT_MAX_FRAME)
+        .unwrap()
+        .expect("要有回應")
+}
+
 fn type_keys(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>, text: &str) {
     for ch in text.chars() {
         let reply = send(
@@ -298,6 +312,7 @@ fn restore_keeps_japanese_lane() {
         Request::Restore {
             preedit: "今日はいい".into(),
             lane: "ja".into(),
+            japanese: None,
         },
     );
     let (preedit, _) = state(reply);
@@ -313,12 +328,79 @@ fn restore_keeps_japanese_lane() {
         Request::Restore {
             preedit: String::new(),
             lane: "zh".into(),
+            japanese: None,
         },
     );
     let (preedit, _) = state(reply);
     assert!(preedit.is_empty());
     let preedit = type_text(&mut child, &mut output, "k");
     assert_eq!(preedit, "ㄜ", "沒有 ja lane 時回到預設注音");
+    shutdown(child);
+}
+
+/// mixed lane 的 CJK＋ASCII preedit 要原樣保留，後續 ASCII 也接字面。
+#[test]
+fn restore_keeps_mixed_literal_ascii() {
+    let Some(root) = jc_testdata::root() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn("on", &root.into_os_string());
+    let mut output = hello(&mut child);
+
+    for (preedit, key, expected) in [("你k", "a", "你ka"), ("a你b", "k", "a你bk")] {
+        let reply = send(
+            &mut child,
+            &mut output,
+            Request::Restore {
+                preedit: preedit.into(),
+                lane: "mixed".into(),
+                japanese: None,
+            },
+        );
+        let (restored, _) = state(reply);
+        assert_eq!(restored, preedit, "restore 不得改字");
+        let typed = type_text(&mut child, &mut output, key);
+        assert_eq!(typed, expected, "restore 後的 ASCII 要接字面");
+    }
+
+    let reply = send(
+        &mut child,
+        &mut output,
+        Request::Restore {
+            preedit: "今日はいいk".into(),
+            lane: "mixed".into(),
+            japanese: None,
+        },
+    );
+    let (restored, _) = state(reply);
+    assert_eq!(restored, "今日はいいk", "日文加 ASCII 尾巴不得被重解");
+    shutdown(child);
+}
+
+/// 舊外殼只送 `japanese: true` 時要當成 ja lane，日文才不會掉回注音。
+#[test]
+fn restore_legacy_japanese_field_keeps_ja_lane() {
+    let Some(root) = jc_testdata::root() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn("on", &root.into_os_string());
+    let mut output = hello(&mut child);
+
+    let reply = send_raw(
+        &mut child,
+        &mut output,
+        &serde_json::json!({
+            "op": "restore",
+            "preedit": "今日はいい",
+            "japanese": true,
+        }),
+    );
+    let (preedit, _) = state(reply);
+    assert_eq!(preedit, "今日はいい");
+    let preedit = type_text(&mut child, &mut output, "ka");
+    assert_eq!(preedit, "今日はいいか", "舊 japanese=true 要映射成 ja lane");
     shutdown(child);
 }
 
@@ -338,6 +420,7 @@ fn restore_keeps_english_lane() {
         Request::Restore {
             preedit: "hello".into(),
             lane: "en".into(),
+            japanese: None,
         },
     );
     let (preedit, _) = state(reply);
