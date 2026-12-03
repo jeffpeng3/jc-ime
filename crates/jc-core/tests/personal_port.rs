@@ -717,14 +717,7 @@ fn test_zhuyin_keys_store_format() {
     std::fs::remove_dir_all(path.parent().unwrap()).ok();
 }
 
-// ja_test.go
-#[test]
-fn test_ja_path_uses_same_directory_and_separate_file() {
-    assert_eq!(
-        jc_core::personal::ja::ja_path("/data/user.json"),
-        std::path::PathBuf::from("/data/personal.ja.json")
-    );
-}
+// 日文不再有獨立學習檔；舊路徑沒有寫入者，因此沒有資料需要遷移。
 
 // 參數保留給未移植的子系統：確認預設值與前身一致。
 #[test]
@@ -1048,11 +1041,6 @@ fn test_habit_index_follows_store_swap() {
 }
 
 // ja / language
-#[test]
-fn test_ja_file_name_matches_japanese_store() {
-    assert_eq!(jc_core::personal::ja::JA_FILE_NAME, "personal.ja.json");
-}
-
 #[test]
 fn test_japanese_learning_never_touches_zhuyin_store() {
     let store = Store::new();

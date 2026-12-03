@@ -5,9 +5,9 @@
 //! `evidence`（evidence.go）、`diversity`（diversity.go）、`prune`（prune.go）、
 //! `unlearn`（unlearn.go）、`preference`（preference.go）、`corrections`
 //! （corrections.go）、`pronoun`（pronoun.go）、`english`（english.go）、
-//! `language`（language.go）、`vocab`（vocab.go）、`zhuyin_keys`（zhuyin_keys.go）、
-//! `emoji`（emoji.go）與 `ja`（ja.go）。Go `personal.go` 的 Store／Model／Learn
-//! 留在本檔。
+//! `language`（language.go）、`vocab`（vocab.go）、`zhuyin_keys`（zhuyin_keys.go）
+//! 與 `emoji`（emoji.go）。Go `personal.go` 的 Store／Model／Learn 留在本檔。
+//! 日文學習走 [`crate::ja::personal`] 的共用命名空間，不再有獨立檔案。
 //!
 //! 與前身的差異：
 //! - 前身的 `lexicon.Source`、`lm.System`、`english.Dictionary` 換成本檔定義的
@@ -25,7 +25,6 @@ pub mod diversity;
 pub mod emoji;
 pub mod english;
 pub mod evidence;
-pub mod ja;
 pub mod language;
 pub mod preference;
 pub mod pronoun;

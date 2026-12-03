@@ -84,7 +84,7 @@ fn run() -> Result<(), String> {
     }
     println!("reading: {} ({} units)", args.reading, units.len());
     println!(
-        "decoder: max_word_units=32 unknown_word_cost={} prefer_hiragana=false lm_weight=0 reranker=off",
+        "decoder: max_word_units=32 unknown_word_cost={} prefer_hiragana=false reranker=off",
         DEFAULT_UNKNOWN_WORD_COST
     );
 

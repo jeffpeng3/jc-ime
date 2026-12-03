@@ -18,8 +18,8 @@
 //! - 神經轉換開啟時，每次實際轉換都先把統計結果算好，再交給
 //!   [`NeuralGate`] 判斷是否替換；門檻、五條驗證與逾時回退都在共用層，
 //!   這裡只準備請求。[`Config::neural`] 為 `None` 時行為與原本完全相同。
-//! - 預設關閉。關閉時 [`Controller::input`] 不做任何事，外殼照一般変換
-//!   流程處理。
+//! - 預設開啟；`ja_conversion = sentence` 會關閉。關閉時
+//!   [`Controller::input`] 不做任何事，外殼照一般変換流程處理。
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -342,11 +342,11 @@ pub enum GatePhase {
 
 /// ライブ変換的行為開關。
 ///
-/// 預設關閉。要開啟時從 [`Config::default`] 開始改，或至少把
-/// [`Config::enabled`] 設為 `true`。
+/// 預設開啟；`ja_conversion = sentence` 會關閉。要關閉時把
+/// [`Config::enabled`] 設為 `false`。
 #[derive(Clone)]
 pub struct Config {
-    /// 總開關，預設 `false`；關閉時行為與一般変換完全相同。
+    /// 總開關，預設 `true`；關閉時行為與一般変換完全相同。
     pub enabled: bool,
     /// 最後一次かな輸入後要等多久才轉換。0 表示立即轉換（測試用）。
     pub debounce: Duration,

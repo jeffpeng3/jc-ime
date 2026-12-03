@@ -6,8 +6,7 @@
 //! 供 `jc-eval` 計算 `boundary_exact`。
 //!
 //! 成本尺度沿用 `j2-ja-lexicon`：詞成本與連接成本都是 `i32`（Mozc 原始整數，
-//! 越小越優先），DP 內部除以 1000 對齊前身的浮點尺度；語言模型成本是
-//! `f64`，預設權重 0，因此沒有 `lm.bin` 時完全等於詞成本＋連接成本。
+//! 越小越優先），DP 內部除以 1000 對齊前身的浮點尺度。
 //!
 //! context ID 的處理與前身一致：狀態鍵保留前一個詞的 right context ID，
 //! 詞弧保留 left context ID；只有兩邊都有 ID 且設定了 [`JaContextCost`] 時
@@ -28,16 +27,12 @@ use crate::ja::lexicon::{
     unknown_entry, ConnectionCost, JaConnectionCost, JaEntry, JaError, JaLexicon, JaPosClass,
     SingleColumnCost, DEFAULT_CONNECTION_COST, UNKNOWN_WORD_COST,
 };
-use crate::ja::lm::LanguageModel;
 use crate::ja::rewrite::particle_reading_alternative;
 use crate::lang::Lang;
 use crate::segment::{Script, Segment};
 
 /// 單一詞條可佔用的讀音單位數上限，對齊前身 `lang.DefaultLimits().MaxWordUnits`。
 pub const DEFAULT_MAX_WORD_UNITS: usize = 32;
-
-/// `Convert` 保留給驗證器重排的候選數，對齊前身 `Decoder.MaxNBest` 的預設值。
-pub const DEFAULT_MAX_NBEST: usize = 8;
 
 /// 一次列出的候選數上限，對齊前身 `lang.DefaultLimits().MaxCandidates`。
 pub const DEFAULT_MAX_CANDIDATES: usize = 16;
@@ -650,42 +645,6 @@ impl<'a> Lattice<'a> {
     }
 }
 
-/// 個人學習的鉤子。
-///
-/// 回傳指定詞條在該位置的額外成本；0 表示不調整，負值可以提高優先度。
-pub trait JaLearning: Send + Sync {
-    /// 額外成本。
-    fn cost(&self, reading: &[char], start: usize, entry: &JaEntry<'_>, ctx: &JaContext) -> i32;
-}
-
-/// 沒有學習資料時的空實作。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct NoLearning;
-
-impl JaLearning for NoLearning {
-    fn cost(&self, _: &[char], _: usize, _: &JaEntry<'_>, _: &JaContext) -> i32 {
-        0
-    }
-}
-
-/// 驗證器的鉤子。
-///
-/// `score` 回傳整句結果的額外加分，越高越好；不得改變讀音對應。
-pub trait JaVerifier: Send + Sync {
-    /// 額外加分。
-    fn score(&self, reading: &[char], result: &JaResult, ctx: &JaContext) -> f64;
-}
-
-/// 沒有驗證模型時的空實作。
-#[derive(Debug, Clone, Copy, Default)]
-pub struct NoVerifier;
-
-impl JaVerifier for NoVerifier {
-    fn score(&self, _: &[char], _: &JaResult, _: &JaContext) -> f64 {
-        0.0
-    }
-}
-
 /// 詞層級重排鉤子。
 ///
 /// 一組候選是同一段讀音的多個詞面，`candidates` 依統計成本由低到高排序，
@@ -729,10 +688,6 @@ pub struct JaBuilder<'a> {
     pub max_word_units: usize,
     /// 未知詞的單一かな成本；0 使用 [`DEFAULT_UNKNOWN_WORD_COST`]。
     pub unknown_word_cost: i32,
-    /// 學習鉤子。
-    pub learning: Option<&'a dyn JaLearning>,
-    /// 轉換上下文。
-    pub context: JaContext,
     /// 對平假名讀音套用詞面書寫系統偏好。
     pub prefer_hiragana: bool,
     /// 對助詞同音かな額外嘗試另一種讀音（わ→は、え→へ、お→を）。
@@ -765,15 +720,11 @@ impl<'a> JaBuilder<'a> {
         for start in 0..reading.len() {
             let mut nodes: Vec<JaNode<'a>> = Vec::new();
             if let Some(source) = self.source {
-                let mut push = |reading: &[char], start: usize, m: JaWordMatch<'a>| {
+                let mut push = |start: usize, m: JaWordMatch<'a>| {
                     if m.end.saturating_sub(start) > max_units {
                         return;
                     }
-                    let mut entry = m.entry;
-                    if let Some(learning) = self.learning {
-                        let delta = learning.cost(reading, start, &entry, &self.context);
-                        entry.cost = entry.cost.saturating_add(delta);
-                    }
+                    let entry = m.entry;
                     let pos_id = source.pos_id(entry.pos.as_ref());
                     nodes.push(JaNode {
                         start,
@@ -785,7 +736,7 @@ impl<'a> JaBuilder<'a> {
                         pos_id,
                     });
                 };
-                source.matches(reading, start, &mut |m| push(reading, start, m));
+                source.matches(reading, start, &mut |m| push(start, m));
                 if self.particle_rewrite {
                     // 只在一個詞的長度範圍內替換讀音，避免為整句每個同音かな
                     // 都重建一次索引查詢。
@@ -806,7 +757,7 @@ impl<'a> JaBuilder<'a> {
                             if !particle_alternation_allowed(original, &m.entry) {
                                 return;
                             }
-                            push(&swapped, start, m);
+                            push(start, m);
                         });
                         swapped[pos] = original;
                     }
@@ -999,17 +950,12 @@ pub struct JaDecoder {
     segmenter: JaSegmenter,
     max_word_units: usize,
     unknown_word_cost: i32,
-    max_nbest: usize,
     max_candidates: usize,
-    learning: Option<Arc<dyn JaLearning>>,
-    verifier: Option<Arc<dyn JaVerifier>>,
     reranker: Option<Arc<dyn JaReranker>>,
     rerank_enabled: bool,
     rerank_gate: WordGate,
     prefer_hiragana: bool,
     particle_rewrite: bool,
-    lm: Option<Arc<LanguageModel>>,
-    lm_weight: f64,
 }
 
 impl std::fmt::Debug for JaDecoder {
@@ -1018,12 +964,10 @@ impl std::fmt::Debug for JaDecoder {
             .field("segmenter", &self.segmenter)
             .field("max_word_units", &self.max_word_units)
             .field("unknown_word_cost", &self.unknown_word_cost)
-            .field("max_nbest", &self.max_nbest)
             .field("max_candidates", &self.max_candidates)
             .field("has_context", &self.context.is_some())
             .field("prefer_hiragana", &self.prefer_hiragana)
             .field("particle_rewrite", &self.particle_rewrite)
-            .field("lm_weight", &self.lm_weight)
             .finish()
     }
 }
@@ -1038,17 +982,12 @@ impl JaDecoder {
             segmenter: JaSegmenter::default(),
             max_word_units: 0,
             unknown_word_cost: 0,
-            max_nbest: 0,
             max_candidates: 0,
-            learning: None,
-            verifier: None,
             reranker: None,
             rerank_enabled: true,
             rerank_gate: DEFAULT_WORD_RERANK_GATE,
             prefer_hiragana: false,
             particle_rewrite: false,
-            lm: None,
-            lm_weight: 0.0,
         }
     }
 
@@ -1078,48 +1017,6 @@ impl JaDecoder {
     /// 設定 context ID 連接矩陣。
     pub fn with_context_cost(mut self, context: Arc<dyn JaContextCost>) -> Self {
         self.context = Some(context);
-        self
-    }
-
-    /// 設定文節分割器。
-    pub fn with_segmenter(mut self, segmenter: JaSegmenter) -> Self {
-        self.segmenter = segmenter;
-        self
-    }
-
-    /// 設定單一詞條可佔用的讀音單位數；0 使用預設值。
-    pub fn with_max_word_units(mut self, units: usize) -> Self {
-        self.max_word_units = units;
-        self
-    }
-
-    /// 設定未知詞的單一かな成本；0 使用預設值。
-    pub fn with_unknown_word_cost(mut self, cost: i32) -> Self {
-        self.unknown_word_cost = cost;
-        self
-    }
-
-    /// 設定 `Convert` 保留的候選數；0 使用 [`DEFAULT_MAX_NBEST`]。
-    pub fn with_max_nbest(mut self, n: usize) -> Self {
-        self.max_nbest = n;
-        self
-    }
-
-    /// 設定候選數上限；0 使用 [`DEFAULT_MAX_CANDIDATES`]。
-    pub fn with_max_candidates(mut self, n: usize) -> Self {
-        self.max_candidates = n;
-        self
-    }
-
-    /// 設定學習鉤子。
-    pub fn with_learning(mut self, learning: Arc<dyn JaLearning>) -> Self {
-        self.learning = Some(learning);
-        self
-    }
-
-    /// 設定驗證鉤子。
-    pub fn with_verifier(mut self, verifier: Arc<dyn JaVerifier>) -> Self {
-        self.verifier = Some(verifier);
         self
     }
 
@@ -1171,18 +1068,6 @@ impl JaDecoder {
         self.particle_rewrite
     }
 
-    /// 設定語言模型。
-    pub fn with_lm(mut self, lm: Arc<LanguageModel>) -> Self {
-        self.lm = Some(lm);
-        self
-    }
-
-    /// 設定語言模型權重；0 表示即使載入模型也不改變排序。
-    pub fn with_lm_weight(mut self, weight: f64) -> Self {
-        self.lm_weight = weight;
-        self
-    }
-
     /// 詞條來源。
     pub fn source(&self) -> &Arc<dyn JaWordSource> {
         &self.source
@@ -1212,12 +1097,7 @@ impl JaDecoder {
         if units.is_empty() {
             return None;
         }
-        let k = if self.verifier.is_some() {
-            self.desired_nbest()
-        } else {
-            1
-        };
-        self.results(&units, ctx, k)
+        self.results(&units, ctx, 1)
             .into_iter()
             .next()
             .map(|r| r.conversion())
@@ -1241,7 +1121,7 @@ impl JaDecoder {
             return Vec::new();
         }
         let (hyps, finals, lat) = self.search(reading, ctx, n);
-        self.results_from(&hyps, &finals, &lat, reading, ctx)
+        self.results_from(&hyps, &finals, &lat)
     }
 
     /// 回傳前 `n` 條結果，並附上 gating 的 `gap`。
@@ -1271,7 +1151,7 @@ impl JaDecoder {
             }
             _ => None,
         };
-        let mut results = self.results_from(&hyps, &finals, &lat, reading, ctx);
+        let mut results = self.results_from(&hyps, &finals, &lat);
         results.truncate(n);
         (results, gap)
     }
@@ -1281,19 +1161,14 @@ impl JaDecoder {
         hyps: &[Hypothesis],
         finals: &[SearchResult],
         lat: &Lattice<'_>,
-        reading: &[char],
-        ctx: &JaContext,
     ) -> Vec<JaResult> {
         let mut out: Vec<JaResult> = Vec::with_capacity(finals.len());
         let mut seen: HashSet<String> = HashSet::new();
         for sr in finals {
-            let mut result = self.result(hyps, sr, lat);
+            let result = self.result(hyps, sr, lat);
             let surface = result.surface();
             if !seen.insert(surface) {
                 continue;
-            }
-            if let Some(verifier) = &self.verifier {
-                result.score += verifier.score(reading, &result, ctx);
             }
             out.push(result);
         }
@@ -1377,14 +1252,6 @@ impl JaDecoder {
         cands
     }
 
-    fn desired_nbest(&self) -> usize {
-        if self.max_nbest == 0 {
-            DEFAULT_MAX_NBEST
-        } else {
-            self.max_nbest
-        }
-    }
-
     fn desired_candidates(&self) -> usize {
         if self.max_candidates == 0 {
             DEFAULT_MAX_CANDIDATES
@@ -1395,19 +1262,16 @@ impl JaDecoder {
 
     fn candidate_cost(&self, entry: &JaEntry<'_>) -> f64 {
         let pos = entry.pos_class();
-        let base = go_cost(entry.cost)
+        go_cost(entry.cost)
             + go_cost(self.conn.cost(JaPosClass::Bos, pos))
-            + go_cost(self.conn.cost(pos, JaPosClass::Eos));
-        base + self.lm_cost("", &entry.surface)
+            + go_cost(self.conn.cost(pos, JaPosClass::Eos))
     }
 
-    fn builder<'a>(&'a self, ctx: &JaContext) -> JaBuilder<'a> {
+    fn builder<'a>(&'a self) -> JaBuilder<'a> {
         JaBuilder {
             source: Some(self.source.as_ref()),
             max_word_units: self.max_word_units,
             unknown_word_cost: self.unknown_word_cost,
-            learning: self.learning.as_deref(),
-            context: ctx.clone(),
             prefer_hiragana: self.prefer_hiragana,
             particle_rewrite: self.particle_rewrite,
         }
@@ -1417,7 +1281,6 @@ impl JaDecoder {
         StateKey {
             pos: JaPosClass::Bos,
             right_id: self.context.as_ref().map(|_| 0),
-            ctx: None,
         }
     }
 
@@ -1439,13 +1302,6 @@ impl JaDecoder {
         self.conn.cost(left.pos, JaPosClass::Eos)
     }
 
-    fn lm_cost(&self, left: &str, cur: &str) -> f64 {
-        match &self.lm {
-            Some(lm) if self.lm_weight != 0.0 => self.lm_weight * lm.cost(left, cur),
-            _ => 0.0,
-        }
-    }
-
     fn search(
         &self,
         reading: &[char],
@@ -1453,7 +1309,7 @@ impl JaDecoder {
         k: usize,
     ) -> (Vec<Hypothesis>, Vec<SearchResult>, Lattice<'_>) {
         let k = k.max(1);
-        let lat = self.builder(ctx).build(reading);
+        let lat = self.builder().build(reading);
         let (base_hyps, base_finals) = self.viterbi(&lat, k, None);
         let Some(reranker) = self.reranker.as_deref().filter(|_| self.rerank_enabled()) else {
             return (base_hyps, base_finals, lat);
@@ -1505,17 +1361,10 @@ impl JaDecoder {
             }
             let current = std::mem::take(&mut states[start]);
             for (node_index, node) in lat.nodes(start).iter().enumerate() {
-                let next_pos = node.entry.pos_class();
-                let mut next = StateKey {
-                    pos: next_pos,
+                let next = StateKey {
+                    pos: node.entry.pos_class(),
                     right_id: node.right_id,
-                    ctx: None,
                 };
-                if let Some(lm) = &self.lm {
-                    if self.lm_weight != 0.0 && lm.has_left(&node.entry.surface) {
-                        next.ctx = Some(node.entry.surface.to_string().into_boxed_str());
-                    }
-                }
                 let entry_key = entry_key(&node.entry);
                 let total = go_cost(node.entry.cost)
                     + deltas
@@ -1526,14 +1375,9 @@ impl JaDecoder {
                     let conn = go_cost(self.connection_cost(key, node));
                     let hyps_for_key = current.map.get(key).map(Vec::as_slice).unwrap_or(&[]);
                     for &hyp_id in hyps_for_key {
-                        let left_surface = match hyps[hyp_id].node {
-                            Some((pos, idx)) => lat.nodes(pos)[idx].entry.surface.as_ref(),
-                            None => "",
-                        };
-                        let lm = self.lm_cost(left_surface, &node.entry.surface);
                         let key_text = format!("{}\u{0}{}", hyps[hyp_id].key, entry_key);
                         hyps.push(Hypothesis {
-                            cost: hyps[hyp_id].cost + total + conn + lm,
+                            cost: hyps[hyp_id].cost + total + conn,
                             prev: Some(hyp_id),
                             node: Some((start, node_index)),
                             key: key_text,
@@ -1597,7 +1441,6 @@ impl JaDecoder {
             prev = StateKey {
                 pos: node.entry.pos_class(),
                 right_id: node.right_id,
-                ctx: None,
             };
         }
         out[len] = Some(prev);
@@ -1781,13 +1624,11 @@ impl JaDecoder {
 
 /// Viterbi 的狀態鍵。
 ///
-/// `pos` 是前一個詞的粗詞性；`right_id` 是前一個詞的 right context ID；
-/// `ctx` 是語言模型 bigram 的左詞面，只有會成為左詞的詞面才拆狀態。
+/// `pos` 是前一個詞的粗詞性；`right_id` 是前一個詞的 right context ID。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct StateKey {
     pos: JaPosClass,
     right_id: Option<u16>,
-    ctx: Option<Box<str>>,
 }
 
 /// 一條部分路徑。
@@ -2542,7 +2383,7 @@ mod tests {
     fn test_word_groups_start_at_statistical_best() {
         let dec = test_decoder();
         let reading = units("はし");
-        let lat = dec.builder(&JaContext::default()).build(&reading);
+        let lat = dec.builder().build(&reading);
         let groups = dec.word_groups(&lat, 0, &dec.initial_key());
         assert_eq!(groups.len(), 1);
         let group = &groups[0];
@@ -2912,44 +2753,6 @@ mod tests {
         assert_eq!(got[0].surface, "お茶を");
     }
 
-    struct LearnChopsticks;
-
-    impl JaLearning for LearnChopsticks {
-        fn cost(&self, _: &[char], _: usize, entry: &JaEntry, _: &JaContext) -> i32 {
-            if entry.surface.as_ref() == "箸" {
-                -10_000
-            } else {
-                0
-            }
-        }
-    }
-
-    #[test]
-    fn test_learning_hook() {
-        let dec = test_decoder().with_learning(Arc::new(LearnChopsticks));
-        assert_eq!(convert_surface(&dec, "はし"), "箸");
-        let _ = NoLearning;
-        let _ = NoVerifier;
-    }
-
-    struct VerifyHash;
-
-    impl JaVerifier for VerifyHash {
-        fn score(&self, _: &[char], result: &JaResult, _: &JaContext) -> f64 {
-            if result.surface() == "端" {
-                100.0
-            } else {
-                0.0
-            }
-        }
-    }
-
-    #[test]
-    fn test_verifier_hook() {
-        let dec = test_decoder().with_verifier(Arc::new(VerifyHash));
-        assert_eq!(convert_surface(&dec, "はし"), "端");
-    }
-
     #[test]
     fn test_32_kana_p95() {
         let dec = test_decoder();
@@ -3000,63 +2803,6 @@ mod tests {
     fn test_prefer_hiragana_keeps_katakana_loanwords() {
         let dec = JaDecoder::new(script_source()).with_prefer_hiragana(true);
         assert_eq!(convert_surface(&dec, "めーる"), "メール");
-    }
-
-    fn lm(unigram: &[(&str, f64)], bigram: &[(&str, &str, f64)]) -> Arc<LanguageModel> {
-        Arc::new(LanguageModel::from_pairs(
-            unigram
-                .iter()
-                .map(|(word, cost)| ((*word).to_string(), *cost)),
-            bigram
-                .iter()
-                .map(|(left, right, cost)| (((*left).to_string(), (*right).to_string()), *cost)),
-        ))
-    }
-
-    #[test]
-    fn test_lm_weight_zero_keeps_baseline() {
-        let base = test_decoder();
-        let with_lm = base
-            .clone()
-            .with_lm(lm(&[("明日", 50.0)], &[("明日", "届く", 100.0)]));
-        for (reading, want_segments) in corpus() {
-            let want: String = want_segments.concat();
-            let reading: String = reading.iter().collect();
-            assert_eq!(convert_surface(&base, &reading), want);
-            assert_eq!(convert_surface(&with_lm, &reading), want);
-        }
-    }
-
-    #[test]
-    fn test_lm_bigram_changes_order() {
-        let dec = test_decoder();
-        assert_eq!(convert_surface(&dec, "はしを"), "橋を");
-
-        let with_bi = dec
-            .clone()
-            .with_lm(lm(&[], &[("橋", "を", 100.0)]))
-            .with_lm_weight(1.0);
-        assert_eq!(convert_surface(&with_bi, "はしを"), "箸を");
-
-        let zero = with_bi.clone().with_lm_weight(0.0);
-        assert_eq!(convert_surface(&zero, "はしを"), "橋を");
-
-        let other = dec
-            .clone()
-            .with_lm(lm(&[], &[("箸", "を", 100.0)]))
-            .with_lm_weight(1.0);
-        assert_eq!(convert_surface(&other, "はしを"), "橋を");
-    }
-
-    #[test]
-    fn test_lm_is_deterministic() {
-        let dec = test_decoder()
-            .with_lm(lm(&[("明日", 1.0)], &[("明日", "届く", 1.0)]))
-            .with_lm_weight(0.5);
-        let first = convert_surface(&dec, "あしたとどく");
-        for i in 0..10 {
-            assert_eq!(convert_surface(&dec, "あしたとどく"), first, "第 {i} 次");
-        }
     }
 
     /// 測試用 context 矩陣，角色等同 Go 的 `lexicon.NewContextMatrix`。
