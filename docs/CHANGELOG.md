@@ -4,6 +4,15 @@
 `[workspace.package] version`；release workflow 會抓 `## <version>` 段落放進
 GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.md` 可回溯。
 
+## 0.1.43 - 2026-12-03
+
+### 修正
+
+- 日文打完停頓時，組字不會再消失；Enter 不會變成換行，Backspace 不會整段被刪。
+- 停頓後的重繪改成非同步，不會卡住下一鍵。
+- 延遲抵達的重繪結果不會蓋掉後續輸入。
+- Enter 固定是選取候選，移除對應的設定項。
+
 ## 0.1.42 - 2026-12-03
 
 ### 修正
