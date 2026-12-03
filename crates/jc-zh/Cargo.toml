@@ -1,0 +1,17 @@
+[package]
+name = "jc-zh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+jc-infer = { path = "../jc-infer" }
+# candle：注音選字模型的推論後端。CPU 後端，不啟用 cuda/metal/mkl。
+candle-core = { version = "0.11", default-features = false }
+candle-nn = { version = "0.11", default-features = false }
+# forward 以輸出維度切給 rayon 平行。
+rayon = "1"
+
+[dev-dependencies]
+jc-testdata = { path = "../jc-testdata" }

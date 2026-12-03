@@ -15,7 +15,9 @@ crc32fast = "1"
 unicode-script = "0.5"
 unicode_categories = "0.1"
 jc-data = { path = "../jc-data" }
+jc-infer = { path = "../jc-infer" }
 jc-model = { path = "../jc-model" }
+jc-zh = { path = "../jc-zh" }
 
 [dev-dependencies]
 jc-testdata = { path = "../jc-testdata" }

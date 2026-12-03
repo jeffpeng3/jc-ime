@@ -634,9 +634,9 @@ mod model {
     /// forward 的實作；fp32 與量化只差這一個欄位。
     enum Engine {
         /// candle fp32（`model.safetensors`）。
-        Candle(jc_model::candle::zh::ZhSelect),
+        Candle(jc_zh::ZhSelect),
         /// candle 量化（`model.gguf`）。
-        CandleQuant(jc_model::candle::zh::QuantZhSelect),
+        CandleQuant(jc_zh::QuantZhSelect),
     }
 
     /// 已載入的注音選字模型。
@@ -650,7 +650,7 @@ mod model {
     impl SelectModel {
         /// 從模型目錄載入權重、`vocab.json` 與 `manifest.json`。
         ///
-        /// 權重由 [`jc_model::candle::zh::weights_path`] 找：`model.safetensors`
+        /// 權重由 [`jc_zh::weights_path`] 找：`model.safetensors`
         /// 走 fp32，`model.gguf` 走量化。
         pub fn load(dir: impl AsRef<Path>) -> Result<Self, SelectError> {
             let dir = dir.as_ref();
@@ -666,20 +666,20 @@ mod model {
                     vocab.dictionary_sha256()
                 )));
             }
-            let path = jc_model::candle::zh::weights_path(dir).ok_or_else(|| {
+            let path = jc_zh::weights_path(dir).ok_or_else(|| {
                 SelectError::Inference(format!(
                     "{} 沒有 candle 權重（model.safetensors 或 model.gguf）",
                     dir.display()
                 ))
             })?;
-            let engine = if jc_model::candle::quant::is_gguf(&path) {
+            let engine = if jc_infer::is_gguf(&path) {
                 Engine::CandleQuant(
-                    jc_model::candle::QuantZhSelect::load(&path)
+                    jc_zh::QuantZhSelect::load(&path)
                         .map_err(|err| SelectError::Inference(err.to_string()))?,
                 )
             } else {
                 Engine::Candle(
-                    jc_model::candle::ZhSelect::load(&path)
+                    jc_zh::ZhSelect::load(&path)
                         .map_err(|err| SelectError::Inference(err.to_string()))?,
                 )
             };
@@ -753,12 +753,12 @@ mod model {
         fn run_candle(
             &self,
             arrays: &Arrays,
-            run: impl FnOnce(&jc_model::candle::ZhInput<'_>) -> jc_model::Result<Vec<f32>>,
+            run: impl FnOnce(&jc_zh::ZhInput<'_>) -> jc_infer::Result<Vec<f32>>,
         ) -> Result<Vec<f32>, SelectError> {
             let cols = arrays.target_node.first().map(Vec::len).unwrap_or(0);
             let target_node: Vec<i64> = arrays.target_node.iter().flatten().copied().collect();
             let target_ids: Vec<i64> = arrays.target_ids.iter().flatten().copied().collect();
-            let input = jc_model::candle::ZhInput {
+            let input = jc_zh::ZhInput {
                 seq: arrays.len(),
                 ids: &arrays.ids,
                 bases: &arrays.bases,

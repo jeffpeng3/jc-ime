@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use candle_core::{DType, Device, Module, Tensor, D};
 use candle_nn::{ops::layer_norm, ops::softmax, Embedding, Linear, VarBuilder};
 
-pub(crate) use jc_infer::candle::{inference, load_weights, LinearOp, Lookup};
+pub(crate) use jc_infer::candle::{inference, LinearOp, Lookup};
 use jc_infer::{ModelError, Result};
 
 use crate::layout::PackedBatch;
@@ -44,14 +44,11 @@ use crate::manifest::ModelSpec;
 
 pub mod jinen;
 pub mod quant;
-pub mod zh;
 
 pub use quant::{
     export_gguf, export_gguf_with_embedding, EmbeddingDtype, QuantDtype, QuantReranker,
     DEFAULT_QUANT_FILE,
 };
-pub use zh::{QuantZhSelect, ZhConfig, ZhInput, ZhSelect};
-
 /// safetensors 權重檔的預設檔名。
 pub const DEFAULT_WEIGHTS_FILE: &str = "model.safetensors";
 /// 覆寫 reranker 權重路徑的環境變數。

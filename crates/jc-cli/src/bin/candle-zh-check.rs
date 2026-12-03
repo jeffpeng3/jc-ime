@@ -23,8 +23,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use jc_core::zh::select::{prepare, Request, SelectManifest, Vocabulary};
-use jc_model::candle::zh::{convert_onnx, export_gguf, weights_path, ZhInput, ZhSelect};
-use jc_model::candle::{QuantDtype, QuantZhSelect};
+use jc_zh::{convert_onnx, export_gguf, weights_path, ZhInput, ZhSelect};
+use jc_infer::QuantDtype;
+use jc_zh::QuantZhSelect;
 use serde::Deserialize;
 
 /// 預設模型目錄。

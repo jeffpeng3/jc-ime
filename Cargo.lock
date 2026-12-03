@@ -4285,8 +4285,10 @@ dependencies = [
  "jc-data",
  "jc-engine",
  "jc-eval",
+ "jc-infer",
  "jc-model",
  "jc-testdata",
+ "jc-zh",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4298,8 +4300,10 @@ version = "0.1.43"
 dependencies = [
  "crc32fast",
  "jc-data",
+ "jc-infer",
  "jc-model",
  "jc-testdata",
+ "jc-zh",
  "libc",
  "log",
  "serde",
@@ -4518,6 +4522,17 @@ dependencies = [
  "jc-proto",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "jc-zh"
+version = "0.1.43"
+dependencies = [
+ "candle-core",
+ "candle-nn",
+ "jc-infer",
+ "jc-testdata",
+ "rayon",
 ]
 
 [[package]]
