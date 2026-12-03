@@ -41,7 +41,7 @@ use crate::data;
 /// [`crate::cli::Command::EvalZhGolden`]。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GoldenOptions {
-    /// `0c-testdata` 目錄。
+    /// golden 題庫根目錄；未指定時優先讀 repo 的 `testdata/`。
     pub testdata: Option<PathBuf>,
     /// 注音二進位資料包目錄。
     pub data: Option<PathBuf>,
@@ -74,9 +74,13 @@ pub fn zh_golden(options: GoldenOptions, out: &mut dyn Write) -> Result<(), CliE
         json,
         select_model,
     } = options;
-    let dir = data::testdata_dir(testdata)?;
+    let explicit_testdata = testdata.clone();
+    let dir = data::golden_testdata_dir(testdata)?;
     if select_model {
-        if let Err(err) = data::install_select_model(Some(&dir)) {
+        // 模型仍放在外部資料根；預設讀 repo golden 時不要因此找不到 models/。
+        let model_dir = explicit_testdata
+            .unwrap_or_else(|| data::testdata_dir(None).unwrap_or_else(|_| dir.clone()));
+        if let Err(err) = data::install_select_model(Some(&model_dir)) {
             eprintln!("警告：--select-model on 無法載入選字模型，維持統計排序：{err}");
         }
     } else {
@@ -186,7 +190,7 @@ pub fn zh_golden(options: GoldenOptions, out: &mut dyn Write) -> Result<(), CliE
         corpora: vec![CorpusRun {
             name: "zh-golden".to_string(),
             license: "CC0-1.0".to_string(),
-            source: "0c-testdata/golden/zh".to_string(),
+            source: "testdata/golden/zh".to_string(),
             sha256: String::new(),
             items,
         }],
@@ -599,6 +603,7 @@ pub(crate) fn select_ja_corpora(
 /// 日文走同一個統計轉換器的 N-best。沒有日文 pack 時日文案例仍留在分母，
 /// 候選指標全部算未命中，`no_decoder` 記在降級原因。
 pub fn fuzzy(testdata: Option<PathBuf>, json: bool, out: &mut dyn Write) -> Result<(), CliError> {
+    let golden = data::golden_dir(testdata.as_deref())?;
     let dir = data::testdata_dir(testdata)?;
     let path = dir.join("fuzzy/fuzzy-input.json");
     let manifest_path = dir.join("fuzzy/fuzzy-input.manifest.json");
@@ -614,7 +619,7 @@ pub fn fuzzy(testdata: Option<PathBuf>, json: bool, out: &mut dyn Write) -> Resu
         )));
     }
 
-    let resources = data::load_zh_resources(&dir.join("golden/zh/data"))?;
+    let resources = data::load_zh_resources(&golden.join("zh/data"))?;
     let root = data::data_root(&dir);
     let ja = data::load_ja_decoder(&root).ok().map(Arc::new);
     let pack = data::resolve_ja_pack(&root, None).ok();
@@ -623,8 +628,8 @@ pub fn fuzzy(testdata: Option<PathBuf>, json: bool, out: &mut dyn Write) -> Resu
     let mut report = FuzzyReport::new(corpus.name.clone(), sha.clone(), corpus.seed);
     report.engine = FuzzyEngineInfo {
         data_dir: dir.display().to_string(),
-        lexicon_sha256: file_sha256(&dir.join("golden/zh/data/lexicon.tsv")),
-        lm_sha256: file_sha256(&dir.join("golden/zh/data/lm.tsv")),
+        lexicon_sha256: file_sha256(&golden.join("zh/data/lexicon.tsv")),
+        lm_sha256: file_sha256(&golden.join("zh/data/lm.tsv")),
         japanese_pack: pack.as_ref().map(|path| jc_eval::FuzzyPackInfo {
             path: path.display().to_string(),
             sha256: file_sha256(path),
@@ -693,15 +698,16 @@ pub fn mixed(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
+    let golden = data::golden_dir(testdata.as_deref())?;
     let dir = data::testdata_dir(testdata)?;
-    let suite = load_golden_mixed(&dir.join("golden/mixed"))
+    let suite = load_golden_mixed(&golden.join("mixed"))
         .map_err(|err| CliError::eval(format!("讀取混合 golden 失敗：{err}")))?;
     let root = data::data_root(&dir);
     let resources = match data {
         Some(path) => data::load_zh_bin_resources(&path)?,
         None => match data::load_zh_bin_from_root(&root)? {
             Some(resources) => resources,
-            None => data::load_zh_resources(&dir.join("golden/zh/data"))?,
+            None => data::load_zh_resources(&golden.join("zh/data"))?,
         },
     };
     let ja = data::load_ja_decoder(&root)
@@ -1423,19 +1429,8 @@ mod tests {
 
     #[test]
     fn zh_golden_runs_all_forty_five_cases() {
-        let Some(dir) = jc_testdata::path("0c-testdata") else {
-            jc_testdata::report_missing("缺少測試資料：0c-testdata");
-            return;
-        };
         let mut out = Vec::new();
-        zh_golden(
-            GoldenOptions {
-                testdata: Some(dir),
-                ..GoldenOptions::default()
-            },
-            &mut out,
-        )
-        .unwrap();
+        zh_golden(GoldenOptions::default(), &mut out).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(
             text.lines()
@@ -1527,13 +1522,16 @@ mod tests {
 
     #[test]
     fn mixed_golden_compares_surfaces_and_boundaries() {
-        let dir = jc_testdata::require_data!("0c-testdata");
-        if !dir.join("../build-zh-bigram/manifest.json").is_file() {
+        let Some(root) = jc_testdata::root() else {
+            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+            return;
+        };
+        if !root.join("build-zh-bigram/manifest.json").is_file() {
             jc_testdata::report_missing("缺少注音 bigram 二進位資料包，跳過");
             return;
         }
         let mut out = Vec::new();
-        mixed(Some(dir), None, false, &mut out).unwrap();
+        mixed(None, None, false, &mut out).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("mixed golden：通過 6/6"), "{text}");
         assert!(

@@ -1574,7 +1574,7 @@ mod tests {
 
     /// 從 golden 注音 baseline 載入真實詞庫。
     fn real_zh_session() -> Option<Session> {
-        let path = jc_testdata::path("0c-testdata/golden/zh/data/lexicon.tsv")?;
+        let path = jc_testdata::golden_path("golden/zh/data/lexicon.tsv")?;
         let text = std::fs::read_to_string(path).expect("讀取注音詞庫");
         let mut lex = InMemoryLexicon::new();
         for line in text.lines() {

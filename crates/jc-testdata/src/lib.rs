@@ -1,8 +1,9 @@
 //! 測試資料定位工具。
 //!
-//! 測試資料放在 repo 之外（預設 `/mnt/work/jc/jc-ime-data`），可以用
-//! `JC_TESTDATA` 覆寫。資料不存在時測試預設跳過而不是失敗，因此提供
-//! [`path`]、[`have`] 與 [`require_data!`]。
+//! golden 題庫（注音 45 例與 mixed）已進版控，放在 repo 的 `testdata/golden/`；
+//! [`golden_path`] 優先讀這一份。其餘題庫與詞典放在 repo 之外（預設
+//! `/mnt/work/jc/jc-ime-data`），可以用 `JC_TESTDATA` 覆寫。資料不存在時
+//! 測試預設跳過而不是失敗，因此提供 [`path`]、[`have`] 與 [`require_data!`]。
 //!
 //! CI 會設 `JC_REQUIRE_DATA=1`；走 [`report_missing`] 的測試缺資料時改成
 //! 立刻 panic，避免在沒有資料的環境靜默通過。本機未設定時維持跳過，但
@@ -14,6 +15,33 @@ use std::path::{Path, PathBuf};
 
 /// 測試資料的預設根目錄。
 pub const DEFAULT_ROOT: &str = "/mnt/work/jc/jc-ime-data";
+
+/// repo 內的測試資料根目錄（`<repo>/testdata`）。
+///
+/// 由 crate 位置推出，不寫死絕對路徑；安裝後的執行檔沒有這個目錄。
+pub fn repo_testdata() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("testdata")
+}
+
+/// 解析 golden 題庫的相對路徑，優先讀 repo 內的 `testdata/`。
+///
+/// `rel` 是相對 `testdata/` 的路徑，例如 `golden/zh`。repo 內沒有時退回
+/// 外部資料根的 `0c-testdata/<rel>`；兩者都不存在回傳 `None`。
+pub fn golden_path(rel: &str) -> Option<PathBuf> {
+    let rel = Path::new(rel);
+    if rel.is_absolute() {
+        return None;
+    }
+    let repo = repo_testdata().join(rel);
+    if repo.exists() {
+        return Some(repo);
+    }
+    let external = root()?.join("0c-testdata").join(rel);
+    external.exists().then_some(external)
+}
 
 /// `JC_REQUIRE_DATA` 是否要求資料必須存在。
 ///
@@ -102,6 +130,26 @@ macro_rules! require_data {
     };
 }
 
+/// 取得 golden 題庫路徑；repo 內沒有時退回外部資料根。
+///
+/// 路徑語意同 [`golden_path`]。資料不存在時走 [`report_missing`]，
+/// `JC_REQUIRE_DATA=1` 會 panic，否則跳過目前測試。
+#[macro_export]
+macro_rules! require_golden {
+    ($rel:expr) => {
+        match $crate::golden_path($rel) {
+            Some(p) => p,
+            None => {
+                $crate::report_missing(&format!(
+                    "缺少 golden 題庫：{}（repo 的 testdata/ 與 JC_TESTDATA 都沒有）",
+                    $rel
+                ));
+                return;
+            }
+        }
+    };
+}
+
 /// 回報缺資料並從目前函式 `return`。
 ///
 /// 給手寫的 `let Some(...) = ... else` 使用；`require_data!` 之外的地方也要
@@ -136,6 +184,14 @@ mod tests {
             None => env::remove_var("JC_TESTDATA"),
         }
         result
+    }
+
+    #[test]
+    fn golden_path_prefers_repo_testdata() {
+        let got = golden_path("golden/zh/cases.json").expect("repo 應有 golden 題庫");
+        assert_eq!(got, repo_testdata().join("golden/zh/cases.json"));
+        assert!(got.is_file());
+        assert_eq!(golden_path("/etc/hostname"), None);
     }
 
     #[test]

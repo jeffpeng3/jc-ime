@@ -54,13 +54,14 @@ impl Default for DiffOptions {
 
 /// 跑一次差異盤點。
 pub fn run(opts: &DiffOptions, out: &mut dyn Write) -> Result<(), CliError> {
+    let golden = data::golden_dir(opts.testdata.as_deref())?;
     let dir = data::testdata_dir(opts.testdata.clone())?;
     let root = data::data_root(&dir);
     let resources = match &opts.data {
         Some(path) => data::load_zh_bin_resources(path)?,
         None => match data::load_zh_bin_from_root(&root)? {
             Some(resources) => resources,
-            None => data::load_zh_resources(&dir.join("golden/zh/data"))?,
+            None => data::load_zh_resources(&golden.join("zh/data"))?,
         },
     };
     let ja = data::load_ja_decoder(&root)

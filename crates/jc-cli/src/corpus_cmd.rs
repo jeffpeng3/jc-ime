@@ -135,6 +135,7 @@ struct Measured {
 
 /// 跑一次真人語料差異盤點。
 pub fn run(opts: &CorpusOptions, out: &mut dyn Write) -> Result<(), CliError> {
+    let golden = data::golden_dir(opts.source.as_deref())?;
     let dir = data::testdata_dir(opts.source.clone())?;
     let root = data::data_root(&dir);
     let resources = {
@@ -142,7 +143,7 @@ pub fn run(opts: &CorpusOptions, out: &mut dyn Write) -> Result<(), CliError> {
         if bin.join("manifest.json").is_file() {
             data::load_zh_bin_resources(&bin)?
         } else {
-            data::load_zh_resources(&dir.join("golden/zh/data"))?
+            data::load_zh_resources(&golden.join("zh/data"))?
         }
     };
     let ja = data::load_ja_decoder(&root)
@@ -167,9 +168,9 @@ pub fn run(opts: &CorpusOptions, out: &mut dyn Write) -> Result<(), CliError> {
 
     let mut raw = Vec::new();
     let mut warnings = Vec::new();
-    collect_zh_cases(&dir, &adapter, &split_opts, &mut raw, &mut warnings);
-    collect_zh_expected(&dir, &adapter, &split_opts, &mut raw, &mut warnings);
-    collect_mixed_golden(&dir, &mut raw, &mut warnings);
+    collect_zh_cases(&golden, &adapter, &split_opts, &mut raw, &mut warnings);
+    collect_zh_expected(&golden, &adapter, &split_opts, &mut raw, &mut warnings);
+    collect_mixed_golden(&golden, &mut raw, &mut warnings);
     collect_ja(&dir, &mut raw, &mut warnings);
     collect_english(&english, &mut raw, &mut warnings);
     collect_static_cases(&mut raw, &mut warnings);

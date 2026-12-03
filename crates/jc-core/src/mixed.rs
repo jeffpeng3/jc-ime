@@ -4461,7 +4461,7 @@ mod tests {
 
     #[test]
     fn test_golden_mixed_cases() {
-        let path = jc_testdata::require_data!("0c-testdata/golden/mixed/cases.json");
+        let path = jc_testdata::require_golden!("golden/mixed/cases.json");
         let text = std::fs::read_to_string(&path).expect("讀取 golden");
         let doc: serde_json::Value = serde_json::from_str(&text).expect("解析 golden");
         let cases = doc["cases"].as_array().expect("cases");

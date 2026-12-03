@@ -21,8 +21,8 @@
 #   - english/words.bin、english/manifest.json、english/NOTICE.txt 存在
 #   - 根 manifest.json 的每個 shipped: true 檔案都存在、size 相符
 #   - 必要檔案都有列進根 manifest 的 shipped 清單
-#   - 測試資料 0c-testdata/ 存在，golden/zh/cases.json 可讀且有 45 個 case
-#     （測試資料不在根 manifest 內；缺它 CI 的資料測試會靜默跳過）
+#   - 測試資料 0c-testdata/ 存在，但不含 golden/（golden 已進 repo 的
+#     testdata/golden/，測試期望必須進版控）
 #
 # 失敗時以 ::error:: 印出缺少的檔案、預期路徑與重建指令，最後 exit 1。
 set -euo pipefail
@@ -125,8 +125,7 @@ for relative in \
     ja-src/connection.tsv \
     english/words.bin \
     english/manifest.json \
-    english/NOTICE.txt \
-    "0c-testdata/golden/zh/cases.json"
+    english/NOTICE.txt
 do
     require_file "${relative}"
 done
@@ -294,34 +293,13 @@ PY
     fi
 fi
 
-# 測試資料不在根 manifest 內，另外驗。45 是 golden/zh 的固定案例數：數量
-# 不對代表拿到舊的或截斷的 testdata，CI 會少跑案例。
-testdata_cases="${root}/0c-testdata/golden/zh/cases.json"
-if [[ -f ${testdata_cases} ]]; then
-    if ! testdata_error=$(python3 - "${testdata_cases}" <<'PY'
-import json
-import sys
-
-expected = 45
-path = sys.argv[1]
-try:
-    data = json.loads(open(path, encoding="utf-8").read())
-except (OSError, ValueError) as error:
-    print(f"讀取測試資料失敗：{path}：{error}")
-    raise SystemExit(1)
-
-if not isinstance(data, dict) or not isinstance(data.get("cases"), list):
-    print(f"測試資料格式不符（需要含 cases 陣列）：{path}")
-    raise SystemExit(1)
-
-count = len(data["cases"])
-if count != expected:
-    print(f"測試資料案例數不符：{path} 有 {count} 個 case，預期 {expected} 個")
-    raise SystemExit(1)
-PY
-    ); then
-        fail "${testdata_error}"
-    fi
+# golden 已進 repo 的 testdata/golden/，資料包不該再帶一份。留著會讓同一份
+# 題庫同時存在版控與資料包，不同分支拿到不同內容。
+if [[ ! -d "${root}/0c-testdata" ]]; then
+    fail "缺少測試資料目錄：0c-testdata/（fuzzy／ja／eval 測試會跳過）；請重新產生資料包。"
+fi
+if [[ -e "${root}/0c-testdata/golden" ]]; then
+    fail "資料包不應包含 0c-testdata/golden（golden 已進 repo 的 testdata/golden/）；請重新產生資料包。"
 fi
 
 if (( failures > 0 )); then

@@ -26,13 +26,14 @@ pub fn run(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
+    let golden = data::golden_dir(testdata.as_deref())?;
     let dir = data::testdata_dir(testdata)?;
     let root = data::data_root(&dir);
     let resources = match data_dir {
         Some(path) => data::load_zh_bin_resources(&path)?,
         None => match data::load_zh_bin_from_root(&root)? {
             Some(resources) => resources,
-            None => data::load_zh_resources(&dir.join("golden/zh/data"))?,
+            None => data::load_zh_resources(&golden.join("zh/data"))?,
         },
     };
     let ja = data::load_ja_decoder(&root)

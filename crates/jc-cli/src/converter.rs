@@ -590,8 +590,16 @@ impl Converter for AutoConverter {
 }
 
 /// 由 `0c-testdata` 目錄載入兩語轉換器。
+///
+/// 注音優先讀指定目錄的 `golden/zh/data`，沒有才退回 repo 的
+/// `testdata/golden/zh/data`。
 pub fn load_auto(testdata: &Path) -> Result<AutoConverter, CliError> {
-    let zh_dir = testdata.join("golden/zh/data");
+    let explicit = testdata.join("golden/zh/data");
+    let zh_dir = if explicit.is_dir() {
+        explicit
+    } else {
+        jc_testdata::repo_testdata().join("golden/zh/data")
+    };
     let resources = data::load_zh_resources(&zh_dir)?;
     let root = data::data_root(testdata);
     let decoder = data::load_ja_decoder(&root)?;
@@ -692,8 +700,7 @@ pub fn convert(
         let mut resources = match &data_dir {
             Some(dir) => data::load_zh_bin_resources_with_lm(dir, lm.as_deref())?,
             None => {
-                let dir = data::testdata_dir(testdata)?;
-                let golden = dir.join("golden/zh/data");
+                let golden = data::golden_dir(testdata.as_deref())?.join("zh/data");
                 match &lm {
                     Some(path) => data::load_zh_resources_with_lm(&golden, path)?,
                     None => data::load_zh_resources(&golden)?,

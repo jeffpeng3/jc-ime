@@ -45,7 +45,7 @@
 - 前身 repo：`github.com/jeffpeng3/0c-ime`（AGPL-3.0），本機參考克隆在
   `/mnt/work/jc/ref/0c-ime`。
 - 題庫 `0c-testdata`：`ja/`（modern-500、hard-cases、ajimee-200 等）、`eval/`、
-  `fuzzy/`（919 題）、`golden/`（注音 45 例與 mixed）。
+  `fuzzy/`（919 題）；`golden/`（注音 45 例與 mixed）已進 repo 的 `testdata/golden/`。
 - 模型與資料的來源、revision 與雜湊見 [`models.md`](models.md)。
 
 ## 開發環境

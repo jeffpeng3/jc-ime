@@ -4,9 +4,10 @@
 //! 同一個資料包得到不同排序。這個模組只保留 CLI 專屬的路徑解析、個人化
 //! 資料與錯誤型別轉換。
 //!
-//! 注音用 `0c-testdata/golden/zh/data` 的固定 TSV（與前身同一份），日文用
-//! `packs/` 的詞典 pack 與 `ja-src/connection.tsv`。路徑都可以用環境變數
-//! 覆寫，找不到時回傳帶路徑的錯誤，不 panic。
+//! 注音用 repo 的 `testdata/golden/zh/data` 固定 TSV（與前身同一份），日文用
+//! `packs/` 的詞典 pack 與 `ja-src/connection.tsv`。golden 題庫已進版控，
+//! 預設優先讀 repo 的 `testdata/`；其他資料路徑都可以用環境變數覆寫，
+//! 找不到時回傳帶路徑的錯誤，不 panic。
 
 use std::path::{Path, PathBuf};
 
@@ -48,6 +49,42 @@ pub fn testdata_dir(explicit: Option<PathBuf>) -> Result<PathBuf, CliError> {
         }
     }
     check_dir(PathBuf::from(DEFAULT_TESTDATA))
+}
+
+/// 解析 golden 題庫根目錄（`<testdata>/golden`）。
+///
+/// 指定 `--testdata` 且目錄內有 `golden/` 時照指定路徑；否則優先讀 repo 的
+/// `testdata/golden`，再退回 `JC_TESTDATA`／[`DEFAULT_TESTDATA`]。
+pub fn golden_dir(explicit: Option<&Path>) -> Result<PathBuf, CliError> {
+    if let Some(dir) = explicit {
+        let candidate = dir.join("golden");
+        if candidate.is_dir() {
+            return Ok(candidate);
+        }
+    }
+    let repo = jc_testdata::repo_testdata().join("golden");
+    if repo.is_dir() {
+        return Ok(repo);
+    }
+    match explicit {
+        Some(dir) => Ok(dir.join("golden")),
+        None => Ok(testdata_dir(None)?.join("golden")),
+    }
+}
+
+/// 解析 `eval zh-golden` 的題庫根目錄。
+///
+/// 未指定 `--testdata` 時優先讀 repo 的 `testdata/`，沒有才退回
+/// `JC_TESTDATA`／[`DEFAULT_TESTDATA`]。
+pub fn golden_testdata_dir(explicit: Option<PathBuf>) -> Result<PathBuf, CliError> {
+    if let Some(dir) = explicit {
+        return check_dir(dir);
+    }
+    let repo = jc_testdata::repo_testdata();
+    if repo.join("golden").is_dir() {
+        return Ok(repo);
+    }
+    testdata_dir(None)
 }
 
 /// 由 `0c-testdata` 目錄回推資料根目錄（`packs/`、`ja-src/` 所在處）。
@@ -126,7 +163,7 @@ pub fn load_zh_bin_resources_with_lm(
 /// 產品把詞典放 `build-zh/`、bigram 放 `build-zh-bigram/`，不是單一目錄的
 /// 完整 pack；舊的 `build-zh-bigram/lexicon.bin` 只是本機建置產物，安裝後
 /// 不存在。根目錄沒有 `build-zh/manifest.json` 時回傳 `None`，呼叫端退回
-/// `0c-testdata/golden/zh/data` 的 TSV。
+/// `testdata/golden/zh/data` 的 TSV。
 pub fn load_zh_bin_from_root(root: &Path) -> Result<Option<ZhResources>, CliError> {
     let lexicon_dir = root.join("build-zh");
     if !lexicon_dir.join("manifest.json").is_file() {
@@ -283,11 +320,7 @@ mod tests {
 
     #[test]
     fn tsv_resources_can_attach_bigram_lm() {
-        let Some(root) = jc_testdata::root() else {
-            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-            return;
-        };
-        let golden = root.join("0c-testdata/golden/zh/data");
+        let golden = jc_testdata::require_golden!("golden/zh/data");
         let lm = jc_testdata::require_data!("build-zh-bigram/lm.bin");
         let resources = load_zh_resources_with_lm(&golden, &lm).unwrap();
         let zh_lm = resources.lm.expect("指定 --lm 時要接上模型");

@@ -101,9 +101,10 @@ cargo run -p jc-cli --release -- convert "わたしはほんをよむ。"
 cargo run -p jc-cli --release -- convert "ㄨㄛˇ ㄞˋ" --data /mnt/work/jc/jc-ime-data/build-zh-bigram
 ```
 
-題庫與詞典不在 git 內，預設讀 `/mnt/work/jc/jc-ime-data`；可用 `JC_TESTDATA`
-或 `--testdata` 改路徑。日文 pack 的解析順序是 `--pack` → `JC_JA_PACK` →
-`packs/ja-lexicon-mozc-v2.pack` → v1 pack。Jinen 模型路徑可用
+golden 題庫（注音 45 例與 mixed）已進版控，放在 `testdata/golden/`，`eval zh-golden`
+預設讀這一份。其餘題庫與詞典不在 git 內，預設讀 `/mnt/work/jc/jc-ime-data`；
+可用 `JC_TESTDATA` 或 `--testdata` 改路徑。日文 pack 的解析順序是 `--pack` →
+`JC_JA_PACK` → `packs/ja-lexicon-mozc-v2.pack` → v1 pack。Jinen 模型路徑可用
 `JC_JINEN_GGUF`、`JC_JINEN_TOKENIZER` 覆寫，`JC_JINEN=off` 關閉。
 
 ## 產生日文詞典
@@ -124,8 +125,10 @@ cargo nextest run --workspace     # 單元＋整合
 cargo test --workspace --doc      # nextest 不跑 doctest
 ```
 
-需要外部資料的測試用 `jc_testdata::require_data!`。本機未設 `JC_REQUIRE_DATA`
-時，缺資料會印 `SKIP：` 並跳過；CI 設 `JC_REQUIRE_DATA=1`，缺資料直接失敗。
+需要外部資料的測試用 `jc_testdata::require_data!`。golden 題庫在 repo 的
+`testdata/golden/`，用 `jc_testdata::require_golden!` 讀，不需要 `JC_TESTDATA`。
+本機未設 `JC_REQUIRE_DATA` 時，缺資料會印 `SKIP：` 並跳過；CI 設
+`JC_REQUIRE_DATA=1`，缺資料直接失敗。
 `jc-cli eval zh-golden` 未達 45/45 或案例數不是 45 時會非零 exit，CI 有這一步。
 開發期間的內圈用 `scripts/test-plan.sh --run`（只跑受影響範圍），
 細節見 [`docs/port/testing.md`](docs/port/testing.md) 與
@@ -133,11 +136,11 @@ cargo test --workspace --doc      # nextest 不跑 doctest
 
 ## 資料
 
-資料根目錄的預期內容（全部不進 git）：
+資料根目錄的預期內容（全部不進 git；golden 例外，見 `testdata/golden/`）：
 
 ```text
 /mnt/work/jc/jc-ime-data/
-  0c-testdata/      凍結題庫：golden、ja、fuzzy、mixed
+  0c-testdata/      凍結題庫：ja、fuzzy、eval（golden 已進 repo）
   build-zh/         注音詞典 lexicon.bin（8,791,416 bytes）與 lm.bin
   build-zh-bigram/  加上新酷音 bigram 的版本（lm.bin 32,879,418 bytes）
   packs/            日文 pack v2 與 manifest

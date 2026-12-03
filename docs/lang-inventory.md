@@ -286,6 +286,8 @@ S8、E2、E3、E5、E6、C5、C14、C15、C17、C18、C26、C36、N3、N4、N5�
    檢查：`rg -n 'mode == "(japanese|zhuyin|english|mixed)"' crates --glob '*.rs'`；命中要對應 Q5。
 13. 不得讓同一件事在 `wants_key`、`OnKeyDown`、`english_key_policy` 各判斷一次 `english`／`composing`；只能有一個路由函式。
    檢查：`rg -n 'english_route|english_key_policy|wants_key' crates/jc-tsf/src/service.rs`；新增分支要接在同一個 `english_route` 之後。
+14. 不得把測試期望只放在資料包；golden 的 `cases.json` 與 `expected/*.jsonl` 必須跟程式一起進版控。
+    檢查：`rg --files testdata/golden | wc -l` 應為 51，且 `git status --short testdata/golden` 在提交後是空的；資料包腳本不得再 staging `0c-testdata/golden`。
 
 ## 7 六條驗收條件
 

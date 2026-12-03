@@ -4,6 +4,7 @@ scripts/quant/dump-inputs/target/
 build/
 # 資料與模型不進 git；只有 jc-core 內建的 tw2s 字典（約 175KB，Apache-2.0）
 # 與 Big5 查表（約 27KB，見 docs/port/big5-table.md）例外。
+# golden 題庫的固定 TSV 是測試期望的一部分，跟著 repo 走。
 data/
 !/crates/jc-core/data/
 /crates/jc-core/data/*
@@ -11,6 +12,8 @@ data/
 !/crates/jc-core/data/opencc/**
 !/crates/jc-core/data/big5/
 !/crates/jc-core/data/big5/**
+!/testdata/golden/zh/data/
+!/testdata/golden/zh/data/**
 models/
 *.tmp
 .tmp*/

@@ -143,7 +143,7 @@ L-20～L-24 都是 CC-BY-SA 4.0：**量化、轉檔、微調會產生 Adapted Ma
 
 ### 內部評測題庫（不散布）
 
-`0c-testdata/golden`、`eval`、`fuzzy`、`ja` 只用於評測，不隨產品散布。來源與授權見
+`0c-testdata/eval`、`fuzzy`、`ja` 與 repo 的 `testdata/golden` 只用於評測，不隨產品散布。來源與授權見
 L-18；`ja/modern_500.json`、`ja/hard_cases.json` 是 CC0-1.0，`ja/anthy_corpus1.json` 是
 Public Domain，`ja/ajimee_200.json` 是 CC-BY-SA-3.0。若要隨產品散布題庫，必須先把它們
 移到散布清單並附上對應全文。

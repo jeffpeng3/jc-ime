@@ -56,6 +56,15 @@ CI 的 `linux` nextest 與 `test-compat` 都設 `JC_REQUIRE_DATA=1`，所以缺�
 注音 golden gate：案例數必須是 45，且全部通過；未達 45/45 或案例數不是 45
 時 `jc-cli` 以非零 exit 結束，CI 就紅。
 
+注音 golden 與 mixed golden 已進版控，放在 repo 的 `testdata/golden/`。
+`eval zh-golden` 未指定 `--testdata` 時優先讀這一份，不需要 `JC_TESTDATA`；
+`--testdata` 仍可覆寫。`jc_testdata::golden_path` 先找 repo 的 `testdata/`，
+沒有才退回外部資料根的 `0c-testdata/`。
+
+**規則：測試期望必須進版控，不得只存在資料包。** 會改變 golden 行為的
+修改，要跟 `testdata/golden/` 的 `cases.json` 與 `expected/*.jsonl` 一起
+commit；只重新上傳資料包不算完成。
+
 ## 用法
 
 ```sh

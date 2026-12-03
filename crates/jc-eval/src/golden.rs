@@ -558,7 +558,7 @@ mod tests {
 
     #[test]
     fn real_golden_zh_has_45_cases() {
-        let dir = jc_testdata::require_data!("0c-testdata/golden/zh");
+        let dir = jc_testdata::require_golden!("golden/zh");
         let suite = load_golden_zh(&dir).unwrap();
         assert_eq!(suite.cases().len(), 45);
         let long = suite
@@ -572,7 +572,7 @@ mod tests {
 
     #[test]
     fn real_golden_mixed_boundaries() {
-        let dir = jc_testdata::require_data!("0c-testdata/golden/mixed");
+        let dir = jc_testdata::require_golden!("golden/mixed");
         let suite = load_golden_mixed(&dir).unwrap();
         assert_eq!(suite.cases().len(), 6);
         let case = suite

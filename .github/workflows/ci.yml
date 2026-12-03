@@ -251,8 +251,8 @@ jobs:
           data_version=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("version","unknown"))' \
             "${data_root}/manifest.json")
           echo "JC_IMEDATA=${data_root}" >> "${GITHUB_ENV}"
-          # 測試資料 0c-testdata/ 跟資料包一起解開；測試只讀 JC_TESTDATA，
-          # 沒設就會把 golden／fuzzy／engine 資料測試全部跳過。
+          # 測試資料 0c-testdata/ 跟資料包一起解開；測試讀 JC_TESTDATA。
+          # golden 已進 repo 的 testdata/golden/，不靠這裡提供。
           echo "JC_TESTDATA=${data_root}" >> "${GITHUB_ENV}"
           echo "資料根目錄：${data_root}"
           echo "資料版本：${data_version}"
@@ -572,7 +572,8 @@ jobs:
           $dataVersion = $manifest.version
           if ([string]::IsNullOrWhiteSpace($dataVersion)) { $dataVersion = 'unknown' }
           "JC_IMEDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          # 測試資料 0c-testdata/ 跟資料包一起解開；測試只讀 JC_TESTDATA。
+          # 測試資料 0c-testdata/ 跟資料包一起解開；測試讀 JC_TESTDATA。
+          # golden 已進 repo 的 testdata/golden/，不靠這裡提供。
           "JC_TESTDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "資料根目錄：$dataRoot"
           Write-Host "資料版本：$dataVersion"

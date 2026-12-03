@@ -570,7 +570,7 @@ mod tests {
 
     #[test]
     fn test_compact_matches_mem() {
-        let path = jc_testdata::require_data!("0c-testdata/golden/zh/data/lm.tsv");
+        let path = jc_testdata::require_golden!("golden/zh/data/lm.tsv");
         let file = std::fs::File::open(path).expect("開啟 lm.tsv");
         let model = load(std::io::BufReader::new(file)).expect("載入 lm.tsv");
         let built = Compact::build(model.entries().0, model.entries().1).expect("建置緊湊模型");

@@ -10,10 +10,11 @@
 #   build-zh-bigram/lm.bin         bigram 語言模型（不再收 build-zh/lm.bin）
 # 另外收 english/、models/、packs/ 的 shipped 檔案。
 #
-# 另外把測試資料 0c-testdata/ 原路徑放進 bundle（golden／fuzzy／eval／ja
-# fixtures，約 1.4 MB）。CI 的 jc-testdata 從資料根目錄讀 0c-testdata/，
-# 少了它所有 require_data! 都會靜默跳過，golden／fuzzy／engine 資料測試
-# 等於沒跑。測試資料不是產品資料：root manifest.json 仍只描述 shipped
+# 另外把測試資料 0c-testdata/ 原路徑放進 bundle（fuzzy／eval／ja fixtures，
+# 約 1.1 MB）。CI 的 jc-testdata 從資料根目錄讀 0c-testdata/，少了它所有
+# require_data! 都會靜默跳過，fuzzy／engine 資料測試等於沒跑。golden 題庫
+# （zh 45 例與 mixed）已進版控，放在 repo 的 testdata/golden/，不再放進
+# bundle。測試資料不是產品資料：root manifest.json 仍只描述 shipped
 # 檔案，0c-testdata/ 只出現在 tar 裡，不列進 manifest、也不帶 role／授權。
 # 保留原路徑（而不是另開 testdata/）是為了讓解開後的資料根目錄直接能當
 # JC_TESTDATA 用，不必再搬一層。
@@ -193,25 +194,26 @@ if not any(row[0] == "build-zh-bigram/lm.bin" for row in rows):
     raise SystemExit("資料包缺少 build-zh-bigram/lm.bin")
 
 # 測試資料跟著 bundle 走，但不算 shipped 產品資料：不寫進根 manifest。
+# golden 已進 repo 的 testdata/golden/，這裡跳過 0c-testdata/golden，避免
+# 同一份題庫同時存在版控與資料包。
 # 逐檔建立符號連結，不列目錄，讓 tar 只套用 0644 到檔案；目錄若也套 0644
 # 會少了 x 位，解開後無法進入。
 testdata = root / "0c-testdata"
 if not testdata.is_dir():
     raise SystemExit(
         f"缺少測試資料目錄：{testdata}；資料包必須包含 0c-testdata/，"
-        "否則 CI 的 golden／fuzzy／engine 資料測試會全部跳過"
+        "否則 CI 的 fuzzy／engine 資料測試會全部跳過"
     )
-cases = testdata / "golden" / "zh" / "cases.json"
-if not cases.is_file():
-    raise SystemExit(
-        f"缺少測試資料案例：{cases}；0c-testdata/golden/zh/cases.json 必須存在"
-    )
+if (testdata / "golden").exists():
+    print("略過 0c-testdata/golden：golden 已進 repo 的 testdata/golden")
 
 testdata_rows = []
 for source in sorted(p for p in testdata.rglob("*") if p.is_file()):
     relative = PurePosixPath("0c-testdata") / PurePosixPath(
         source.relative_to(testdata).as_posix()
     )
+    if relative.parts[:2] == ("0c-testdata", "golden"):
+        continue
     target = stage / Path(*relative.parts)
     target.parent.mkdir(parents=True, exist_ok=True)
     os.symlink(source.resolve(), target)
