@@ -1485,7 +1485,23 @@ impl Session {
         if !has_english {
             return false;
         }
-        self.open_mixed_candidates(true)
+        let is_word = self.english().has(&raw);
+        if !self.open_mixed_candidates(true) {
+            return false;
+        }
+        // 完整詞的字面已經是可送出的結果，高亮留在第一項，Tab＋Enter 不會
+        // 換成別的詞。不是完整詞時直接高亮第一個非字面建議，Tab＋Enter
+        // 就是修正結果，不必先按 ↓。
+        if !is_word {
+            if let Some(index) = self
+                .candidates
+                .iter()
+                .position(|candidate| candidate.surface != raw)
+            {
+                self.highlighted = index;
+            }
+        }
+        true
     }
 
     fn open_mixed_candidates(&mut self, whole_pending: bool) -> bool {

@@ -2941,7 +2941,6 @@ mod tests {
             .collect();
         assert_eq!(surfaces.first().map(String::as_str), Some("hellp"));
         assert_eq!(surfaces.get(1).map(String::as_str), Some("hello"));
-        s.press(Key::new(KeyCode::Down, None, false));
         s.press(Key::new(KeyCode::Enter, None, false));
         assert_eq!(s.snapshot().preedit, "我hello");
         s.press(Key::new(KeyCode::Enter, None, false));
@@ -3095,6 +3094,7 @@ mod tests {
     }
 
     /// `hellp` 的清單固定是字面、補全、兩個更正；不含單字元或全形拆解。
+    /// 不是完整詞時高亮直接落在第一個建議。
     #[test]
     fn test_english_candidate_list_shape() {
         let mut s = english_completion_session();
@@ -3102,7 +3102,7 @@ mod tests {
         let tab = s.press(Key::new(KeyCode::Tab, None, false));
         assert_eq!(tab.preedit, "hellp", "Tab 只開窗，不能直接套用");
         assert!(tab.navigating, "Tab 要進入選取模式");
-        assert_eq!(tab.highlighted, 0, "初始高亮必須是字面候選");
+        assert_eq!(tab.highlighted, 1, "hellp 不是完整詞，要高亮 hello");
         assert_eq!(
             surfaces(&s),
             vec!["hellp", "hello", "help", "hell"],
@@ -3110,9 +3110,45 @@ mod tests {
         );
         // 第一次 Enter 套用高亮項，組字還在；第二次才送出。
         let first = s.press(Key::new(KeyCode::Enter, None, false));
-        assert_eq!(first.preedit, "hellp", "第一次 Enter 只套用候選");
+        assert_eq!(first.preedit, "hello", "第一次 Enter 直接換成 hello");
         s.press(Key::new(KeyCode::Enter, None, false));
-        assert_eq!(s.commit(), "hellp");
+        assert_eq!(s.commit(), "hello");
+    }
+
+    /// 字面本身是完整詞時，高亮留在字面，Tab＋Enter 不會換成別的詞。
+    #[test]
+    fn test_english_tab_keeps_complete_word_highlight() {
+        let words: Vec<crate::mixed::Word> = [("hello", 3.0), ("hellos", 2.0)]
+            .into_iter()
+            .map(|(word, weight)| crate::mixed::Word::new(word, weight))
+            .collect();
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.zh_lexicon = Some(std::sync::Arc::new(lexicon()));
+        config.english = Some(std::sync::Arc::new(crate::mixed::English::new(Some(
+            crate::mixed::Dictionary::new(words),
+        ))));
+        let mut s = Session::new(config);
+        type_keys(&mut s, "hello");
+        let tab = s.press(Key::new(KeyCode::Tab, None, false));
+        assert!(tab.navigating, "完整詞仍可開補全窗");
+        assert_eq!(tab.highlighted, 0, "完整詞要高亮字面");
+        assert_eq!(surfaces(&s)[0], "hello");
+        assert!(surfaces(&s).contains(&"hellos".to_string()));
+        let first = s.press(Key::new(KeyCode::Enter, None, false));
+        assert_eq!(first.preedit, "hello", "Tab＋Enter 要保留 hello");
+        s.press(Key::new(KeyCode::Enter, None, false));
+        assert_eq!(s.commit(), "hello");
+    }
+
+    /// 高亮在第一個建議後，↓ 要能移到下一個建議。
+    #[test]
+    fn test_english_tab_highlight_moves_to_next_suggestion() {
+        let mut s = english_completion_session();
+        type_keys(&mut s, "hellp");
+        s.press(Key::new(KeyCode::Tab, None, false));
+        assert_eq!(surfaces(&s)[s.highlighted()], "hello");
+        s.press(Key::new(KeyCode::Down, None, false));
+        assert_eq!(surfaces(&s)[s.highlighted()], "help");
     }
 
     /// 移到 `hell` 後套用：第一次 Enter 的 preedit 是 `hell`，第二次才 commit。
@@ -3120,8 +3156,9 @@ mod tests {
     fn test_english_enter_is_two_stage() {
         let mut s = english_completion_session();
         type_keys(&mut s, "hellp");
-        s.press(Key::new(KeyCode::Tab, None, false));
-        for _ in 0..3 {
+        let tab = s.press(Key::new(KeyCode::Tab, None, false));
+        assert_eq!(tab.highlighted, 1, "hellp 先高亮 hello");
+        for _ in 0..2 {
             s.press(Key::new(KeyCode::Down, None, false));
         }
         assert_eq!(s.highlighted(), 3, "↓ 移到 hell");
@@ -3167,7 +3204,7 @@ mod tests {
         type_keys(&mut s, "hellp");
         let tab = s.press(Key::new(KeyCode::Tab, None, false));
         assert!(tab.navigating, "預設設定按 Tab 要直接開候選");
-        assert_eq!(tab.highlighted, 0, "初始高亮仍是第一項");
+        assert_eq!(tab.highlighted, 1, "hellp 要高亮第一個建議");
         assert!(
             surfaces(&s).contains(&"hello".to_string()),
             "Tab 要出拼字建議：{:?}",
@@ -3212,7 +3249,6 @@ mod tests {
         let tab = s.press(Key::new(KeyCode::Tab, None, false));
         assert_eq!(tab.preedit, "我hellp", "Tab 只開窗");
         assert!(tab.navigating);
-        s.press(Key::new(KeyCode::Down, None, false));
         s.press(Key::new(KeyCode::Enter, None, false));
         assert_eq!(s.snapshot().preedit, "我hello");
     }

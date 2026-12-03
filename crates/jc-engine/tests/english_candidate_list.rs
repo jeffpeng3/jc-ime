@@ -1,7 +1,7 @@
 //! 英文 Tab 候選清單以真實資料鎖住。
 //!
-//! `hellp` 按 Tab 只開窗，清單固定是字面、`hello`、`help`、`hell`；初始
-//! 高亮在第一項，不含全形逐字外觀。Tab 一律出拼字建議，混合模式
+//! `hellp` 按 Tab 只開窗，清單固定是字面、`hello`、`help`、`hell`；
+//! 不是完整詞時高亮第一個建議。Tab 一律出拼字建議，混合模式
 //! `ji3hellp` 的目標仍是整段英文 run。資料不存在時跳過。
 
 use jc_core::key::Key;
@@ -49,14 +49,14 @@ fn english_tab_candidates_match_real_data() {
     let tab = s.press(key(KeyCode::Tab));
     assert_eq!(tab.preedit, "hellp", "Tab 只能開窗，不能直接套用");
     assert!(tab.navigating, "Tab 要進入選取模式");
-    assert_eq!(tab.highlighted, 0, "初始高亮必須是第一項字面");
+    assert_eq!(tab.highlighted, 1, "hellp 不是完整詞，要高亮 hello");
     assert_eq!(
         surfaces(&s),
         vec!["hellp", "hello", "help", "hell"],
         "清單只放字面與真正的補全詞"
     );
     // 移到 hell：第一次 Enter 只套用，第二次才送出。
-    press_all(&mut s, &[key(KeyCode::Down); 3]);
+    press_all(&mut s, &[key(KeyCode::Down); 2]);
     let first = s.press(key(KeyCode::Enter));
     assert_eq!(first.preedit, "hell", "第一次 Enter 只套用候選");
     s.press(key(KeyCode::Enter));
@@ -68,9 +68,8 @@ fn english_tab_candidates_match_real_data() {
     assert_eq!(s.snapshot().preedit, "我hellp");
     let tab = s.press(key(KeyCode::Tab));
     assert_eq!(tab.preedit, "我hellp", "Tab 只開窗");
-    assert_eq!(tab.highlighted, 0);
+    assert_eq!(tab.highlighted, 1);
     assert_eq!(surfaces(&s), vec!["hellp", "hello", "help", "hell"]);
-    s.press(key(KeyCode::Down));
     let first = s.press(key(KeyCode::Enter));
     assert_eq!(first.preedit, "我hello", "整段 hellp 換成 hello");
     s.press(key(KeyCode::Enter));
