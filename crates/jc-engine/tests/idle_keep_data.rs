@@ -297,7 +297,7 @@ fn restore_keeps_japanese_lane() {
         &mut output,
         Request::Restore {
             preedit: "今日はいい".into(),
-            japanese: true,
+            lane: "ja".into(),
         },
     );
     let (preedit, _) = state(reply);
@@ -312,12 +312,37 @@ fn restore_keeps_japanese_lane() {
         &mut output,
         Request::Restore {
             preedit: String::new(),
-            japanese: false,
+            lane: "zh".into(),
         },
     );
     let (preedit, _) = state(reply);
     assert!(preedit.is_empty());
     let preedit = type_text(&mut child, &mut output, "k");
     assert_eq!(preedit, "ㄜ", "沒有 ja lane 時回到預設注音");
+    shutdown(child);
+}
+
+/// 英文 preedit restore 後要繼續英文字面，不能掉進注音 lane。
+#[test]
+fn restore_keeps_english_lane() {
+    let Some(root) = jc_testdata::root() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn("on", &root.into_os_string());
+    let mut output = hello(&mut child);
+
+    let reply = send(
+        &mut child,
+        &mut output,
+        Request::Restore {
+            preedit: "hello".into(),
+            lane: "en".into(),
+        },
+    );
+    let (preedit, _) = state(reply);
+    assert_eq!(preedit, "hello", "restore 要保留英文畫面");
+    let preedit = type_text(&mut child, &mut output, "k");
+    assert_eq!(preedit, "hellok", "英文 lane 要接英文字面，不是 helloㄜ");
     shutdown(child);
 }

@@ -31,6 +31,9 @@ pub const PROTOCOL_VERSION: u32 = 3;
 
 /// `literal` op 一次最多附加的位元組數；超過由引擎回 `ok=false`。
 pub const MAX_LITERAL_BYTES: usize = 256;
+/// `restore` 一次最多重建的 preedit 位元組數；與 literal 共用同一個上限，
+/// 避免重連時送出接近 frame 上限、永遠送不出去的字串。
+pub const MAX_RESTORE_BYTES: usize = MAX_LITERAL_BYTES;
 
 /// 一個候選的結構化資訊。
 ///
@@ -294,14 +297,15 @@ pub enum Request {
     },
     /// 重連後用畫面上的組字重建新 session。
     ///
-    /// 引擎收到時先清空目前組字，再把 `preedit` 原樣放回組字尾巴；`japanese`
-    /// 指定後續按鍵要走日文 lane，避免新 session 從預設注音重新開始。
+    /// 引擎收到時先清空目前組字，再把 `preedit` 原樣放回組字尾巴；`lane`
+    /// 指定後續按鍵要走哪條語言路徑（`ja`、`zh`、`en`、`mixed`），避免新
+    /// session 從預設注音重新開始。
     Restore {
-        /// 畫面上目前的組字字串。
+        /// 畫面上目前的組字字串；上限是 [`MAX_RESTORE_BYTES`]。
         preedit: String,
-        /// `true` 代表這段組字是日文 lane。
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        japanese: bool,
+        /// 後續按鍵的語言 lane：`ja`、`zh`、`en` 或 `mixed`。
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        lane: String,
     },
     /// 取得目前組字狀態。
     Snapshot,

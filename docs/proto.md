@@ -70,7 +70,7 @@ op 與原因。握手完成後同樣的 op 才生效。
 ```json
 { "op": "hello", "protocol": 3, "client": "jc-tsf/<version>" }
 { "op": "key", "key": { ... } }
-{ "op": "restore", "preedit": "今日はいい", "japanese": true }
+{ "op": "restore", "preedit": "今日はいい", "lane": "ja" }
 { "op": "snapshot" }
 { "op": "commit" }
 { "op": "ping" }
@@ -91,7 +91,7 @@ op 與原因。握手完成後同樣的 op 才生效。
 | `op` | 狀態 | 回應 | 程式 |
 |---|---|---|---|
 | `ping` | 已實作 | `Acknowledged` | `crates/jc-engine/src/lib.rs` |
-| `restore` | 已實作，用畫面上的 preedit 重建新 session；`japanese` 保留日文 lane | `State` | 同上 |
+| `restore` | 已實作，用畫面上的 preedit 重建新 session；`lane` 指定後續按鍵的語言路徑 | `State` | 同上 |
 | `health` | 已實作，回連線數、session 數、pid 與能力旗標 | `Health` | 同上 |
 | `close` | 已實作，只允許關自己的 session | `Acknowledged`／`Error` | 同上 |
 | `reset_personal` | 已實作，清空共用學習紀錄並存檔 | `Acknowledged` | 同上 |
@@ -103,6 +103,23 @@ op 與原因。握手完成後同樣的 op 才生效。
 
 `unsupported` 與 `unknown_op` 不同：前者代表引擎認得這個 op，但這個版本還沒
 實作；後者是協定完全不認得。
+
+### restore 的 lane 與上限
+
+`restore` 沿用協定版本 3，只新增 `lane` 欄位；省略時視為空字串，引擎照舊放回
+字面，後續按鍵走預設注音。`lane` 的值：
+
+| `lane` | 後續按鍵 | 典型來源 |
+|---|---|---|
+| `ja` | 日文羅馬字 lane | 日文組字中的 preedit |
+| `zh` | 注音 lane | 注音組字中的 preedit |
+| `en` | 英文字面，不進注音 | 英文模式或全 ASCII 的 preedit |
+| `mixed` | 混打字面，不進注音 | ASCII 與漢字混合的 preedit |
+
+`preedit` 上限是 `MAX_RESTORE_BYTES`（256 bytes，與 `MAX_LITERAL_BYTES` 相同）。
+超過時引擎回 `bad_frame`，外殼放棄重建、保留畫面並把按鍵直接送出。舊引擎不認得
+`restore` 時回 `unknown_op`；外殼收到後本次 session 不再嘗試重建，同樣放行按鍵，
+不會卡在重試迴圈。
 
 ### Response
 

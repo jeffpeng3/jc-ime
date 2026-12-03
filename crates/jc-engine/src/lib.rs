@@ -30,7 +30,7 @@ pub mod supervise;
 use jc_proto::message::ProtoError;
 use jc_proto::{
     write_message, ErrorCode, FrameReader, HealthInfo, Request, Response, MAX_LITERAL_BYTES,
-    PROTOCOL_VERSION,
+    MAX_RESTORE_BYTES, PROTOCOL_VERSION,
 };
 
 /// 回報給 wrapper 的引擎識別字串。
@@ -595,9 +595,7 @@ impl Engine {
                         }
                     }
                     Request::Literal { text, .. } => state(session.literal(&text)),
-                    Request::Restore { preedit, japanese } => {
-                        state(session.restore(&preedit, japanese))
-                    }
+                    Request::Restore { preedit, lane } => state(session.restore(&preedit, &lane)),
                     Request::Idle { .. } => state(session.ja_live_idle()),
                     Request::Commit => Response::Committed {
                         text: session.commit(),
@@ -837,14 +835,20 @@ impl Engine {
                     },
                 )
             }
-            Request::Restore { preedit, japanese } => {
+            Request::Restore { preedit, lane } => {
+                if preedit.len() > MAX_RESTORE_BYTES {
+                    return Response::error(
+                        ErrorCode::BadFrame,
+                        format!("restore 超過 {MAX_RESTORE_BYTES} bytes：{}", preedit.len()),
+                    );
+                }
                 lock(&self.shared).last_key = Some(Instant::now());
                 self.with_current(
                     Some(Request::Restore {
                         preedit: preedit.clone(),
-                        japanese,
+                        lane: lane.clone(),
                     }),
-                    |s| state(s.restore(&preedit, japanese)),
+                    |s| state(s.restore(&preedit, &lane)),
                 )
             }
             Request::Idle { session } => {
@@ -2279,6 +2283,27 @@ mod tests {
         );
     }
 
+    /// restore 的 preedit 上限與 literal 相同，超過要明確拒絕。
+    #[test]
+    fn restore_rejects_oversized_preedit() {
+        let mut engine = Engine::new();
+        hello(&mut engine);
+        let response = engine.handle(Request::Restore {
+            preedit: "a".repeat(MAX_RESTORE_BYTES + 1),
+            lane: "en".into(),
+        });
+        assert!(
+            matches!(
+                response,
+                Response::Error {
+                    code: ErrorCode::BadFrame,
+                    ..
+                }
+            ),
+            "超長 restore 要回 bad_frame：{response:?}"
+        );
+    }
+
     #[test]
     fn shutdown_marks_process_exit() {
         let mut engine = Engine::new();
@@ -2768,16 +2793,19 @@ mod tests {
     fn rebuilt_session_keeps_hot_reloaded_config() {
         let dir = temp_data_dir("epoch-config");
         let path = dir.join("settings.json");
-        std::fs::write(&path, r#"{"primary_language":"ja"}"#).unwrap();
-        let mut engine = engine_with_settings(Some(path));
+        std::fs::write(&path, r#"{"primary_language":"zh"}"#).unwrap();
+        let mut engine = engine_with_settings(Some(path.clone()));
         hello(&mut engine);
         for ch in ['k', 'a'] {
             engine.handle(Request::Key {
                 key: Key::char(ch, false),
             });
         }
-        assert_eq!(engine.composition(), "か", "啟動設定是 ja_only");
+        assert_ne!(engine.composition(), "か", "啟動設定是中文");
 
+        // 真正熱重載：改檔案後 reload，再 ResetPersonal 重建 session。
+        std::fs::write(&path, r#"{"primary_language":"ja"}"#).unwrap();
+        engine.reload_settings().expect("熱重載設定");
         engine.handle(Request::ResetPersonal);
         for ch in ['k', 'a'] {
             engine.handle(Request::Key {
@@ -2787,7 +2815,7 @@ mod tests {
         assert_eq!(
             engine.composition(),
             "か",
-            "重建 session 仍要套用最新 ja_only 設定"
+            "重建 session 要套用熱重載後的 ja_only 設定"
         );
     }
 

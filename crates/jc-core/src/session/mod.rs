@@ -1129,19 +1129,32 @@ impl Session {
     /// 重連後用畫面上的組字重建 session。
     ///
     /// 新 session 沒有舊的按鍵流，無法重跑注音或羅馬字狀態機；這裡把
-    /// `preedit` 原樣放回字面尾巴，並依 `japanese` 指定後續按鍵的 lane。
-    /// 畫面與引擎因此從同一段文字接上，下一個按鍵不會退回預設注音。
-    pub fn restore(&mut self, preedit: &str, japanese: bool) -> Snapshot {
+    /// `preedit` 放回組字，並依 `lane` 指定後續按鍵的語言路徑：
+    ///
+    /// - `ja`：日文羅馬字 lane。
+    /// - `zh`：注音 lane。
+    /// - `en`／`mixed`：放回混打按鍵流，後續字母接成英文字面，不進注音。
+    pub fn restore(&mut self, preedit: &str, lane: &str) -> Snapshot {
         self.clear_composition();
         if preedit.is_empty() {
             return self.snapshot();
         }
-        if japanese {
-            self.ja_run = true;
-        } else {
-            self.zh_lane = true;
+        match lane {
+            "ja" => {
+                self.ja_run = true;
+                self.literal(preedit);
+            }
+            "zh" => {
+                self.zh_lane = true;
+                self.literal(preedit);
+            }
+            // 英文與混合字面要回到 AsciiInput；只放 literal_tail 會讓下一個
+            // 字母仍走注音路由（`hello` + `k` → `helloㄜ`）。
+            _ => {
+                self.ascii.seed_literal(preedit);
+                self.rebuild();
+            }
         }
-        self.literal(preedit);
         self.sync_units();
         self.snapshot()
     }
@@ -3558,6 +3571,34 @@ mod tests {
         assert!(!snap.preedit.contains('ㄙ'), "n 不能變成注音 ㄙ");
         let snap = s.press(Key::char('a', false));
         assert_eq!(snap.preedit, "な");
+    }
+
+    /// 重連 restore 依 lane 決定後續按鍵：注音接注音、英文接英文字面。
+    #[test]
+    fn test_restore_uses_lane_for_following_keys() {
+        let mut zh = Session::new(SessionConfig::new(Mode::Mixed));
+        assert_eq!(zh.restore("你", "zh").preedit, "你");
+        assert_eq!(
+            zh.press(Key::char('k', false)).preedit,
+            "你ㄜ",
+            "zh lane 要接注音"
+        );
+
+        let mut en = Session::new(SessionConfig::new(Mode::Mixed));
+        assert_eq!(en.restore("hello", "en").preedit, "hello");
+        assert_eq!(
+            en.press(Key::char('k', false)).preedit,
+            "hellok",
+            "en lane 不得變成注音"
+        );
+
+        let mut mixed = Session::new(SessionConfig::new(Mode::Mixed));
+        assert_eq!(mixed.restore("abc", "mixed").preedit, "abc");
+        assert_eq!(
+            mixed.press(Key::char('k', false)).preedit,
+            "abck",
+            "mixed lane 不得變成注音"
+        );
     }
 
     /// 日文 lane 收到數字：結束推斷，把數字交回混打，不當成注音聲調。
