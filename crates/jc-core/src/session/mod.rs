@@ -342,16 +342,25 @@ pub(super) struct MixedTarget {
     pub(super) zhuyin: bool,
 }
 
+/// 注音視窗快取的失效 key。
+///
+/// 只有讀音與鎖定會改變解碼結果；字面、編輯與未完成注音由
+/// [`Session::zh_window_key`] 先排除，不進入這裡。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ZhWindowKey {
+    pub(super) readings: Vec<String>,
+    pub(super) locks: Locks,
+}
+
 /// 上一次注音重建的完整結果，供下一次只重解尾巴視窗。
 ///
-/// `readings` 與 `segments` 是整段組字的讀音與顯示片段；視窗外的片段直接
-/// 沿用，不再送進解碼器。結構性編輯（中間插入／刪除）讓前後讀音對不上時
-/// 退回整段解碼。
+/// `key` 保存上次解碼的讀音與鎖定；`segments` 是整段組字的顯示片段。
+/// 視窗外的片段直接沿用，不再送進解碼器。結構性編輯（中間插入／刪除）
+/// 讓前後讀音對不上時退回整段解碼。
 #[derive(Debug, Clone)]
 pub(super) struct ZhWindowState {
-    pub(super) readings: Vec<String>,
+    pub(super) key: ZhWindowKey,
     pub(super) segments: Vec<crate::decode::Seg>,
-    pub(super) locks: Locks,
     /// 已完成音節的顯示 unit 數；未完成注音每次重按時另外接上。
     pub(super) unit_count: usize,
     /// 已完成音節的片段數；未完成注音每次重按時另外接上。
@@ -596,8 +605,11 @@ pub struct Session {
     pub(super) fuzzy_cache: RefCell<Option<(Vec<String>, Vec<Candidate>)>>,
     /// 上一次注音重建的讀音與片段；下一次只重解尾巴視窗，前面釘住。
     pub(super) zh_window: Option<ZhWindowState>,
-    /// 排序資料變了，下一次重建必須重新解碼（但仍保留前後釘住的片段）。
-    pub(super) zh_window_dirty: bool,
+    /// 測試專用：注音視窗快取命中／未命中次數。
+    #[cfg(test)]
+    pub(super) zh_window_hits: usize,
+    #[cfg(test)]
+    pub(super) zh_window_misses: usize,
     /// 日文待選結果的快照；提交時用來依文節學習。
     pub(super) last_ja_results: Vec<JaResult>,
     /// 混合模式的英數按鍵推斷。
@@ -815,7 +827,10 @@ impl Session {
             zh_run_breaks: Vec::new(),
             fuzzy_cache: RefCell::new(None),
             zh_window: None,
-            zh_window_dirty: false,
+            #[cfg(test)]
+            zh_window_hits: 0,
+            #[cfg(test)]
+            zh_window_misses: 0,
             ja_run: false,
             ja_lane_grace: false,
             ja_run_keys: String::new(),
@@ -1781,7 +1796,8 @@ impl Session {
         self.personal.accept_learning();
         let undone = self.personal.undo_language_note();
         if undone {
-            self.zh_window_dirty = true;
+            // 排名資料變了，視窗快取不能再沿用。
+            self.zh_window = None;
             // 排名資料變了，已鎖定的文節不能沿用；重建時重新轉換。
             if let Some(live) = &mut self.live {
                 live.reset();
@@ -1797,7 +1813,8 @@ impl Session {
         let changed = self.personal.forget(word);
         if changed {
             self.highlighted = 0;
-            self.zh_window_dirty = true;
+            // 排名資料變了，視窗快取不能再沿用。
+            self.zh_window = None;
         }
         changed
     }

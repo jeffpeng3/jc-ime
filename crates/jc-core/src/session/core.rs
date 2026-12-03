@@ -87,7 +87,8 @@ impl Session {
             || (key.ctrl && key.code == KeyCode::Char('z'));
         if undo {
             self.personal.rollback_learning(now_millis());
-            self.zh_window_dirty = true;
+            // 排名資料回到提交前，視窗快取不能再沿用。
+            self.zh_window = None;
             return;
         }
         self.personal.accept_learning();
@@ -2242,8 +2243,8 @@ impl Session {
         if units.is_empty() {
             return;
         }
-        // 學習會改變排序；下一次重建不能沿用舊的顯示，但前後釘住不變。
-        self.zh_window_dirty = true;
+        // 學習會改變排序；下一次重建不能沿用舊的顯示。
+        self.zh_window = None;
         self.note_candidate_skips(index, &candidate.surface);
         let short = crate::personal::reading_len(&candidate.reading) < self.config.min_trigger_len;
         let hypothesis = self
@@ -2446,7 +2447,7 @@ impl Session {
         };
         if changed {
             // 排序資料已變，不能沿用視窗快取的顯示與名次。
-            self.zh_window_dirty = true;
+            self.zh_window = None;
             // `rebuild()` 在候選窗開著且 `mixed_target` 還在時會直接 return；
             // 清掉逐字元 target，畫面與清單才會立刻反映忘記後的排序。
             self.mixed_target = None;
@@ -3026,36 +3027,59 @@ impl Session {
         joined
     }
 
-    /// 讀音與鎖定都沒變時，沿用上次解碼結果，只更新未完成注音。
-    fn reuse_zh_window(&mut self) -> bool {
-        if self.zh_window_dirty {
-            return false;
-        }
+    /// 目前注音視窗可重用的 key；任何一項不成立就不能沿用快取。
+    ///
+    /// key 只收會改變解碼結果的讀音與鎖定；字面、編輯、補全與未完成注音
+    /// 的位置先排除，和 `fuzzy_cache` 一樣用輸入本身判斷失效。
+    fn zh_window_key(&mut self) -> Option<ZhWindowKey> {
         if self.edit.is_some() || self.unit_pin.is_some() {
-            return false;
+            return None;
         }
         // 字面與補全不屬於已釘住的注音片段，留給完整重建處理。
         if !self.literal.is_empty()
             || !self.literal_tail.is_empty()
             || self.accepted_completion.is_some()
         {
-            return false;
+            return None;
         }
-        let Some(state) = self.zh_window.take() else {
-            return false;
-        };
         // 未完成注音只在游標結尾時接在尾端；游標在中間時交給完整重建，
         // unit 與片段才會插在正確的音節格。
         let at_end = self.pending_cursor.is_none() && self.zh_cell() >= self.syllables.len();
         if !self.zh.pending().is_empty() && !at_end {
-            self.zh_window = Some(state);
-            return false;
+            return None;
         }
         self.sync_zh_locks();
-        if !self.zh_readings_match(&state.readings) || self.locks != state.locks {
+        Some(ZhWindowKey {
+            readings: self.zh_readings(&self.syllables),
+            locks: self.locks.clone(),
+        })
+    }
+
+    /// 讀音與鎖定都沒變時，沿用上次解碼結果，只更新未完成注音。
+    fn reuse_zh_window(&mut self) -> bool {
+        let Some(key) = self.zh_window_key() else {
+            #[cfg(test)]
+            {
+                self.zh_window_misses += 1;
+            }
+            return false;
+        };
+        let Some(state) = self.zh_window.take() else {
+            #[cfg(test)]
+            {
+                self.zh_window_misses += 1;
+            }
+            return false;
+        };
+        if state.key != key {
             self.zh_window = Some(state);
+            #[cfg(test)]
+            {
+                self.zh_window_misses += 1;
+            }
             return false;
         }
+        let at_end = self.pending_cursor.is_none() && self.zh_cell() >= self.syllables.len();
         self.pending = self.zh.pending();
         if self.pending.is_empty() {
             self.pending_cursor = None;
@@ -3077,25 +3101,15 @@ impl Session {
             self.composition
                 .replace_zh_pending_tail(&self.pending, usize::MAX);
         } else {
-            self.sync_composition_zh(&state.readings, &state.segments);
+            self.sync_composition_zh(&state.key.readings, &state.segments);
         }
         self.append_pending_units(state.unit_count);
         self.zh_window = Some(state);
+        #[cfg(test)]
+        {
+            self.zh_window_hits += 1;
+        }
         true
-    }
-
-    /// 不配置新的讀音字串，直接比對目前音節是否等於上次解碼的讀音。
-    fn zh_readings_match(&self, readings: &[String]) -> bool {
-        if self.syllables.len() != readings.len() {
-            return false;
-        }
-        if self.config.toneless {
-            return self.zh_readings(&self.syllables) == readings;
-        }
-        self.syllables
-            .iter()
-            .zip(readings)
-            .all(|(syllable, reading)| syllable.as_str() == reading)
     }
 
     pub(super) fn rebuild_zh(&mut self, anchor: usize) {
@@ -3164,12 +3178,13 @@ impl Session {
             left = left.min(total.saturating_sub(1));
             right = right.max(left + 1).min(total);
             // 讀音必須在同一個位置對得上；中間插入／刪除會讓索引位移，退回整段。
+            let prev_readings = &prev.key.readings;
             let prefix_ok =
-                left <= prev.readings.len() && prev.readings[..left] == readings[..left];
+                left <= prev_readings.len() && prev_readings[..left] == readings[..left];
             let suffix_ok = right == total
-                || (right <= prev.readings.len()
-                    && prev.readings.len() == total
-                    && prev.readings[right..] == readings[right..]);
+                || (right <= prev_readings.len()
+                    && prev_readings.len() == total
+                    && prev_readings[right..] == readings[right..]);
             if prefix_ok && suffix_ok {
                 let prefix_end = prev
                     .segments
@@ -3352,14 +3367,15 @@ impl Session {
             at.unwrap_or(self.base.len()).min(self.base.len())
         };
         self.zh_window = Some(ZhWindowState {
-            readings: readings.clone(),
+            key: ZhWindowKey {
+                readings: readings.clone(),
+                locks: self.locks.clone(),
+            },
             segments: display_segments.clone(),
-            locks: self.locks.clone(),
             unit_count: 0,
             segment_count: 0,
             span: (start, end),
         });
-        self.zh_window_dirty = false;
         self.last_hypotheses = hypotheses.clone();
         let mixed_lane = self.zh_lane;
         let hypotheses: Vec<Candidate> = hypotheses
@@ -4486,6 +4502,39 @@ mod tests {
             "每鍵只該解尾巴，實際範圍 {:?}",
             state.span
         );
+    }
+
+    /// 視窗 key：同一個音節的未完按鍵沿用快取，讀音或字面一變就重新解碼。
+    #[test]
+    fn test_zh_window_key_hit_and_miss() {
+        let mut s = session();
+        type_syllable(&mut s, "ㄨㄛˇ");
+        let hits = s.zh_window_hits;
+        let misses = s.zh_window_misses;
+
+        // 下一個音節只打了第一個鍵：已完成音節的讀音沒變，直接沿用視窗。
+        let keys = crate::zh::keyboard::Keyboard::standard()
+            .keys(&crate::zh::syllable::parse_reading("ㄕˋ")[0])
+            .expect("音節應該有對應按鍵");
+        let mut chars = keys.chars();
+        s.press(Key::char(chars.next().expect("至少一鍵"), false));
+        assert_eq!(s.zh_window_hits, hits + 1, "同讀音的未完按鍵要命中快取");
+        assert_eq!(s.zh_window_misses, misses, "命中期間不得重新解碼");
+
+        // 音節完成後讀音多了一個，key 不同，必須重新解碼。
+        for ch in chars {
+            s.press(Key::char(ch, false));
+        }
+        assert_eq!(s.zh_window_hits, hits + 1, "讀音變了不能再命中");
+        assert_eq!(s.zh_window_misses, misses + 1, "讀音變了要重新解碼");
+
+        // 字面不屬於已釘住的片段，也要讓快取失效。
+        let hits = s.zh_window_hits;
+        let misses = s.zh_window_misses;
+        s.push_literal("，");
+        s.rebuild();
+        assert_eq!(s.zh_window_hits, hits, "有字面時不得沿用視窗");
+        assert_eq!(s.zh_window_misses, misses + 1, "有字面時要重新解碼");
     }
 
     /// 游標移到中間選字：視窗跟著游標，前後鄰居的 surface／keys 不變，
