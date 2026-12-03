@@ -19,18 +19,15 @@ use crate::settings::{on_off, SetError, Settings, SettingsError};
 ///
 /// `mixed-input`、`caps-lock-english` 與 `english-autocomplete` 已從 JSON
 /// 契約移除：舊檔的 `input_profile.values` 若還有它們，讀取時直接丟棄，不進
-/// 快照也不寫回。引擎一律對中文使用者用混打模式；Caps Lock 只改字面大小寫，
+/// 快照也不寫回。`advance-after-select`、`candidate-cursor`、
+/// `candidate-layout`、`emoji-equals-first` 與 `space-selects` 這一輪也退休，
+/// 舊風格同樣只丟棄。引擎一律對中文使用者用混打模式；Caps Lock 只改字面大小寫，
 /// 不切換模式；英文 run 的 Tab 一律出拼字建議。
-pub(crate) const PROFILE_KEYS: [&str; 11] = [
+pub(crate) const PROFILE_KEYS: [&str; 6] = [
     "toggle-key",
     "esc-clear",
-    "space-selects",
-    "advance-after-select",
-    "candidate-cursor",
-    "candidate-layout",
     "selection-keys",
     "emoji-shortcut",
-    "emoji-equals-first",
     "ctrl-punctuation",
     "toneless",
 ];
@@ -136,21 +133,73 @@ fn inputstyle_default_rules() -> Rules {
         .unwrap_or_default()
 }
 
+/// 舊風格快照裡已退休的 `values` 鍵；讀取與存檔都丟棄。
+const RETIRED_PROFILE_VALUES: [&str; 8] = [
+    "mixed-input",
+    "caps-lock-english",
+    "english-autocomplete",
+    "advance-after-select",
+    "candidate-cursor",
+    "candidate-layout",
+    "emoji-equals-first",
+    "space-selects",
+];
+
+/// 舊風格 `rules` 裡已退休的欄位；存檔不寫回，讀取時補回預設。
+const RETIRED_RULE_FIELDS: [&str; 7] = [
+    "candidate_navigation",
+    "shift_delete",
+    "up",
+    "candidate_tab",
+    "candidate_page_size",
+    "tab",
+    "candidate_space",
+];
+
+/// 把退休的規則欄位補回 0c 預設，讓 `Rules::validate` 不會因為缺欄位而失敗。
+fn restore_retired_rules(rules: &mut Rules) {
+    let defaults = inputstyle_default_rules();
+    rules.candidate_navigation = defaults.candidate_navigation;
+    rules.shift_delete = defaults.shift_delete;
+    rules.up = defaults.up;
+    rules.candidate_tab = defaults.candidate_tab;
+    rules.candidate_page_size = defaults.candidate_page_size;
+    rules.tab = defaults.tab;
+    rules.candidate_space = defaults.candidate_space;
+}
+
+/// 丟掉舊快照的退休值，並把退休規則欄位正規化。
+fn normalize_store(store: &mut ProfileStore) {
+    for profile in &mut store.items {
+        profile
+            .values
+            .retain(|key, _| !RETIRED_PROFILE_VALUES.contains(&key.as_str()));
+        restore_retired_rules(&mut profile.rules);
+    }
+}
+
+/// 從序列化後的 `input_profile` 移除退休規則欄位。
+fn strip_retired_rule_fields(value: &mut Value) {
+    let Some(items) = value.get_mut("items").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for item in items {
+        let Some(rules) = item.get_mut("rules").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        for key in RETIRED_RULE_FIELDS {
+            rules.remove(key);
+        }
+    }
+}
+
 fn builtin_profile(preset: &Preset) -> Profile {
     let behavior = &preset.behavior;
     let values = BTreeMap::from([
         ("toggle-key", behavior.toggle_key.clone()),
         ("esc-clear", on_off(behavior.esc_clear)),
-        ("space-selects", on_off(behavior.space_selects)),
-        (
-            "advance-after-select",
-            on_off(behavior.advance_after_select),
-        ),
-        ("candidate-cursor", behavior.candidate_cursor.clone()),
-        ("candidate-layout", behavior.candidate_layout.clone()),
         ("selection-keys", behavior.selection_keys.clone()),
         ("emoji-shortcut", behavior.emoji_shortcut.clone()),
-        ("emoji-equals-first", on_off(behavior.emoji_equals_first)),
         ("ctrl-punctuation", on_off(behavior.ctrl_punctuation)),
         ("toneless", on_off(behavior.toneless)),
     ])
@@ -250,7 +299,8 @@ impl Settings {
     /// 設定檔中的風格清單；沒有或讀不懂時用「我的原有設定」。
     pub(crate) fn profile_store(&self) -> ProfileStore {
         if let Some(raw) = self.profiles.as_ref() {
-            if let Ok(store) = serde_json::from_value::<ProfileStore>(raw.clone()) {
+            if let Ok(mut store) = serde_json::from_value::<ProfileStore>(raw.clone()) {
+                normalize_store(&mut store);
                 return store;
             }
         }
@@ -268,8 +318,13 @@ impl Settings {
         }
     }
 
-    pub(crate) fn put_profile_store(&mut self, store: ProfileStore) {
-        self.profiles = serde_json::to_value(store).ok();
+    pub(crate) fn put_profile_store(&mut self, mut store: ProfileStore) {
+        normalize_store(&mut store);
+        let mut value = serde_json::to_value(store).ok();
+        if let Some(raw) = value.as_mut() {
+            strip_retired_rule_fields(raw);
+        }
+        self.profiles = value;
     }
 
     /// 目前選用的風格。
@@ -455,10 +510,12 @@ impl Settings {
         };
         // mixed_input、caps-lock-english 與 english-autocomplete 已從契約移除；
         // 舊快照的值直接丟棄，不進記憶體也不寫回，更不能因此把風格判成無效。
+        // 這一輪退休的 candidate／emoji／space 鍵也走同一條路。
         for profile in &mut store.items {
-            profile.values.remove("mixed-input");
-            profile.values.remove("caps-lock-english");
-            profile.values.remove("english-autocomplete");
+            profile
+                .values
+                .retain(|key, _| !RETIRED_PROFILE_VALUES.contains(&key.as_str()));
+            restore_retired_rules(&mut profile.rules);
         }
         if store.active.is_empty() || store.items.is_empty() || store.items.len() > 64 {
             self.read_only = true;

@@ -137,13 +137,23 @@ fn test_space_selects_default_off_and_only_explicit_true_is_flagged() {
     );
 
     write_settings(&path, r#"{"space_selects":true}"#);
-    let (settings, error) = load(&path, "linux");
-    assert!(error.is_none(), "{error:?}");
-    assert!(settings.space_selects, "舊檔明確寫 true 仍讀得到");
+    let report = read(&path, "linux");
+    assert!(report.error.is_none(), "{:?}", report.error);
+    assert!(!report.settings.space_selects, "已退休，不再讀入");
     assert!(
-        read(&path, "linux").space_selects_explicit,
-        "明確寫 true 要標記"
+        report.space_selects_explicit,
+        "明確寫 true 仍要標記給引擎的舊警告路徑"
     );
+    assert!(
+        !report
+            .notes
+            .iter()
+            .any(|note| note.contains("space_selects")),
+        "退休鍵不該產生警示：{:?}",
+        report.notes
+    );
+    save(&path, &report.settings).expect("存檔");
+    assert!(!read_text(&path).contains("space_selects"), "退休鍵不寫回");
 
     write_settings(&path, r#"{"space_selects":false}"#);
     let (settings, _) = load(&path, "linux");
@@ -594,19 +604,17 @@ fn test_old_settings_file_migrates_model_fields() {
     assert_eq!(settings.primary_language, crate::LANGUAGE_JA);
     save(&path, &settings).expect("存檔");
     let text = read_text(&path);
-    for want in [
-        "\"model_mode\": \"auto\"",
-        "\"primary_language\": \"ja\"",
-        "\"model_residency_mb\": 0",
-        "\"allow_placeholders\": false",
-        "\"future\": \"x\"",
-    ] {
+    for want in ["\"primary_language\": \"ja\"", "\"future\": \"x\""] {
         assert!(text.contains(want), "存檔應包含 {want}：{text}");
     }
-    assert!(
-        !text.contains("\"language\":"),
-        "舊的 language 應移除：{text}"
-    );
+    for gone in [
+        "\"language\":",
+        "\"model_mode\"",
+        "\"model_residency_mb\"",
+        "\"allow_placeholders\"",
+    ] {
+        assert!(!text.contains(gone), "退休欄位不寫回 {gone}：{text}");
+    }
     assert_eq!(report.schema, 2, "讀到的仍是舊檔 schema");
     let (back, error) = load(&path, "linux");
     assert!(error.is_none(), "{error:?}");
@@ -624,28 +632,27 @@ fn test_model_settings_persist_through_set_and_save() {
     let dir = tmpdir("model-persist");
     let path = dir.join("settings.json");
     let mut settings = Settings::default();
-    for (key, value) in [
-        ("model-mode", crate::MODEL_MODE_PRIMARY),
-        ("primary-language", crate::LANGUAGE_JA),
-        ("model-residency-mb", "400"),
-        ("allow-placeholders", "on"),
-    ] {
-        settings.set(key, value, "linux").expect(key);
+    settings
+        .set("primary-language", crate::LANGUAGE_JA, "linux")
+        .expect("primary-language");
+    for retired in ["model-mode", "model-residency-mb", "allow-placeholders"] {
+        assert!(
+            settings.set(retired, "auto", "linux").is_err(),
+            "{retired} 已退休"
+        );
     }
     save(&path, &settings).expect("存檔");
-    let (mut back, error) = load(&path, "linux");
+    let (back, error) = load(&path, "linux");
     assert!(error.is_none(), "{error:?}");
-    assert_eq!(back.model_mode, crate::MODEL_MODE_PRIMARY);
     assert_eq!(back.primary_language, crate::LANGUAGE_JA);
-    assert_eq!(back.model_residency_mb, 400);
-    assert!(back.allow_placeholders);
-    assert_eq!(back.model_budget_mb(false), 400);
-    assert_eq!(back.model_budget_source(false), "configured");
-    assert_eq!(back.value("model-residency-mb").as_deref(), Some("400"));
-    back.set("model-residency-mb", "auto", "linux")
-        .expect("設定");
+    assert_eq!(back.model_mode, crate::MODEL_MODE_AUTO);
     assert_eq!(back.model_residency_mb, 0);
-    assert_eq!(back.model_budget_mb(true), MODEL_RESIDENCY_DUAL_MB);
+    assert!(!back.allow_placeholders);
+    let text = read_text(&path);
+    for gone in ["model_mode", "model_residency_mb", "allow_placeholders"] {
+        assert!(!text.contains(gone), "{gone} 不寫回：{text}");
+    }
+    assert!(text.contains("\"primary_language\": \"ja\""), "{text}");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -665,31 +672,35 @@ fn test_unusable_model_residency_value_is_kept_until_set() {
         assert_eq!(settings.model_mode, crate::MODEL_MODE_AUTO, "{raw}");
         assert_eq!(settings.primary_language, crate::LANGUAGE_ZH, "{raw}");
         assert!(!settings.allow_placeholders, "{raw}");
-        assert!(!report.notes.is_empty(), "{raw}");
+        assert!(
+            report
+                .notes
+                .iter()
+                .all(|note| !note.contains("model_residency")
+                    && !note.contains("model_mode")
+                    && !note.contains("allow_placeholders")),
+            "{raw}：退休鍵不該產生警示：{:?}",
+            report.notes
+        );
+        assert!(
+            settings.set("model-residency-mb", "250", "linux").is_err(),
+            "{raw}：退休鍵不能再 set"
+        );
         save(&path, &settings).expect("存檔");
         let text = read_text(&path);
+        for gone in [
+            "\"model_residency_mb\"",
+            "\"model_mode\"",
+            "\"allow_placeholders\"",
+        ] {
+            assert!(!text.contains(gone), "{raw}：退休鍵不寫回 {gone}：{text}");
+        }
         for want in [
-            format!("\"model_residency_mb\": {raw}"),
-            "\"model_mode\": \"sometimes\"".to_string(),
             "\"primary_language\": \"ko\"".to_string(),
-            "\"allow_placeholders\": \"maybe\"".to_string(),
             "\"model_set\": \"private\"".to_string(),
         ] {
             assert!(text.contains(&want), "{raw}：應保留 {want}：{text}");
         }
-        settings
-            .set("model-residency-mb", "250", "linux")
-            .expect("設定");
-        save(&path, &settings).expect("存檔");
-        let text = read_text(&path);
-        assert!(
-            !text.contains(&format!("\"model_residency_mb\": {raw}")),
-            "{raw}: {text}"
-        );
-        assert!(
-            text.contains("\"model_residency_mb\": 250"),
-            "{raw}: {text}"
-        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
@@ -1023,7 +1034,7 @@ fn test_linux_settings_fallback_then_save_to_new_path() {
     save(&path, &settings).expect("存檔");
     assert_eq!(read_text(&old), body, "舊檔不得被改寫");
     let text = read_text(&path);
-    assert!(text.contains("future-layout"), "{text}");
+    assert!(!text.contains("future-layout"), "退休鍵不寫回：{text}");
     assert!(text.contains("\"x\": 1"), "{text}");
 
     #[cfg(unix)]

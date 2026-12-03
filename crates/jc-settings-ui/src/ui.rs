@@ -86,6 +86,7 @@ impl Render for SettingsView {
                         .page(zh_page(&this, self))
                         .page(ja_page(&this, self))
                         .page(input_page(&this, self))
+                        .page(style_page(&this, self))
                         .page(data_page(&this, self)),
                 ),
             )
@@ -202,56 +203,71 @@ fn header(view: &SettingsView, cx: &App) -> impl IntoElement {
 }
 
 fn zh_page(this: &Entity<SettingsView>, view: &SettingsView) -> SettingPage {
-    let model_items = options::ZH.iter().map(|opt| option_item(this, view, opt));
-
-    SettingPage::new("注音")
+    let mut page = SettingPage::new("注音")
         .default_open(true)
-        .resettable(false)
-        .description("大千注音輸入：學習與選字模型。")
-        .group(SettingGroup::new().title("學習與選字").items(model_items))
+        .resettable(true)
+        .description("大千注音輸入：學習、注音規則與輸出字形。");
+    for group in grouped_items(&options::ZH, this, view) {
+        page = page.group(group);
+    }
+    page
 }
 
 fn ja_page(this: &Entity<SettingsView>, view: &SettingsView) -> SettingPage {
-    let conversion_items = options::JA
-        .iter()
-        .filter(|opt| {
-            matches!(
-                opt.key,
-                "ja-model" | "ja-neural-mode" | "ja-live-conversion" | "ja-rerank"
-            )
-        })
-        .map(|opt| option_item(this, view, opt));
-    let dictionary_items = options::JA
-        .iter()
-        .filter(|opt| {
-            !matches!(
-                opt.key,
-                "ja-model" | "ja-neural-mode" | "ja-live-conversion" | "ja-rerank"
-            )
-        })
-        .map(|opt| option_item(this, view, opt));
-
-    SettingPage::new("日文")
-        .resettable(false)
-        .description("日文かな漢字変換的路徑與候選。")
-        .group(SettingGroup::new().title("轉換").items(conversion_items))
-        .group(
-            SettingGroup::new()
-                .title("候選與詞庫")
-                .items(dictionary_items),
-        )
+    let mut page = SettingPage::new("日文")
+        .resettable(true)
+        .description("日文かな漢字変換的路徑與候選。");
+    for group in grouped_items(&options::JA, this, view) {
+        page = page.group(group);
+    }
+    page
 }
 
 fn input_page(this: &Entity<SettingsView>, view: &SettingsView) -> SettingPage {
-    let items: Vec<SettingItem> = options::INPUT
-        .iter()
-        .map(|opt| option_item(this, view, opt))
-        .collect();
+    let mut page = SettingPage::new("輸入")
+        .resettable(true)
+        .description("快捷鍵、主要語言與中英切換；第一次開啟即可修改。");
+    for group in grouped_items(&options::INPUT, this, view) {
+        page = page.group(group);
+    }
+    page
+}
 
-    SettingPage::new("輸入")
-        .resettable(false)
-        .description("中英切換、啟動模式與空白鍵行為；第一次開啟即可修改。")
-        .group(SettingGroup::new().title("鍵位與模式").items(items))
+fn style_page(this: &Entity<SettingsView>, view: &SettingsView) -> SettingPage {
+    let mut page = SettingPage::new("習慣")
+        .resettable(true)
+        .description("Shift 組合與標點風格；只影響按鍵路徑，不影響候選排序。");
+    for group in grouped_items(&options::STYLE, this, view) {
+        page = page.group(group);
+    }
+    page
+}
+
+/// 把相鄰且同群組的設定項目收成一個 `SettingGroup`。
+fn grouped_items(
+    opts: &'static [Opt],
+    this: &Entity<SettingsView>,
+    view: &SettingsView,
+) -> Vec<SettingGroup> {
+    let mut groups: Vec<SettingGroup> = Vec::new();
+    let mut current: Option<(&'static str, Vec<SettingItem>)> = None;
+    for opt in opts {
+        match &mut current {
+            Some((title, items)) if *title == opt.group => {
+                items.push(option_item(this, view, opt));
+            }
+            _ => {
+                if let Some((title, items)) = current.take() {
+                    groups.push(SettingGroup::new().title(title).items(items));
+                }
+                current = Some((opt.group, vec![option_item(this, view, opt)]));
+            }
+        }
+    }
+    if let Some((title, items)) = current {
+        groups.push(SettingGroup::new().title(title).items(items));
+    }
+    groups
 }
 
 fn data_page(this: &Entity<SettingsView>, view: &SettingsView) -> SettingPage {
@@ -314,6 +330,7 @@ fn data_page(this: &Entity<SettingsView>, view: &SettingsView) -> SettingPage {
 
 fn option_item(this: &Entity<SettingsView>, view: &SettingsView, opt: &Opt) -> SettingItem {
     let disabled = !view.editable();
+    let default = view.defaults.value(opt.key).unwrap_or_default();
 
     match &opt.kind {
         Kind::Switch => {
@@ -330,7 +347,8 @@ fn option_item(this: &Entity<SettingsView>, view: &SettingsView, opt: &Opt) -> S
                             cx.notify();
                         });
                     },
-                ),
+                )
+                .default_value(default == "on"),
             )
             .description(options::description(opt, &view.defaults))
             .disabled(disabled)
@@ -354,7 +372,8 @@ fn option_item(this: &Entity<SettingsView>, view: &SettingsView, opt: &Opt) -> S
                             cx.notify();
                         });
                     },
-                ),
+                )
+                .default_value(SharedString::from(default)),
             )
             .description(options::description(opt, &view.defaults))
             .disabled(disabled)

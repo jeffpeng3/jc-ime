@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(view.file_state, FileState::Ok);
         assert!(path.exists(), "第一次啟動就建立設定檔");
         assert!(view.editable());
-        for key in ["toggle-key", "start-mode", "esc-clear", "space-selects"] {
+        for key in ["toggle-key", "start-mode", "punctuation", "output-variant"] {
             assert!(!view.locked(key), "{key} 第一次開啟就該可改");
         }
         let report = read(&path, "linux");
@@ -382,6 +382,7 @@ mod tests {
             .iter()
             .chain(crate::options::JA.iter())
             .chain(crate::options::INPUT.iter())
+            .chain(crate::options::STYLE.iter())
         {
             assert_eq!(
                 view.value(opt.key),
@@ -406,10 +407,38 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).expect("讀回預設檔")).expect("解析預設檔");
         let members = json.as_object().expect("設定檔是物件");
-        for key in ["selection", "space_selects", "keybinds", "input_profile"] {
-            assert!(members.contains_key(key), "第一次儲存缺少 {key}");
-        }
-        assert!(members.len() >= 37, "第一次儲存只寫了部分欄位");
+        let expected: std::collections::BTreeSet<&str> = [
+            "schema",
+            "selection",
+            "punctuation",
+            "document_context",
+            "left_shift",
+            "esc_clear",
+            "emoji_shortcut",
+            "selection_keys",
+            "toggle_key",
+            "start_mode",
+            "output_variant",
+            "simplified_hotkey",
+            "ctrl_punctuation",
+            "shift_symbol_halfwidth",
+            "all_symbols_halfwidth",
+            "cjk_latin_space",
+            "zhuyin_error_hint",
+            "toneless",
+            "ja_conversion",
+            "ja_live_conversion",
+            "ja_learning",
+            "ja_neural_mode",
+            "ja_rerank",
+            "primary_language",
+            "keybinds",
+            "input_profile",
+        ]
+        .into_iter()
+        .collect();
+        let actual: std::collections::BTreeSet<&str> = members.keys().map(String::as_str).collect();
+        assert_eq!(actual, expected, "第一次儲存的欄位集合不符");
         assert_eq!(json["keybinds"]["symbol_menu"], "ctrl+alt+;");
         assert_eq!(json["keybinds"]["emoji_palette"], "ctrl+alt+'");
     }

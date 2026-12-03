@@ -35,38 +35,80 @@ TSF 在 `Ready` 取得 bindings，取得焦點時刷新，按鍵路徑最多每 
 
 ## 欄位與行為
 
-| 欄位 | 影響 | 狀態 |
+設定表面分三層：**UI 可見**（有 runtime 讀者，使用者在設定程式看得到）、
+**隱藏**（保留給舊檔相容、外殼投影或已棄用，不進 UI）、**已退休**（讀檔丟棄、
+不警告、不寫回、不能 `set`）。新增 key 時必須同時決定 UI 位置；若選擇隱藏，
+要在下表寫明理由，不能只留一個沒有出口的 spec。
+
+### UI 可見
+
+| 欄位 | 影響 | 設定程式位置 |
 |---|---|---|
-| `ja_neural_mode` | `auto`（低呼叫門檻）、`quality`（只看成本差）、`off` | 生效 |
-| `ja_conversion` | `live`（預設，停頓後整句轉換）／`sentence`（手動整句） | 生效 |
-| `ja_live_conversion` | 舊欄位，遷移成 `ja_conversion` | 遷移用 |
-| `ja_rerank` | 日文 reranker；預設 `false` | 生效 |
-| `ja_learning` | 日文個人學習 | 生效 |
-| `selection_keys`、`emoji_shortcut`、`shift_symbol_halfwidth` | 候選與符號行為 | 生效 |
-| `ctrl_punctuation`、`toneless`、`cjk_latin_space`、`zhuyin_error_hint` | 注音輸入規則 | 生效 |
-| `document_context` | 個人學習是否使用文件上下文 | 生效 |
-| `keybinds` | 符號／表情選單 chord | 生效（熱重載） |
-| `punctuation`／`punct_mark` | 送出前補全形逗號 | 生效（簡化） |
-| `output_variant` | 簡繁輸出；需 `opencc/` | 生效 |
-| `primary_language` | 沒給 `--mode` 時選日文或混打 | 生效 |
-| `start_mode`、`toggle_key`、`left_shift`、`mixed_input` | 舊欄位；中英切換已固定為單按 Shift，中文一律混打 | 舊檔相容／忽略 |
-| `english_autocomplete` | 已退休；Tab 對英文 run 一律出拼字建議 | 舊檔相容／忽略 |
-| `candidate_parallel` | 已退休；模糊音變體固定由常駐 worker pool 分擔，不提供開關 | 舊檔相容／忽略 |
-| `esc_clear`、`advance_after_select`、`simplified_hotkey` | 屬外殼行為，核心沒有對應欄位 | 外殼 |
-| `max_candidates` | 不是設定欄位；固定 `DEFAULT_MAX_CANDIDATES = 200` | 固定值 |
+| `document-context` | 個人學習是否使用文件上下文 | 注音／學習 |
+| `punctuation` | 送出前補全形逗號 | 注音／注音規則 |
+| `ctrl-punctuation` | Ctrl＋標點打全形 | 注音／注音規則 |
+| `toneless` | 不打聲調也能選字 | 注音／注音規則 |
+| `zhuyin-error-hint` | 打錯注音時提示 | 注音／注音規則 |
+| `cjk-latin-space` | 漢字與英文字母相連處補半形空格 | 注音／注音規則 |
+| `shift-symbol-halfwidth` | Shift＋符號打半形（`all` 仍只從 CLI 設定） | 注音／注音規則 |
+| `selection-keys` | 候選選字鍵 | 注音／注音規則 |
+| `output-variant` | 繁體／簡體輸出；需 `opencc/`。`shinjitai` 尚未接輸出層，UI 不提供 | 注音／輸出 |
+| `ja-neural-mode` | `auto`、`quality`、`off` | 日文／轉換 |
+| `ja-conversion` | `live`（逐字）／`sentence`（整句） | 日文／轉換 |
+| `ja-learning` | 日文個人學習 | 日文／候選與詞庫 |
+| `primary-language` | 主要語言：`zh`（混打）或 `ja`（日文 lane） | 輸入／語言 |
+| `toggle-key` | 中英切換鍵；引擎轉成外殼的 left／right shift 能力 | 輸入／鍵位與模式 |
+| `start-mode` | 啟動時注音或英文；沒有 Shift 可切回注音時固定注音 | 輸入／鍵位與模式 |
+| `emoji-shortcut` | `=` 開 Emoji 選單或關閉 | 輸入／鍵位與模式 |
+| `keybind-symbol-menu` | 符號選單 chord | 輸入／快捷鍵 |
+| `keybind-emoji-palette` | 表情選單 chord | 輸入／快捷鍵 |
+| `style-shift-space` | Shift＋空白的行為 | 習慣／Shift 組合 |
+| `style-shift-letter` | Shift＋字母的行為 | 習慣／Shift 組合 |
+| `style-punctuation` | Ctrl＋標點的對照表 | 習慣／標點 |
+
+### 隱藏（保留但不在 UI）
+
+| 欄位 | 理由 |
+|---|---|
+| `selection` | `ja-neural-mode` 的舊 alias；舊檔遷移用 |
+| `ja-live-conversion` | `ja-conversion` 的舊 alias；舊檔遷移用 |
+| `left-shift` | `toggle-key` 的舊 alias；舊檔遷移用 |
+| `language` | `primary-language` 的舊 alias；舊檔遷移用 |
+| `output-simplified` | `output-variant` 的舊 alias；舊檔遷移用 |
+| `esc-clear` | 核心 Escape 無條件清除；引擎仍投影欄位，等 engine 端清理 |
+| `simplified-hotkey` | 外殼會讀 health 的 `simplified_hotkey`，引擎尚未投影；等 engine 端接線 |
+| `ja-rerank` | 有 runtime gate，但產品沒有隨附 reranker 資料；不顯示沒有效果的開關 |
+| `preview-0-2` | hidden spec 的相容 no-op：只接受 `on`、`keys()` 不列、不寫回 |
+
+### 已退休（18）
+
+`candidate-cursor`、`candidate-layout`、`advance-after-select`、
+`emoji-equals-first`、`ja-ambiguous`、`ja-symbols`、`ja-model`、`model-mode`、
+`model-residency-mb`、`allow-placeholders`、`style-tab`、`style-up`、
+`style-candidate-tab`、`style-candidate-space`、`style-page-size`、
+`style-shift-delete`、`style-candidate-navigation`、`space-selects`。
+
+舊 `settings.json` 或舊 `input_profile` 帶這些鍵時：可載入、不唯讀、不警告，
+存檔不寫回；`values` 與 `rules` 兩層都清。`Rules` 的退休欄位在讀取時補回 0c
+預設，避免舊 `Rules::validate` 因缺欄位失敗。
+
+`max_candidates` 不是設定欄位；固定 `DEFAULT_MAX_CANDIDATES = 200`。
 
 ## 設定程式
 
 `jc-settings-ui` 是 GPUI 原生視窗，讀寫全部經過 `jc-settings`。分頁與項目：
 
-- 注音：選字模型、學習、模型狀態（唯讀）。
-- 日文：神經轉換模式、逐字変換、個人詞庫開關。
-- 輸入：空白鍵行為、符號／表情選單快捷鍵。
+- 注音：學習、注音規則（標點、聲調、錯誤提示、中英空格、符號寬度、選字鍵）、
+  輸出字形。
+- 日文：神經轉換模式、変換方式、個人詞庫開關。
+- 輸入：符號／表情快捷鍵、主要語言、中英切換鍵、啟動模式、Emoji 選單。
+- 習慣：Shift＋空白、Shift＋字母、標點風格。
 - 資料：資料根目錄、設定檔、manifest 與模型狀態（唯讀，可重新檢查）。
 
-快捷鍵欄位即時驗證 chord，存檔後由引擎熱重載接手。已移除的設定項不再顯示，JSON
-欄位保留給舊檔相容。模型頁依 `jc-data` 的 catalog 解析路徑，只列仍使用或隨安裝包
-散布的角色；缺檔顯示「需下載」。
+每個開關與下拉都有說明文字與預設值標記；頁面有「重設全部」按鈕，快捷鍵欄位另有
+逐項「重設為預設」。快捷鍵欄位即時驗證 chord，存檔後由引擎熱重載接手。已退休的
+設定項不再顯示，JSON 欄位也不再寫回；alias 只保留給舊檔遷移。模型頁依 `jc-data`
+的 catalog 解析路徑，只列仍使用或隨安裝包散布的角色；缺檔顯示「需下載」。
 
 第一次啟動就建立 `settings.json`，之後每次變更立即存檔。寫入走
 `jc_settings::atomic_file`：在目的目錄建唯一暫存檔（檔名含 pid、奈秒時間與序號，

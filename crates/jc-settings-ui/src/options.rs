@@ -2,9 +2,16 @@
 //!
 //! 值本身一律經由 [`jc_settings::Settings::set`] 讀寫，這裡只放 UI 需要的
 //! 中文標籤。預設值由 `Settings::default_for_platform` 取得，不另外複製一份。
+//!
+//! 原則：設定檔裡有 runtime 讀者的值都要看得到；只有舊欄位 alias 才隱藏。
+//! `selection`、`ja-live-conversion` 這類 alias 由 `jc-settings` 保留給舊檔，
+//! 不再放進 UI；`space-selects` 已退休，也不再顯示。
 
 use jc_settings::{
-    Settings, JA_NEURAL_AUTO, JA_NEURAL_OFF, JA_NEURAL_QUALITY, NEURAL, STATISTICAL,
+    Settings, JA_CONVERSION_LIVE, JA_CONVERSION_SENTENCE, JA_NEURAL_AUTO, JA_NEURAL_OFF,
+    JA_NEURAL_QUALITY, LANGUAGE_JA, LANGUAGE_ZH, SELECT_DIGITS, SELECT_HOME, SELECT_QWER,
+    START_ENGLISH, START_ZHUYIN, TOGGLE_BOTH, TOGGLE_LEFT, TOGGLE_NONE, TOGGLE_RIGHT,
+    VARIANT_SIMPLIFIED, VARIANT_TRADITIONAL,
 };
 
 /// 下拉選項：設定檔內的值與畫面文字。
@@ -36,16 +43,48 @@ pub struct Opt {
     pub help: &'static str,
     /// 控制項種類。
     pub kind: Kind,
+    /// 所屬群組標題；陣列內相鄰且同群組的項目會放在同一個 `SettingGroup`。
+    pub group: &'static str,
 }
 
-const SELECTION_CHOICES: &[Choice] = &[
+const LANGUAGE_CHOICES: &[Choice] = &[
     Choice {
-        value: NEURAL,
-        label: "神經模型",
+        value: LANGUAGE_ZH,
+        label: "中文",
     },
     Choice {
-        value: STATISTICAL,
-        label: "統計",
+        value: LANGUAGE_JA,
+        label: "日文",
+    },
+];
+
+const TOGGLE_CHOICES: &[Choice] = &[
+    Choice {
+        value: TOGGLE_RIGHT,
+        label: "右 Shift",
+    },
+    Choice {
+        value: TOGGLE_BOTH,
+        label: "左右 Shift",
+    },
+    Choice {
+        value: TOGGLE_LEFT,
+        label: "左 Shift",
+    },
+    Choice {
+        value: TOGGLE_NONE,
+        label: "不使用",
+    },
+];
+
+const START_CHOICES: &[Choice] = &[
+    Choice {
+        value: START_ZHUYIN,
+        label: "注音",
+    },
+    Choice {
+        value: START_ENGLISH,
+        label: "英文",
     },
 ];
 
@@ -64,70 +103,281 @@ const JA_NEURAL_CHOICES: &[Choice] = &[
     },
 ];
 
-/// 注音分頁：學習與選字模型。
-pub const ZH: [Opt; 2] = [
-    Opt {
-        key: "selection",
-        title: "選字模型",
-        help: "神經模型會參考前後文重排候選；沒下載權重時自動退回統計。",
-        kind: Kind::Choice(SELECTION_CHOICES),
+const JA_CONVERSION_CHOICES: &[Choice] = &[
+    Choice {
+        value: JA_CONVERSION_LIVE,
+        label: "逐字",
     },
+    Choice {
+        value: JA_CONVERSION_SENTENCE,
+        label: "整句",
+    },
+];
+
+const EMOJI_CHOICES: &[Choice] = &[
+    Choice {
+        value: "equals",
+        label: "按 = 開啟",
+    },
+    Choice {
+        value: "off",
+        label: "關閉",
+    },
+];
+
+const SELECTION_KEY_CHOICES: &[Choice] = &[
+    Choice {
+        value: SELECT_DIGITS,
+        label: "數字排",
+    },
+    Choice {
+        value: SELECT_QWER,
+        label: "QWER 排",
+    },
+    Choice {
+        value: SELECT_HOME,
+        label: "ASDF 排",
+    },
+];
+
+const SHIFT_SYMBOL_CHOICES: &[Choice] = &[
+    Choice {
+        value: "off",
+        label: "全形",
+    },
+    Choice {
+        value: "on",
+        label: "半形",
+    },
+];
+
+const OUTPUT_VARIANT_CHOICES: &[Choice] = &[
+    Choice {
+        value: VARIANT_TRADITIONAL,
+        label: "繁體",
+    },
+    Choice {
+        value: VARIANT_SIMPLIFIED,
+        label: "簡體",
+    },
+];
+
+const STYLE_SHIFT_SPACE_CHOICES: &[Choice] = &[
+    Choice {
+        value: "disabled",
+        label: "不使用",
+    },
+    Choice {
+        value: "fullwidth",
+        label: "切換全半形",
+    },
+    Choice {
+        value: "space",
+        label: "插入空白",
+    },
+    Choice {
+        value: "single",
+        label: "開單字候選",
+    },
+];
+
+const STYLE_PUNCTUATION_CHOICES: &[Choice] = &[
+    Choice {
+        value: "0c",
+        label: "靈犀",
+    },
+    Choice {
+        value: "microsoft",
+        label: "微軟參考",
+    },
+    Choice {
+        value: "standard",
+        label: "小麥參考",
+    },
+    Choice {
+        value: "chewing",
+        label: "新酷音參考",
+    },
+];
+
+const STYLE_SHIFT_LETTER_CHOICES: &[Choice] = &[
+    Choice {
+        value: "inline",
+        label: "留在組字內",
+    },
+    Choice {
+        value: "commit",
+        label: "送出組字並輸入英文",
+    },
+    Choice {
+        value: "lower",
+        label: "打小寫字母",
+    },
+];
+
+/// 注音分頁：學習、注音規則與輸出。
+pub const ZH: [Opt; 9] = [
     Opt {
         key: "document-context",
         title: "學習",
         help: "依剛提交的文字調整後續選字。",
         kind: Kind::Switch,
+        group: "學習與選字",
+    },
+    Opt {
+        key: "punctuation",
+        title: "提交時補標點",
+        help: "送出注音後自動補上全形逗號；不需要時可關閉。",
+        kind: Kind::Switch,
+        group: "注音規則",
+    },
+    Opt {
+        key: "ctrl-punctuation",
+        title: "Ctrl＋標點打全形",
+        help: "按住 Ctrl 再按 , . ; 等鍵時直接送出全形標點。",
+        kind: Kind::Switch,
+        group: "注音規則",
+    },
+    Opt {
+        key: "toneless",
+        title: "不打聲調也能選字",
+        help: "輸入注音時可以省略聲調，候選仍會出現。",
+        kind: Kind::Switch,
+        group: "注音規則",
+    },
+    Opt {
+        key: "zhuyin-error-hint",
+        title: "注音錯誤提示",
+        help: "打錯注音時在組字中提示，不會送出錯誤音節。",
+        kind: Kind::Switch,
+        group: "注音規則",
+    },
+    Opt {
+        key: "cjk-latin-space",
+        title: "漢字與英文間補空格",
+        help: "送出時在漢字與英文字母相連處插入半形空格。",
+        kind: Kind::Switch,
+        group: "注音規則",
+    },
+    Opt {
+        key: "shift-symbol-halfwidth",
+        title: "Shift＋符號打半形",
+        help: "按 Shift 打符號時使用半形；關閉時維持全形。",
+        kind: Kind::Choice(SHIFT_SYMBOL_CHOICES),
+        group: "注音規則",
+    },
+    Opt {
+        key: "selection-keys",
+        title: "候選選字鍵",
+        help: "候選窗使用的選字鍵排列。",
+        kind: Kind::Choice(SELECTION_KEY_CHOICES),
+        group: "注音規則",
+    },
+    Opt {
+        key: "output-variant",
+        title: "輸出字形",
+        help: "繁體或簡體輸出；簡體需要 OpenCC 轉換器。",
+        kind: Kind::Choice(OUTPUT_VARIANT_CHOICES),
+        group: "輸出",
     },
 ];
 
 /// 日文分頁。
 ///
-/// `ja-model`、`ja-rerank`、`ja-input-method` 與 `ja-ambiguous` 已從 UI 移除：
-/// 引擎不讀這些值或已標棄用。`ja-input-method` 的舊 JSON 欄位由
-/// `jc-settings` 的退休鍵清單忽略，不再寫回；其餘欄位保留給舊檔相容。
+/// `ja-live-conversion` 是 `ja-conversion` 的舊 alias，保留給舊檔但不顯示；
+/// `ja-model`、`ja-rerank` 與 `ja-ambiguous` 沒有可用的 runtime 效果或已退休。
 pub const JA: [Opt; 3] = [
     Opt {
         key: "ja-neural-mode",
         title: "神經轉換模式",
         help: "自動：差距小才呼叫模型；品質優先：放寬呼叫門檻；關閉：只走統計。",
         kind: Kind::Choice(JA_NEURAL_CHOICES),
+        group: "轉換",
     },
     Opt {
-        key: "ja-live-conversion",
-        title: "逐字変換",
-        help: "邊打邊轉換，不等空白鍵；神經補正由《神經轉換模式》控制。",
-        kind: Kind::Switch,
+        key: "ja-conversion",
+        title: "変換方式",
+        help: "逐字：邊打邊轉換；整句：打完才轉。",
+        kind: Kind::Choice(JA_CONVERSION_CHOICES),
+        group: "轉換",
     },
     Opt {
         key: "ja-learning",
         title: "寫入日文個人詞庫",
         help: "選字結果記進個人詞庫，下次優先出現。",
         kind: Kind::Switch,
+        group: "候選與詞庫",
     },
 ];
 
-/// 輸入分頁。
-///
-/// 中英切換固定為單按左／右 Shift，不再提供切換鍵、啟動模式與 Esc 清除開關；
-/// 對應的 JSON 欄位保留給舊檔相容。
-pub const INPUT: [Opt; 3] = [
-    Opt {
-        key: "space-selects",
-        title: "空白鍵",
-        help: "空白只插入空格；候選由 ↓ 開啟。",
-        kind: Kind::Switch,
-    },
+/// 輸入分頁：快捷鍵、主要語言與中英切換。
+pub const INPUT: [Opt; 6] = [
     Opt {
         key: "keybind-symbol-menu",
         title: "符號選單快捷鍵",
         help: "例如 ctrl+alt+;；必須有 Ctrl 或 Alt，儲存後引擎會熱重載。",
         kind: Kind::Text,
+        group: "快捷鍵",
     },
     Opt {
         key: "keybind-emoji-palette",
         title: "表情選單快捷鍵",
         help: "例如 ctrl+alt+'；兩個動作不能綁同一個組合。",
         kind: Kind::Text,
+        group: "快捷鍵",
+    },
+    Opt {
+        key: "primary-language",
+        title: "主要語言",
+        help: "選日文時走日文轉換 lane；中文一律混打。",
+        kind: Kind::Choice(LANGUAGE_CHOICES),
+        group: "語言",
+    },
+    Opt {
+        key: "toggle-key",
+        title: "中英切換鍵",
+        help: "單按哪一側 Shift 切換中英；不使用時在不支援其他切法的平台會固定從注音開始。",
+        kind: Kind::Choice(TOGGLE_CHOICES),
+        group: "鍵位與模式",
+    },
+    Opt {
+        key: "start-mode",
+        title: "啟動模式",
+        help: "引擎啟動時先進入注音或英文。",
+        kind: Kind::Choice(START_CHOICES),
+        group: "鍵位與模式",
+    },
+    Opt {
+        key: "emoji-shortcut",
+        title: "Emoji 選單",
+        help: "按 = 開啟 Emoji 選單，或完全關閉。",
+        kind: Kind::Choice(EMOJI_CHOICES),
+        group: "鍵位與模式",
+    },
+];
+
+/// 輸入習慣分頁：Shift 組合與標點對照表。
+pub const STYLE: [Opt; 3] = [
+    Opt {
+        key: "style-shift-space",
+        title: "Shift＋空白",
+        help: "Shift 加空白鍵要切換全半形、插入空白或開單字候選。",
+        kind: Kind::Choice(STYLE_SHIFT_SPACE_CHOICES),
+        group: "Shift 組合",
+    },
+    Opt {
+        key: "style-shift-letter",
+        title: "Shift＋字母",
+        help: "Shift 加字母要留在組字內、送出組字，或直接打小寫。",
+        kind: Kind::Choice(STYLE_SHIFT_LETTER_CHOICES),
+        group: "Shift 組合",
+    },
+    Opt {
+        key: "style-punctuation",
+        title: "標點風格",
+        help: "Ctrl 加標點時採用的標點對照表。",
+        kind: Kind::Choice(STYLE_PUNCTUATION_CHOICES),
+        group: "標點",
     },
 ];
 
@@ -188,10 +438,17 @@ mod tests {
     use super::*;
     use jc_settings::Settings;
 
+    fn all_options() -> impl Iterator<Item = &'static Opt> {
+        ZH.iter()
+            .chain(JA.iter())
+            .chain(INPUT.iter())
+            .chain(STYLE.iter())
+    }
+
     #[test]
     fn test_every_option_exists_in_jc_settings() {
         let keys = jc_settings::keys();
-        for opt in ZH.iter().chain(JA.iter()).chain(INPUT.iter()) {
+        for opt in all_options() {
             assert!(
                 keys.contains_key(opt.key),
                 "{} 不是 jc-settings 認得的設定鍵",
@@ -211,7 +468,7 @@ mod tests {
     #[test]
     fn test_default_label_is_never_empty() {
         let defaults = Settings::default_for_platform("linux");
-        for opt in ZH.iter().chain(JA.iter()).chain(INPUT.iter()) {
+        for opt in all_options() {
             assert!(
                 !default_label(opt, &defaults).is_empty(),
                 "{} 沒有預設值標記",
@@ -224,7 +481,7 @@ mod tests {
     #[test]
     fn test_description_puts_default_on_its_own_line() {
         let defaults = Settings::default_for_platform("linux");
-        for opt in ZH.iter().chain(JA.iter()).chain(INPUT.iter()) {
+        for opt in all_options() {
             let description = description(opt, &defaults);
             let expected = format!("{}\n預設值：{}", opt.help, default_label(opt, &defaults));
             assert_eq!(description, expected, "{} 的說明排版不符合預期", opt.key);
@@ -282,24 +539,42 @@ mod tests {
     #[test]
     fn test_retired_options_are_not_exposed_in_ui() {
         let retired = [
-            "toggle-key",
-            "start-mode",
-            "esc-clear",
-            "ja-model",
-            "ja-rerank",
-            "ja-input-method",
+            "space-selects",
+            "candidate-cursor",
+            "candidate-layout",
+            "advance-after-select",
+            "emoji-equals-first",
             "ja-ambiguous",
-            "mode-memory",
+            "ja-symbols",
+            "ja-model",
+            "model-mode",
+            "model-residency-mb",
+            "allow-placeholders",
+            "style-tab",
+            "style-up",
+            "style-candidate-tab",
+            "style-candidate-space",
+            "style-page-size",
+            "style-shift-delete",
+            "style-candidate-navigation",
         ];
-        for opt in ZH.iter().chain(JA.iter()).chain(INPUT.iter()) {
+        for opt in all_options() {
             assert!(!retired.contains(&opt.key), "{} 已從 UI 移除", opt.key);
+        }
+    }
+
+    #[test]
+    fn test_alias_options_are_hidden() {
+        let aliases = ["selection", "ja-live-conversion", "left-shift", "language"];
+        for opt in all_options() {
+            assert!(!aliases.contains(&opt.key), "{} 是 alias，不進 UI", opt.key);
         }
     }
 
     #[test]
     fn test_choice_values_are_accepted_by_settings() {
         let keys = jc_settings::keys();
-        for opt in ZH.iter().chain(JA.iter()).chain(INPUT.iter()) {
+        for opt in all_options() {
             let Kind::Choice(choices) = &opt.kind else {
                 continue;
             };

@@ -114,14 +114,15 @@ pub const START_ENGLISH: &str = "english";
 
 /// 已拿掉的設定檔欄位：讀檔時忽略，存檔時不寫回。
 ///
-/// `mixed_input`、`caps_lock_english`、`fuzzy`、`candidate_parallel`、
-/// `keyboard_layout`、`mode_memory`、`ja_input_method`、`candidate_enter` 與
-/// `english_autocomplete` 已從 JSON 契約移除。舊檔保留這些欄位時直接丟棄，
-/// 不進 `extra`、不產生警示、也不寫回。引擎對中文使用者一律用混打模式；
-/// Caps Lock 只改字面大小寫，不切換模式；模糊音固定四組全開，模糊音變體
-/// 固定由常駐 worker pool 分擔；注音鍵盤固定標準大千；日文固定羅馬字輸入；
-/// Enter 固定兩段式選字；英文 run 的 Tab 一律出拼字建議。
-const RETIRED_KEYS: [&str; 13] = [
+/// 舊檔保留這些欄位時直接丟棄，不進 `extra`、不產生警示、也不寫回。欄位本身
+/// 若還被引擎投影讀取，結構欄位會留在 [`Settings`] 裡並固定用預設值，但已經
+/// 不是檔案契約的一部分，也不能再用 `set` 修改。
+///
+/// 這一輪退休的是沒有 runtime 讀者的候選排列、模型常駐、日英同形、輸入習慣
+/// 舊規則與 `space_selects`；中英切換、輸出變體等有讀者的欄位不在這裡。
+/// `preview_0_2` 是 hidden spec 的相容 no-op：讀檔丟棄、`keys()` 不列、存檔
+/// 不寫回，但 `set preview-0-2 on` 仍照舊成功。
+const RETIRED_KEYS: [&str; 24] = [
     "preview_0_2",
     "language_memory",
     "language_hotkey",
@@ -135,6 +136,17 @@ const RETIRED_KEYS: [&str; 13] = [
     "mode_memory",
     "ja_input_method",
     "english_autocomplete",
+    "space_selects",
+    "advance_after_select",
+    "candidate_cursor",
+    "candidate_layout",
+    "emoji_equals_first",
+    "ja_ambiguous",
+    "ja_symbols",
+    "ja_model",
+    "model_mode",
+    "model_residency_mb",
+    "allow_placeholders",
 ];
 
 /// 讀取結果的檔案狀態。
@@ -359,14 +371,14 @@ impl Default for Settings {
 type BoolSetter = fn(&mut Settings, bool);
 type StringSetter = fn(&mut Settings, &str);
 
-const BOOL_FIELDS: [(&str, BoolSetter); 20] = [
+const BOOL_FIELDS: [(&str, BoolSetter); 15] = [
     ("punctuation", |s, v| s.punctuation = v),
     ("document_context", |s, v| s.document_context = v),
     ("left_shift", |s, v| s.left_shift = v),
     ("esc_clear", |s, v| s.esc_clear = v),
-    ("space_selects", |s, v| s.space_selects = v),
+    // 退休鍵，但引擎的 EffectiveSettings 仍投影這個欄位；保留讀取讓舊檔的
+    // 值不會變成 unknown note，存檔與 set 都不再處理它。
     ("advance_after_select", |s, v| s.advance_after_select = v),
-    ("emoji_equals_first", |s, v| s.emoji_equals_first = v),
     ("simplified_hotkey", |s, v| s.simplified_hotkey = v),
     ("ctrl_punctuation", |s, v| s.ctrl_punctuation = v),
     ("shift_symbol_halfwidth", |s, v| {
@@ -385,24 +397,11 @@ const BOOL_FIELDS: [(&str, BoolSetter); 20] = [
         }
         .to_string();
     }),
-    ("ja_symbols", |s, v| s.ja_symbols = v),
     ("ja_learning", |s, v| s.ja_learning = v),
-    ("ja_model", |s, v| s.ja_model = v),
     ("ja_rerank", |s, v| s.ja_rerank = v),
-    ("allow_placeholders", |s, v| s.allow_placeholders = v),
 ];
 
-const STRING_FIELDS: [(&str, StringSetter, &[&str]); 12] = [
-    (
-        "candidate_cursor",
-        |s, v| s.candidate_cursor = v.to_string(),
-        &["before", "after"],
-    ),
-    (
-        "candidate_layout",
-        |s, v| s.candidate_layout = v.to_string(),
-        &["vertical", "grid", "horizontal"],
-    ),
+const STRING_FIELDS: [(&str, StringSetter, &[&str]); 8] = [
     (
         "emoji_shortcut",
         |s, v| s.emoji_shortcut = v.to_string(),
@@ -424,11 +423,6 @@ const STRING_FIELDS: [(&str, StringSetter, &[&str]); 12] = [
         &[START_ZHUYIN, START_ENGLISH],
     ),
     (
-        "ja_ambiguous",
-        |s, v| s.ja_ambiguous = v.to_string(),
-        &[JA_AMBIGUOUS_BOTH, JA_AMBIGUOUS_ENGLISH, JA_AMBIGUOUS_KANA],
-    ),
-    (
         "ja_conversion",
         |s, v| s.ja_conversion = v.to_string(),
         &[JA_CONVERSION_LIVE, JA_CONVERSION_SENTENCE],
@@ -437,16 +431,6 @@ const STRING_FIELDS: [(&str, StringSetter, &[&str]); 12] = [
         "ja_neural_mode",
         |s, v| s.ja_neural_mode = v.to_string(),
         &[JA_NEURAL_AUTO, JA_NEURAL_QUALITY, JA_NEURAL_OFF],
-    ),
-    (
-        "model_mode",
-        |s, v| s.model_mode = v.to_string(),
-        &[
-            MODEL_MODE_AUTO,
-            MODEL_MODE_ALL,
-            MODEL_MODE_PRIMARY,
-            MODEL_MODE_NONE,
-        ],
     ),
     (
         "primary_language",
@@ -566,6 +550,7 @@ impl Settings {
             settings.all_symbols_halfwidth && settings.shift_symbol_halfwidth;
         for key in RETIRED_KEYS {
             members.remove(key);
+            kept.remove(key);
         }
         if let Some(raw) = members.remove("keybinds") {
             settings.keybinds = Keybinds::from_json(&raw);
@@ -640,16 +625,6 @@ impl Settings {
         if let Some(legacy) = members.remove("output_simplified") {
             if !has_output_variant && legacy.as_bool() == Some(true) {
                 settings.output_variant = VARIANT_SIMPLIFIED.to_string();
-            }
-        }
-        if let Some(raw) = members.remove("model_residency_mb") {
-            match raw.as_i64() {
-                Some(mb) if (0..=MODEL_RESIDENCY_MAX_MB).contains(&mb) => {
-                    settings.model_residency_mb = mb;
-                }
-                _ => {
-                    kept.insert("model_residency_mb".to_string(), raw);
-                }
             }
         }
         // 舊檔只有 left_shift：推出切換鍵。新檔以 toggle_key 為準。
@@ -895,18 +870,13 @@ impl Settings {
 }
 
 /// 存檔時的固定欄位順序。
-const SAVE_ORDER: [&str; 35] = [
+const SAVE_ORDER: [&str; 24] = [
     "selection",
     "punctuation",
     "document_context",
     "left_shift",
     "esc_clear",
-    "space_selects",
-    "candidate_cursor",
-    "advance_after_select",
-    "candidate_layout",
     "emoji_shortcut",
-    "emoji_equals_first",
     "selection_keys",
     "toggle_key",
     "start_mode",
@@ -918,18 +888,12 @@ const SAVE_ORDER: [&str; 35] = [
     "cjk_latin_space",
     "zhuyin_error_hint",
     "toneless",
-    "ja_ambiguous",
     "ja_conversion",
     "ja_live_conversion",
-    "ja_symbols",
     "ja_learning",
-    "ja_model",
     "ja_neural_mode",
     "ja_rerank",
-    "model_mode",
     "primary_language",
-    "model_residency_mb",
-    "allow_placeholders",
     "keybinds",
 ];
 
@@ -988,38 +952,8 @@ impl Serialize for Settings {
         put_known(
             &mut map,
             &mut kept,
-            "space_selects",
-            Value::Bool(self.space_selects),
-        )?;
-        put_known(
-            &mut map,
-            &mut kept,
-            "candidate_cursor",
-            text(&self.candidate_cursor),
-        )?;
-        put_known(
-            &mut map,
-            &mut kept,
-            "advance_after_select",
-            Value::Bool(self.advance_after_select),
-        )?;
-        put_known(
-            &mut map,
-            &mut kept,
-            "candidate_layout",
-            text(&self.candidate_layout),
-        )?;
-        put_known(
-            &mut map,
-            &mut kept,
             "emoji_shortcut",
             text(&self.emoji_shortcut),
-        )?;
-        put_known(
-            &mut map,
-            &mut kept,
-            "emoji_equals_first",
-            Value::Bool(self.emoji_equals_first),
         )?;
         put_known(
             &mut map,
@@ -1075,12 +1009,6 @@ impl Serialize for Settings {
         put_known(
             &mut map,
             &mut kept,
-            "ja_ambiguous",
-            text(self.effective_ja_ambiguous()),
-        )?;
-        put_known(
-            &mut map,
-            &mut kept,
             "ja_conversion",
             text(&self.ja_conversion),
         )?;
@@ -1093,16 +1021,9 @@ impl Serialize for Settings {
         put_known(
             &mut map,
             &mut kept,
-            "ja_symbols",
-            Value::Bool(self.ja_symbols),
-        )?;
-        put_known(
-            &mut map,
-            &mut kept,
             "ja_learning",
             Value::Bool(self.ja_learning),
         )?;
-        put_known(&mut map, &mut kept, "ja_model", Value::Bool(self.ja_model))?;
         put_known(
             &mut map,
             &mut kept,
@@ -1115,24 +1036,11 @@ impl Serialize for Settings {
             "ja_rerank",
             Value::Bool(self.ja_rerank),
         )?;
-        put_known(&mut map, &mut kept, "model_mode", text(&self.model_mode))?;
         put_known(
             &mut map,
             &mut kept,
             "primary_language",
             text(self.effective_primary_language()),
-        )?;
-        put_known(
-            &mut map,
-            &mut kept,
-            "model_residency_mb",
-            Value::from(self.model_residency_mb),
-        )?;
-        put_known(
-            &mut map,
-            &mut kept,
-            "allow_placeholders",
-            Value::Bool(self.allow_placeholders),
         )?;
         put_known(
             &mut map,
@@ -1478,18 +1386,6 @@ pub(crate) fn specs() -> Vec<Spec> {
             s.start_mode.clone()
         }),
         spec("esc-clear", &["on", "off"], |s| on_off(s.esc_clear)),
-        spec("space-selects", &["on", "off"], |s| on_off(s.space_selects)),
-        spec("candidate-cursor", &["before", "after"], |s| {
-            s.candidate_cursor.clone()
-        }),
-        spec("advance-after-select", &["on", "off"], |s| {
-            on_off(s.advance_after_select)
-        }),
-        spec(
-            "candidate-layout",
-            &["vertical", "grid", "horizontal"],
-            |s| s.candidate_layout.clone(),
-        ),
         spec(
             "output-variant",
             &[VARIANT_TRADITIONAL, VARIANT_SIMPLIFIED, VARIANT_SHINJITAI],
@@ -1500,9 +1396,6 @@ pub(crate) fn specs() -> Vec<Spec> {
         }),
         spec("emoji-shortcut", &["off", "equals"], |s| {
             s.emoji_shortcut.clone()
-        }),
-        spec("emoji-equals-first", &["on", "off"], |s| {
-            on_off(s.emoji_equals_first)
         }),
         spec(
             "selection-keys",
@@ -1541,20 +1434,13 @@ pub(crate) fn specs() -> Vec<Spec> {
 
 pub(crate) fn language_specs() -> Vec<Spec> {
     vec![
-        spec(
-            "ja-ambiguous",
-            &[JA_AMBIGUOUS_BOTH, JA_AMBIGUOUS_ENGLISH, JA_AMBIGUOUS_KANA],
-            |s| s.effective_ja_ambiguous().to_string(),
-        ),
         spec("ja-conversion", &["live", "sentence"], |s| {
             s.effective_ja_conversion().to_string()
         }),
         spec("ja-live-conversion", &["on", "off"], |s| {
             on_off(s.effective_ja_conversion() == JA_CONVERSION_LIVE)
         }),
-        spec("ja-symbols", &["on", "off"], |s| on_off(s.ja_symbols)),
         spec("ja-learning", &["on", "off"], |s| on_off(s.ja_learning)),
-        spec("ja-model", &["on", "off"], |s| on_off(s.ja_model)),
         spec(
             "ja-neural-mode",
             &[JA_NEURAL_AUTO, JA_NEURAL_QUALITY, JA_NEURAL_OFF],
@@ -1565,35 +1451,9 @@ pub(crate) fn language_specs() -> Vec<Spec> {
 }
 
 pub(crate) fn model_specs() -> Vec<Spec> {
-    vec![
-        spec(
-            "model-mode",
-            &[
-                MODEL_MODE_AUTO,
-                MODEL_MODE_ALL,
-                MODEL_MODE_PRIMARY,
-                MODEL_MODE_NONE,
-            ],
-            |s| s.model_mode.clone(),
-        ),
-        spec("primary-language", &[LANGUAGE_ZH, LANGUAGE_JA], |s| {
-            s.effective_primary_language().to_string()
-        }),
-        spec(
-            "model-residency-mb",
-            &[MODEL_RESIDENCY_AUTO_VALUE, "250", "400", "512", "1024"],
-            |s| {
-                if s.model_residency_mb == MODEL_RESIDENCY_AUTO_MB {
-                    MODEL_RESIDENCY_AUTO_VALUE.to_string()
-                } else {
-                    s.model_residency_mb.to_string()
-                }
-            },
-        ),
-        spec("allow-placeholders", &["on", "off"], |s| {
-            on_off(s.allow_placeholders)
-        }),
-    ]
+    vec![spec("primary-language", &[LANGUAGE_ZH, LANGUAGE_JA], |s| {
+        s.effective_primary_language().to_string()
+    })]
 }
 
 pub(crate) fn hidden_specs() -> Vec<Spec> {
@@ -1680,11 +1540,6 @@ impl Settings {
         let keybind = matches!(key, "keybind-symbol-menu" | "keybind-emoji-palette");
         let valid = if keybind {
             true
-        } else if key == "model-residency-mb" {
-            value == MODEL_RESIDENCY_AUTO_VALUE
-                || value
-                    .parse::<i64>()
-                    .is_ok_and(|mb| (0..=MODEL_RESIDENCY_MAX_MB).contains(&mb))
         } else {
             spec.values.contains(&value)
         };
@@ -1761,14 +1616,6 @@ impl Settings {
                 self.esc_clear = value == "on";
                 self.forget("esc_clear");
             }
-            "space-selects" => {
-                self.space_selects = value == "on";
-                self.forget("space_selects");
-            }
-            "advance-after-select" => {
-                self.advance_after_select = value == "on";
-                self.forget("advance_after_select");
-            }
             "output-variant" => {
                 self.output_variant = value.to_string();
                 self.forget("output_variant");
@@ -1813,10 +1660,6 @@ impl Settings {
                 self.forget("primary_language");
                 self.forget("language");
             }
-            "ja-ambiguous" => {
-                self.ja_ambiguous = value.to_string();
-                self.forget("ja_ambiguous");
-            }
             "ja-conversion" => {
                 self.ja_conversion = if value == JA_CONVERSION_SENTENCE {
                     JA_CONVERSION_SENTENCE
@@ -1838,17 +1681,9 @@ impl Settings {
                 self.forget("ja_live_conversion");
                 self.forget("ja_conversion");
             }
-            "ja-symbols" => {
-                self.ja_symbols = value == "on";
-                self.forget("ja_symbols");
-            }
             "ja-learning" => {
                 self.ja_learning = value == "on";
                 self.forget("ja_learning");
-            }
-            "ja-model" => {
-                self.ja_model = value == "on";
-                self.forget("ja_model");
             }
             "ja-neural-mode" => {
                 self.ja_neural_mode = value.to_string();
@@ -1861,47 +1696,9 @@ impl Settings {
                 self.ja_rerank = value == "on";
                 self.forget("ja_rerank");
             }
-            "model-mode" => {
-                self.model_mode = value.to_string();
-                self.forget("model_mode");
-            }
-            "model-residency-mb" => {
-                let mb = if value == MODEL_RESIDENCY_AUTO_VALUE {
-                    MODEL_RESIDENCY_AUTO_MB
-                } else {
-                    match value.parse::<i64>() {
-                        Ok(number) if (0..=MODEL_RESIDENCY_MAX_MB).contains(&number) => number,
-                        _ => {
-                            return Err(SetError::InvalidValue {
-                                key: key.to_string(),
-                                values: "auto 或 0 到 4096 的整數（MB）".to_string(),
-                            }
-                            .into());
-                        }
-                    }
-                };
-                self.model_residency_mb = mb;
-                self.forget("model_residency_mb");
-            }
-            "allow-placeholders" => {
-                self.allow_placeholders = value == "on";
-                self.forget("allow_placeholders");
-            }
-            "candidate-cursor" => {
-                self.candidate_cursor = value.to_string();
-                self.forget("candidate_cursor");
-            }
-            "candidate-layout" => {
-                self.candidate_layout = value.to_string();
-                self.forget("candidate_layout");
-            }
             "emoji-shortcut" => {
                 self.emoji_shortcut = value.to_string();
                 self.forget("emoji_shortcut");
-            }
-            "emoji-equals-first" => {
-                self.emoji_equals_first = value == "on";
-                self.forget("emoji_equals_first");
             }
             "selection-keys" => {
                 self.selection_keys = value.to_string();

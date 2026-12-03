@@ -466,6 +466,11 @@ fn invalid_chord_error_is_next_to_field_and_reset_restores_default(cx: &mut Test
             Some("ctrl+alt+;")
         );
         assert!(
+            view.read(cx).field_error("keybind-symbol-menu").is_none(),
+            "重設後欄位錯誤應清除：{:?}",
+            view.read(cx).field_error("keybind-symbol-menu")
+        );
+        assert!(
             window
                 .try_find("keybind-error-keybind-symbol-menu")
                 .is_none(),

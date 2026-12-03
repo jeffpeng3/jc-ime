@@ -37,51 +37,6 @@ pub(crate) fn rule_specs() -> Vec<RuleSpec> {
             set: |rules, value| rules.shift_space = value.to_string(),
         },
         RuleSpec {
-            key: "style-tab",
-            values: &["0c", "cycle", "segment"],
-            labels: &[
-                ("0c", "靈犀原有操作"),
-                ("cycle", "輪換字詞"),
-                ("segment", "調整斷詞"),
-            ],
-            get: |rules| rules.tab.clone(),
-            set: |rules, value| rules.tab = value.to_string(),
-        },
-        RuleSpec {
-            key: "style-up",
-            values: &["0c", "cycle"],
-            labels: &[("0c", "靈犀原有操作"), ("cycle", "輪換字詞")],
-            get: |rules| rules.up.clone(),
-            set: |rules, value| rules.up = value.to_string(),
-        },
-        RuleSpec {
-            key: "style-candidate-tab",
-            values: &["length", "grid", "next"],
-            labels: &[
-                ("length", "切換字詞長度"),
-                ("grid", "展開多排候選"),
-                ("next", "移到下一個候選"),
-            ],
-            get: |rules| rules.candidate_tab.clone(),
-            set: |rules, value| rules.candidate_tab = value.to_string(),
-        },
-        RuleSpec {
-            key: "style-candidate-space",
-            values: &["page", "select"],
-            labels: &[("page", "下一頁"), ("select", "選取候選字")],
-            get: |rules| rules.candidate_space.clone(),
-            set: |rules, value| rules.candidate_space = value.to_string(),
-        },
-        RuleSpec {
-            key: "style-page-size",
-            values: &["9", "10"],
-            labels: &[],
-            get: |rules| rules.candidate_page_size.to_string(),
-            set: |rules, value| {
-                rules.candidate_page_size = value.parse().unwrap_or(rules.candidate_page_size);
-            },
-        },
-        RuleSpec {
             key: "style-punctuation",
             values: &["0c", "microsoft", "standard", "chewing"],
             labels: &[
@@ -103,20 +58,6 @@ pub(crate) fn rule_specs() -> Vec<RuleSpec> {
             ],
             get: |rules| rules.shift_letter.clone(),
             set: |rules, value| rules.shift_letter = value.to_string(),
-        },
-        RuleSpec {
-            key: "style-shift-delete",
-            values: &["0c", "tone"],
-            labels: &[("0c", "靈犀原有操作"), ("tone", "退回聲調")],
-            get: |rules| rules.shift_delete.clone(),
-            set: |rules, value| rules.shift_delete = value.to_string(),
-        },
-        RuleSpec {
-            key: "style-candidate-navigation",
-            values: &["0c", "horizontal"],
-            labels: &[("0c", "依候選排列"), ("horizontal", "水平操作")],
-            get: |rules| rules.candidate_navigation.clone(),
-            set: |rules, value| rules.candidate_navigation = value.to_string(),
         },
     ]
 }

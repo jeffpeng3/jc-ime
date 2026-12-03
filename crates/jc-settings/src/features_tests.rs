@@ -58,9 +58,6 @@ fn test_bool_settings_defaults_and_persist() {
         ("punctuation", "off", "on"),
         ("document-context", "on", "off"),
         ("esc-clear", "on", "off"),
-        ("space-selects", "off", "on"),
-        ("advance-after-select", "off", "on"),
-        ("emoji-equals-first", "on", "off"),
         ("simplified-hotkey", "off", "on"),
         ("ctrl-punctuation", "on", "off"),
         ("cjk-latin-space", "off", "on"),
@@ -68,10 +65,7 @@ fn test_bool_settings_defaults_and_persist() {
         ("toneless", "off", "on"),
         // 0.1.0-rc.2 起預設開啟日文自動変換（延遲整句轉換）。
         ("ja-live-conversion", "on", "off"),
-        ("ja-symbols", "on", "off"),
         ("ja-learning", "on", "off"),
-        ("ja-model", "on", "off"),
-        ("allow-placeholders", "off", "on"),
     ];
     // 預設值逐欄位驗；序列化只做一次來回，`back == settings` 已涵蓋每個
     // 欄位，不必每個 key 各存讀一次。
@@ -95,14 +89,10 @@ fn test_choice_settings_defaults_and_persist() {
     let dir = tmpdir("choice");
     let cases = [
         ("selection", "neural", "statistical"),
-        ("candidate-cursor", "after", "before"),
-        ("candidate-layout", "vertical", "grid"),
         ("emoji-shortcut", "equals", "off"),
         ("selection-keys", "1234567890", "asdfghjkl;"),
         ("toggle-key", "right", "left"),
         ("start-mode", "zhuyin", "english"),
-        ("ja-ambiguous", "both", "kana"),
-        ("model-mode", "auto", "none"),
         ("primary-language", "zh", "ja"),
         ("shift-symbol-halfwidth", "off", "all"),
     ];
@@ -423,14 +413,15 @@ fn test_language_migration_and_projection() {
         !text.contains("keyboard_layout"),
         "退休的鍵盤排列不寫回：{text}"
     );
-    for want in [
-        "\"primary_language\": \"ja\"",
-        "\"ja_model\": true",
-        "\"schema\": 3",
-    ] {
+    for want in ["\"primary_language\": \"ja\"", "\"schema\": 3"] {
         assert!(text.contains(want), "存檔應包含 {want}：{text}");
     }
-    for gone in ["\"language\":", "language_memory", "language_hotkey"] {
+    for gone in [
+        "\"language\":",
+        "language_memory",
+        "language_hotkey",
+        "\"ja_model\"",
+    ] {
         assert!(!text.contains(gone), "舊語言鍵應移除 {gone}：{text}");
     }
     let (back, error) = load(&path, "linux");
@@ -521,15 +512,13 @@ fn test_ja_settings_round_trip() {
     for (key, value) in [
         ("primary-language", "ja"),
         ("ja-live-conversion", "on"),
-        ("ja-symbols", "off"),
         ("ja-learning", "off"),
-        ("ja-model", "off"),
     ] {
         settings.set(key, value, "linux").expect(key);
     }
     assert!(settings.japanese());
     assert!(settings.ja_live_conversion);
-    assert!(!settings.ja_symbols && !settings.ja_learning && !settings.ja_model);
+    assert!(!settings.ja_learning);
     save(&path, &settings).expect("存檔");
     let (back, error) = load(&path, "linux");
     assert!(error.is_none(), "{error:?}");
@@ -545,9 +534,12 @@ fn test_ja_ambiguous_effective() {
     assert!(settings.ja_ambiguous_lists_both());
     assert!(!settings.ja_ambiguous_kana_first());
     let mut settings = settings;
-    settings.set("ja-ambiguous", "kana", "linux").expect("設定");
-    assert!(settings.ja_ambiguous_kana_first());
-    assert_eq!(settings.ja_ambiguous, "kana");
+    assert!(
+        settings.set("ja-ambiguous", "kana", "linux").is_err(),
+        "ja-ambiguous 已退休，不能再 set"
+    );
+    assert_eq!(settings.ja_ambiguous, crate::JA_AMBIGUOUS_BOTH);
+    assert!(!settings.ja_ambiguous_kana_first());
 }
 
 #[test]
@@ -823,21 +815,25 @@ fn test_palette_unknown_choices_preserved() {
         "linux",
     )
     .expect("解析");
-    assert_eq!(settings.candidate_layout, "vertical", "讀不懂的值退回預設");
+    assert_eq!(settings.candidate_layout, "vertical", "退休值不進欄位");
     assert_eq!(settings.emoji_shortcut, "equals");
     let text = serde_json::to_string(&settings).expect("序列化");
     let raw: serde_json::Value = serde_json::from_str(&text).expect("解析");
-    assert_eq!(raw["candidate_layout"], "future-layout", "{text}");
+    assert!(
+        raw.get("candidate_layout").is_none(),
+        "退休鍵不寫回：{text}"
+    );
     assert_eq!(raw["emoji_shortcut"], "future-key", "{text}");
-    settings
-        .set("candidate-layout", "grid", "linux")
-        .expect("設定");
+    assert!(
+        settings.set("candidate-layout", "grid", "linux").is_err(),
+        "candidate-layout 已退休"
+    );
     settings
         .set("emoji-shortcut", "equals", "linux")
         .expect("設定");
     let text = serde_json::to_string(&settings).expect("序列化");
     let mut restored: Settings = serde_json::from_str(&text).expect("解析");
-    assert_eq!(restored.candidate_layout, "grid");
+    assert_eq!(restored.candidate_layout, "vertical");
     assert_eq!(restored.emoji_shortcut, "equals");
     assert!(
         restored.set("emoji-shortcut", "slash", "linux").is_err(),
@@ -854,12 +850,13 @@ fn test_emoji_defaults_and_explicit_off_round_trip() {
         let settings = Settings::from_json_for(input.as_bytes(), "linux").expect("解析");
         if input == "{}" {
             assert_eq!(settings.emoji_shortcut, "equals");
-            assert!(settings.emoji_equals_first);
         } else {
             assert_eq!(settings.emoji_shortcut, "off");
-            assert!(!settings.emoji_equals_first);
         }
+        // emoji_equals_first 已退休：舊值不進欄位，也不會寫回。
+        assert!(settings.emoji_equals_first);
         let text = serde_json::to_string(&settings).expect("序列化");
+        assert!(!text.contains("emoji_equals_first"), "{input}: {text}");
         let restored: Settings = serde_json::from_str(&text).expect("解析");
         assert_eq!(restored, settings, "{input}");
     }
@@ -868,13 +865,12 @@ fn test_emoji_defaults_and_explicit_off_round_trip() {
     assert!(settings.emoji_equals_first);
     let text = serde_json::to_string(&settings).expect("序列化");
     let raw: serde_json::Value = serde_json::from_str(&text).expect("解析");
-    assert_eq!(raw["emoji_equals_first"], "future", "{text}");
-    settings
-        .set("emoji-equals-first", "off", "linux")
-        .expect("設定");
-    let text = serde_json::to_string(&settings).expect("序列化");
-    let raw: serde_json::Value = serde_json::from_str(&text).expect("解析");
-    assert_eq!(raw["emoji_equals_first"], false, "{text}");
+    assert!(raw.get("emoji_equals_first").is_none(), "{text}");
+    assert!(
+        settings.set("emoji-equals-first", "off", "linux").is_err(),
+        "emoji-equals-first 已退休"
+    );
+    assert!(settings.emoji_equals_first);
 }
 
 #[test]
@@ -1013,4 +1009,136 @@ fn test_ja_conversion_round_trip() {
         back.effective_ja_conversion(),
         crate::JA_CONVERSION_SENTENCE
     );
+}
+
+/// 這一輪退休的 18 個設定表面：舊 settings／舊 profile 帶這些鍵要能載入、
+/// 不唯讀、不警告，存檔後完全不寫回。
+#[test]
+fn test_retired_surface_keys_load_and_are_not_written_back() {
+    let dir = tmpdir("retired-surface");
+    let path = dir.join("settings.json");
+    write_settings(
+        &path,
+        r#"{
+            "schema": 3,
+            "punctuation": true,
+            "space_selects": true,
+            "advance_after_select": true,
+            "candidate_cursor": "before",
+            "candidate_layout": "grid",
+            "emoji_equals_first": false,
+            "ja_ambiguous": "kana",
+            "ja_symbols": false,
+            "ja_model": false,
+            "model_mode": "none",
+            "model_residency_mb": 512,
+            "allow_placeholders": true,
+            "input_profile": {
+                "active": "legacy",
+                "items": [{
+                    "id": "legacy",
+                    "name": "舊設定",
+                    "builtin": false,
+                    "source": "legacy",
+                    "version": 1,
+                    "values": {
+                        "toggle-key": "left",
+                        "esc-clear": "on",
+                        "selection-keys": "1234567890",
+                        "emoji-shortcut": "equals",
+                        "ctrl-punctuation": "on",
+                        "toneless": "off",
+                        "space-selects": "on",
+                        "advance-after-select": "on",
+                        "candidate-cursor": "before",
+                        "candidate-layout": "grid",
+                        "emoji-equals-first": "off"
+                    },
+                    "rules": {
+                        "candidate_navigation": "horizontal",
+                        "shift_delete": "tone",
+                        "up": "cycle",
+                        "candidate_tab": "grid",
+                        "candidate_page_size": 9,
+                        "version": 1,
+                        "punctuation": "0c",
+                        "shift_space": "disabled",
+                        "tab": "cycle",
+                        "candidate_space": "select",
+                        "shift_letter": "inline"
+                    }
+                }]
+            }
+        }"#,
+    );
+
+    let report = read(&path, "linux");
+    assert!(report.error.is_none(), "{:?}", report.error);
+    assert!(!report.read_only, "退休鍵不得把設定鎖成唯讀");
+    assert!(
+        report.notes.is_empty(),
+        "退休鍵不該產生警示：{:?}",
+        report.notes
+    );
+    assert!(report.settings.punctuation, "其他設定要保留");
+    assert_eq!(report.settings.toggle_key, "left", "profile 仍要套用");
+    assert!(!report.settings.space_selects);
+
+    let keys = crate::keys();
+    for retired in [
+        "candidate-cursor",
+        "candidate-layout",
+        "advance-after-select",
+        "emoji-equals-first",
+        "ja-ambiguous",
+        "ja-symbols",
+        "ja-model",
+        "model-mode",
+        "model-residency-mb",
+        "allow-placeholders",
+        "style-tab",
+        "style-up",
+        "style-candidate-tab",
+        "style-candidate-space",
+        "style-page-size",
+        "style-shift-delete",
+        "style-candidate-navigation",
+        "space-selects",
+    ] {
+        assert!(!keys.contains_key(retired), "{retired} 不該再列在 keys()");
+        assert_eq!(report.settings.value(retired), None, "{retired} 不該再有值");
+    }
+
+    save(&path, &report.settings).expect("存檔");
+    let text = read_text(&path);
+    for gone in [
+        "space_selects",
+        "advance_after_select",
+        "candidate_cursor",
+        "candidate_layout",
+        "emoji_equals_first",
+        "ja_ambiguous",
+        "ja_symbols",
+        "ja_model",
+        "model_mode",
+        "model_residency_mb",
+        "allow_placeholders",
+        "candidate-navigation",
+        "shift-delete",
+        "candidate-tab",
+        "candidate-space",
+        "candidate-page-size",
+        "\"tab\":",
+        "\"up\":",
+    ] {
+        assert!(!text.contains(gone), "退休鍵不寫回 {gone}：{text}");
+    }
+    for want in [
+        "\"toggle_key\": \"left\"",
+        "\"selection_keys\": \"1234567890\"",
+        "\"punctuation\": true",
+    ] {
+        assert!(text.contains(want), "存檔應保留 {want}：{text}");
+    }
+    let _ = fs::remove_dir_all(&dir);
 }
