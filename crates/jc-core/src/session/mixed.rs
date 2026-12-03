@@ -511,6 +511,17 @@ pub struct AsciiInput {
     literalized: bool,
 }
 
+/// 聲調鍵套用後的結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToneOutcome {
+    /// 這一鍵不是聲調鍵，或沒有待定按鍵；狀態不變。
+    Ignored,
+    /// 待定按鍵已補成注音音節。
+    Completed,
+    /// 組不成音節，聲調鍵照字面留在待定按鍵。
+    Literal,
+}
+
 impl AsciiInput {
     /// 依 Caps Lock 位元把字面字母轉成大寫；其他字元原樣。
     fn cased(text: &str, caps: &str) -> String {
@@ -762,20 +773,28 @@ impl AsciiInput {
     ///
     /// 回傳 `true` 表示按鍵已被待定按鍵吸收。
     pub fn tone(&mut self, key: char, lexicon: &dyn Lexicon) -> bool {
+        self.apply_tone(key, lexicon) != ToneOutcome::Ignored
+    }
+
+    /// 聲調鍵的唯一判定：套用之後回報是完成音節、照字面吸收，或不是聲調鍵。
+    ///
+    /// [`AsciiInput::tone`] 與 [`AsciiInput::tone_completes`] 都只看這一份
+    /// 規則；不要另外重寫「哪些按鍵／切點會完成音節」。
+    fn apply_tone(&mut self, key: char, lexicon: &dyn Lexicon) -> ToneOutcome {
         let Some(symbol) = Keyboard::standard().symbol(key) else {
-            return false;
+            return ToneOutcome::Ignored;
         };
         if class_of(symbol) != Class::Tone {
-            return false;
+            return ToneOutcome::Ignored;
         }
         if self.pending.is_empty() {
-            return false;
+            return ToneOutcome::Ignored;
         }
         self.typed.push(key);
         self.typed_caps.push('0');
         if let Some(syllable) = mixed_reading(&self.pending, symbol, &self.pieces, lexicon) {
             self.push_zh(syllable);
-            return true;
+            return ToneOutcome::Completed;
         }
         // 批次管線會把英數前段和尾巴的注音音節分開（`savul3` 是 `sa`＋
         // `vul3`），聲調鍵完成的是尾巴那一個音節；照同一份規劃切點拆開，
@@ -785,43 +804,38 @@ impl AsciiInput {
         if let Some((at, syllable)) = long_run_zh_boundary(&with_tone, &self.pieces, lexicon) {
             self.split_literal(at);
             self.push_zh(syllable);
-            return true;
+            return ToneOutcome::Completed;
         }
         // 長小寫 run 沒有可切出的注音音節時，聲調鍵照字面留在 pending，
         // 不必再為整串跑一次完整規劃。
         if long_literal_keys(&self.pending) {
             self.pending.push(key);
             self.pending_caps.push('0');
-            return true;
+            return ToneOutcome::Literal;
         }
         if let Some((at, syllable)) = self.planned_boundary(&with_tone, lexicon) {
             self.split_literal(at);
             self.push_zh(syllable);
-            return true;
+            return ToneOutcome::Completed;
         }
         if let Some((at, syllable)) = self.boundary(symbol, lexicon) {
             self.split_literal(at);
             self.push_zh(syllable);
-            return true;
+            return ToneOutcome::Completed;
         }
         self.pending.push(key);
         self.pending_caps.push('0');
-        true
+        ToneOutcome::Literal
     }
 
     /// 聲調鍵是否會把待定按鍵補成一個注音音節。
     ///
     /// [`AsciiInput::tone`] 在組不出音節時會把聲調鍵照字面留進 pending，那種
-    /// 情況仍要交給數字選字鍵處理；這裡只回報真正完成音節的狀況。
+    /// 情況仍要交給數字選字鍵處理；這裡只回報真正完成音節的狀況。判斷直接
+    /// 用同一份 [`AsciiInput::apply_tone`]，不再另寫一套切點規則。
     pub(super) fn tone_completes(&self, key: char, lexicon: &dyn Lexicon) -> bool {
-        let Some(symbol) = Keyboard::standard().symbol(key) else {
-            return false;
-        };
-        if class_of(symbol) != Class::Tone || self.pending.is_empty() {
-            return false;
-        }
-        mixed_reading(&self.pending, symbol, &self.pieces, lexicon).is_some()
-            || self.boundary(symbol, lexicon).is_some()
+        let mut probe = self.clone();
+        probe.apply_tone(key, lexicon) == ToneOutcome::Completed
     }
 
     /// 送出前把剩下的待定按鍵照字面留下。
@@ -6664,6 +6678,103 @@ mod tests {
         assert_eq!(applied.preedit, "わたし", "右側的 し 要保留");
         assert!(applied.composing(), "選字後仍在組字");
         assert!(s.pending_commit.is_none());
+    }
+
+    /// 聲調鍵只有一個答案：`tone_completes` 必須與 `tone` 是否真的把待定
+    /// 按鍵補成音節一致。
+    ///
+    /// 舊版 `tone_completes` 只試 `mixed_reading` 與 `boundary`，漏掉
+    /// `long_run_zh_boundary` 與 `planned_boundary`：同一串按鍵
+    /// `tone` 會完成音節，`tone_completes` 卻回 `false`，呼叫端於是把聲調
+    /// 數字鍵當成候選選字。
+    #[test]
+    fn test_tone_completes_matches_tone() {
+        let mut lex = InMemoryLexicon::new();
+        for (surface, reading) in [
+            ("你", "ㄋㄧˇ"),
+            ("我", "ㄨㄛˇ"),
+            ("是", "ㄕˋ"),
+            ("因", "ㄧㄣ"),
+            ("台", "ㄊㄞˊ"),
+            ("灣", "ㄨㄢˊ"),
+            ("人", "ㄖㄣˊ"),
+        ] {
+            lex.push(LexEntry::new(surface, reading, 0, 0));
+        }
+        let mut corpus: Vec<String> = Vec::new();
+        let suffixes = [
+            "su", "ji", "g", "vul", "up", "xji", "a", "u", "i", "k", "o", "e", "l", "n", "m",
+            "ji3", "su4", "g4", "up6", "xji3",
+        ];
+        for suffix in suffixes {
+            corpus.push(suffix.to_string());
+            for prefix in [
+                "sa", "hi", "hello", "test", "foo", "a", "z", "qq", "abc", "the", "small",
+            ] {
+                corpus.push(format!("{prefix}{suffix}"));
+            }
+            // 長字面 run 的尾巴：走 `long_run_zh_boundary`，不跑整串規劃。
+            corpus.push(format!("{}{suffix}", "z".repeat(24)));
+            corpus.push(format!("{}{suffix}", "a".repeat(30)));
+        }
+        let mut mismatches = Vec::new();
+        for pending in &corpus {
+            for key in ['3', '4', '6', '7'] {
+                let input = typed(pending);
+                if input.pending.is_empty() {
+                    continue;
+                }
+                let mut after = input.clone();
+                after.tone(key, &lex);
+                let completes = after.pending.is_empty() && after.pieces.len() > input.pieces.len();
+                let reported = input.tone_completes(key, &lex);
+                if completes != reported {
+                    mismatches.push(format!(
+                        "{pending:?} + {key:?}: tone 完成={completes}, tone_completes={reported}"
+                    ));
+                }
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "tone 與 tone_completes 對同一個輸入給不同答案：\n{}",
+            mismatches.join("\n")
+        );
+    }
+
+    /// 具體的漏判案例：英數前段＋尾巴音節、長字面 run 的尾巴音節，
+    /// `tone` 都會完成，`tone_completes` 也必須說會完成。
+    #[test]
+    fn test_tone_completes_planned_and_long_run_boundary() {
+        let mut lex = InMemoryLexicon::new();
+        lex.push(LexEntry::new("你", "ㄋㄧˇ", 0, 0));
+        lex.push(LexEntry::new("我", "ㄨㄛˇ", 0, 0));
+        for pending in [
+            "sasu".to_string(),
+            "savul".to_string(),
+            format!("{}su", "z".repeat(24)),
+        ] {
+            let input = typed(&pending);
+            assert!(
+                input.tone_completes('3', &lex),
+                "{pending:?} + 3 應被 tone_completes 判成完成音節"
+            );
+            let mut after = input.clone();
+            assert!(after.tone('3', &lex), "{pending:?} + 3 應被 tone 吸收");
+            assert!(after.pending().is_empty(), "{pending:?} 要補成音節");
+        }
+    }
+
+    /// 不會完成、只把聲調鍵照字面留在待定按鍵時，`tone_completes` 仍要回
+    /// `false`：呼叫端才可以把數字鍵交給候選選字。
+    #[test]
+    fn test_tone_completes_rejects_literal_tone() {
+        let lex = InMemoryLexicon::new();
+        let input = typed("hello");
+        assert!(!input.tone_completes('3', &lex));
+        let mut after = input.clone();
+        assert!(after.tone('3', &lex), "tone 仍會吸收這一鍵");
+        assert_eq!(after.pending(), "hello3", "未完成時只把按鍵留在 pending");
     }
 
     /// 切換欄數只改版面，高亮仍停在同一個候選。
