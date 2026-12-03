@@ -41,15 +41,10 @@ pub const JA_NEURAL_GGUF: &str = "models/external/jinen-v2-small/jinen-v2-small-
 /// 覆寫 Jinen GGUF 路徑的環境變數。
 pub const JA_NEURAL_GGUF_ENV: &str = "JC_JINEN_GGUF";
 
-/// 覆寫 Jinen tokenizer 路徑的環境變數。
-pub const JA_NEURAL_TOKENIZER_ENV: &str = "JC_JINEN_TOKENIZER";
-
 /// Jinen tokenizer 的候選路徑，依序嘗試。
-pub const JA_NEURAL_TOKENIZERS: [&str; 3] = [
-    "models/external/jinen-v2-small/tokenizer.json",
-    "models/external/jinen-v2-xsmall/tokenizer.json",
-    "models/quant/jinen-v2-xsmall/tokenizer.json",
-];
+pub use jc_data::neural::JA_NEURAL_TOKENIZERS;
+/// 覆寫 Jinen tokenizer 路徑的環境變數。
+pub use jc_data::neural::JA_NEURAL_TOKENIZER_ENV;
 
 /// Jinen 推論一次最多產生幾個 token，與離線評測相同。
 pub const JA_NEURAL_MAX_NEW_TOKENS: usize = jc_model::candle::jinen::DEFAULT_MAX_NEW_TOKENS;
@@ -500,14 +495,7 @@ pub fn resolve_ja_neural(root: &Path) -> Result<(PathBuf, PathBuf), LoadError> {
         }
         return Ok((gguf, tokenizer));
     }
-    let mut candidates = Vec::new();
-    if let Some(path) = manifest_file(root, DataRole::JaTokenizer) {
-        candidates.push(path);
-    }
-    if let Some(dir) = gguf.parent() {
-        candidates.push(dir.join("tokenizer.json"));
-    }
-    candidates.extend(JA_NEURAL_TOKENIZERS.iter().map(|path| root.join(path)));
+    let candidates = jc_data::neural::jinen_tokenizer_candidates(root, Some(&gguf));
     for tokenizer in &candidates {
         if tokenizer.is_file() {
             return Ok((gguf, tokenizer.clone()));

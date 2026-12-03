@@ -13,18 +13,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jc_data::manifest::{DataManifest, DataRole, CATALOG, MANIFEST_FILE};
+use jc_data::manifest::{DataRole, CATALOG};
+use jc_data::neural::{jinen_tokenizer_candidates, JA_NEURAL_TOKENIZER_ENV};
 use jc_settings::FileState;
-
-/// 覆寫 Jinen tokenizer 的路徑；與引擎的 `JA_NEURAL_TOKENIZER_ENV` 相同。
-const JA_NEURAL_TOKENIZER_ENV: &str = "JC_JINEN_TOKENIZER";
-
-/// Jinen tokenizer 的隨附候選，順序與引擎 `JA_NEURAL_TOKENIZERS` 一致。
-const JA_NEURAL_TOKENIZERS: [&str; 3] = [
-    "models/external/jinen-v2-small/tokenizer.json",
-    "models/external/jinen-v2-xsmall/tokenizer.json",
-    "models/quant/jinen-v2-xsmall/tokenizer.json",
-];
 
 /// 資料根目錄的目前狀態。
 pub struct DataStatus {
@@ -51,22 +42,20 @@ impl DataStatus {
             settings_state,
             model_manifest: model_manifest(root),
             zh_manifest: zh_manifest(root),
-            jinen_tokenizer: jinen_tokenizer(root),
+            jinen_tokenizer: jinen_tokenizer(root, gguf_path(root)),
         }
     }
+}
+
+/// Jinen 的模型權重；tokenizer 的同目錄 fallback 會用到這個路徑。
+fn gguf_path(root: &Path) -> Option<PathBuf> {
+    first_catalog_file(root, DataRole::JaNeural, is_model_weight)
 }
 
 /// 某個相對路徑的檔案是否存在。
 fn existing(root: &Path, relative: &str) -> Option<PathBuf> {
     let path = root.join(relative);
     path.is_file().then_some(path)
-}
-
-/// 依序找第一個存在的候選路徑。
-fn first_existing(root: &Path, relatives: &[&str]) -> Option<PathBuf> {
-    relatives
-        .iter()
-        .find_map(|relative| existing(root, relative))
 }
 
 /// 從 catalog 的某個角色挑第一個符合條件的候選檔案。
@@ -93,31 +82,14 @@ fn is_model_weight(relative: &str) -> bool {
 }
 
 /// 解析 Jinen tokenizer，順序與引擎一致。
-fn jinen_tokenizer(root: &Path) -> Option<PathBuf> {
+fn jinen_tokenizer(root: &Path, gguf: Option<PathBuf>) -> Option<PathBuf> {
     if let Some(value) = std::env::var_os(JA_NEURAL_TOKENIZER_ENV) {
         let path = PathBuf::from(value);
         return path.is_file().then_some(path);
     }
-    if let Ok(manifest) = DataManifest::load(root.join(MANIFEST_FILE)) {
-        let from_manifest = manifest
-            .files
-            .iter()
-            .find(|file| file.role == DataRole::JaTokenizer)
-            .map(|file| root.join(&file.path))
-            .filter(|path| path.is_file());
-        if from_manifest.is_some() {
-            return from_manifest;
-        }
-    }
-    if let Some(gguf) = first_catalog_file(root, DataRole::JaNeural, is_model_weight) {
-        if let Some(dir) = gguf.parent() {
-            let beside = dir.join("tokenizer.json");
-            if beside.is_file() {
-                return Some(beside);
-            }
-        }
-    }
-    first_existing(root, &JA_NEURAL_TOKENIZERS)
+    jinen_tokenizer_candidates(root, gguf.as_deref())
+        .into_iter()
+        .find(|path| path.is_file())
 }
 
 /// 模型集合的 manifest schema；路徑從 catalog 的 `zh_select` 角色解析。
@@ -153,7 +125,7 @@ fn zh_manifest(root: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jc_data::manifest::{DataFile, SCHEMA};
+    use jc_data::manifest::{DataFile, DataManifest, MANIFEST_FILE, SCHEMA};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     struct TempDir(PathBuf);

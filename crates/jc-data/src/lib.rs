@@ -6,6 +6,7 @@
 pub mod download;
 pub mod ja;
 pub mod manifest;
+pub mod neural;
 pub mod zh;
 
 /// 資料集種類。

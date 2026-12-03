@@ -19,3 +19,7 @@ models/
 .tmp*/
 Cargo.fetches.lock
 bench/
+
+# Python 位元碼
+__pycache__/
+*.pyc

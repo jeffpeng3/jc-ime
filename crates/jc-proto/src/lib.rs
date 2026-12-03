@@ -571,7 +571,8 @@ impl Response {
             ..
         } = snapshot;
         let cursor = preedit.chars().count();
-        let details = candidates
+        let candidate_count = candidates.len();
+        let details: Vec<CandidateDetail> = candidates
             .iter()
             .enumerate()
             .map(|(index, candidate)| CandidateDetail {
@@ -584,6 +585,11 @@ impl Response {
                 note: Some(candidate.display_note().to_string()),
             })
             .collect();
+        debug_assert_eq!(
+            details.len(),
+            candidate_count,
+            "details 必須與 candidates 同長"
+        );
         let segments = segments
             .iter()
             .map(|segment| SegmentInfo {

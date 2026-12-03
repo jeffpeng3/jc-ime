@@ -13,6 +13,7 @@ pub mod diff_cmd;
 pub mod download_cmd;
 pub mod eval_cmd;
 pub mod manifest_cmd;
+pub mod segment_diff;
 pub mod split_cmd;
 pub mod tokenize;
 
