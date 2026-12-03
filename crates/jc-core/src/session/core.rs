@@ -838,14 +838,23 @@ impl Session {
 
     /// 結束這次的注音路徑，把整段按鍵重播進混打管線。
     pub(super) fn leave_zh_lane_for_mixed(&mut self, ch: char, caps: bool) {
-        self.materialize_zh_lane(Some((ch, caps)));
+        self.handoff_zh_lane(Some((ch, caps)), false);
     }
 
-    /// 把注音 lane 的按鍵流原樣交回混打管線；`extra` 是最後再補的一個鍵。
+    /// 把純注音組字整段交回混打管線，不附加額外按鍵。
     ///
-    /// 候選要作用在顯示字元時，先保住原始按鍵再走混打，才不會用漢字重播
-    /// 而失去讀音與候選。
-    pub(super) fn materialize_zh_lane(&mut self, extra: Option<(char, bool)>) {
+    /// 字面段在重播按鍵流裡的位元組範圍由這個函式自己記進 `literal_spans`，
+    /// 避免重建時被混打規劃當成片段之間的停頓吃掉；呼叫端不可能漏記。
+    pub(super) fn flush_zh_lane_for_mixed(&mut self) {
+        self.handoff_zh_lane(None, true);
+    }
+
+    /// 把注音 lane 的按鍵流原樣交回混打管線。
+    ///
+    /// `extra` 是最後再補的一個鍵；`record_literal` 決定是否把字面在按鍵流
+    /// 裡的位元組範圍記進 `literal_spans`。兩條路徑共用同一份重播與清狀態
+    /// 流程，新增組字欄位只會被清一次。
+    pub(super) fn handoff_zh_lane(&mut self, extra: Option<(char, bool)>, record_literal: bool) {
         // 已完成的音節還原成原本的按鍵，才能讓混打管線重新判斷前後片段；
         // 直接塞入漢字會讓前面的注音片段失去讀音與候選。按鍵照實際輸入
         // 順序（`ij3`），不是正規的 `ji3`。
@@ -855,45 +864,6 @@ impl Session {
         if let Some((ch, _)) = extra {
             keys.push(ch);
         }
-        keys.push_str(&self.literal);
-        keys.push_str(&self.literal_tail);
-        self.zh.reset();
-        self.zh_lane = false;
-        self.zh_space_closed = false;
-        self.zh_pending_keys.clear();
-        self.zh_pending_caps.clear();
-        self.syllables.clear();
-        self.zh_syllable_keys.clear();
-        self.locks.clear();
-        self.composition.clear();
-        self.edit = None;
-        self.keep_candidates = false;
-        self.highlighted = 0;
-        self.candidate_window = false;
-        self.navigating = false;
-        self.candidates.clear();
-        self.segment_manual = None;
-        self.last_hypotheses.clear();
-        self.pending.clear();
-        self.base.clear();
-        self.segments.clear();
-        self.literal.clear();
-        self.literal_anchor = 0;
-        self.literal_offset = 0;
-        self.literal_tail.clear();
-        self.pending_tone = None;
-        self.ascii.replay_caps(&keys, caps, &self.lexicon);
-        self.cursor_rune = Self::MIXED_CURSOR_END;
-        self.rebuild();
-    }
-
-    /// 把純注音組字整段交回混打管線，不附加額外按鍵。
-    ///
-    /// 字面段在重播按鍵流裡的位元組範圍由這個函式自己記進 `literal_spans`，
-    /// 避免重建時被混打規劃當成片段之間的停頓吃掉；呼叫端不可能漏記。
-    pub(super) fn flush_zh_lane_for_mixed(&mut self) {
-        let mut keys = self.zh_keys_for_range(0, self.syllables.len());
-        keys.push_str(&self.zh_pending_keys);
         let literal_start = keys.len();
         keys.push_str(&self.literal);
         let literal_end = keys.len();
@@ -912,6 +882,9 @@ impl Session {
         self.highlighted = 0;
         self.candidate_window = false;
         self.navigating = false;
+        if extra.is_some() {
+            self.candidates.clear();
+        }
         self.segment_manual = None;
         self.last_hypotheses.clear();
         self.pending.clear();
@@ -922,11 +895,15 @@ impl Session {
         self.literal_offset = 0;
         self.literal_tail.clear();
         self.pending_tone = None;
-        self.ascii.replay(&keys, &self.lexicon);
-        self.literal_spans.clear();
-        if literal_start < literal_end && literal_end <= self.ascii.typed().len() {
-            self.literal_spans
-                .push(LiteralSpan::new(literal_start, literal_end));
+        if record_literal {
+            self.ascii.replay(&keys, &self.lexicon);
+            self.literal_spans.clear();
+            if literal_start < literal_end && literal_end <= self.ascii.typed().len() {
+                self.literal_spans
+                    .push(LiteralSpan::new(literal_start, literal_end));
+            }
+        } else {
+            self.ascii.replay_caps(&keys, caps, &self.lexicon);
         }
         self.cursor_rune = Self::MIXED_CURSOR_END;
         self.rebuild();
