@@ -23,7 +23,8 @@ component 追蹤與檔案版本規則單純。
 | `languages/ChineseTraditional.isl` | 繁體中文介面。來自 jrsoftware/issrc 的 Inno Setup 翻譯檔（GoneTone 維護，6.5.0+），不是 Tsunagi 的程式碼 |
 | `jc-tip-register/` | 安裝器呼叫的輔助程式：TSF profile 與分類、`InstallLayoutOrTip`；也是授權捷徑的啟動器 |
 | `build.ps1` | Windows 上的完整建置：cargo → 暫存 payload（含授權文件）→ `check-payload.py` → 簽章 → `ISCC` |
-| `check-payload.py` | 檢查 `jc.iss` 引用的檔案、manifest 的 `shipped` 條目、大小與 SHA-256，以及授權文件清單 |
+| `gen_files.py` | 從資料 manifest 產生 `jc.iss` 的 `[Files]` 資料區塊；`--check` 供 drift 檢查 |
+| `check-payload.py` | 檢查 `jc.iss` 引用的檔案、manifest 的 `shipped` 條目、大小與 SHA-256、授權文件清單，以及 `[Files]` 資料區塊是否與 manifest 同步 |
 | `validate-linux.sh` | Linux 上的靜態驗證：`.iss`、`build.ps1` staging、manifest 與授權文件的一致性 |
 
 ## 建置
@@ -66,7 +67,10 @@ x64 與 x86 的 TSF DLL）。
    `legal/THIRD-PARTY-NOTICES.md`、`legal/licenses/` 全部。缺檔或
    `legal/licenses/` 空目錄時直接失敗。
 5. `check-payload.py` 比對 `jc.iss` 的 `[Files]`、`shipped` 資料檔與授權文件三份
-   清單；repo 的授權文件沒進安裝腳本、payload 少檔或內容與 repo 不同都會失敗。
+   清單；資料區塊要先用
+   `uv run --no-project installer/gen_files.py <manifest> --write` 從 manifest 產生。
+   repo 的授權文件沒進安裝腳本、payload 少檔、內容與 repo 不同，或資料區塊
+   與 manifest 不同步都會失敗。
 6. 有憑證時簽 `jc-tsf.dll`、`jc-tsf-x86.dll`、`jc-engine.exe`、
    `jc-engine-launcher.exe`、`jc-cli.exe`、`jc-settings-ui.exe`、
    `jc-tsf-smoke.exe`、`jc-tip-register.exe`，再用

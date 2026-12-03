@@ -28,6 +28,8 @@ import re
 import sys
 from pathlib import Path
 
+from gen_files import check_block, read_iss
+
 
 def force_utf8_stdio() -> None:
     """讓 Windows 的 stdout／stderr 用 UTF-8，避免 cp1252 遇到中文就爆。
@@ -211,6 +213,9 @@ def main() -> int:
                     )
                 if f"data/{relative}" not in referenced:
                     errors.append(f"data/{relative} 在 manifest 內隨附，但 jc.iss 沒有引用")
+            # jc.iss 的資料區塊由 gen_files.py 從 manifest 產生；順序與 DestDir
+            # 也一起比對，避免手改後只靠「有沒有引用」漏掉搬家錯誤。
+            errors.extend(check_block(read_iss(iss), manifest))
 
     legal_checked = check_legal(payload, referenced, errors)
 

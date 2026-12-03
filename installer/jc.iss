@@ -159,20 +159,23 @@ Source: "{#PayloadDir}\legal\licenses\ZH-DATA-NOTICE.txt"; DestDir: "{app}\legal
 
 ; 資料：清單來自資料根目錄 manifest.json 的 shipped: true。安裝到共用位置，
 ; 引擎以 mmap 讀取；setup 不碰使用者自己的 %LOCALAPPDATA%\jc-ime。
+; BEGIN GENERATED DATA FILES
+; 由 installer/gen_files.py 從 data/manifest.json 產生，勿手改。
 Source: "{#PayloadDir}\data\manifest.json"; DestDir: "{commonappdata}\jc-ime\data"; Flags: ignoreversion
 Source: "{#PayloadDir}\data\packs\ja-lexicon-mozc-v2.pack"; DestDir: "{commonappdata}\jc-ime\data\packs"; Flags: ignoreversion
 Source: "{#PayloadDir}\data\build-zh\lexicon.bin"; DestDir: "{commonappdata}\jc-ime\data\build-zh"; Flags: ignoreversion
-Source: "{#PayloadDir}\data\build-zh\manifest.json"; DestDir: "{commonappdata}\jc-ime\data\build-zh"; Flags: ignoreversion
 Source: "{#PayloadDir}\data\build-zh-bigram\lm.bin"; DestDir: "{commonappdata}\jc-ime\data\build-zh-bigram"; Flags: ignoreversion
+Source: "{#PayloadDir}\data\build-zh\manifest.json"; DestDir: "{commonappdata}\jc-ime\data\build-zh"; Flags: ignoreversion
 Source: "{#PayloadDir}\data\english\words.bin"; DestDir: "{commonappdata}\jc-ime\data\english"; Flags: ignoreversion
 Source: "{#PayloadDir}\data\english\manifest.json"; DestDir: "{commonappdata}\jc-ime\data\english"; Flags: ignoreversion
 Source: "{#PayloadDir}\data\english\NOTICE.txt"; DestDir: "{commonappdata}\jc-ime\data\english"; Flags: ignoreversion
-Source: "{#PayloadDir}\data\models\manifest.json"; DestDir: "{commonappdata}\jc-ime\data\models"; Flags: ignoreversion
-Source: "{#PayloadDir}\data\models\zh-select\model.q8_0.gguf"; DestDir: "{commonappdata}\jc-ime\data\models\zh-select"; Flags: ignoreversion
-Source: "{#PayloadDir}\data\models\zh-select\vocab.json"; DestDir: "{commonappdata}\jc-ime\data\models\zh-select"; Flags: ignoreversion
-Source: "{#PayloadDir}\data\models\zh-select\manifest.json"; DestDir: "{commonappdata}\jc-ime\data\models\zh-select"; Flags: ignoreversion
 Source: "{#PayloadDir}\data\models\external\jinen-v2-small\jinen-v2-small-Q4_K_M.gguf"; DestDir: "{commonappdata}\jc-ime\data\models\external\jinen-v2-small"; Flags: ignoreversion
 Source: "{#PayloadDir}\data\models\quant\jinen-v2-xsmall\tokenizer.json"; DestDir: "{commonappdata}\jc-ime\data\models\quant\jinen-v2-xsmall"; Flags: ignoreversion
+Source: "{#PayloadDir}\data\models\manifest.json"; DestDir: "{commonappdata}\jc-ime\data\models"; Flags: ignoreversion
+Source: "{#PayloadDir}\data\models\zh-select\manifest.json"; DestDir: "{commonappdata}\jc-ime\data\models\zh-select"; Flags: ignoreversion
+Source: "{#PayloadDir}\data\models\zh-select\vocab.json"; DestDir: "{commonappdata}\jc-ime\data\models\zh-select"; Flags: ignoreversion
+Source: "{#PayloadDir}\data\models\zh-select\model.q8_0.gguf"; DestDir: "{commonappdata}\jc-ime\data\models\zh-select"; Flags: ignoreversion
+; END GENERATED DATA FILES
 
 [Icons]
 Name: "{group}\jc 注音設定"; Filename: "{app}\jc-settings-ui.exe"; WorkingDir: "{app}"
