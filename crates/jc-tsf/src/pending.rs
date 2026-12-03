@@ -365,6 +365,41 @@ mod pending_tests {
         );
     }
 
+    /// 兩個 idle 都真的送出去、也都逾時：下一個請求依序讀掉兩則遲到回應，
+    /// 再拿到按鍵自己的回應，不會把 idle 的回應當成按鍵的答案。
+    #[test]
+    fn both_idle_timeouts_then_key_reads_key_reply() {
+        let mut io = MemoryIo::new(vec![
+            ReadStep::Timeout,
+            ReadStep::Bytes(reply("idle-1")),
+            ReadStep::Timeout,
+            ReadStep::Bytes(reply("idle-2")),
+            ReadStep::Bytes(reply("key")),
+        ]);
+        let mut pending = PendingIdle::default();
+        assert!(matches!(
+            attempt(&mut io, &mut pending, b"idle-1", true),
+            Exchange::Kept
+        ));
+        // 第二個 idle 前先補讀第一個的回應，再送出自己。
+        assert!(matches!(
+            attempt(&mut io, &mut pending, b"idle-2", true),
+            Exchange::Kept
+        ));
+        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key", false) else {
+            panic!("按鍵要拿到自己的回應");
+        };
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["text"],
+            "key"
+        );
+        assert_eq!(
+            io.sent,
+            [b"idle-1".to_vec(), b"idle-2".to_vec(), b"key".to_vec()],
+            "兩個 idle 都要真的送出"
+        );
+    }
+
     /// idle 只讀到 header 前 2 bytes 就逾時：下一請求續讀，不從頭。
     #[test]
     fn partial_header_is_resumed() {
