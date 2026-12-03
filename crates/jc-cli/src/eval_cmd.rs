@@ -448,7 +448,7 @@ pub fn ja(options: JaOptions, out: &mut dyn Write) -> Result<(), CliError> {
         let line = format!(
             "rerank [{}]：calls {}，groups_total {}，groups {}，skipped {}，scored {}，\
              changed {}，timeout {}，error {}，inference p50 {:.2} ms／p95 {:.2} ms\n",
-            jc_model::BACKEND_NAME,
+            jc_infer::BACKEND_NAME,
             stats.calls,
             stats.groups_total,
             stats.groups,

@@ -2,20 +2,20 @@
 //!
 //! ```text
 //! # 匯出三種等級（原始 safetensors 不動）
-//! cargo run -p jc-model --release --bin candle-quant -- export \
+//! cargo run -p jc-ja --release --bin candle-quant -- export \
 //!   --input /mnt/work/jc/jc-ime-data/models/reranker-extra/model.safetensors \
 //!   --output /mnt/work/jc/jc-ime-data/models/quant/candle/ja-rerank/q8_0/model.gguf \
 //!   --dtype q8_0
 //!
 //! # 單一權重檔量測（每個權重檔都要重開行程）
-//! cargo run -p jc-model --release --bin candle-quant -- bench \
+//! cargo run -p jc-ja --release --bin candle-quant -- bench \
 //!   --model-dir /mnt/work/jc/jc-ime-data/models/reranker-extra \
 //!   --weights /mnt/work/jc/jc-ime-data/models/quant/candle/ja-rerank/q8_0/model.gguf \
 //!   --benchmark /mnt/work/0c/data/benchmarks/homophone-extra-v1/test.jsonl \
 //!   --groups 200 --out /tmp/q8_0.json
 //!
 //! # 與 fp32 的數值比對
-//! cargo run -p jc-model --release --bin candle-quant -- compare \
+//! cargo run -p jc-ja --release --bin candle-quant -- compare \
 //!   --baseline /tmp/fp32.json --other /tmp/q8_0.json
 //! ```
 //!
@@ -28,10 +28,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use jc_model::candle::{export_gguf, export_gguf_with_embedding, EmbeddingDtype, QuantDtype};
-use jc_model::layout::{pack_batch, PackedBatch};
-use jc_model::manifest::ModelSpec;
-use jc_model::{Reranker, Tokenizer};
+use jc_ja::candle::{export_gguf, export_gguf_with_embedding, EmbeddingDtype, QuantDtype};
+use jc_ja::layout::{pack_batch, PackedBatch};
+use jc_ja::manifest::ModelSpec;
+use jc_ja::{Reranker, Tokenizer};
 use serde_json::{json, Value};
 
 fn main() -> ExitCode {
@@ -159,7 +159,7 @@ fn bench(args: &[String]) -> Result<(), String> {
     let tokenizer = Tokenizer::load(args.model_dir.join(spec.vocab_file()))
         .map_err(|err| format!("載入 tokenizer 失敗：{err}"))?;
     let started = Instant::now();
-    std::env::set_var(jc_model::candle::WEIGHTS_ENV, &args.weights);
+    std::env::set_var(jc_ja::candle::WEIGHTS_ENV, &args.weights);
     let model = Reranker::load_with_spec(&args.model_dir, &spec)
         .map_err(|err| format!("載入模型失敗：{err}"))?;
     let load_ms = started.elapsed().as_secs_f64() * 1000.0;

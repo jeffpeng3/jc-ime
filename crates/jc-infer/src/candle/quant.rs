@@ -17,7 +17,7 @@ use crate::error::{ModelError, Result};
 /// 量化權重檔的預設檔名。
 pub const DEFAULT_QUANT_FILE: &str = "model.gguf";
 /// ggml 量化區塊的張量命名空間；寫進 GGUF metadata 供事後辨識。
-const METADATA_QUANT: &str = "jc.quant";
+pub const METADATA_QUANT: &str = "jc.quant";
 
 /// 要產出的量化等級。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,6 +208,11 @@ impl<'a> GgufReader<'a> {
         self.content
             .tensor(&mut self.file, name, &Device::Cpu)
             .map_err(inference)
+    }
+
+    /// 讀出量化張量並包成 [`QMatMul`]。
+    pub fn qmatmul(&mut self, name: &str) -> Result<QMatMul> {
+        QMatMul::from_qtensor(self.quantized(name)?).map_err(inference)
     }
 
     /// 讀出並還原成 fp32。

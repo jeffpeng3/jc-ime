@@ -6,7 +6,7 @@
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use jc_model::Tokenizer;
+use jc_ja::Tokenizer;
 
 use crate::cli::CliError;
 use crate::data;

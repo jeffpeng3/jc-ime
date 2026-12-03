@@ -23,8 +23,8 @@ use std::collections::HashMap;
 use prost::Message;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::error::{ModelError, Result};
 use crate::tokenizer::SPACE;
+use jc_infer::{ModelError, Result};
 
 /// SentencePiece 的 piece 型別。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]

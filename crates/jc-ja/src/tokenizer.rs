@@ -18,8 +18,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::error::{ModelError, Result};
 use crate::spm;
+use jc_infer::{ModelError, Result};
 
 /// 一個 token 在正規化字串中的 rune 範圍，以及是否來自 byte fallback。
 ///

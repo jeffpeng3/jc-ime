@@ -14,7 +14,7 @@ jc-eval = { path = "../jc-eval" }
 jc-infer = { path = "../jc-infer" }
 jc-zh = { path = "../jc-zh" }
 # tokenizer 對照用；tokenizer 本身不需要 ONNX Runtime。
-jc-model = { path = "../jc-model" }
+jc-ja = { path = "../jc-ja" }
 jc-testdata = { path = "../jc-testdata" }
 serde.workspace = true
 serde_json.workspace = true

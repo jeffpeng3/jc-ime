@@ -25,9 +25,12 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use jc_model::layout::candidate_piece;
-use jc_model::manifest::ModelSpec;
-use jc_model::{ModelError, ModelSet, Reranker, Role};
+use jc_infer::ModelError;
+use jc_ja::layout::candidate_piece;
+use jc_ja::manifest::ModelSpec;
+use jc_ja::Reranker;
+
+use crate::model_set::{ModelSet, Role};
 
 use super::decode::{JaReranker, WORD_RERANK_MAX_CANDIDATES};
 
@@ -85,7 +88,7 @@ struct StatsInner {
     latencies: Vec<f64>,
 }
 
-/// 由 `jc-model` 驅動的日文詞層級重排器。
+/// 由 `jc-ja` 驅動的日文詞層級重排器。
 ///
 /// 同一個值可以同時服務多個轉換請求；內部 session 用鎖序列化推論。
 pub struct NeuralReranker {
@@ -276,7 +279,7 @@ impl JaReranker for NeuralReranker {
 /// 最長前綴匹配的切法不是嚴格單調，較長的後綴可能因為 dummy prefix 而用更
 /// 少 token，所以不能在第一個超限的後綴就停下；超過 `max` 個 token 能覆蓋
 /// 的位元組數時才確定不可能再往前走。
-fn left_context(tokenizer: &jc_model::Tokenizer, text: &str, max: usize) -> String {
+fn left_context(tokenizer: &jc_ja::Tokenizer, text: &str, max: usize) -> String {
     if max == 0 || text.is_empty() {
         return String::new();
     }
@@ -296,7 +299,7 @@ fn left_context(tokenizer: &jc_model::Tokenizer, text: &str, max: usize) -> Stri
 }
 
 /// 取游標後、最多 `max` 個 token 的右文；保留最靠近游標的前段。
-fn right_context(tokenizer: &jc_model::Tokenizer, text: &str, max: usize) -> String {
+fn right_context(tokenizer: &jc_ja::Tokenizer, text: &str, max: usize) -> String {
     if max == 0 || text.is_empty() {
         return String::new();
     }
@@ -329,8 +332,8 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jc_model::tokenizer::VOCAB_SCHEMA;
-    use jc_model::Tokenizer;
+    use jc_ja::tokenizer::VOCAB_SCHEMA;
+    use jc_ja::Tokenizer;
 
     fn tokenizer() -> Tokenizer {
         let mut pieces = vec![

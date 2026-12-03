@@ -8,11 +8,10 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::candle::{quant, CandleReranker, QuantReranker};
-use crate::error::{ModelError, Result};
 use crate::layout::{pack_batch, validate_layout, PackedBatch};
 use crate::manifest::ModelSpec;
 use crate::tokenizer::Tokenizer;
-use crate::Role;
+use jc_infer::{ModelError, Result};
 
 /// 一次推論最多幾個候選字（與前身一致）。
 pub const MAX_CANDIDATES: usize = 8;
@@ -69,11 +68,6 @@ impl Reranker {
             tokenizer,
             spec: spec.clone(),
         })
-    }
-
-    /// 模型角色。
-    pub fn role() -> Role {
-        Role::JaRerank
     }
 
     /// tokenizer。

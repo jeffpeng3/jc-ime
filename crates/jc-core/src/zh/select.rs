@@ -971,9 +971,9 @@ mod model {
 
     /// 由集合 manifest 找出 `zh-select` 角色目錄。
     pub fn resolve_model_dir(models_root: impl AsRef<Path>) -> Result<PathBuf, SelectError> {
-        let set = jc_model::ModelSet::load(models_root)
+        let set = crate::model_set::ModelSet::load(models_root)
             .map_err(|err| SelectError::Config(err.to_string()))?;
-        set.model_dir(jc_model::Role::ZhSelect)
+        set.model_dir(crate::model_set::Role::ZhSelect)
             .map(Path::to_path_buf)
             .ok_or_else(|| SelectError::Config("manifest 沒有可用的 zh-select 模型".into()))
     }

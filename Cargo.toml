@@ -5,7 +5,6 @@ members = [
     "crates/jc-testdata",
     "crates/jc-data",
     "crates/jc-infer",
-    "crates/jc-model",
     "crates/jc-proto",
     "crates/jc-platform",
     "crates/jc-eval",
@@ -22,6 +21,7 @@ members = [
     "crates/jc-tsf-register",
     "crates/jc-settings-ui",
     "crates/jc-tsf-smoke",
+    "crates/jc-ja",
     "crates/jc-zh",
 ]
 

@@ -39,20 +39,19 @@ use candle_core::{Device, Module, Tensor, D};
 use candle_nn::ops::{layer_norm, log_softmax, softmax};
 use rayon::prelude::*;
 
-use jc_infer::candle::quant::{ExportEntry, ExportReport, QuantDtype};
+use jc_infer::candle::quant::{
+    read_quant, ExportEntry, ExportReport, GgufReader, QuantDtype, METADATA_QUANT,
+};
 use jc_infer::candle::{LinearOp, Lookup};
 use jc_infer::{ModelError, Result};
 
 /// fp32 權重檔的預設檔名。
 pub const DEFAULT_WEIGHTS_FILE: &str = "model.safetensors";
-/// 量化權重檔的預設檔名。
-pub const DEFAULT_QUANT_FILE: &str = "model.gguf";
+pub use jc_infer::DEFAULT_QUANT_FILE;
 /// 隨安裝包散布的 Q8_0 檔名；由 `candle-zh-check --convert --quant q8_0` 產生。
 pub const DEFAULT_Q8_0_FILE: &str = "model.q8_0.gguf";
 /// 覆寫注音選字權重路徑的環境變數。
 pub const WEIGHTS_ENV: &str = "JC_ZH_SELECT_WEIGHTS";
-/// ggml 量化區塊的張量命名空間；與 `candle-quant` 的 reranker 檔一致。
-const METADATA_QUANT: &str = "jc.quant";
 /// GGUF metadata 的架構名稱。
 const METADATA_ARCH: &str = "jc.zh-select";
 /// LayerNorm 的 epsilon，與 ONNX 圖上的 `epsilon` 相同。
@@ -642,7 +641,8 @@ pub fn export_with_embedding(
 ) -> Result<ExportReport> {
     let config = ZhConfig::default();
     let device = Device::Cpu;
-    let tensors = candle_core::safetensors::load(input, &device).map_err(jc_infer::candle::inference)?;
+    let tensors =
+        candle_core::safetensors::load(input, &device).map_err(jc_infer::candle::inference)?;
     let mut entries = Vec::new();
     let mut quantized = Vec::new();
     for name in tensor_names(&config) {
@@ -788,9 +788,14 @@ impl LinearOp for QuantDense {
             .ok_or_else(|| ModelError::Candle("linear 的輸入沒有維度".into()))?;
         let rows = x.elem_count() / k.max(1);
         let flat = x.reshape((rows, k)).map_err(jc_infer::candle::inference)?;
-        let out = self.weight.forward(&flat).map_err(jc_infer::candle::inference)?;
+        let out = self
+            .weight
+            .forward(&flat)
+            .map_err(jc_infer::candle::inference)?;
         let out = match &self.bias {
-            Some(bias) => out.broadcast_add(bias).map_err(jc_infer::candle::inference)?,
+            Some(bias) => out
+                .broadcast_add(bias)
+                .map_err(jc_infer::candle::inference)?,
             None => out,
         };
         reshape_last(out, &dims)
@@ -803,7 +808,9 @@ fn reshape_last(tensor: Tensor, dims: &[usize]) -> Result<Tensor> {
         let out = tensor.dim(D::Minus1).map_err(jc_infer::candle::inference)?;
         *last = out;
     }
-    tensor.reshape(out_dims).map_err(jc_infer::candle::inference)
+    tensor
+        .reshape(out_dims)
+        .map_err(jc_infer::candle::inference)
 }
 
 /// 沿輸出維度切給 rayon 的 fp32 matmul；bias 可選。
@@ -875,7 +882,10 @@ struct QuantLookup {
 impl Lookup for QuantLookup {
     fn lookup(&self, ids: &Tensor) -> Result<Tensor> {
         let dims = ids.dims().to_vec();
-        let tensor = self.weight.embedding(ids).map_err(jc_infer::candle::inference)?;
+        let tensor = self
+            .weight
+            .embedding(ids)
+            .map_err(jc_infer::candle::inference)?;
         let mut out = dims;
         out.push(tensor.dim(D::Minus1).map_err(jc_infer::candle::inference)?);
         tensor.reshape(out).map_err(jc_infer::candle::inference)
@@ -907,9 +917,8 @@ impl<L: LinearOp> ZhLayer<L> {
     ) -> Result<Tensor> {
         let (seq, d) = hidden.dims2().map_err(jc_infer::candle::inference)?;
         let normed = match &self.attn_norm {
-            Some((weight, bias)) => {
-                layer_norm(hidden, weight, bias, LAYER_NORM_EPS).map_err(jc_infer::candle::inference)?
-            }
+            Some((weight, bias)) => layer_norm(hidden, weight, bias, LAYER_NORM_EPS)
+                .map_err(jc_infer::candle::inference)?,
             None => hidden.clone(),
         };
         let qkv = self.in_proj.apply(&normed)?;
@@ -943,7 +952,9 @@ impl<L: LinearOp> ZhLayer<L> {
         let normed = layer_norm(&hidden, &self.mlp_norm.0, &self.mlp_norm.1, LAYER_NORM_EPS)
             .map_err(jc_infer::candle::inference)?;
         let up = self.mlp_up.apply(&normed)?;
-        let gate = up.narrow(1, 0, config.ffn).map_err(jc_infer::candle::inference)?;
+        let gate = up
+            .narrow(1, 0, config.ffn)
+            .map_err(jc_infer::candle::inference)?;
         let value = up
             .narrow(1, config.ffn, config.ffn)
             .map_err(jc_infer::candle::inference)?;
@@ -960,9 +971,14 @@ impl<L: LinearOp> ZhLayer<L> {
 fn rope(x: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
     let half = x.dim(D::Minus1).map_err(jc_infer::candle::inference)? / 2;
     let first = x.narrow(3, 0, half).map_err(jc_infer::candle::inference)?;
-    let second = x.narrow(3, half, half).map_err(jc_infer::candle::inference)?;
-    let rotated = Tensor::cat(&[second.neg().map_err(jc_infer::candle::inference)?, first], 3)
+    let second = x
+        .narrow(3, half, half)
         .map_err(jc_infer::candle::inference)?;
+    let rotated = Tensor::cat(
+        &[second.neg().map_err(jc_infer::candle::inference)?, first],
+        3,
+    )
+    .map_err(jc_infer::candle::inference)?;
     x.broadcast_mul(cos)
         .and_then(|a| rotated.broadcast_mul(sin).and_then(|b| a.add(&b)))
         .map_err(jc_infer::candle::inference)
@@ -1020,12 +1036,16 @@ impl<L: LinearOp> ZhNet<L> {
             .and_then(|t| t.reshape((seq, 1)))
             .and_then(|t| t.broadcast_as((seq, hidden)))
             .map_err(jc_infer::candle::inference)?;
-        let mut x = cond.where_cond(&sounds, &chars).map_err(jc_infer::candle::inference)?;
+        let mut x = cond
+            .where_cond(&sounds, &chars)
+            .map_err(jc_infer::candle::inference)?;
         let type_embedding = self
             .type_embedding
             .index_select(&types, 0)
             .map_err(jc_infer::candle::inference)?;
-        x = x.add(&type_embedding).map_err(jc_infer::candle::inference)?;
+        x = x
+            .add(&type_embedding)
+            .map_err(jc_infer::candle::inference)?;
         x = layer_norm(
             &x,
             &self.embedding_norm.0,
@@ -1040,8 +1060,11 @@ impl<L: LinearOp> ZhNet<L> {
             .iter()
             .map(|position| *position as f32)
             .collect();
-        let positions = Tensor::from_vec(positions, (seq, 1), &device).map_err(jc_infer::candle::inference)?;
-        let freqs = positions.matmul(&self.inv_freq).map_err(jc_infer::candle::inference)?;
+        let positions =
+            Tensor::from_vec(positions, (seq, 1), &device).map_err(jc_infer::candle::inference)?;
+        let freqs = positions
+            .matmul(&self.inv_freq)
+            .map_err(jc_infer::candle::inference)?;
         let half = Tensor::cat(&[&freqs, &freqs], 1).map_err(jc_infer::candle::inference)?;
         let cos = half
             .cos()
@@ -1057,8 +1080,8 @@ impl<L: LinearOp> ZhNet<L> {
             .iter()
             .map(|attend| if *attend { 0.0 } else { MASK_PENALTY })
             .collect();
-        let mask =
-            Tensor::from_vec(additive, (1, 1, seq, seq), &device).map_err(jc_infer::candle::inference)?;
+        let mask = Tensor::from_vec(additive, (1, 1, seq, seq), &device)
+            .map_err(jc_infer::candle::inference)?;
 
         for layer in &self.layers {
             x = layer.forward(&x, &cos, &sin, &mask, config)?;
@@ -1083,12 +1106,16 @@ impl<L: LinearOp> ZhNet<L> {
         let logits = self.char_out.apply(&hidden)?;
         let out_ids = Tensor::from_vec(self.out_ids.clone(), self.out_ids.len(), &device)
             .map_err(jc_infer::candle::inference)?;
-        let logits = logits.index_select(&out_ids, 1).map_err(jc_infer::candle::inference)?;
+        let logits = logits
+            .index_select(&out_ids, 1)
+            .map_err(jc_infer::candle::inference)?;
         let bias = self
             .head_bias
             .index_select(&out_ids, 0)
             .map_err(jc_infer::candle::inference)?;
-        let logits = logits.broadcast_add(&bias).map_err(jc_infer::candle::inference)?;
+        let logits = logits
+            .broadcast_add(&bias)
+            .map_err(jc_infer::candle::inference)?;
         let log_probs = log_softmax(&logits, D::Minus1).map_err(jc_infer::candle::inference)?;
 
         // GatherND：列索引取 target_node，欄索引取 target_ids，再沿 cols 加總。
@@ -1199,7 +1226,8 @@ impl_select!(ZhSelect);
 impl_select!(QuantZhSelect);
 
 fn zero_bias(hidden: usize) -> Result<Tensor> {
-    Tensor::zeros(hidden, candle_core::DType::F32, &Device::Cpu).map_err(jc_infer::candle::inference)
+    Tensor::zeros(hidden, candle_core::DType::F32, &Device::Cpu)
+        .map_err(jc_infer::candle::inference)
 }
 
 fn norm_pair(weight: Tensor) -> Result<(Tensor, Tensor)> {
@@ -1290,9 +1318,15 @@ impl ZhSelect {
                     .map_err(jc_infer::candle::inference)?,
             )?,
             layers,
-            final_norm: norm_pair(vb.get(d, "final_norm.weight").map_err(jc_infer::candle::inference)?)?,
+            final_norm: norm_pair(
+                vb.get(d, "final_norm.weight")
+                    .map_err(jc_infer::candle::inference)?,
+            )?,
             head_dense,
-            head_norm: norm_pair(vb.get(d, "head.norm.weight").map_err(jc_infer::candle::inference)?)?,
+            head_norm: norm_pair(
+                vb.get(d, "head.norm.weight")
+                    .map_err(jc_infer::candle::inference)?,
+            )?,
             head_bias: vb
                 .get(config.out_vocab(), "head.bias")
                 .map_err(jc_infer::candle::inference)?,
@@ -1315,12 +1349,10 @@ impl QuantZhSelect {
         let mut file = File::open(weights)?;
         let content = gguf_file::Content::read(&mut file).map_err(jc_infer::candle::inference)?;
         let quant = read_quant(&content, weights)?;
-        let mut reader = GgufReader {
-            content: &content,
-            file,
-        };
+        let mut reader = GgufReader::new(&content, file);
         let char_weight = reader.quantized("char_embedding.weight")?;
-        let table = QMatMul::from_arc(Arc::new(char_weight)).map_err(jc_infer::candle::inference)?;
+        let table =
+            QMatMul::from_arc(Arc::new(char_weight)).map_err(jc_infer::candle::inference)?;
         let char_embedding: Box<dyn Lookup> = Box::new(QuantLookup {
             weight: table.clone(),
         });
@@ -1403,46 +1435,6 @@ fn read_out_ids(tensor: &Tensor) -> Result<Vec<u32>> {
                 .map_err(|_| ModelError::Candle(format!("out_ids 超出範圍：{value}")))
         })
         .collect()
-}
-
-/// GGUF 的張量索引與檔案 handle。
-struct GgufReader<'a> {
-    content: &'a gguf_file::Content,
-    file: File,
-}
-
-impl GgufReader<'_> {
-    fn quantized(&mut self, name: &str) -> Result<QTensor> {
-        self.content
-            .tensor(&mut self.file, name, &Device::Cpu)
-            .map_err(jc_infer::candle::inference)
-    }
-
-    fn qmatmul(&mut self, name: &str) -> Result<QMatMul> {
-        QMatMul::from_qtensor(self.quantized(name)?).map_err(jc_infer::candle::inference)
-    }
-
-    fn f32(&mut self, name: &str) -> Result<Tensor> {
-        self.quantized(name)?
-            .dequantize(&Device::Cpu)
-            .map_err(jc_infer::candle::inference)
-    }
-}
-
-fn read_quant(content: &gguf_file::Content, path: &Path) -> Result<QuantDtype> {
-    content
-        .metadata
-        .get(METADATA_QUANT)
-        .and_then(|value| match value {
-            gguf_file::Value::String(value) => value.parse().ok(),
-            _ => None,
-        })
-        .ok_or_else(|| {
-            ModelError::Candle(format!(
-                "{} 的 metadata 沒有 {METADATA_QUANT}",
-                path.display()
-            ))
-        })
 }
 
 #[cfg(test)]

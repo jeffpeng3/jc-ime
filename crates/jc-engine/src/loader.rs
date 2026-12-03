@@ -24,7 +24,7 @@ use jc_core::session::neural::{
 use jc_core::session::SessionConfig;
 use jc_core::Mode;
 use jc_data::manifest::{CheckStatus, DataManifest, DataRole, VerifyLevel, MANIFEST_FILE};
-use jc_model::candle::jinen::Jinen;
+use jc_ja::candle::jinen::Jinen;
 
 /// 注音詞典資料包目錄（相對於資料根目錄）。
 pub const ZH_DIR: &str = "build-zh";
@@ -47,7 +47,7 @@ pub use jc_data::neural::JA_NEURAL_TOKENIZERS;
 pub use jc_data::neural::JA_NEURAL_TOKENIZER_ENV;
 
 /// Jinen 推論一次最多產生幾個 token，與離線評測相同。
-pub const JA_NEURAL_MAX_NEW_TOKENS: usize = jc_model::candle::jinen::DEFAULT_MAX_NEW_TOKENS;
+pub const JA_NEURAL_MAX_NEW_TOKENS: usize = jc_ja::candle::jinen::DEFAULT_MAX_NEW_TOKENS;
 
 /// 關閉引擎預設神經轉換的環境變數；值為 `off` 時完全不載入模型。
 pub const JA_NEURAL_ENV: &str = "JC_JINEN";

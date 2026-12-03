@@ -12,7 +12,7 @@
 
 現行替代路徑：
 
-- 轉檔與量化：`crates/jc-model/src/bin/candle-quant.rs`（`export`／`bench`／
+- 轉檔與量化：`crates/jc-ja/src/bin/candle-quant.rs`（`export`／`bench`／
   `compare`）與 `scripts/candle-quant-run.sh`。
 - 注音選字權重：`cargo run -p jc-cli --release --bin candle-zh-check -- --convert --quant q8_0`。
 - GGUF 模型（Jinen）的評測與延遲：`scripts/quant/eval_jinen_quant.py`、

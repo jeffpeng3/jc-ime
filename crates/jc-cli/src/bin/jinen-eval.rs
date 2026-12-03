@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use jc_model::candle::jinen::{self, Jinen};
+use jc_ja::candle::jinen::{self, Jinen};
 use serde::Deserialize;
 use serde_json::json;
 

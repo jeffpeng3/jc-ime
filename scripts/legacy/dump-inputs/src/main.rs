@@ -1,6 +1,6 @@
 //! 從正式程式路徑 dump 量化評測用的固定輸入。
 //!
-//! 只用公開 API：`jc_model` 的 tokenizer／layout、`jc_core` 的
+//! 只用公開 API：`jc_ja` 的 tokenizer／layout、`jc_core` 的
 //! `select::prepare`。輸出到 `/tmp/opencode/quant-inputs/`，供
 //! `scripts/quant/measure_onnx.py` 使用。
 //!
@@ -12,9 +12,9 @@ use std::path::Path;
 use std::process::Command;
 
 use jc_core::zh::select::{prepare, Request, SelectManifest, Vocabulary};
-use jc_model::layout::pack_batch;
-use jc_model::manifest::ModelSpec;
-use jc_model::Tokenizer;
+use jc_ja::layout::pack_batch;
+use jc_ja::manifest::ModelSpec;
+use jc_ja::Tokenizer;
 use serde_json::{json, Value};
 
 const REPO: &str = "/mnt/work/jc/wt/quant-study";

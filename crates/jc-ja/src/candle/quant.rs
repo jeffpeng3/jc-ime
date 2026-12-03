@@ -26,8 +26,10 @@ use candle_core::quantized::{gguf_file, GgmlDType, QTensor};
 use candle_core::Device;
 use candle_nn::{Embedding, Linear};
 
-use jc_infer::candle::quant::{read_quant, GgufReader, QuantEmbedding, QuantLinear};
 use jc_infer::candle::inference;
+use jc_infer::candle::quant::{
+    read_quant, GgufReader, QuantEmbedding, QuantLinear, METADATA_QUANT,
+};
 use jc_infer::{ModelError, Result};
 
 use super::{position_ids, score_packed_with, CandleConfig, Encoder, Layer};
@@ -37,8 +39,6 @@ use crate::manifest::ModelSpec;
 pub use jc_infer::candle::quant::{
     is_gguf, ExportEntry, ExportReport, QuantDtype, DEFAULT_QUANT_FILE,
 };
-/// ggml 量化區塊的張量命名空間；寫進 GGUF metadata 供事後辨識。
-const METADATA_QUANT: &str = "jc.quant";
 /// GGUF metadata 的架構名稱。
 const METADATA_ARCH: &str = "jc.encoder";
 
@@ -266,8 +266,7 @@ impl QuantReranker {
 /// 從 GGUF 讀出 encoder 的全部權重；分類頭由呼叫端接上。
 fn load_encoder(reader: &mut GgufReader, config: &CandleConfig) -> Result<Encoder<QuantLinear>> {
     let d = config.d_model;
-    let token_embedding =
-        QuantEmbedding::new(reader.quantized("token_embedding.weight")?, d);
+    let token_embedding = QuantEmbedding::new(reader.quantized("token_embedding.weight")?, d);
     let position_embedding = Embedding::new(reader.f32("position_embedding.weight")?, d);
     let mut layers = Vec::with_capacity(config.num_layers);
     for index in 0..config.num_layers {

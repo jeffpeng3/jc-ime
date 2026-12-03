@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use candle_core::{DType, Device, Module, Tensor, D};
 use candle_nn::{ops::layer_norm, ops::softmax, Embedding, Linear, VarBuilder};
 
-pub(crate) use jc_infer::candle::{inference, LinearOp, Lookup};
+use jc_infer::candle::{inference, LinearOp, Lookup};
 use jc_infer::{ModelError, Result};
 
 use crate::layout::PackedBatch;

@@ -23,7 +23,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use jc_core::ja::decode::{segment_candidate_counts, JaContext, JaDecoder, JaResult};
-use jc_model::candle::jinen::{self, Jinen};
+use jc_ja::candle::jinen::{self, Jinen};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 

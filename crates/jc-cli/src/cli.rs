@@ -647,12 +647,12 @@ fn reject_backend(backend: bool, command: &str) -> Result<(), CliError> {
 /// `--backend` 只接受 `candle`；ORT 後端已移除，其他值直接回錯，
 /// 不靜默忽略。
 fn parse_backend(value: &str) -> Result<(), CliError> {
-    if value == jc_model::BACKEND_NAME {
+    if value == jc_infer::BACKEND_NAME {
         return Ok(());
     }
     Err(CliError::Usage(format!(
         "--backend 只接受 {}，實際為 {value}",
-        jc_model::BACKEND_NAME
+        jc_infer::BACKEND_NAME
     )))
 }
 

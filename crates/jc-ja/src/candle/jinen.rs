@@ -31,7 +31,7 @@ use candle_transformers::models::quantized_qwen3::ModelWeights;
 use tokenizers::Tokenizer;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::error::{ModelError, Result};
+use jc_infer::{ModelError, Result};
 
 /// 左文脈最多取幾個字元。
 pub const CONTEXT_CHARS: usize = 64;
