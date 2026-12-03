@@ -350,6 +350,9 @@ pub(super) struct MixedTarget {
 pub(super) struct ZhWindowKey {
     pub(super) readings: Vec<String>,
     pub(super) locks: Locks,
+    /// 排序資料的世代；學習、忘記或反悔時遞增，讓舊 state 失配但仍保留
+    /// 前後已釘住的片段供局部重解。
+    pub(super) rank_epoch: u64,
 }
 
 /// 上一次注音重建的完整結果，供下一次只重解尾巴視窗。
@@ -605,6 +608,8 @@ pub struct Session {
     pub(super) fuzzy_cache: RefCell<Option<(Vec<String>, Vec<Candidate>)>>,
     /// 上一次注音重建的讀音與片段；下一次只重解尾巴視窗，前面釘住。
     pub(super) zh_window: Option<ZhWindowState>,
+    /// 排序資料（個人學習、忘記、反悔）的世代。
+    pub(super) zh_rank_epoch: u64,
     /// 測試專用：注音視窗快取命中／未命中次數。
     #[cfg(test)]
     pub(super) zh_window_hits: usize,
@@ -827,6 +832,7 @@ impl Session {
             zh_run_breaks: Vec::new(),
             fuzzy_cache: RefCell::new(None),
             zh_window: None,
+            zh_rank_epoch: 0,
             #[cfg(test)]
             zh_window_hits: 0,
             #[cfg(test)]
@@ -1796,8 +1802,8 @@ impl Session {
         self.personal.accept_learning();
         let undone = self.personal.undo_language_note();
         if undone {
-            // 排名資料變了，視窗快取不能再沿用。
-            self.zh_window = None;
+            // 排名資料變了，讓視窗 key 失配但保留前後已釘住的片段。
+            self.zh_rank_epoch = self.zh_rank_epoch.wrapping_add(1);
             // 排名資料變了，已鎖定的文節不能沿用；重建時重新轉換。
             if let Some(live) = &mut self.live {
                 live.reset();
@@ -1813,8 +1819,8 @@ impl Session {
         let changed = self.personal.forget(word);
         if changed {
             self.highlighted = 0;
-            // 排名資料變了，視窗快取不能再沿用。
-            self.zh_window = None;
+            // 排名資料變了，讓視窗 key 失配但保留前後已釘住的片段。
+            self.zh_rank_epoch = self.zh_rank_epoch.wrapping_add(1);
         }
         changed
     }

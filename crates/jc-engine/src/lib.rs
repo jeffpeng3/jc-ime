@@ -651,6 +651,11 @@ impl Engine {
                     },
                     Request::Snapshot => state(session.snapshot()),
                     Request::Select { index } => match session.choose_candidate(index) {
+                        // 選單與一次插入的候選已排進待提交區；Select 本身
+                        // 就要把字送出去，不能留給下一個按鍵。
+                        Some(_) if session.has_pending_commit() => Response::Committed {
+                            text: session.commit(),
+                        },
                         Some(snapshot) => state(snapshot),
                         None => Response::Acknowledged { session: 0 },
                     },
@@ -916,6 +921,11 @@ impl Engine {
             Request::Select { index } => {
                 self.with_current(Record::Request(Request::Select { index }), |session| {
                     match session.choose_candidate(index) {
+                        // 一次插入的候選在 Select 就送出，pending 不跨到下一個
+                        // 按鍵；replay 走同一條路徑，重播結果才會一致。
+                        Some(_) if session.has_pending_commit() => Response::Committed {
+                            text: session.commit(),
+                        },
                         Some(snapshot) => state(snapshot),
                         // 越界是合法的「點到已消失的候選」：保留目前組字，
                         // 但明確標成沒處理，外殼才不會清掉畫面。
@@ -2388,15 +2398,18 @@ mod tests {
             .position(|candidate| candidate == "窩")
             .expect("候選要有窩");
 
-        let response = engine.handle(Request::Select { index });
-        let Response::State { handled, .. } = response else {
-            panic!("select 應回 State，得到 {response:?}");
-        };
-        assert_eq!(handled, None, "成功套用時沿用內容推斷");
+        // 一次插入的候選在 Select 就送出：pending 不能跨到下一個按鍵。
         assert_eq!(
-            engine.handle(Request::Commit),
+            engine.handle(Request::Select { index }),
             Response::Committed { text: "窩".into() },
             "select 要真的換字，不能只移動高亮"
+        );
+        assert_eq!(
+            engine.handle(Request::Commit),
+            Response::Committed {
+                text: String::new()
+            },
+            "Select 已取走 pending，再 commit 不得重送"
         );
         assert!(!engine.is_closing());
     }

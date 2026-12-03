@@ -1409,3 +1409,97 @@ fn pinned_zh_wo_then_su3_backspace_keeps_completed_syllable_rule() {
     assert_eq!(commit(&mut child, &mut out), "我");
     shutdown(child, out);
 }
+
+/// 乾淨的設定與個人資料目錄；候選排序不受前一個測試的學習影響。
+fn spawn_clean(root: &std::path::Path, name: &str) -> Child {
+    let dir = std::env::temp_dir().join(format!("jc-core-zh-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let personal = dir.join("personal");
+    std::fs::create_dir_all(&personal).expect("建立乾淨個人資料目錄");
+    let settings = dir.join("settings.json");
+    Command::new(env!("CARGO_BIN_EXE_jc-engine"))
+        .args(["--data", &root.to_string_lossy(), "--mode", "mixed"])
+        .arg("--settings")
+        .arg(&settings)
+        .arg("--personal-dir")
+        .arg(&personal)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("啟動 jc-engine")
+}
+
+/// Select 的一次插入在該請求就送出，下一個按鍵不能把 pending 一起清掉。
+#[test]
+fn select_insert_commits_immediately_and_next_key_starts_composition() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn_clean(&root, "select-pending");
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, ";528");
+    press(&mut child, &mut out, KeyCode::Space);
+    let (_, list) = highlighted(&mut child, &mut out);
+    assert_eq!(list[2], "躂", "第三項要是躂：{list:?}");
+
+    let response = select(&mut child, &mut out, 2);
+    assert_eq!(
+        response,
+        Response::Committed { text: "躂".into() },
+        "Select 的一次插入要直接回 Committed"
+    );
+    let seen = type_text(&mut child, &mut out, "9");
+    assert_eq!(
+        seen.last().map(|(_, text)| text.as_str()),
+        Some("ㄞ"),
+        "下一個按鍵要建立新的注音組字，不能被 pending 清掉"
+    );
+    shutdown(child, out);
+}
+
+/// 學習後保留 ZhWindowState：選字再 Backspace 的候選要與 base 逐項相同。
+#[test]
+fn select_then_backspace_keeps_zh_window_candidates() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    let mut child = spawn_clean(&root, "zh-window-candidates");
+    let mut out = hello(&mut child);
+    type_text(&mut child, &mut out, "5k4ek4ji394su3su35k4ji3ek4");
+    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    press(&mut child, &mut out, KeyCode::ArrowLeft);
+    press(&mut child, &mut out, KeyCode::Down);
+    select(&mut child, &mut out, 2);
+    press(&mut child, &mut out, KeyCode::Backspace);
+
+    let Response::State {
+        preedit,
+        candidates,
+        ..
+    } = state(&mut child, &mut out)
+    else {
+        panic!("快照應回 State");
+    };
+    assert_eq!(preedit, "這個我愛你你這個");
+    assert_eq!(candidates.len(), 200, "候選數要與 base 相同");
+    assert_eq!(
+        &candidates[..10],
+        [
+            "這個我愛你你這個",
+            "5k4ek4ji394su3su35k4ek4",
+            "這個我愛你妳這個",
+            "這個我愛你你這各",
+            "這個我愛你擬這個",
+            "這個我愛你妳這各",
+            "這個我愛你祢這個",
+            "這個我愛你昵這個",
+            "這個我愛你你這箇",
+            "這個我愛你你這鉻",
+        ],
+        "候選順序要與 base 相同"
+    );
+    shutdown(child, out);
+}

@@ -87,8 +87,8 @@ impl Session {
             || (key.ctrl && key.code == KeyCode::Char('z'));
         if undo {
             self.personal.rollback_learning(now_millis());
-            // 排名資料回到提交前，視窗快取不能再沿用。
-            self.zh_window = None;
+            // 排名資料回到提交前，讓視窗 key 失配但保留前後已釘住的片段。
+            self.zh_rank_epoch = self.zh_rank_epoch.wrapping_add(1);
             return;
         }
         self.personal.accept_learning();
@@ -2243,8 +2243,9 @@ impl Session {
         if units.is_empty() {
             return;
         }
-        // 學習會改變排序；下一次重建不能沿用舊的顯示。
-        self.zh_window = None;
+        // 學習會改變排序；下一次重建不能沿用舊的顯示，但保留視窗讓
+        // `rebuild_zh` 只重解受影響的區段。
+        self.zh_rank_epoch = self.zh_rank_epoch.wrapping_add(1);
         self.note_candidate_skips(index, &candidate.surface);
         let short = crate::personal::reading_len(&candidate.reading) < self.config.min_trigger_len;
         let hypothesis = self
@@ -2446,8 +2447,9 @@ impl Session {
             false
         };
         if changed {
-            // 排序資料已變，不能沿用視窗快取的顯示與名次。
-            self.zh_window = None;
+            // 排序資料已變，不能沿用視窗快取的顯示與名次，但保留 state
+            // 讓重建仍能釘住前後片段。
+            self.zh_rank_epoch = self.zh_rank_epoch.wrapping_add(1);
             // `rebuild()` 在候選窗開著且 `mixed_target` 還在時會直接 return；
             // 清掉逐字元 target，畫面與清單才會立刻反映忘記後的排序。
             self.mixed_target = None;
@@ -3052,6 +3054,7 @@ impl Session {
         Some(ZhWindowKey {
             readings: self.zh_readings(&self.syllables),
             locks: self.locks.clone(),
+            rank_epoch: self.zh_rank_epoch,
         })
     }
 
@@ -3370,6 +3373,7 @@ impl Session {
             key: ZhWindowKey {
                 readings: readings.clone(),
                 locks: self.locks.clone(),
+                rank_epoch: self.zh_rank_epoch,
             },
             segments: display_segments.clone(),
             unit_count: 0,

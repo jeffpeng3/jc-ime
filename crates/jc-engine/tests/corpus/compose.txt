@@ -188,6 +188,7 @@ zh-select-second | ji394su3 <down> <select:1>
 zh-select-type-after | ji3 <down> <select:1> s u 3
 zh-select-bs-after | ji3 <down> <select:0> <bs>
 zh-select-consecutive | ji3 <down> <select:0> <down> <select:1>
+zh-select-insert-then-key | ;528 <space> <select:2> 9
 
 # ---- live 關閉（ja_conversion: sentence）的 C/D 迴歸 ----
 ja-live-off-c | watashi <down> <select:2> k a n a <bs> <bs> <enter>
