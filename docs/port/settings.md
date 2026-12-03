@@ -45,12 +45,12 @@ TSF 在 `Ready` 取得 bindings，取得焦點時刷新，按鍵路徑最多每 
 | `selection_keys`、`emoji_shortcut`、`shift_symbol_halfwidth` | 候選與符號行為 | 生效 |
 | `ctrl_punctuation`、`toneless`、`cjk_latin_space`、`zhuyin_error_hint` | 注音輸入規則 | 生效 |
 | `document_context` | 個人學習是否使用文件上下文 | 生效 |
-| `english_autocomplete` | 英文補全；預設開啟，schema 3 前的 `false` 讀取時遷移成開啟 | 生效 |
 | `keybinds` | 符號／表情選單 chord | 生效（熱重載） |
 | `punctuation`／`punct_mark` | 送出前補全形逗號 | 生效（簡化） |
 | `output_variant` | 簡繁輸出；需 `opencc/` | 生效 |
 | `primary_language` | 沒給 `--mode` 時選日文或混打 | 生效 |
 | `start_mode`、`toggle_key`、`left_shift`、`mixed_input` | 舊欄位；中英切換已固定為單按 Shift，中文一律混打 | 舊檔相容／忽略 |
+| `english_autocomplete` | 已退休；Tab 對英文 run 一律出拼字建議 | 舊檔相容／忽略 |
 | `candidate_parallel` | 已退休；模糊音變體固定由常駐 worker pool 分擔，不提供開關 | 舊檔相容／忽略 |
 | `esc_clear`、`advance_after_select`、`simplified_hotkey` | 屬外殼行為，核心沒有對應欄位 | 外殼 |
 | `max_candidates` | 不是設定欄位；固定 `DEFAULT_MAX_CANDIDATES = 200` | 固定值 |

@@ -1695,7 +1695,7 @@ impl Session {
         if self.menu.is_some() || self.candidate_window || self.accepted_completion.is_some() {
             return None;
         }
-        if !self.in_zh_lane() && !self.in_ja_lane() && self.config.english_autocomplete {
+        if !self.in_zh_lane() && !self.in_ja_lane() {
             if let Some(text) = self.ascii.suggestion() {
                 let rest = text.strip_prefix(self.ascii.pending()).unwrap_or(&text);
                 return (!rest.is_empty()).then(|| rest.to_string());

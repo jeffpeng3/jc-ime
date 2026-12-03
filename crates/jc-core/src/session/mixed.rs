@@ -3263,7 +3263,7 @@ impl Session {
         ));
         // 長小寫 run 是字面英文，學過的英文修正與注音候選都不會改變它。
         let long_literal = long_literal_keys(raw);
-        if self.config.english_autocomplete && !long_literal {
+        if !long_literal {
             if let Some(learned) = self.personal.english_correction(raw) {
                 set.push_unique(Candidate::new(
                     learned.to_string(),
@@ -3278,7 +3278,7 @@ impl Session {
         // 避免組字區被補全取代而鎖死語言。hello、sug 等照字面顯示的前綴
         // 維持原本的英文補全流程。
         let is_zhuyin_prefix = !long_literal && self.ascii.display_pending(&self.lexicon) != raw;
-        if self.config.english_autocomplete && !is_zhuyin_prefix && !long_literal {
+        if !is_zhuyin_prefix && !long_literal {
             for candidate in english_candidates(
                 &self.personal,
                 self.english(),
@@ -5258,7 +5258,7 @@ mod tests {
     /// 補字建議只做前綴補完；拼字修正延到 Tab 開窗。
     /// 詞表查詢有長度上限，但輸入本身不能因為上限丟掉按鍵。
     #[test]
-    fn test_english_autocomplete_limits() {
+    fn test_english_completion_limits() {
         assert_eq!(typed("hel").suggestion().as_deref(), Some("hello"));
         assert_eq!(typed("hellp").suggestion(), None, "拼字修正不在按鍵路徑算");
         assert_eq!(typed("hello").suggestion(), None);
@@ -6586,7 +6586,6 @@ mod tests {
     fn test_enter_in_english_suggestion_keeps_composition() {
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(std::sync::Arc::new(cursor_lexicon()));
-        config.english_autocomplete = true;
         let mut s = Session::new(config);
         mixed_type(&mut s, "hellp");
         s.press(Key::new(KeyCode::Tab, None, false));

@@ -64,7 +64,6 @@ fn english_session() -> Session {
     let dictionary = Dictionary::new([Word::new("case", 100.0), Word::new("hello", 100.0)]);
     let mut config = SessionConfig::new(Mode::Mixed);
     config.english = Some(Arc::new(English::new(Some(dictionary))));
-    config.english_autocomplete = true;
     Session::new(config)
 }
 

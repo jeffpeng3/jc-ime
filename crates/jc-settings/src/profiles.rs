@@ -17,10 +17,11 @@ use crate::settings::{on_off, SetError, Settings, SettingsError};
 
 /// 由輸入習慣管理的設定鍵。
 ///
-/// `mixed-input` 與 `caps-lock-english` 已從 JSON 契約移除：舊檔的
-/// `input_profile.values` 若還有它們，讀取時直接丟棄，不進快照也不寫回。
-/// 引擎一律對中文使用者用混打模式；Caps Lock 只改字面大小寫，不切換模式。
-pub(crate) const PROFILE_KEYS: [&str; 12] = [
+/// `mixed-input`、`caps-lock-english` 與 `english-autocomplete` 已從 JSON
+/// 契約移除：舊檔的 `input_profile.values` 若還有它們，讀取時直接丟棄，不進
+/// 快照也不寫回。引擎一律對中文使用者用混打模式；Caps Lock 只改字面大小寫，
+/// 不切換模式；英文 run 的 Tab 一律出拼字建議。
+pub(crate) const PROFILE_KEYS: [&str; 11] = [
     "toggle-key",
     "esc-clear",
     "space-selects",
@@ -28,7 +29,6 @@ pub(crate) const PROFILE_KEYS: [&str; 12] = [
     "candidate-cursor",
     "candidate-layout",
     "selection-keys",
-    "english-autocomplete",
     "emoji-shortcut",
     "emoji-equals-first",
     "ctrl-punctuation",
@@ -121,8 +121,10 @@ fn valid_profile_id(id: &str) -> bool {
 }
 
 fn managed_key(key: &str) -> bool {
-    // 舊檔的 mixed-input 視為已退休鍵：接受它、但讀取時丟棄其值。
+    // 舊檔的 mixed-input 與 english-autocomplete 視為已退休鍵：接受它們、
+    // 但讀取時丟棄其值。
     key == "mixed-input"
+        || key == "english-autocomplete"
         || lookup_rule(key).is_some()
         || key == "left-shift"
         || PROFILE_KEYS.contains(&key)
@@ -147,10 +149,6 @@ fn builtin_profile(preset: &Preset) -> Profile {
         ("candidate-cursor", behavior.candidate_cursor.clone()),
         ("candidate-layout", behavior.candidate_layout.clone()),
         ("selection-keys", behavior.selection_keys.clone()),
-        (
-            "english-autocomplete",
-            on_off(behavior.english_autocomplete),
-        ),
         ("emoji-shortcut", behavior.emoji_shortcut.clone()),
         ("emoji-equals-first", on_off(behavior.emoji_equals_first)),
         ("ctrl-punctuation", on_off(behavior.ctrl_punctuation)),
@@ -455,11 +453,12 @@ impl Settings {
             self.read_only = true;
             return;
         };
-        // mixed_input 與 caps-lock-english 已從契約移除；舊快照的值直接丟棄，
-        // 不進記憶體也不寫回，更不能因此把風格判成無效。
+        // mixed_input、caps-lock-english 與 english-autocomplete 已從契約移除；
+        // 舊快照的值直接丟棄，不進記憶體也不寫回，更不能因此把風格判成無效。
         for profile in &mut store.items {
             profile.values.remove("mixed-input");
             profile.values.remove("caps-lock-english");
+            profile.values.remove("english-autocomplete");
         }
         if store.active.is_empty() || store.items.is_empty() || store.items.len() > 64 {
             self.read_only = true;
@@ -563,7 +562,6 @@ fn style_conflicts() -> Vec<StyleConflict> {
 
 fn feature_on(settings: &Settings, key: &str) -> bool {
     match key {
-        "english-autocomplete" => settings.english_autocomplete,
         "toneless" => settings.toneless,
         _ => false,
     }
@@ -639,6 +637,47 @@ mod tests {
         let saved = serde_json::to_string(&settings.profile_store()).expect("序列化風格");
         assert!(
             !saved.contains("caps-lock-english"),
+            "退休欄位不該寫回：{saved}"
+        );
+    }
+
+    /// 舊版 store 的 `values` 一定有 `english-autocomplete`；欄位已退休，
+    /// 讀取時丟棄，不能讓整個風格變成 invalid／唯讀，也不能寫回。
+    #[test]
+    fn old_store_with_english_autocomplete_stays_readable() {
+        let mut settings = fresh_settings("linux");
+        let mut raw = serde_json::to_value(settings.profile_store()).expect("序列化風格");
+        let items = raw["items"].as_array_mut().expect("items 陣列");
+        assert!(!items.is_empty(), "預設 store 要有風格");
+        for item in items {
+            item["values"]["english-autocomplete"] = serde_json::json!("off");
+        }
+        settings.load_profiles(raw);
+        assert!(
+            !settings.read_only(),
+            "舊 store 的 english-autocomplete 只能被忽略，不能鎖成唯讀"
+        );
+        assert!(
+            !settings.profile_invalid,
+            "讀得懂舊 store 時不能標成 invalid"
+        );
+        for profile in settings.profile_store().items {
+            assert!(
+                !profile.values.contains_key("english-autocomplete"),
+                "退休欄位不能留在風格快照"
+            );
+        }
+        assert!(
+            !settings
+                .notes()
+                .iter()
+                .any(|note| note.contains("english-autocomplete")),
+            "退休欄位不該產生警示：{:?}",
+            settings.notes()
+        );
+        let saved = serde_json::to_string(&settings.profile_store()).expect("序列化風格");
+        assert!(
+            !saved.contains("english-autocomplete"),
             "退休欄位不該寫回：{saved}"
         );
     }

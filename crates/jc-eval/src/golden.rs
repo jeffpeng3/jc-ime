@@ -50,9 +50,6 @@ pub struct GoldenOptions {
     /// 混合輸入。
     #[serde(default)]
     pub mixed_input: bool,
-    /// 英文自動補全。
-    #[serde(default)]
-    pub english_autocomplete: bool,
     /// 簡體輸出。
     #[serde(default)]
     pub simplified: bool,

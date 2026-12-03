@@ -159,9 +159,6 @@ pub struct Behavior {
     /// 是否開啟混打。
     #[serde(default)]
     pub mixed_input: bool,
-    /// 是否開啟英文自動補完。
-    #[serde(default)]
-    pub english_autocomplete: bool,
     /// Emoji 捷徑。
     #[serde(default)]
     pub emoji_shortcut: String,

@@ -1,8 +1,8 @@
 //! 英文 Tab 候選清單以真實資料鎖住。
 //!
 //! `hellp` 按 Tab 只開窗，清單固定是字面、`hello`、`help`、`hell`；初始
-//! 高亮在第一項，不含全形逐字外觀。關閉 `english_autocomplete` 時不得出現
-//! 英文補全，混合模式 `ji3hellp` 的目標仍是整段英文 run。資料不存在時跳過。
+//! 高亮在第一項，不含全形逐字外觀。Tab 一律出拼字建議，混合模式
+//! `ji3hellp` 的目標仍是整段英文 run。資料不存在時跳過。
 
 use jc_core::key::Key;
 use jc_core::session::Session;
@@ -32,8 +32,7 @@ fn surfaces(session: &Session) -> Vec<String> {
         .collect()
 }
 
-fn english_session(mut config: jc_core::session::SessionConfig, autocomplete: bool) -> Session {
-    config.english_autocomplete = autocomplete;
+fn english_session(config: jc_core::session::SessionConfig) -> Session {
     Session::new(config)
 }
 
@@ -45,7 +44,7 @@ fn english_tab_candidates_match_real_data() {
     };
 
     // Tab 開窗：清單、初始高亮與兩段式 Enter。
-    let mut s = english_session(data.session_config(Mode::Mixed), true);
+    let mut s = english_session(data.session_config(Mode::Mixed));
     press_all(&mut s, &chars("hellp"));
     let tab = s.press(key(KeyCode::Tab));
     assert_eq!(tab.preedit, "hellp", "Tab 只能開窗，不能直接套用");
@@ -63,17 +62,8 @@ fn english_tab_candidates_match_real_data() {
     s.press(key(KeyCode::Enter));
     assert_eq!(s.commit(), "hell", "第二次 Enter 才 commit");
 
-    // 關閉英文補全：沒有 hello，Tab 交還應用程式。
-    let mut s = english_session(data.session_config(Mode::Mixed), false);
-    press_all(&mut s, &chars("hellp"));
-    let tab = s.press(key(KeyCode::Tab));
-    assert_eq!(tab.preedit, "hellp", "Tab 不得改組字");
-    assert!(!tab.navigating, "沒有英文補全不得開窗");
-    assert!(!s.last_key_consumed(), "沒有補全時 Tab 要交還應用程式");
-    assert_eq!(surfaces(&s), vec!["hellp"], "關閉補全只剩字面候選");
-
     // 混合模式：目標是整段英文 run，不是最後一個字元。
-    let mut s = english_session(data.session_config(Mode::Mixed), true);
+    let mut s = english_session(data.session_config(Mode::Mixed));
     press_all(&mut s, &chars("ji3hellp"));
     assert_eq!(s.snapshot().preedit, "我hellp");
     let tab = s.press(key(KeyCode::Tab));

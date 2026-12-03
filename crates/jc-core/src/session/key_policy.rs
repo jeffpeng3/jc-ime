@@ -182,8 +182,8 @@ impl Session {
             return KeyOutcome::Changed;
         }
         // 混打的英文補全走候選窗：Tab 只開窗，不直接套用。沒有補全時
-        // 交還應用程式（引擎回 handled=false），不能把 Tab 吃掉。
-        // 英文補全關閉時也直接交還，不能落進注音的「換下一項」路徑，
+        // 交還應用程式（引擎回 handled=false），不能把 Tab 吃掉。英文 run
+        // 一律出拼字建議；開不出清單也不能落進注音的「換下一項」路徑，
         // 否則會開出一個初始高亮在第二項的候選窗。數字與符號仍走一般
         // 候選窗，例如 `123` 的全形變體。
         if !self.in_zh_lane() && !self.in_ja_lane() {
@@ -193,7 +193,7 @@ impl Session {
             if english_run {
                 // 英文 run 沒有前綴補全時仍可能有拼字修正；清單只在這裡
                 // 真的開窗時才建，開不出東西才交還應用程式。
-                if !self.config.english_autocomplete || !self.open_mixed_english_completion() {
+                if !self.open_mixed_english_completion() {
                     return KeyOutcome::Unchanged;
                 }
                 return KeyOutcome::Changed;

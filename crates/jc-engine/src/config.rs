@@ -148,8 +148,6 @@ pub struct EffectiveSettings {
     pub ja_rerank: bool,
     /// 中英混打；開關已移除、欄位也從 JSON 契約刪除，引擎一律開啟。
     pub mixed_input: bool,
-    /// 英文模式自動補字。
-    pub english_autocomplete: bool,
     /// 按 Esc 清除組字；由外殼決定是否把 Esc 轉送引擎。
     pub esc_clear: bool,
     /// 空白鍵開候選；舊欄位，已停用。
@@ -230,7 +228,6 @@ pub fn effective(settings: &Settings, overrides: &Overrides, goos: &str) -> Effe
         ja_rerank: settings.ja_rerank,
         // mixed_input 已從 JSON 契約移除；引擎一律對中文使用者用混打。
         mixed_input: true,
-        english_autocomplete: settings.english_autocomplete,
         esc_clear: settings.esc_clear,
         space_selects: settings.space_selects,
         advance_after_select: settings.advance_after_select,
@@ -273,7 +270,6 @@ pub fn session_config(mut base: SessionConfig, effective: &EffectiveSettings) ->
     base.mode = effective.mode;
     base.ja_only = effective.ja_only;
     base.max_candidates = effective.max_candidates;
-    base.english_autocomplete = effective.english_autocomplete;
     base.cjk_latin_space = effective.cjk_latin_space;
     base.document_context = effective.document_context;
     base.ctrl_punct = effective.ctrl_punctuation;
@@ -355,7 +351,6 @@ mod tests {
                 "punctuation": true,
                 "document_context": false,
                 "mixed_input": true,
-                "english_autocomplete": true,
                 "toggle_key": "left",
                 "start_mode": "english",
                 "esc_clear": false,
@@ -403,7 +398,6 @@ mod tests {
         assert!(!config.ja_neural.enabled);
         assert!(config.ja_live.enabled);
         assert!(!config.document_context);
-        assert!(config.english_autocomplete);
         assert!(config.cjk_latin_space);
         assert!(!config.zhuyin_error_hint);
         assert!(config.toneless);
@@ -598,7 +592,6 @@ mod tests {
         assert_eq!(value["punct_mark"], "，");
         assert_eq!(value["max_candidates"], config.max_candidates);
         assert_eq!(value["document_context"], config.document_context);
-        assert_eq!(value["english_autocomplete"], config.english_autocomplete);
         assert_eq!(value["settings_state"], "ok");
         assert_eq!(
             value["settings_path"],

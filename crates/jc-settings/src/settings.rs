@@ -44,7 +44,7 @@ pub const FILE_NAME: &str = paths::FILE_NAME;
 /// 本版寫入、也完全理解的檔案格式。
 ///
 /// schema 3：舊版把英文補全的隱藏 gate 預設成 `false` 並寫進設定檔；
-/// 升級時讀到舊 schema 一律改成開啟。
+/// 該欄位已退休，Tab 的英文拼字建議固定開啟。
 pub const SCHEMA_VERSION: i32 = 3;
 
 /// 注音（預設）。
@@ -115,12 +115,13 @@ pub const START_ENGLISH: &str = "english";
 /// 已拿掉的設定檔欄位：讀檔時忽略，存檔時不寫回。
 ///
 /// `mixed_input`、`caps_lock_english`、`fuzzy`、`candidate_parallel`、
-/// `keyboard_layout`、`mode_memory` 與 `ja_input_method` 已從 JSON 契約移除。
-/// 舊檔保留這些欄位時直接丟棄，不進 `extra`、不產生警示、也不寫回。引擎對
-/// 中文使用者一律用混打模式；Caps Lock 只改字面大小寫，不切換模式；模糊音
-/// 固定四組全開，模糊音變體固定由常駐 worker pool 分擔；注音鍵盤固定標準
-/// 大千；日文固定羅馬字輸入。
-const RETIRED_KEYS: [&str; 12] = [
+/// `keyboard_layout`、`mode_memory`、`ja_input_method`、`candidate_enter` 與
+/// `english_autocomplete` 已從 JSON 契約移除。舊檔保留這些欄位時直接丟棄，
+/// 不進 `extra`、不產生警示、也不寫回。引擎對中文使用者一律用混打模式；
+/// Caps Lock 只改字面大小寫，不切換模式；模糊音固定四組全開，模糊音變體
+/// 固定由常駐 worker pool 分擔；注音鍵盤固定標準大千；日文固定羅馬字輸入；
+/// Enter 固定兩段式選字；英文 run 的 Tab 一律出拼字建議。
+const RETIRED_KEYS: [&str; 13] = [
     "preview_0_2",
     "language_memory",
     "language_hotkey",
@@ -133,6 +134,7 @@ const RETIRED_KEYS: [&str; 12] = [
     "candidate_enter",
     "mode_memory",
     "ja_input_method",
+    "english_autocomplete",
 ];
 
 /// 讀取結果的檔案狀態。
@@ -269,8 +271,6 @@ pub struct Settings {
     pub punctuation: bool,
     /// 依自己剛提交的文字選字。
     pub document_context: bool,
-    /// 英文模式自動補字。
-    pub english_autocomplete: bool,
     /// 舊欄位：左 Shift 是否切換；由 [`Settings::toggle_key`] 推出。
     pub left_shift: bool,
     /// 中英切換鍵；已固定為左右 Shift 單按切換，欄位保留給舊檔相容。
@@ -359,10 +359,9 @@ impl Default for Settings {
 type BoolSetter = fn(&mut Settings, bool);
 type StringSetter = fn(&mut Settings, &str);
 
-const BOOL_FIELDS: [(&str, BoolSetter); 21] = [
+const BOOL_FIELDS: [(&str, BoolSetter); 20] = [
     ("punctuation", |s, v| s.punctuation = v),
     ("document_context", |s, v| s.document_context = v),
-    ("english_autocomplete", |s, v| s.english_autocomplete = v),
     ("left_shift", |s, v| s.left_shift = v),
     ("esc_clear", |s, v| s.esc_clear = v),
     ("space_selects", |s, v| s.space_selects = v),
@@ -486,8 +485,6 @@ impl Settings {
             selection: NEURAL.to_string(),
             punctuation: false,
             document_context: true,
-            // 混合模式的英文補全預設開啟；欄位只留給舊檔相容，沒有設定 UI。
-            english_autocomplete: true,
             left_shift: false,
             toggle_key: default_toggle_key(goos).to_string(),
             start_mode: START_ZHUYIN.to_string(),
@@ -543,7 +540,6 @@ impl Settings {
     }
 
     fn from_members(members: Map<String, Value>, goos: &str) -> Self {
-        let file_schema = members.get("schema").and_then(Value::as_i64).unwrap_or(0);
         let mut settings = Settings::default_for_platform(goos);
         let mut members = members;
         let mut kept: BTreeMap<String, Value> = BTreeMap::new();
@@ -669,11 +665,6 @@ impl Settings {
         }
         if let Some(raw) = members.remove("input_profile") {
             settings.load_profiles(raw);
-        }
-        if file_schema < i64::from(SCHEMA_VERSION) {
-            // 舊 schema 的 `english_autocomplete=false` 是看不到的預設值，
-            // 不是使用者的選擇；升級後一律開啟，讓混合模式直接有補全。
-            settings.english_autocomplete = true;
         }
         kept.extend(members);
         settings.extra = kept;
@@ -904,11 +895,10 @@ impl Settings {
 }
 
 /// 存檔時的固定欄位順序。
-const SAVE_ORDER: [&str; 36] = [
+const SAVE_ORDER: [&str; 35] = [
     "selection",
     "punctuation",
     "document_context",
-    "english_autocomplete",
     "left_shift",
     "esc_clear",
     "space_selects",
@@ -982,12 +972,6 @@ impl Serialize for Settings {
             &mut kept,
             "document_context",
             Value::Bool(self.document_context),
-        )?;
-        put_known(
-            &mut map,
-            &mut kept,
-            "english_autocomplete",
-            Value::Bool(self.english_autocomplete),
         )?;
         put_known(
             &mut map,
@@ -1485,9 +1469,6 @@ pub(crate) fn specs() -> Vec<Spec> {
         spec("document-context", &["on", "off"], |s| {
             on_off(s.document_context)
         }),
-        spec("english-autocomplete", &["on", "off"], |s| {
-            on_off(s.english_autocomplete)
-        }),
         spec(
             "toggle-key",
             &[TOGGLE_RIGHT, TOGGLE_BOTH, TOGGLE_LEFT, TOGGLE_NONE],
@@ -1755,10 +1736,6 @@ impl Settings {
             "document-context" => {
                 self.document_context = value == "on";
                 self.forget("document_context");
-            }
-            "english-autocomplete" => {
-                self.english_autocomplete = value == "on";
-                self.forget("english_autocomplete");
             }
             "left-shift" => {
                 let right = self.toggles_right();

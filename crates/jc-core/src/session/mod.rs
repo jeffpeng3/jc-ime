@@ -181,8 +181,6 @@ pub struct SessionConfig {
     pub rerank: Option<RerankOptions>,
     /// 提交前補標點：在最後一個漢字前插入這個字元。
     pub punct_mark: Option<char>,
-    /// 英文自動補字；混合模式下用 Tab 接受。
-    pub english_autocomplete: bool,
     /// 送出時在漢字與 ASCII 英文字母之間補半形空格。
     pub cjk_latin_space: bool,
     /// 繁體轉簡體的轉換器；`None` 時原樣送出。
@@ -243,8 +241,6 @@ impl Default for SessionConfig {
             fuzzy_pairs: DEFAULT_FUZZY_PAIRS.to_vec(),
             rerank: None,
             punct_mark: None,
-            // 混合模式預設就有英文補全；舊設定檔沒有這個欄位時也走預設。
-            english_autocomplete: true,
             cjk_latin_space: false,
             simplified: None,
             personal: PersonalStore::new(),
@@ -2932,7 +2928,6 @@ mod tests {
     fn test_mixed_english_suggestion_opens_candidate_window() {
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(std::sync::Arc::new(lexicon()));
-        config.english_autocomplete = true;
         let mut s = Session::new(config);
         type_keys(&mut s, "ji3hellp");
         assert_eq!(s.snapshot().preedit, "我hellp");
@@ -2966,7 +2961,6 @@ mod tests {
         }
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(std::sync::Arc::new(lex));
-        config.english_autocomplete = true;
         Session::new(config)
     }
 
@@ -3008,7 +3002,6 @@ mod tests {
     fn test_hello_tab_opens_candidates_and_digit_applies() {
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(std::sync::Arc::new(lexicon()));
-        config.english_autocomplete = true;
         let mut s = Session::new(config);
         type_keys(&mut s, "hellp");
         assert_eq!(s.snapshot().suggestion, None, "按鍵路徑不算拼字修正");
@@ -3041,7 +3034,6 @@ mod tests {
     fn test_mixed_tab_without_completion_is_not_consumed() {
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(std::sync::Arc::new(lexicon()));
-        config.english_autocomplete = true;
         let mut s = Session::new(config);
         type_keys(&mut s, "zzzz");
         assert!(s.snapshot().suggestion.is_none(), "測試字串不能有補全");
@@ -3067,10 +3059,8 @@ mod tests {
     }
 
     /// 固定英文詞表的 session；拼字候選權重決定清單順序。
-    fn english_completion_session(autocomplete: bool) -> Session {
-        let mut config = english_completion_config();
-        config.english_autocomplete = autocomplete;
-        Session::new(config)
+    fn english_completion_session() -> Session {
+        Session::new(english_completion_config())
     }
 
     fn surfaces(session: &Session) -> Vec<String> {
@@ -3084,7 +3074,7 @@ mod tests {
     /// 一般英文按鍵不掃拼字修正；Tab 開窗才掃一次。
     #[test]
     fn test_english_press_defers_spelling_corrections() {
-        let mut s = english_completion_session(true);
+        let mut s = english_completion_session();
         crate::mixed::reset_correction_calls();
         type_keys(&mut s, "zzzzqqqqxxxx");
         assert_eq!(
@@ -3092,7 +3082,7 @@ mod tests {
             0,
             "按鍵路徑不得呼叫拼字修正"
         );
-        let mut s = english_completion_session(true);
+        let mut s = english_completion_session();
         crate::mixed::reset_correction_calls();
         type_keys(&mut s, "hellp");
         assert_eq!(crate::mixed::correction_calls(), 0, "hellp 同樣延後");
@@ -3107,7 +3097,7 @@ mod tests {
     /// `hellp` 的清單固定是字面、補全、兩個更正；不含單字元或全形拆解。
     #[test]
     fn test_english_candidate_list_shape() {
-        let mut s = english_completion_session(true);
+        let mut s = english_completion_session();
         type_keys(&mut s, "hellp");
         let tab = s.press(Key::new(KeyCode::Tab, None, false));
         assert_eq!(tab.preedit, "hellp", "Tab 只開窗，不能直接套用");
@@ -3128,7 +3118,7 @@ mod tests {
     /// 移到 `hell` 後套用：第一次 Enter 的 preedit 是 `hell`，第二次才 commit。
     #[test]
     fn test_english_enter_is_two_stage() {
-        let mut s = english_completion_session(true);
+        let mut s = english_completion_session();
         type_keys(&mut s, "hellp");
         s.press(Key::new(KeyCode::Tab, None, false));
         for _ in 0..3 {
@@ -3145,7 +3135,7 @@ mod tests {
     /// 第一次 Enter 只套用高亮，第二次才送出。
     #[test]
     fn test_down_enter_after_shift_literal_is_two_stage() {
-        let mut s = english_completion_session(true);
+        let mut s = english_completion_session();
         type_keys(&mut s, "hellp");
         // 外殼可能送大寫鍵碼，也可能送小寫鍵碼配 shift；兩者都保留組字。
         s.press(Key::char('x', true));
@@ -3170,28 +3160,19 @@ mod tests {
         assert_eq!(s.commit(), "hellpX", "第二次才送出整段");
     }
 
-    /// 混合模式預設就有英文補全，不需要使用者另外開隱藏設定。
+    /// 英文 run 的 Tab 固定出拼字建議，沒有對應的設定項。
     #[test]
-    fn test_english_autocomplete_is_on_by_default() {
-        let config = english_completion_config();
-        assert!(config.english_autocomplete, "預設必須開啟");
-        let mut s = Session::new(config);
+    fn test_english_tab_completion_needs_no_setting() {
+        let mut s = Session::new(english_completion_config());
         type_keys(&mut s, "hellp");
         let tab = s.press(Key::new(KeyCode::Tab, None, false));
         assert!(tab.navigating, "預設設定按 Tab 要直接開候選");
         assert_eq!(tab.highlighted, 0, "初始高亮仍是第一項");
-    }
-
-    /// 關閉英文補全時，清單不得出現 hello 或全形拆解，Tab 也交還應用程式。
-    #[test]
-    fn test_english_autocomplete_off_hides_english_candidates() {
-        let mut s = english_completion_session(false);
-        type_keys(&mut s, "hellp");
-        let tab = s.press(Key::new(KeyCode::Tab, None, false));
-        assert_eq!(tab.preedit, "hellp", "Tab 不得改組字");
-        assert!(!tab.navigating, "沒有英文補全不得開窗");
-        assert!(!s.last_key_consumed(), "沒有補全時 Tab 要交還應用程式");
-        assert_eq!(surfaces(&s), vec!["hellp"], "只剩字面候選");
+        assert!(
+            surfaces(&s).contains(&"hello".to_string()),
+            "Tab 要出拼字建議：{:?}",
+            surfaces(&s)
+        );
     }
 
     /// `sug` 已不是合法注音前綴，Down + 數字照舊選英文候選。
@@ -3225,7 +3206,6 @@ mod tests {
     fn test_ji3hellp_completion_not_regressed() {
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(std::sync::Arc::new(lexicon()));
-        config.english_autocomplete = true;
         let mut s = Session::new(config);
         type_keys(&mut s, "ji3hellp");
         assert_eq!(s.snapshot().preedit, "我hellp");
@@ -4052,9 +4032,7 @@ mod tests {
     /// 英文拼錯時，候選在原字後面補上拼字建議；打對的字沒有拼字建議。
     #[test]
     fn test_english_candidates_include_spelling_suggestions() {
-        let mut config = SessionConfig::new(Mode::Mixed);
-        config.english_autocomplete = true;
-        let mut s = Session::new(config);
+        let mut s = Session::new(SessionConfig::new(Mode::Mixed));
         for ch in "recieve".chars() {
             s.press(Key::char(ch, false));
         }
@@ -4071,11 +4049,7 @@ mod tests {
             .expect("要有 receive 的拼字建議");
         assert!(at > 0, "拼字建議要排在原字後面：{surfaces:?}");
 
-        let mut correct = Session::new({
-            let mut config = SessionConfig::new(Mode::Mixed);
-            config.english_autocomplete = true;
-            config
-        });
+        let mut correct = Session::new(SessionConfig::new(Mode::Mixed));
         for ch in "hello".chars() {
             correct.press(Key::char(ch, false));
         }
@@ -4096,7 +4070,6 @@ mod tests {
         // 模式已移除，這裡用等價的 Mixed 設定重現原本的英文候選路徑。
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(std::sync::Arc::new(lexicon()));
-        config.english_autocomplete = true;
         Session::new(config)
     }
 
@@ -4246,7 +4219,6 @@ mod tests {
     fn test_mixed_candidates_include_spelling_suggestions() {
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(std::sync::Arc::new(lexicon()));
-        config.english_autocomplete = true;
         let mut s = Session::new(config);
         type_keys(&mut s, "recieve");
         let surfaces: Vec<String> = s

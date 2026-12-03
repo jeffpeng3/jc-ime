@@ -31,7 +31,6 @@ fn chars(text: &str) -> Vec<Key> {
 fn base(data: &jc_engine::loader::EngineData) -> Session {
     let mut config = data.session_config(Mode::Mixed);
     config.max_candidates = 200;
-    config.english_autocomplete = true;
     Session::new(config)
 }
 

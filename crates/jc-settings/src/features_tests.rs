@@ -27,10 +27,10 @@ fn read_text(path: &Path) -> String {
     fs::read_to_string(path).expect("讀回設定檔")
 }
 
-/// 舊 schema 把英文補全寫成 `false`；這是看不到的預設，升級要改成開啟。
+/// `english_autocomplete` 已移除；舊檔帶這個欄位要能載入，存檔不再寫回。
 #[test]
-fn test_old_schema_enables_hidden_english_autocomplete() {
-    let dir = tmpdir("english-autocomplete-migration");
+fn test_retired_english_autocomplete_is_ignored() {
+    let dir = tmpdir("english-autocomplete-retired");
     let path = dir.join("settings.json");
     write_settings(
         &path,
@@ -38,22 +38,16 @@ fn test_old_schema_enables_hidden_english_autocomplete() {
     );
     let (settings, error) = load(&path, "linux");
     assert!(error.is_none(), "{error:?}");
-    assert!(settings.english_autocomplete, "舊 schema 要遷移成開啟");
+    assert!(!settings.read_only(), "舊欄位不得把設定鎖成唯讀");
     assert!(!settings.punctuation, "其他欄位不能被連帶改掉");
 
     save(&path, &settings).expect("存檔");
     let text = read_text(&path);
     assert!(text.contains("\"schema\": 3"), "{text}");
-    assert!(text.contains("\"english_autocomplete\": true"), "{text}");
-
-    // 新 schema 明確寫 false 時仍照欄位行為關閉。
-    write_settings(
-        &path,
-        r#"{"schema":3,"english_autocomplete":false,"punctuation":false}"#,
+    assert!(
+        !text.contains("english_autocomplete"),
+        "退休欄位不能寫回：{text}"
     );
-    let (settings, error) = load(&path, "linux");
-    assert!(error.is_none(), "{error:?}");
-    assert!(!settings.english_autocomplete, "新 schema 的 false 要保留");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -63,7 +57,6 @@ fn test_bool_settings_defaults_and_persist() {
     let cases = [
         ("punctuation", "off", "on"),
         ("document-context", "on", "off"),
-        ("english-autocomplete", "on", "off"),
         ("esc-clear", "on", "off"),
         ("space-selects", "off", "on"),
         ("advance-after-select", "off", "on"),
@@ -954,23 +947,18 @@ fn test_mixed_profile_new_keys_win_over_old_english_settings() {
 #[test]
 fn test_future_boolean_value_survives_until_explicit_set() {
     let settings = Settings::from_json_for(
-        br#"{"schema":2,"english_autocomplete":"later","selection":"statistical"}"#,
+        br#"{"schema":2,"punctuation":"later","selection":"statistical"}"#,
         "linux",
     )
     .expect("解析");
-    assert!(settings.english_autocomplete, "讀不懂的值退回預設開啟");
+    assert!(!settings.punctuation, "讀不懂的值退回預設關閉");
     let text = serde_json::to_string(&settings).expect("序列化");
-    assert!(
-        text.contains("\"english_autocomplete\":\"later\""),
-        "{text}"
-    );
+    assert!(text.contains("\"punctuation\":\"later\""), "{text}");
     let mut settings = settings;
-    settings
-        .set("english-autocomplete", "on", "linux")
-        .expect("設定");
+    settings.set("punctuation", "on", "linux").expect("設定");
     let text = serde_json::to_string(&settings).expect("序列化");
     assert!(!text.contains("later"), "{text}");
-    assert!(text.contains("\"english_autocomplete\":true"), "{text}");
+    assert!(text.contains("\"punctuation\":true"), "{text}");
 }
 
 /// 舊設定檔沒有 `ja_conversion`：視為逐字変換。

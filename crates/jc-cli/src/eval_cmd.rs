@@ -865,7 +865,7 @@ fn byte_of_rune(text: &str, n: usize) -> usize {
 ///
 /// 涵蓋 `jc-core` 已實作的選項；簡繁轉換除了掛上 converter，還要在
 /// [`Session::new`] 之後開 `output_simplified`，送出時才會真的轉簡體。
-/// 英文補完與補全門檻仍留在分類表說明。
+/// 補全門檻仍留在分類表說明。
 fn apply_options(
     config: &mut SessionConfig,
     options: &jc_eval::GoldenOptions,
@@ -874,7 +874,6 @@ fn apply_options(
 ) {
     config.toneless = options.toneless;
     config.ctrl_punct = options.ctrl_punct;
-    config.english_autocomplete = options.english_autocomplete;
     config.cjk_latin_space = options.cjk_latin_space;
     if options.simplified {
         config.simplified = converter.cloned();

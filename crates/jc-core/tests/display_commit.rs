@@ -100,7 +100,6 @@ fn english_session() -> Session {
         .collect::<Vec<_>>();
     let mut config = SessionConfig::new(Mode::Mixed);
     config.english = Some(Arc::new(English::new(Some(Dictionary::new(words)))));
-    config.english_autocomplete = true;
     Session::new(config)
 }
 
