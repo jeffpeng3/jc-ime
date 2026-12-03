@@ -1763,7 +1763,10 @@ impl Session {
         self.finalize_lane();
     }
 
-    /// 沒有要先套用的候選時，把整段組字交給 lane 送出。
+    /// 沒有要先套用的候選時，把整段組字收成待提交字串。
+    ///
+    /// 這裡只產生 pending；`output_text`、grace 與清狀態都由
+    /// [`Session::commit`] 一次處理。
     fn finalize_lane(&mut self) {
         if !self.in_zh_lane() && !self.in_ja_lane() {
             self.ascii.flush();
@@ -1771,15 +1774,8 @@ impl Session {
         }
         self.remember_selection();
         self.learn_composition();
-        let text = self.commit_text();
-        let text = self.finalize(text);
-        let ja = self.grace_for_commit(&text);
-        if !text.is_empty() {
-            self.pending_commit = Some(text);
-        }
-        self.clear_composition();
-        // 送出的是一段日文：下一個羅馬字按鍵仍從日文 lane 開始。
-        self.ja_lane_grace = ja;
+        let text = self.finalize(self.commit_text());
+        self.pending_commit = Some(text);
     }
 
     /// 這次 Enter 要套用的候選動作；沒有候選窗時回 `None`。

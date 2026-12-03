@@ -1327,32 +1327,22 @@ impl Session {
         // 取走這個欄位最後一個按鍵留下的私密狀態；提交後歸零，不跨欄位殘留。
         let private = self.private;
         self.private = false;
-        if let Some(text) = self.pending_commit.take() {
-            let text = self.output_text(text);
-            // `finalize_lane()` 已依內容決定過；這裡保留它的結果，空字串
-            // 仍然不裝 grace。
-            let ja = !text.is_empty() && (self.ja_lane_grace || self.committed_is_japanese(&text));
-            self.clear_composition();
-            self.ja_lane_grace = ja;
-            self.remember_committed(&text);
-            return text;
-        }
-        // 選單候選是一次插入；沒有 Enter 的 commit 仍要送出高亮項目。
-        if let Some(text) = self.commit_menu_choice() {
-            let text = self.output_text(text);
-            let ja = self.grace_for_commit(&text);
-            self.clear_composition();
-            self.ja_lane_grace = ja;
-            self.remember_committed(&text);
-            return text;
-        }
-        if !private {
-            self.remember_selection();
-        }
-        if !self.in_zh_lane() && !self.in_ja_lane() {
-            self.ascii.flush();
-        }
-        let text = self.output_text(self.finalize(self.commit_text()));
+        let text = if let Some(text) = self.pending_commit.take() {
+            // `finalize_lane()` 已套過標點與中英空格，這裡只做輸出轉換。
+            text
+        } else if let Some(text) = self.commit_menu_choice() {
+            text
+        } else {
+            if !private {
+                self.remember_selection();
+            }
+            if !self.in_zh_lane() && !self.in_ja_lane() {
+                self.ascii.flush();
+            }
+            self.finalize(self.commit_text())
+        };
+        let text = self.output_text(text);
+        // 清狀態前先看這次的片段，日文轉換成漢字時才不會漏掉 grace。
         let ja = self.grace_for_commit(&text);
         self.clear_composition();
         self.ja_lane_grace = ja;
@@ -1737,6 +1727,16 @@ impl Session {
 
     /// 目前的完整快照。
     pub fn snapshot(&self) -> Snapshot {
+        // 待提交結果代表這一鍵已決定送出，組字不再對外顯示；commit 取走前
+        // 的快照要和已清空組字的路徑完全相同。
+        if self.pending_commit.is_some() {
+            let layout = self.candidate_layout();
+            return Snapshot {
+                rows: layout.rows(),
+                columns: layout.columns(),
+                ..Snapshot::empty()
+            };
+        }
         let preedit = self.composed_text();
         let byte = self.cursor_byte();
         let segments = self.segments();
@@ -1879,6 +1879,36 @@ mod tests {
         // 已無組字時再按 Enter 不得重複提交。
         s.press(Key::new(KeyCode::Enter, None, false));
         assert_eq!(s.commit(), "");
+    }
+
+    /// Shift＋符號直接送出：待提交區只取一次，重複 commit 不得再送出。
+    #[test]
+    fn test_shift_symbol_pending_commit_once() {
+        let mut s = session();
+        let snap = s.press(Key::new(KeyCode::Char('!'), Some('!'), true));
+        assert_eq!(snap.preedit, "");
+        assert!(s.has_pending_commit(), "Shift＋符號要排進待提交區");
+        assert_eq!(s.commit(), "!");
+        assert!(!s.has_pending_commit(), "取走後不得留下待提交結果");
+        assert_eq!(s.commit(), "", "重複 commit 不得再送出");
+    }
+
+    /// 選單候選也是一次插入：套用後待提交區只取一次。
+    #[test]
+    fn test_menu_choice_pending_commit_once() {
+        let mut s = session();
+        let snap = s.open_symbol_menu();
+        let expected = snap.candidates[0].surface.clone();
+        s.choose_candidate(0).expect("選單第一項要能套用");
+        assert!(s.has_pending_commit(), "選單候選要排進待提交區");
+        assert!(
+            s.snapshot().preedit.is_empty(),
+            "一次插入不留在組字區：{:?}",
+            s.snapshot().preedit
+        );
+        assert_eq!(s.commit(), expected);
+        assert!(!s.has_pending_commit(), "取走後不得留下待提交結果");
+        assert_eq!(s.commit(), "", "重複 commit 不得再送出");
     }
 
     #[test]
