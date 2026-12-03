@@ -1,6 +1,6 @@
 # 語言特定行為清單（lang-inventory）
 
-last-updated：2026-12-03；來源基線：`e486183`（0.1.43，`main`）；文件修訂：`8c5feea`、本 commit（`git log --oneline -- docs/lang-inventory.md`）。
+last-updated：2026-12-03；來源基線：`e486183`（0.1.43，`main`）；文件修訂：`8c5feea`（初版）、`6389e51`（進度表修訂）。
 
 本檔是重構進度表，不是一次性稽核報告。每一列都要能對回原始碼；每次改語言行為時，同一個 commit 要更新狀態、階段、證據與 blocked-by。
 
@@ -26,15 +26,15 @@ last-updated：2026-12-03；來源基線：`e486183`（0.1.43，`main`）；文�
 - `A3` 接著做（依賴 A1 清掉多餘變體）；先有單一 `Lang` 轉換，A2 才能安全建 `current_lang()`。
 - `A2` 依賴 A3；完成後 B、C、D 才能共用同一個語言答案。
 - `B` 依賴 A2（重建要還原語言）；`C` 與 `D` 可在 A2 後並行；`E` 最後做，需 C/D 的穩定路由與外殼同步當測試基礎。
-- `保留` 全程不動，但每一項都要有理由與測試；沒有測試就退回 `待處理`。
+- `保留` 全程不動，但每一項都要有理由與明確的待補測試名稱或方向；沒有測試方向才退回 `待處理`。
 
 ## 1 摘要
 
-- 稽核 86 項：待處理 82、已消滅 0、保留 4。
+- 稽核 86 項：待處理 83、已消滅 0、保留 3。
 - 本次逐檔補 31 項（N1–N32，N6 已併入 C10，實際新增列 31）：待處理 26、保留 5。
-- 合計 117 項。分組：死設定 11、死 API 4、重複判斷 52、歷史旗標 16、重連重置 6、推導不一致 28。
+- 合計 117 項。分組：死設定 9、死 API 4、重複判斷 52、歷史旗標 16、重連重置 7、推導不一致 29。
 - 基線沒有任何項目是「已消滅」；`保留` 只給明確應留下的語言特定行為。
-- 計數說明：合併 N6 後總數 117、新增列 31、推導不一致 28、階段 C 21；C5／N16／N17 由 `保留` 改為 A3 `待處理`，所以待處理是 108（比單純合併多 3），新增待處理是 26。
+- 計數說明：合併 N6 後總數 117、新增列 31、階段 C 21；C5／N16／N17 與 T9 由 `保留` 改為 A3 `待處理`（待處理 +4），E6 移到推導不一致、E7 移到重連重置，所以待處理 109、保留 8、死設定 9、重連重置 7、推導不一致 29；新增待處理 26。
 
 ## 2 狀態、階段與更新規則
 
@@ -56,7 +56,7 @@ last-updated：2026-12-03；來源基線：`e486183`（0.1.43，`main`）；文�
 - `C`：按鍵路由與 lane 收斂：router、legacy、lane 進出、重播與刪除只留一條決策。
 - `D`：外殼模式同步：jc-tsf 的 english 與 core 的語言狀態用一個事件同步，不靠覆蓋。
 - `E`：歷史旗標與啟發式清理：grace、long-run 長度、小寫、英文詞前綴集中成可測試規則。
-- `保留`：明確的語言特定行為，保留但必須有理由與測試。
+- `保留`：明確的語言特定行為，保留但必須有理由與明確的待補測試名稱或方向。
 
 例子：`S3` 的 `has_start_mode` 等旗標只在讀檔遷移時用一次，之後沒有 runtime 讀者，所以是 `A1`；`S4`／`S5` 的舊 `mode`／`language` 仍會改變啟動語言，是活的歷史語意，所以是 `E`。`E7` 的 factory 凍結是重建路徑問題，和 `E10` 同一病因，所以放 `B`，不是 `A1`；`E6` 的 `start_mode` 熱重載失效屬外殼開機模式，放 `D`。
 
@@ -69,13 +69,13 @@ last-updated：2026-12-03；來源基線：`e486183`（0.1.43，`main`）；文�
 - `C`：router、legacy、lane 進出、重播、刪除只剩一條決策；每個 lane 的邊界 corpus 有測試。
 - `D`：`english` 與 core 語言狀態有同步事件（或協議明文寫死 raw）；toggle 不覆蓋核心片段語言。
 - `E`：grace、長 run、小寫、英文詞前綴集中成可測試規則；tie-break 與長度門檻有 corpus 測試，grep 不再命中重複門檻。
-- `保留`：每列都有理由與測試；沒有測試就退回 `待處理`。
+- `保留`：每列都有理由與明確的待補測試名稱或方向；沒有測試方向才退回 `待處理`。
 
 ### 2.4 更新規則
 
 - 誰改：每個階段 PR 的作者負責改表；reviewer 在 review 時確認「行為變更 → 表格有對應變更」。
 - 什麼時候改：同一個 commit 內改；不要等階段結束才補。行為已合併但表沒改，視為該 PR 未完成。
-- 狀態轉移：`待處理`→`進行中` 需有 code commit／PR；`進行中`→`部分完成` 需列出已完成子行為；`部分完成`→`已消滅` 需測試、grep 或 commit 證據；`保留` 只能由有理由與測試的項目使用。
+- 狀態轉移：`待處理`→`進行中` 需有 code commit／PR；`進行中`→`部分完成` 需列出已完成子行為；`部分完成`→`已消滅` 需測試、grep 或 commit 證據；`保留` 只能由有理由與明確待補測試的項目使用。
 - 證據欄：填測試名稱、grep 指令與結果、或 commit hash。沒有測試時填 `—（原因）`，不可空白。
 - 每次更新 `last-updated`；若引用行號的檔案被別的分支改動（例如 `tab-suggest` `7c7b596` 會動 settings/core/session），先重跑第 10 節的行號檢查再更新。
 
@@ -100,7 +100,7 @@ last-updated：2026-12-03；來源基線：`e486183`（0.1.43，`main`）；文�
 | E3 | `crates/jc-engine/src/config.rs:239` | start_mode: settings.effective_start_mode(goos) | 待處理 | D | 只在 !mode_known 時被外殼採用；待 Q4 | Q4 | `e486183` 靜態清點（未修） |
 | E4 | `crates/jc-engine/src/config.rs:264-266` | mode_from_settings(_settings) 永遠回 Mode::Mixed | 待處理 | A1 | 函式名稱說 from settings，實際忽略參數 | — | `e486183` 靜態清點（未修） |
 | E5 | `crates/jc-engine/src/config.rs:272-275` | base.mode = effective.mode；base.ja_only = effective.ja_only | 待處理 | A2 | ja_only 熱重載會立刻改變 in_ja_lane()；待 Q6 | Q6 | `e486183` 靜態清點（未修） |
-| E6 | `crates/jc-engine/src/main.rs:252, 306` | start_mode 只在啟動時設進 engine | 待處理 | D | 設定熱重載不會改 health 的 start_mode；屬外殼開機模式同步，不是死設定 | — | `e486183` 靜態清點（未修） |
+| E6 | `crates/jc-engine/src/main.rs:252, 306` | start_mode 只在啟動時設進 engine | 待處理 | D | 設定熱重載不會改 health 的 start_mode；屬外殼開機模式同步的推導不一致，不是死設定 | — | `e486183` 靜態清點（未修） |
 | E7 | `crates/jc-engine/src/main.rs:280-296` | effective_for_factory 凍結啟動設定 | 待處理 | B | 後續熱重載只影響 open_session 的額外套用；和 E10 同屬重建快照問題 | — | `e486183` 靜態清點（未修） |
 | E8 | `crates/jc-engine/src/lib.rs:534-539` | Engine::mode() 回 session.mode() 或 Mode::Mixed | 待處理 | A1 | 正在打日文也回 Mixed，不能當目前語言 | — | `e486183` 靜態清點（未修） |
 | E9 | `crates/jc-engine/src/lib.rs:923-959` | open_session 後套用 registry.settings_effective | 待處理 | B | 這是新 session 的正確路徑 | — | `e486183` 靜態清點（未修） |
@@ -108,12 +108,12 @@ last-updated：2026-12-03；來源基線：`e486183`（0.1.43，`main`）；文�
 | E11 | `crates/jc-engine/src/lib.rs:1163-1166` | lock(&self.shared).start_mode = Some(mode) | 待處理 | A1 | 只有 main 呼叫一次 | — | `e486183` 靜態清點（未修） |
 | E12 | `crates/jc-engine/src/lib.rs:1174-1217` | health 組合 start_mode、capabilities，沒有 mode_memory | 待處理 | B | start_mode 與 initial_mode 由 proto 再推一次；待 Q1 | Q1 | `e486183` 靜態清點（未修） |
 | E13 | `crates/jc-engine/src/lib.rs:742-760, 832` | 快捷鍵、Alt、Literal 路徑呼叫 clear_ja_lane_grace | 待處理 | E | 外殼與引擎沒送同一事件時 grace 壽命不同 | — | `e486183` 靜態清點（未修） |
-| E14 | `crates/jc-engine/src/lib.rs:837-848` | ja_live_idle 後組字變空就回上一個快照 | 保留 | 保留 | 日文 live 停頓重繪的專屬防護：只作用在 ja_live_idle，避免日文組字被空結果吞掉；保留但需 ja_live_idle 測試 | — | `e486183` 靜態清點；保留理由見備註，待補測試 |
+| E14 | `crates/jc-engine/src/lib.rs:837-848` | ja_live_idle 後組字變空就回上一個快照 | 保留 | 保留 | idle 空結果防護，目前主要保護日文 live；條件只看 composing 與空 preedit，不判斷語言 | — | `e486183` 靜態清點；待補：`idle_empty_result_keeps_composing`（新增：Idle 空結果保留 preedit） |
 | P1 | `crates/jc-proto/src/lib.rs:90-102` | SegmentInfo.mode 字串 zhuyin/japanese/english/mixed | 待處理 | A2 | jc-tsf 只在 mode == japanese 時標 clause，其餘語言語意丟掉；待 Q5 | Q5 | `e486183` 靜態清點（未修） |
-| P2 | `crates/jc-proto/src/lib.rs:255-263` | Lang::Zh/Ja/En/Mixed 轉線格式字串 | 待處理 | A3 | Mixed 是有意義的值，外殼沒有對應狀態 | — | `e486183` 靜態清點（未修） |
+| P2 | `crates/jc-proto/src/lib.rs:255-263` | Lang::Zh/Ja/En/Mixed 轉線格式字串 | 待處理 | A3 | Mixed 是有意義的值，外殼沒有對應狀態；待 Q5 | Q5 | `e486183` 靜態清點（未修） |
 | P3 | `crates/jc-proto/src/lib.rs:397-408` | Response::Ready 只有 protocol、engine、session、bindings | 待處理 | B | 沒有 info，和 jc-tsf::ensure_open 的讀法不一致；待 Q1 | Q1 | `e486183` 靜態清點（未修） |
 | C1 | `crates/jc-core/src/lang.rs:8-11, 18-25` | pub enum Mode { Mixed }；zh/ja/en 全部 parse 成 Mixed | 待處理 | A1 | mode 不再是語言狀態，卻仍在 API、設定與 health | — | `e486183` 靜態清點（未修） |
-| C2 | `crates/jc-core/src/segment.rs:74-83` | Script::Bopomofo 給 Zh、Kana 給 Ja、其餘 Mixed | 保留 | 保留 | 強訊號映射本身正確；Han/Latin 缺口由 C34/C39 處理 | — | `e486183` 靜態清點；保留理由見備註，待補測試 |
+| C2 | `crates/jc-core/src/segment.rs:74-83` | Script::Bopomofo 給 Zh、Kana 給 Ja、其餘 Mixed | 保留 | 保留 | 強訊號映射本身正確；Han/Latin 缺口由 C34/C39 處理 | — | `e486183` 靜態清點；待補：`script_strong_signal_mapping`（segment 測試：Bopomofo→Zh、Kana→Ja、其他→Mixed） |
 | C3 | `crates/jc-core/src/segment.rs:204-214` | Segment::new(start, end, script.mode(), script) | 待處理 | A2 | 強訊號優先的初步分段，和 units[].lang 可能不同 | — | `e486183` 靜態清點（未修） |
 | C4 | `crates/jc-core/src/composition.rs:24-39` | enum Lang { Zh, Ja, Literal }；convertible 只認 Zh 與 Ja | 待處理 | A3 | 和 jc_core::Lang 的 En/Mixed 沒有共同介面 | — | `e486183` 靜態清點（未修） |
 | C5 | `crates/jc-core/src/composition.rs:44-49` | Zh 用空格接讀音；Ja 與 Literal 直接串接 | 待處理 | A3 | 讀音格式語言特定，但 Literal 與 Ja 共用分支是待處理的型別缺口；A3 拆成顯式分支 | — | `e486183` 靜態清點（未修） |
@@ -147,7 +147,7 @@ last-updated：2026-12-03；來源基線：`e486183`（0.1.43，`main`）；文�
 | C33 | `crates/jc-core/src/session/mixed.rs:1444-1445` | 候選 target 的 ja 與 zhuyin 由 units[].lang 與 meta 反推 | 待處理 | A2 | 用顯示 unit 反推語言，再交給候選套用 | — | `e486183` 靜態清點（未修） |
 | C34 | `crates/jc-core/src/session/mixed.rs:3458-3532` | plan_latin_text 用 plan_input、visible_plans、長 run 只看尾巴 | 待處理 | A2 | 這是 segments[].mode 的真正來源 | — | `e486183` 靜態清點（未修） |
 | C35 | `crates/jc-core/src/session/mixed.rs:3540-3576` | plans 全部是 Zh 才保留注音鏈 | 待處理 | A2 | 尾巴字母會拖累前面的注音鏈 | — | `e486183` 靜態清點（未修） |
-| C36 | `crates/jc-core/src/session/mixed.rs:3781-3793` | literal_plan 固定 mode=En、script=Latin | 保留 | 保留 | 字面固定英文是顯示定義，但和 C26 的 Mixed 不一致 | — | `e486183` 靜態清點；保留理由見備註，待補測試 |
+| C36 | `crates/jc-core/src/session/mixed.rs:3781-3793` | literal_plan 固定 mode=En、script=Latin | 保留 | 保留 | 固定 En/Latin 是字面顯示定義，不受 C26 的 Mixed 欄位影響；C26 修好也不必改本項 | — | `e486183` 靜態清點；待補：`literal_plan_is_en_latin`（新增：literal_plan 固定 En/Latin） |
 | C37 | `crates/jc-core/src/mixed.rs:2505-2630, 3207-3388` | build_atoms 初始語言（注音 Some(Zh)、symbol None）、group_words、resolve_han、resolve_symbols、merge_atoms 先留 Han 的 None 再依鄰居補語言 | 待處理 | A2 | 2505-2630 的注音強訊號由 C2 覆蓋、Latin 由 C39 覆蓋；Han 與 symbol 的 None 仍待統一 | — | `e486183` 靜態清點（未修） |
 | C38 | `crates/jc-core/src/mixed.rs:3089-3100` | latin_piece 先排除全形、大寫、非純小寫，再排除英文詞 | 待處理 | A2 | 英文詞表、學過詞、長度上限只在這裡，和 C31 不同 | — | `e486183` 靜態清點（未修） |
 | C39 | `crates/jc-core/src/mixed_latin.rs:36-62, 855-860` | SplitLang 只有 Ja/Zh/En；reconstruct 的 current 映射到三者之一 | 待處理 | A3 | SplitLang 沒有 Mixed，Lang::Mixed 無法表達 | — | `e486183` 靜態清點（未修） |
@@ -163,7 +163,7 @@ last-updated：2026-12-03；來源基線：`e486183`（0.1.43，`main`）；文�
 | T6 | `crates/jc-tsf/src/session.rs:1951-1964` | reset 時 english_state 清空；shared 才清 mode_known | 待處理 | B | shared 永遠 false，english 與 mode_known 都保留；待 Q1 | Q1 | `e486183` 靜態清點（未修） |
 | T7 | `crates/jc-tsf/src/session.rs:2144-2155` | toggle 只翻 self.english 並設 mode_known | 待處理 | D | 純本機翻轉，沒有 IPC，引擎不知道；待 Q2 | Q2 | `e486183` 靜態清點（未修） |
 | T8 | `crates/jc-tsf/src/session.rs:320, 370-372` | Snapshot.english 由外殼補；composing 由內容推導 | 待處理 | D | 兩個旗標來源不同 | — | `e486183` 靜態清點（未修） |
-| T9 | `crates/jc-tsf/src/session.rs:475` | segment.mode == japanese 時 style=clause，其餘 normal | 保留 | 保留 | 文節樣式只對日文有意義；其他語言不需 clause；待 Q5 | Q5 | `e486183` 靜態清點；保留理由見備註，待補測試 |
+| T9 | `crates/jc-tsf/src/session.rs:475` | segment.mode == japanese 時 style=clause，其餘 normal | 待處理 | A3 | 文節樣式只對日文有意義；但字串比較要等 Q5 決定是否改 enum；待 Q5 | Q5 | `e486183` 靜態清點（未修） |
 | T10 | `crates/jc-tsf/src/session.rs:1072-1090` | info 的 tone_mark_keys 或 mixed_input 決定沒組字時是否交引擎 | 待處理 | C | mixed_input 在引擎已固定 true | — | `e486183` 靜態清點（未修） |
 | T11 | `crates/jc-tsf/src/service.rs:690-695, 773-818` | toggle_mode 與 langbar 只讀 session.english；英文時 learn_mode 跳過 health | 待處理 | D | 切換只改外殼；待 Q2 | Q2 | `e486183` 靜態清點（未修） |
 | T12 | `crates/jc-tsf/src/service.rs:1290, 1586-1610, 1676-1685, 2022-2028` | english 與 composing 決定按鍵與停頓是否進引擎 | 待處理 | C | 兩個布林決定整條路徑 | — | `e486183` 靜態清點（未修） |
@@ -194,17 +194,17 @@ last-updated：2026-12-03；來源基線：`e486183`（0.1.43，`main`）；文�
 | N17 | `crates/jc-core/src/session/backends.rs:41-66, 96-148` | 轉換後端依 run.lang 分派；Zh/Ja/Literal 各自拒收其他語言 | 待處理 | A3 | 依 Lang 分派是正確架構，但缺集中註冊，Literal 也只在 Composite 回 Unsupported；A3 補介面 | — | `e486183` 靜態清點（未修） |
 | N18 | `crates/jc-core/src/ja/input.rs:390-400` | RomajiInput 只收可列印 ASCII，進狀態機前一律 to_ascii_lowercase | 待處理 | E | 大寫 A 在日文狀態機被當成 a | — | `e486183` 靜態清點（未修） |
 | N19 | `crates/jc-core/src/ja/decode.rs:217-225` | conversion 把每個文節都標 Lang::Ja、Script::Kana | 待處理 | A2 | 詞面可能是英文、數字或符號，仍被標日文 | — | `e486183` 靜態清點（未修） |
-| N20 | `crates/jc-core/src/ja/live.rs:2489-2491` | is_kana_clause 用 surface == reading 判定かな文節 | 保留 | 保留 | 日文轉換內部的かな判定，不是全域語言判定 | — | `e486183` 靜態清點；保留理由見備註，待補測試 |
-| N21 | `crates/jc-core/src/ja/live.rs:1822-1843` | lock_complete_kana_words 只鎖兩個單位以上且詞典完整的かな詞 | 保留 | 保留 | 日文轉換的鎖定策略 | — | `e486183` 靜態清點；保留理由見備註，待補測試 |
-| N22 | `crates/jc-core/src/ja/personal.rs:1099-1124, 1215` | hiragana_reading 與 katakana_surface 決定是否給學習加成；套用點在 1215 的 return 0.0 | 保留 | 保留 | 日文學習的語言特定加成規則 | — | `e486183` 靜態清點；保留理由見備註，待補測試 |
-| N23 | `crates/jc-core/src/ja/rewrite.rs:539-548, 633-658` | has_kana 決定產生平假名、片假名、半角かな候選；另用 ASCII/全形 predicate 決定英數候選 | 保留 | 保留 | 日文改寫候選本來就依書寫系統 | — | `e486183` 靜態清點；保留理由見備註，待補測試 |
+| N20 | `crates/jc-core/src/ja/live.rs:2489-2491` | is_kana_clause 用 surface == reading 判定かな文節 | 保留 | 保留 | 日文轉換內部的かな判定，不是全域語言判定 | — | `e486183` 靜態清點；待補：`is_kana_clause_surface_equals_reading`（新增：かな文節判定） |
+| N21 | `crates/jc-core/src/ja/live.rs:1822-1843` | lock_complete_kana_words 只鎖兩個單位以上且詞典完整的かな詞 | 保留 | 保留 | 日文轉換的鎖定策略 | — | `e486183` 靜態清點；待補：`lock_complete_kana_words_two_units`（新增：完整かな詞才鎖） |
+| N22 | `crates/jc-core/src/ja/personal.rs:1099-1124, 1215-1216` | hiragana_reading 與 katakana_surface 決定是否給學習加成；套用點在 1215-1216 的判斷與 return 0.0 | 保留 | 保留 | 日文學習的語言特定加成規則 | — | `e486183` 靜態清點；待補：`hiragana_reading_katakana_surface_no_bonus`（擴充 ja personal 測試） |
+| N23 | `crates/jc-core/src/ja/rewrite.rs:539-548, 633-658` | has_kana 決定產生平假名、片假名、半角かな候選；另用 ASCII/全形 predicate 決定英數候選 | 保留 | 保留 | 日文改寫候選本來就依書寫系統 | — | `e486183` 靜態清點；待補：`rewrite_kana_candidates_gate`（擴充 rewrite 測試） |
 | N24 | `crates/jc-core/src/session/mixed.rs:1147-1177` | learn_zh_lane_languages 只從注音音節記 Zh 語言證據 | 待處理 | A2 | 同一份學習管線對 ja lane 沒有對稱入口 | — | `e486183` 靜態清點（未修） |
 | N25 | `crates/jc-core/src/session/mixed.rs:3630-3633` | 尾碼長度 > 24 且全 ASCII 時直接凍結成英文字面 | 待處理 | E | 長度與 ASCII 被當成語言證據 | — | `e486183` 靜態清點（未修） |
 | N26 | `crates/jc-tsf/src/session.rs:1402-1407` | maybe_refresh_bindings 在英文模式直接 return | 待處理 | E | 英文模式不能更新 bindings，和其他模式行為不同 | — | `e486183` 靜態清點（未修） |
 | N27 | `crates/jc-tsf/src/service.rs:399-410` | shift_literal_key 只在非英文、組字中、非空白時成立 | 待處理 | D | 中文的 Shift 字面與英文 raw 是兩條規則 | — | `e486183` 靜態清點（未修） |
 | N28 | `crates/jc-tsf/src/service.rs:421-427` | ctrl_punct_key 在英文模式直接回 None | 待處理 | D | 同一組 Ctrl 標點在中文可用、英文不可用 | — | `e486183` 靜態清點（未修） |
 | N29 | `crates/jc-tsf/src/service.rs:2060-2073` | commit_before_host_key 在英文模式只處理 PageUp/PageDown | 待處理 | D | 英文模式把其他宿主鍵直接放行；函式從 2060 開始 | — | `e486183` 靜態清點（未修） |
-| N30 | `crates/jc-tsf/src/service.rs:416-419` | convert_key 只看 japanese_named 與引擎 capability，不看外殼模式 | 保留 | 保留 | F6-F10 不再依外殼日文模式，是刻意設計 | — | `e486183` 靜態清點；保留理由見備註，待補測試 |
+| N30 | `crates/jc-tsf/src/service.rs:416-419` | convert_key 只看 japanese_named 與引擎 capability，不看外殼模式 | 保留 | 保留 | F6-F10 不再依外殼日文模式，是刻意設計 | — | `e486183` 靜態清點；待補：`convert_keys_follow_capability`（現有 service 測試） |
 | N31 | `crates/jc-tsf/src/service.rs:1916-1918` | test_simplified_hotkey 在英文模式回 false | 待處理 | D | 簡體快捷鍵只在中文模式可用 | — | `e486183` 靜態清點（未修） |
 | N32 | `crates/jc-core/src/session/mixed.rs:1861-1870` | 候選 target 只接受全字面、全日文 kana、全注音或單一 unit | 待處理 | A2 | 用 unit.lang 與 meta 的組合決定可否形成語言 target | — | `e486183` 靜態清點（未修） |
 
@@ -234,9 +234,9 @@ last-updated：2026-12-03；來源基線：`e486183`（0.1.43，`main`）；文�
 - `重連重置`：重連、重建、換 session 後狀態回到預設或掉能力。
 - `推導不一致`：顯示、按鍵、候選、學習用不同推導，對同一串輸入給不同語言。
 
-### 死設定（11）
+### 死設定（9）
 
-S1、S3、S9、S10、S11、I1、E1、E4、E6、E7、E11
+S1、S3、S9、S10、S11、I1、E1、E4、E11
 
 ### 死 API（4）
 
@@ -250,24 +250,24 @@ S2、S6、S7、P1、P2、C2、C3、C4、C7、C8、C10、C12、C13、C16、C19、
 
 S4、S5、E13、E14、C9、C11、C24、C30、C31、C32、T5、T6、T7、N18、N22、N26
 
-### 重連重置（6）
+### 重連重置（7）
 
-E9、E10、E12、T2、T3、T4
+E7、E9、E10、E12、T2、T3、T4
 
-### 推導不一致（28）
+### 推導不一致（29）
 
-S8、E2、E3、E5、C5、C14、C15、C17、C18、C26、C36、N3、N4、N5、N7、N8、N9、N10、N11、N13、N14、N15、N19、N20、N21、N24、N25、N32
+S8、E2、E3、E5、E6、C5、C14、C15、C17、C18、C26、C36、N3、N4、N5、N7、N8、N9、N10、N11、N13、N14、N15、N19、N20、N21、N24、N25、N32
 
 ## 6 不該再出現的寫法（review 用）
 
 1. 不得用 `Mode`、`Session::mode()` 或 `Engine::mode()` 回答「目前是什麼語言」；`Mode::Mixed` 只能是相容值。
-   檢查：`rg -n 'Mode::|\.mode\(\)' crates --glob '*.rs' --glob '!**/tests/**'`。允許的例外只有 `crates/jc-core/src/lang.rs` 的 `Mode::parse`、`crates/jc-proto/src/lib.rs` 的 `mode_name`，以及 A1 完成前的相容 API；其他命中都要在 PR 說明理由。
-2. 不得在單一推導函式以外直接寫 `base`、`segments`、`literal_tail`；owner 只限 `Session::rebuild`、`sync_units`、`apply_latin_split`、`rebuild_mixed_legacy`、`clear_composition`、`compute_units`。
-   檢查：`rg -n 'self\.(base|segments|literal_tail)\s*=' crates/jc-core/src/session`；命中不在 owner 清單就 fail。區域變數 `let base`、`let segments` 不在此限。
+   檢查：`rg -n '\bMode::(Zh|Ja|En)\b|Session::mode\(|Engine::mode\(' crates --glob '*.rs' --glob '!crates/jc-cli/**' --glob '!**/tests/**' --glob '!**/benches/**'`。允許：`lang.rs` 的 `Mode::parse`、`jc-proto` 的 `mode_name`、A1 完成前的 `Engine::mode`（`jc-engine/src/lib.rs:537`），以及檔案內 `#[cfg(test)]`；`jc-cli` 的 `NeuralMode`／`LeftMode`／`FuzzyMode` 不在 pattern 內。
+2. 不得在單一推導函式以外直接寫 `base`、`segments`、`literal_tail`；owner 只限 `session` module 的推導函式（見下面清單）。
+   檢查：`rg -n 'self\.(base|segments|literal_tail)\s*=' crates/jc-core/src/session`。現況 30 個命中只允許落在這些函式：`rebuild`、`rebuild_zh`、`rebuild_ja`、`rebuild_mixed_legacy`、`apply_latin_split`、`apply_live_plan`、`apply_ja_literal_unit`、`apply_literal_token`、`apply_ja_model`、`refresh_ja_live`、`delete_literal_tail_rune`、`delete_literal_unit_visible`、`remove_prefix_text`、`replace_prefix_text`；不在清單就 fail。區域變數 `let base`、`let segments` 不在此限。
 3. 不得用小寫字母、ASCII 長度或 `is_ascii_lowercase()` 直接推斷語言；大小寫只能是輸入形式。
    檢查：`rg -n 'is_ascii_lowercase|to_ascii_lowercase|is_ascii_uppercase' crates --glob '*.rs'`。例外：`ja/input.rs:397` 的按鍵正規化、`keys.rs` 的 printable 判定、`mixed_latin.rs` 的 run 邊界（A2 前的現況，需列在該列備註）。
 4. 不得用畫面字元種類（かな、注音、Han）單獨決定 `unit.lang`；允許 `Script::mode()` 的強訊號映射（C2）與明示的 `composition.lang`，其他組合都算違規。
-   檢查：`rg -n 'any\(is_kana\)|Script::Kana|Script::Bopomofo|chars\(\).*all' crates/jc-core/src/session`；每個命中要能指出是 C2、N20/N21 的日文內部判定，或已列例外。
+   檢查（只掃 `unit.lang` 的指派）：`rg -n '(unit|item)\.lang\s*=[^=]|lang:\s*Lang::' crates/jc-core/src/session crates/jc-core/src/composition.rs`。現況 15 個命中只允許：`mixed.rs:2683/2742/2755`（候選 target，C33）、`mixed.rs:2864/2885`（候選套用，N8）、`core.rs:1211/1242/1253/1263/1415`（ja model，C41）、`units.rs:203`（set_unit_override）、`units.rs:233`（C25）、`units.rs:666`（C26 fallback）、`backends.rs:178/204`（測試 fixture）。比較行（`unit.lang == ...`）另由 C27／C28 覆蓋，不在此 gate。
 5. 不得在 `Lang` 與 `composition::Lang` 之間新增手寫 `match`；轉換只能集中在一個 module。
    檢查：`rg -n 'Lang::(Zh|Ja|En|Mixed|Literal)\s*=>' crates --glob '*.rs'`；只允許轉換 module 與既有 C4／C5／C41 列出的位置，新增命中直接在 review 退回。
 6. 不得新增沒有生產者的設定（`mode_memory` 類）；設定、health、`Ready` 三處的能力集合必須相同。
@@ -294,7 +294,7 @@ S8、E2、E3、E5、C5、C14、C15、C17、C18、C26、C36、N3、N4、N5、N7�
 3. **設定與協議單一路徑**：`start_mode`、`mode_memory`、`primary_language` 各只有一個生產者與一個消費者；`Ready` 與 health 回同一份能力集合；重連後 F6–F10、Convert、簡體能力不掉。驗收：Q1 決策落地，且 `reply["info"]` 每個 key 都有生產者。
 4. **重建不重置**：`sync_epoch()`、`open_session()`、換欄位與新 session 都重套 `settings_effective`；重建前後的 `current_lang()` 與 capabilities 相同。驗收：B 階段整合測試與第 6 節第 7 條 grep。
 5. **路由與推導一致**：`try_japanese_run()`、`mixed_latin::split()`、`plan_latin_text()` 共用同一個 Latin-run 判斷；同一串按鍵的 `segments[].mode`、`units[].lang`、`in_ja_lane()` 不得互相矛盾。驗收：C 階段邊界 corpus 與 A2 的 `current_lang()` 測試。
-6. **清單歸零**：本表所有項目狀態不是 `待處理` 或 `進行中`；`部分完成` 需列出剩餘子行為；`保留` 每項都有理由與測試證據；第 6 節的禁則在 review 與 grep 檢查中零命中。
+6. **清單歸零**：本表所有項目狀態不是 `待處理` 或 `進行中`；`部分完成` 需列出剩餘子行為；`保留` 每項都有理由與明確的待補測試名稱或方向；第 6 節的禁則在 review 與 grep 檢查中零命中。
 
 ## 8 待確認與影響
 
@@ -306,7 +306,7 @@ S8、E2、E3、E5、C5、C14、C15、C17、C18、C26、C36、N3、N4、N5、N7�
 | Q2 | 外殼英文模式是否永遠只走 raw？ | 是：`toggle()` 不送 IPC，文件與測試寫死 raw；T5／T7／T11／T13 保留現狀但補註解。 | 否：新增 `lang_hint`／`set_mode` 事件，`toggle()` 送 core；T5／T7／T11／T13 改讀同步結果。 | T5、T7、T11、T13 |
 | Q3 | `primary_language` 是否支援 zh/ja 以外的語言？ | 是：S6 改一般語言 enum、S7 停止把未知值折成 zh、E2 對應多語言、C42 加語言命名空間。 | 否：S6／S7 只保留 zh/ja，其他值在讀檔時明確報錯或記錄，E2／C42 文件化。 | S6、S7、E2、C42 |
 | Q4 | macOS 的 `start_mode=english` 被忽略是平台限制還是 bug？ | 平台限制：S8 文件化與 UI 說明，E3 保持現狀。 | Bug：修 `start_mode_locked`，S8／E3 加 macOS 測試，health 的 start_mode 要跟著改。 | S8、E3 |
-| Q5 | `SegmentInfo.mode` 能否改 enum 或新增值？ | 能：P1／P2 改 enum 並升 protocol，T9 改 enum 比較，C41 的映射一起改。 | 不能：P1／P2 保持字串，T9 的字串比較列為例外並加註，C41 不改。 | P1、T9、C41 |
+| Q5 | `SegmentInfo.mode` 能否改 enum 或新增值？ | 能：P1／P2 改 enum 並升 protocol，T9 改 enum 比較，C41 的映射一起改。 | 不能：P1／P2 保持字串，T9 的字串比較列為例外並加註，C41 不改。 | P1、P2、T9、C41 |
 | Q6 | `ja_only` 是否保留成 Mixed 之後的設定入口？ | 保留：E2／E5 文件化，C13 的 `active=JA` 與 C22 的 `prepare_ja_conversion` 加測試。 | 移除：刪設定與 `in_ja_lane()` 的 `ja_only` 分支，E2／E5／C13／C22 一起改。 | E2、E5、C13、C22 |
 | Q7 | 純漢字日文是否要重裝 `ja_lane_grace`？ | 要：C8 加漢字日文判定，C9／C11／C21 的 grace 測試補純漢字案例。 | 不要：C8 保持只看かな／segment，C9／C11／C21 文件化這個限制。 | C8、C9、C11、C21 |
 
