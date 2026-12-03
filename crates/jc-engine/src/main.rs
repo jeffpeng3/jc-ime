@@ -297,7 +297,7 @@ macro_rules! option_table {
         }
 
         enum ParsedOptions {
-            Options(Options),
+            Options(Box<Options>),
             Help,
             Version,
         }
@@ -321,7 +321,7 @@ macro_rules! option_table {
                     }
                     index += 1;
                 }
-                Ok(ParsedOptions::Options(options))
+                Ok(ParsedOptions::Options(Box::new(options)))
             }
         }
 
@@ -937,7 +937,7 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
     let options = match Options::parse(args)? {
         ParsedOptions::Help => return Ok(Parsed::Help),
         ParsedOptions::Version => return Ok(Parsed::Version),
-        ParsedOptions::Options(options) => options,
+        ParsedOptions::Options(options) => *options,
     };
 
     if options.stop && options.verify_running {
