@@ -27,7 +27,7 @@ fn spawn_live_off(root: &std::path::Path) -> Child {
     let settings = dir.join("settings.json");
     std::fs::write(
         &settings,
-        r#"{"schema":2,"primary_language":"ja","ja_input_method":"romaji","ja_conversion":"sentence"}"#,
+        r#"{"schema":2,"primary_language":"ja","ja_conversion":"sentence"}"#,
     )
     .expect("寫入暫存設定");
     let printed = Command::new(env!("CARGO_BIN_EXE_jc-engine"))

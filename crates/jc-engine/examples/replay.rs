@@ -173,7 +173,7 @@ fn run() -> Result<()> {
     if env::var("JC_REPLAY_LIVE_OFF").is_ok_and(|value| value == "1") {
         fs::write(
             &settings,
-            r#"{"schema":2,"primary_language":"ja","ja_input_method":"romaji","ja_conversion":"sentence"}"#,
+            r#"{"schema":2,"primary_language":"ja","ja_conversion":"sentence"}"#,
         )
         .context("寫入 live 關閉設定")?;
     }

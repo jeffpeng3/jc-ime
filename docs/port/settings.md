@@ -52,7 +52,7 @@ TSF 在 `Ready` 取得 bindings，取得焦點時刷新，按鍵路徑最多每 
 | `primary_language` | 沒給 `--mode` 時選日文或混打 | 生效 |
 | `start_mode`、`toggle_key`、`left_shift`、`mixed_input` | 舊欄位；中英切換已固定為單按 Shift，中文一律混打 | 舊檔相容／忽略 |
 | `candidate_parallel` | 已退休；模糊音變體固定由常駐 worker pool 分擔，不提供開關 | 舊檔相容／忽略 |
-| `esc_clear`、`advance_after_select`、`mode_memory`、`simplified_hotkey` | 屬外殼行為，核心沒有對應欄位 | 外殼 |
+| `esc_clear`、`advance_after_select`、`simplified_hotkey` | 屬外殼行為，核心沒有對應欄位 | 外殼 |
 | `max_candidates` | 不是設定欄位；固定 `DEFAULT_MAX_CANDIDATES = 200` | 固定值 |
 
 ## 設定程式

@@ -1218,7 +1218,6 @@ pub struct Session {
     private: bool,
     vocab_keys: bool,
     mode_known: bool,
-    shared: bool,
     japanese_cap: bool,
     convert_keys_cap: bool,
     clause_display_cap: bool,
@@ -1284,7 +1283,6 @@ impl Session {
             private: false,
             vocab_keys: false,
             mode_known: false,
-            shared: false,
             japanese_cap: false,
             convert_keys_cap: false,
             clause_display_cap: false,
@@ -1491,7 +1489,6 @@ impl Session {
             return false;
         };
         self.mode_known = true;
-        self.shared = reply["info"]["mode_memory"] == "shared";
         self.learn_capabilities(&reply["info"]);
         let simplified = self.learn_simplified(&reply["info"]);
         let before = self.english;
@@ -1662,7 +1659,6 @@ impl Session {
         self.id = reply["session"].as_u64().filter(|id| *id != 0).unwrap_or(1);
         self.generation = self.client.generation();
         self.vocab_keys = reply["info"]["vocab_keys"] == "true";
-        self.shared = reply["info"]["mode_memory"] == "shared";
         self.learn_capabilities(&reply["info"]);
         self.learn_bindings(&reply);
         let _ = self.learn_simplified(&reply["info"]);
@@ -1952,9 +1948,6 @@ impl Session {
         self.log.clear();
         self.align_pending = false;
         self.english_state = Snapshot::default();
-        if self.shared {
-            self.mode_known = false;
-        }
         if self.id != 0 && self.generation == self.client.generation() {
             let _ = self
                 .client

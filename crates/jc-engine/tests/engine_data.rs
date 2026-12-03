@@ -308,11 +308,8 @@ fn japanese_live_preview_advances_on_every_key() {
     std::fs::create_dir_all(&settings_dir).expect("建立暫存設定目錄");
     let settings_path = settings_dir.join("settings.json");
     // 故意不寫 `ja_conversion`：舊設定檔也要預設逐字変換（live）。
-    std::fs::write(
-        &settings_path,
-        r#"{"schema":2,"primary_language":"ja","ja_input_method":"romaji"}"#,
-    )
-    .expect("寫入暫存設定");
+    std::fs::write(&settings_path, r#"{"schema":2,"primary_language":"ja"}"#)
+        .expect("寫入暫存設定");
 
     let root = root.into_os_string();
     let settings = settings_path.clone().into_os_string();
@@ -376,11 +373,8 @@ fn japanese_tab_enter_does_not_duplicate_prefix() {
         std::env::temp_dir().join(format!("jc-ja-dup-prefix-{}", std::process::id()));
     std::fs::create_dir_all(&settings_dir).expect("建立暫存設定目錄");
     let settings_path = settings_dir.join("settings.json");
-    std::fs::write(
-        &settings_path,
-        r#"{"schema":2,"primary_language":"ja","ja_input_method":"romaji"}"#,
-    )
-    .expect("寫入暫存設定");
+    std::fs::write(&settings_path, r#"{"schema":2,"primary_language":"ja"}"#)
+        .expect("寫入暫存設定");
 
     let root = root.into_os_string();
     let settings = settings_path.clone().into_os_string();

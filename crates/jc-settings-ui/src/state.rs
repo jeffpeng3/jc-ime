@@ -409,7 +409,7 @@ mod tests {
         for key in ["selection", "space_selects", "keybinds", "input_profile"] {
             assert!(members.contains_key(key), "第一次儲存缺少 {key}");
         }
-        assert!(members.len() >= 40, "第一次儲存只寫了部分欄位");
+        assert!(members.len() >= 38, "第一次儲存只寫了部分欄位");
         assert_eq!(json["keybinds"]["symbol_menu"], "ctrl+alt+;");
         assert_eq!(json["keybinds"]["emoji_palette"], "ctrl+alt+'");
     }

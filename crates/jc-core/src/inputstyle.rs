@@ -135,9 +135,6 @@ pub struct Behavior {
     /// 切換中英文的按鍵。
     #[serde(default)]
     pub toggle_key: String,
-    /// 模式記憶範圍。
-    #[serde(default)]
-    pub mode_memory: String,
     /// 啟動時的模式。
     #[serde(default)]
     pub start_mode: String,
@@ -208,7 +205,6 @@ pub fn get(id: &str) -> Option<Preset> {
 pub fn get_for_platform(id: &str, goos: &str) -> Option<Preset> {
     let mut behavior = Behavior {
         toggle_key: "right".to_string(),
-        mode_memory: "native".to_string(),
         start_mode: "zhuyin".to_string(),
         esc_clear: true,
         space_selects: false,
@@ -225,7 +221,6 @@ pub fn get_for_platform(id: &str, goos: &str) -> Option<Preset> {
     }
     if goos == "darwin" {
         behavior.toggle_key = "none".to_string();
-        behavior.mode_memory = "shared".to_string();
         behavior.candidate_cursor = "before".to_string();
     }
     let rules = Rules {

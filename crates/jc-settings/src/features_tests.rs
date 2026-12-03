@@ -6,9 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::settings::{
-    default_mode_memory, default_toggle_key, load, read, save, Settings, SettingsError,
-};
+use crate::settings::{default_toggle_key, load, read, save, Settings, SettingsError};
 use crate::{keep_toggle_key, ProfileAction};
 
 fn tmpdir(tag: &str) -> PathBuf {
@@ -109,9 +107,7 @@ fn test_choice_settings_defaults_and_persist() {
         ("emoji-shortcut", "equals", "off"),
         ("selection-keys", "1234567890", "asdfghjkl;"),
         ("toggle-key", "right", "left"),
-        ("mode-memory", "native", "shared"),
         ("start-mode", "zhuyin", "english"),
-        ("ja-input-method", "romaji", "kana"),
         ("ja-ambiguous", "both", "kana"),
         ("model-mode", "auto", "none"),
         ("primary-language", "zh", "ja"),
@@ -138,8 +134,6 @@ fn test_platform_defaults() {
     assert_eq!(default_toggle_key("windows"), "both");
     assert_eq!(default_toggle_key("darwin"), "none");
     assert_eq!(default_toggle_key("linux"), "right");
-    assert_eq!(default_mode_memory("darwin"), "shared");
-    assert_eq!(default_mode_memory("linux"), "native");
 
     let linux = Settings::default_for_platform("linux");
     assert_eq!(linux.candidate_cursor, "after");
@@ -150,7 +144,6 @@ fn test_platform_defaults() {
     let mac = Settings::default_for_platform("darwin");
     assert_eq!(mac.toggle_key, "none");
     assert_eq!(mac.candidate_cursor, "before");
-    assert_eq!(mac.mode_memory, "shared");
 }
 
 #[test]
@@ -311,8 +304,7 @@ fn test_left_shift_unknown_value_retained() {
 
 #[test]
 fn test_start_mode_default_and_compat() {
-    let mut settings =
-        Settings::from_json_for(br#"{"mode_memory":"native"}"#, "linux").expect("解析");
+    let mut settings = Settings::from_json_for(br#"{"punctuation":false}"#, "linux").expect("解析");
     assert_eq!(settings.start_mode, crate::START_ZHUYIN);
     assert!(!settings.starts_english("linux"));
 
@@ -413,7 +405,6 @@ fn test_language_migration_and_projection() {
     assert_eq!(settings.primary_language, crate::LANGUAGE_ZH);
     assert_eq!(settings.language(), crate::LANGUAGE_ZH);
     assert!(!settings.japanese());
-    assert_eq!(settings.ja_input_method, crate::JA_INPUT_ROMAJI);
     assert!(settings.ja_live_conversion, "日文預設逐字変換");
     assert_eq!(settings.ja_conversion, crate::JA_CONVERSION_LIVE);
     assert!(settings.ja_symbols && settings.ja_learning && settings.ja_model);
@@ -431,7 +422,6 @@ fn test_language_migration_and_projection() {
     assert_eq!(settings.primary_language, crate::LANGUAGE_JA);
     assert_eq!(settings.language(), crate::LANGUAGE_JA);
     assert!(settings.japanese());
-    assert_eq!(settings.ja_input_method, crate::JA_INPUT_ROMAJI);
     assert_eq!(settings.selection, crate::STATISTICAL);
     assert!(settings.punctuation);
     save(&path, &settings).expect("存檔");
@@ -442,7 +432,6 @@ fn test_language_migration_and_projection() {
     );
     for want in [
         "\"primary_language\": \"ja\"",
-        "\"ja_input_method\": \"romaji\"",
         "\"ja_model\": true",
         "\"schema\": 3",
     ] {
@@ -490,14 +479,45 @@ fn test_unknown_legacy_language_value_falls_back_and_is_removed() {
     assert!(report.error.is_none(), "{:?}", report.error);
     let settings = report.settings;
     assert_eq!(settings.primary_language, crate::LANGUAGE_ZH);
-    assert_eq!(settings.ja_input_method, crate::JA_INPUT_ROMAJI);
     assert!(!report.notes.is_empty());
     save(&path, &settings).expect("存檔");
     let text = read_text(&path);
     assert!(!text.contains("\"language\":"), "{text}");
     assert!(!text.contains("language_memory"), "{text}");
-    assert!(text.contains("\"ja_input_method\": \"t9\""), "{text}");
+    assert!(!text.contains("ja_input_method"), "{text}");
     assert!(text.contains("\"future\": true"), "{text}");
+}
+
+#[test]
+fn test_mode_memory_and_ja_input_method_are_ignored() {
+    let dir = tmpdir("retired-input-settings");
+    let path = dir.join("settings.json");
+    write_settings(
+        &path,
+        r#"{"schema":3,"punctuation":true,"mode_memory":"shared","ja_input_method":"kana","future":true}"#,
+    );
+    let report = read(&path, "linux");
+    assert!(report.error.is_none(), "{:?}", report.error);
+    assert!(!report.read_only);
+    assert!(report.settings.punctuation, "其他值要保留");
+    assert!(
+        !report
+            .notes
+            .iter()
+            .any(|note| note.contains("mode_memory") || note.contains("ja_input_method")),
+        "退休欄位不該產生警示：{:?}",
+        report.notes
+    );
+    assert_eq!(report.settings.value("mode-memory"), None);
+    assert_eq!(report.settings.value("ja-input-method"), None);
+
+    save(&path, &report.settings).expect("存檔");
+    let text = read_text(&path);
+    assert!(!text.contains("mode_memory"), "退休欄位不寫回：{text}");
+    assert!(!text.contains("ja_input_method"), "退休欄位不寫回：{text}");
+    assert!(text.contains("\"punctuation\": true"), "{text}");
+    assert!(text.contains("\"future\": true"), "{text}");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -507,7 +527,6 @@ fn test_ja_settings_round_trip() {
     let mut settings = Settings::default();
     for (key, value) in [
         ("primary-language", "ja"),
-        ("ja-input-method", "kana"),
         ("ja-live-conversion", "on"),
         ("ja-symbols", "off"),
         ("ja-learning", "off"),
@@ -522,7 +541,6 @@ fn test_ja_settings_round_trip() {
     let (back, error) = load(&path, "linux");
     assert!(error.is_none(), "{error:?}");
     assert_eq!(back, settings);
-    assert_eq!(back.ja_input_method, crate::JA_INPUT_KANA);
     assert_eq!(back.value("primary-language").as_deref(), Some("ja"));
     assert_eq!(back.value("language").as_deref(), Some("ja"), "舊鍵是別名");
 }

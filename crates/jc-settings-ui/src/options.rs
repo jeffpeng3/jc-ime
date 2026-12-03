@@ -83,7 +83,8 @@ pub const ZH: [Opt; 2] = [
 /// 日文分頁。
 ///
 /// `ja-model`、`ja-rerank`、`ja-input-method` 與 `ja-ambiguous` 已從 UI 移除：
-/// 引擎不讀這些值或已標棄用。JSON 欄位保留給舊檔相容，只是不再顯示。
+/// 引擎不讀這些值或已標棄用。`ja-input-method` 的舊 JSON 欄位由
+/// `jc-settings` 的退休鍵清單忽略，不再寫回；其餘欄位保留給舊檔相容。
 pub const JA: [Opt; 3] = [
     Opt {
         key: "ja-neural-mode",

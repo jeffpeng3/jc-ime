@@ -59,11 +59,6 @@ pub const VARIANT_SIMPLIFIED: &str = "simplified";
 /// 日文新字體。
 pub const VARIANT_SHINJITAI: &str = "shinjitai";
 
-/// 羅馬字（預設）。
-pub const JA_INPUT_ROMAJI: &str = "romaji";
-/// 直接かな。
-pub const JA_INPUT_KANA: &str = "kana";
-
 /// 日文逐字変換（預設）：長度／邊界／停頓觸發，統計優先，停頓後補正。
 pub const JA_CONVERSION_LIVE: &str = "live";
 /// 日文整句変換：打完才轉，行為與舊版相同。
@@ -112,11 +107,6 @@ pub const TOGGLE_LEFT: &str = "left";
 /// 不用 Shift 切換。
 pub const TOGGLE_NONE: &str = "none";
 
-/// 照平台原本的做法記住中英模式。
-pub const MODE_NATIVE: &str = "native";
-/// 全部共用同一個中英模式。
-pub const MODE_SHARED: &str = "shared";
-
 /// 開始時是注音模式。
 pub const START_ZHUYIN: &str = "zhuyin";
 /// 開始時是英文模式。
@@ -124,12 +114,13 @@ pub const START_ENGLISH: &str = "english";
 
 /// 已拿掉的設定檔欄位：讀檔時忽略，存檔時不寫回。
 ///
-/// `mixed_input`、`caps_lock_english`、`fuzzy`、`candidate_parallel` 與
-/// `keyboard_layout` 已從 JSON 契約移除。舊檔保留這些欄位時直接丟棄，不進
-/// `extra`、不產生警示、也不寫回。引擎對中文使用者一律用混打模式；Caps Lock
-/// 只改字面大小寫，不切換模式；模糊音固定四組全開，模糊音變體固定由常駐
-/// worker pool 分擔；注音鍵盤固定標準大千。
-const RETIRED_KEYS: [&str; 10] = [
+/// `mixed_input`、`caps_lock_english`、`fuzzy`、`candidate_parallel`、
+/// `keyboard_layout`、`mode_memory` 與 `ja_input_method` 已從 JSON 契約移除。
+/// 舊檔保留這些欄位時直接丟棄，不進 `extra`、不產生警示、也不寫回。引擎對
+/// 中文使用者一律用混打模式；Caps Lock 只改字面大小寫，不切換模式；模糊音
+/// 固定四組全開，模糊音變體固定由常駐 worker pool 分擔；注音鍵盤固定標準
+/// 大千；日文固定羅馬字輸入。
+const RETIRED_KEYS: [&str; 12] = [
     "preview_0_2",
     "language_memory",
     "language_hotkey",
@@ -140,6 +131,8 @@ const RETIRED_KEYS: [&str; 10] = [
     "candidate_parallel",
     "keyboard_layout",
     "candidate_enter",
+    "mode_memory",
+    "ja_input_method",
 ];
 
 /// 讀取結果的檔案狀態。
@@ -282,8 +275,6 @@ pub struct Settings {
     pub left_shift: bool,
     /// 中英切換鍵；已固定為左右 Shift 單按切換，欄位保留給舊檔相容。
     pub toggle_key: String,
-    /// 切換視窗後的中英模式；全系統無讀者，欄位保留給舊檔相容。
-    pub mode_memory: String,
     /// 開始時的中英模式；引擎固定用主要語言，欄位保留給舊檔相容。
     pub start_mode: String,
     /// Esc 清除；核心無條件清組字，欄位保留給舊檔相容。
@@ -319,8 +310,6 @@ pub struct Settings {
     pub zhuyin_error_hint: bool,
     /// 不打聲調也能選字。
     pub toneless: bool,
-    /// 日文輸入方式；引擎只實作羅馬字，欄位保留給舊檔相容。
-    pub ja_input_method: String,
     /// 日英同形優先順序；引擎固定並列，欄位保留給舊檔相容。
     pub ja_ambiguous: String,
     /// 日文変換方式：`live`（預設，逐字変換）或 `sentence`（整句変換）。
@@ -404,7 +393,7 @@ const BOOL_FIELDS: [(&str, BoolSetter); 21] = [
     ("allow_placeholders", |s, v| s.allow_placeholders = v),
 ];
 
-const STRING_FIELDS: [(&str, StringSetter, &[&str]); 14] = [
+const STRING_FIELDS: [(&str, StringSetter, &[&str]); 12] = [
     (
         "candidate_cursor",
         |s, v| s.candidate_cursor = v.to_string(),
@@ -431,19 +420,9 @@ const STRING_FIELDS: [(&str, StringSetter, &[&str]); 14] = [
         &[TOGGLE_RIGHT, TOGGLE_BOTH, TOGGLE_LEFT, TOGGLE_NONE],
     ),
     (
-        "mode_memory",
-        |s, v| s.mode_memory = v.to_string(),
-        &[MODE_NATIVE, MODE_SHARED],
-    ),
-    (
         "start_mode",
         |s, v| s.start_mode = v.to_string(),
         &[START_ZHUYIN, START_ENGLISH],
-    ),
-    (
-        "ja_input_method",
-        |s, v| s.ja_input_method = v.to_string(),
-        &[JA_INPUT_ROMAJI, JA_INPUT_KANA],
     ),
     (
         "ja_ambiguous",
@@ -491,15 +470,6 @@ pub fn default_toggle_key(goos: &str) -> &'static str {
     }
 }
 
-/// 平台預設的中英模式記憶方式。
-pub fn default_mode_memory(goos: &str) -> &'static str {
-    if goos == "darwin" {
-        MODE_SHARED
-    } else {
-        MODE_NATIVE
-    }
-}
-
 /// 平台預設的修改字詞位置。
 pub fn default_candidate_cursor(goos: &str) -> &'static str {
     if goos == "darwin" {
@@ -520,7 +490,6 @@ impl Settings {
             english_autocomplete: true,
             left_shift: false,
             toggle_key: default_toggle_key(goos).to_string(),
-            mode_memory: default_mode_memory(goos).to_string(),
             start_mode: START_ZHUYIN.to_string(),
             esc_clear: true,
             space_selects: false,
@@ -538,7 +507,6 @@ impl Settings {
             cjk_latin_space: false,
             zhuyin_error_hint: true,
             toneless: false,
-            ja_input_method: JA_INPUT_ROMAJI.to_string(),
             ja_ambiguous: JA_AMBIGUOUS_BOTH.to_string(),
             ja_conversion: JA_CONVERSION_LIVE.to_string(),
             ja_live_conversion: true,
@@ -936,7 +904,7 @@ impl Settings {
 }
 
 /// 存檔時的固定欄位順序。
-const SAVE_ORDER: [&str; 38] = [
+const SAVE_ORDER: [&str; 36] = [
     "selection",
     "punctuation",
     "document_context",
@@ -951,7 +919,6 @@ const SAVE_ORDER: [&str; 38] = [
     "emoji_equals_first",
     "selection_keys",
     "toggle_key",
-    "mode_memory",
     "start_mode",
     "output_variant",
     "simplified_hotkey",
@@ -961,7 +928,6 @@ const SAVE_ORDER: [&str; 38] = [
     "cjk_latin_space",
     "zhuyin_error_hint",
     "toneless",
-    "ja_input_method",
     "ja_ambiguous",
     "ja_conversion",
     "ja_live_conversion",
@@ -1078,7 +1044,6 @@ impl Serialize for Settings {
             text(&self.selection_keys),
         )?;
         put_known(&mut map, &mut kept, "toggle_key", text(&self.toggle_key))?;
-        put_known(&mut map, &mut kept, "mode_memory", text(&self.mode_memory))?;
         put_known(&mut map, &mut kept, "start_mode", text(&self.start_mode))?;
         put_known(
             &mut map,
@@ -1123,12 +1088,6 @@ impl Serialize for Settings {
             Value::Bool(self.zhuyin_error_hint),
         )?;
         put_known(&mut map, &mut kept, "toneless", Value::Bool(self.toneless))?;
-        put_known(
-            &mut map,
-            &mut kept,
-            "ja_input_method",
-            text(&self.ja_input_method),
-        )?;
         put_known(
             &mut map,
             &mut kept,
@@ -1537,9 +1496,6 @@ pub(crate) fn specs() -> Vec<Spec> {
         spec("start-mode", &[START_ZHUYIN, START_ENGLISH], |s| {
             s.start_mode.clone()
         }),
-        spec("mode-memory", &[MODE_NATIVE, MODE_SHARED], |s| {
-            s.mode_memory.clone()
-        }),
         spec("esc-clear", &["on", "off"], |s| on_off(s.esc_clear)),
         spec("space-selects", &["on", "off"], |s| on_off(s.space_selects)),
         spec("candidate-cursor", &["before", "after"], |s| {
@@ -1604,9 +1560,6 @@ pub(crate) fn specs() -> Vec<Spec> {
 
 pub(crate) fn language_specs() -> Vec<Spec> {
     vec![
-        spec("ja-input-method", &[JA_INPUT_ROMAJI, JA_INPUT_KANA], |s| {
-            s.ja_input_method.clone()
-        }),
         spec(
             "ja-ambiguous",
             &[JA_AMBIGUOUS_BOTH, JA_AMBIGUOUS_ENGLISH, JA_AMBIGUOUS_KANA],
@@ -1823,10 +1776,6 @@ impl Settings {
                 self.forget("toggle_key");
                 self.forget("left_shift");
             }
-            "mode-memory" => {
-                self.mode_memory = value.to_string();
-                self.forget("mode_memory");
-            }
             "start-mode" => {
                 self.start_mode = value.to_string();
                 self.forget("start_mode");
@@ -1886,10 +1835,6 @@ impl Settings {
                 self.primary_language = value.to_string();
                 self.forget("primary_language");
                 self.forget("language");
-            }
-            "ja-input-method" => {
-                self.ja_input_method = value.to_string();
-                self.forget("ja_input_method");
             }
             "ja-ambiguous" => {
                 self.ja_ambiguous = value.to_string();

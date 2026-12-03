@@ -802,7 +802,6 @@ fn test_profiles_migration_and_complete_round_trip() {
             .unwrap_or_else(|err| panic!("{id}: {err}"));
         assert!(settings.active_profile("linux").builtin, "{id}");
         assert!(settings.punctuation, "{id}");
-        assert_eq!(settings.mode_memory, "shared", "{id}");
         assert!(
             settings.set("toggle-key", "right", "linux").is_err(),
             "{id}：內建風格不應可改"
@@ -826,6 +825,10 @@ fn test_profiles_migration_and_complete_round_trip() {
     assert!(
         !read_text(&path).contains("keyboard_layout"),
         "退休的 keyboard_layout 不寫回"
+    );
+    assert!(
+        !read_text(&path).contains("mode_memory"),
+        "退休的 mode_memory 不寫回"
     );
     let _ = fs::remove_dir_all(&dir);
 }
