@@ -259,11 +259,9 @@ pub struct Segment {
     pub style: String,
 }
 
-/// 開啟中的符號／表情選單：種類、標題與分頁列。
+/// 開啟中的符號／表情選單：標題與分頁列。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuState {
-    /// `symbols` 或 `emoji`。
-    pub kind: String,
     /// 分頁列上方的標題；可空。
     pub title: String,
     /// 分頁名稱，順序即顯示順序。
@@ -304,8 +302,6 @@ pub struct Snapshot {
     pub rows: usize,
     /// 候選窗一列幾項；舊引擎沒有時預設單欄。
     pub columns: usize,
-    /// jc 尚無對應；空字串。
-    pub candidate_title: String,
     /// jc 尚無對應；0。
     pub page: i64,
     /// jc 尚無對應；0。
@@ -320,52 +316,16 @@ pub struct Snapshot {
     pub english: bool,
     /// 目前組字是否走日文 lane；重連重建時要沿用，不能退回注音。
     pub japanese: bool,
-    /// jc 尚無對應；false。
-    pub full_width: bool,
     /// 由 session 的 generation 變化計算，不來自 jc。
     pub reconnected: bool,
-    /// jc 尚無對應；空陣列。
-    pub notices: Vec<String>,
-    /// jc 尚無對應；空字串。
-    pub reading_hint: String,
-    /// jc 尚無對應；false。
-    pub output_simplified: bool,
-    /// jc 尚無對應；false。
-    pub bell: bool,
-    /// jc 尚無對應；false。
-    pub converting: bool,
-    /// jc 尚無對應；0。
-    pub clause_index: i64,
-    /// jc 尚無對應；0。
-    pub clause_count: i64,
     /// jc `State::menu`：開啟中的符號／表情選單；沒有開選單時為 `None`。
     pub menu: Option<MenuState>,
 }
 
 impl Snapshot {
-    /// 要顯示的提示：多則時以「；」串成一行。
-    pub fn notice(&self) -> String {
-        self.notices.join("；")
-    }
-
     /// 組字區的文字。
     pub fn text(&self) -> String {
         self.preedit.iter().map(|s| s.text.as_str()).collect()
-    }
-
-    /// 字寬是每個 session 的狀態；這些字元在半形可直接交給宿主。
-    pub fn full_width_extra_key(&self, key: &str) -> bool {
-        self.full_width
-            && key.len() == 1
-            && (key.as_bytes()[0].is_ascii_uppercase() || " \\'\"<>?".contains(key))
-    }
-
-    /// 全形時沒在組字的數字鍵盤一律打成全形字元。
-    pub fn full_width_keypad(&self, key: &str) -> bool {
-        self.full_width
-            && key
-                .strip_prefix("KP")
-                .is_some_and(|c| c.len() == 1 && c.as_bytes()[0].is_ascii_graphic())
     }
 
     /// 是否正在組字。
@@ -384,30 +344,6 @@ impl Snapshot {
     /// 符號／表情選單是否開著。
     pub fn menu_open(&self) -> bool {
         self.menu.is_some()
-    }
-
-    /// 組字區是否仍在標示要加入詞庫的範圍。
-    pub fn marking(&self) -> bool {
-        self.preedit.iter().any(|s| s.style == "marked")
-    }
-
-    /// 日文變換中目前文節的說明。
-    pub fn clause_title(&self) -> String {
-        if self.clause_count <= 0 {
-            return String::new();
-        }
-        let index = (self.clause_index.max(0) + 1).min(self.clause_count);
-        format!("文節 {index}/{}", self.clause_count)
-    }
-
-    /// 候選窗的標題。
-    pub fn candidate_title(&self) -> String {
-        let clause = self.clause_title();
-        match (self.candidate_title.is_empty(), clause.is_empty()) {
-            (true, _) => clause,
-            (false, true) => self.candidate_title.clone(),
-            (false, false) => format!("{}　{clause}", self.candidate_title),
-        }
     }
 }
 
@@ -543,7 +479,6 @@ pub fn state_to_snapshot_value(response: &Response) -> Value {
         },
         "navigating": navigating,
         "menu": menu.as_ref().map(|menu| json!({
-            "kind": menu.kind,
             "title": menu.title,
             "tabs": menu.tabs,
             "tab": menu.tab,
@@ -1095,10 +1030,7 @@ fn idle_tone_keys(info: &Value) -> bool {
 }
 
 /// 沒在組字時這個鍵要不要交給引擎。
-fn idle_key_from(info: &Value, key: &str, full_width: bool) -> bool {
-    if let Some(keys) = info["idle_keys_full_width"].as_str().filter(|_| full_width) {
-        return key.chars().count() == 1 && keys.contains(key);
-    }
+fn idle_key_from(info: &Value, key: &str) -> bool {
     if let Some(keys) = info["idle_keys"].as_str() {
         return key.chars().count() == 1 && keys.contains(key);
     }
@@ -1131,22 +1063,7 @@ fn parse(reply: &Value) -> Snapshot {
     s.handled = j["handled"].as_bool().unwrap_or(false);
     s.commit = j["commit"].as_str().unwrap_or("").to_string();
     s.suggestion = j["suggestion"].as_str().unwrap_or("").to_string();
-    s.converting = j["converting"].as_bool().unwrap_or(false);
-    s.clause_index = j["clause_index"].as_i64().unwrap_or(0);
-    s.clause_count = j["clause_count"].as_i64().unwrap_or(0);
-    s.full_width = j["full_width"].as_bool().unwrap_or(false);
     s.japanese = j["japanese"].as_bool().unwrap_or(false);
-    s.reading_hint = j["reading_hint"]["text"].as_str().unwrap_or("").to_string();
-    s.output_simplified = j["output_simplified"].as_bool().unwrap_or(false);
-    s.bell = j["bell"].as_bool().unwrap_or(false);
-    if let Some(notices) = j["notices"].as_array() {
-        s.notices = notices
-            .iter()
-            .filter_map(|n| n.as_str())
-            .filter(|n| !n.is_empty())
-            .map(str::to_string)
-            .collect();
-    }
     if let Some(p) = j["preedit"].as_array() {
         for g in p {
             s.preedit.push(Segment {
@@ -1161,7 +1078,6 @@ fn parse(reply: &Value) -> Snapshot {
     s.navigating = j["navigating"].as_bool().unwrap_or(false);
     if let Some(menu) = j.get("menu").filter(|menu| !menu.is_null()) {
         s.menu = Some(MenuState {
-            kind: menu["kind"].as_str().unwrap_or("").to_string(),
             title: menu["title"].as_str().unwrap_or("").to_string(),
             tabs: menu["tabs"]
                 .as_array()
@@ -1187,7 +1103,6 @@ fn parse(reply: &Value) -> Snapshot {
                 jc_proto::candidate_layout::MAX_COLUMNS,
             ),
         };
-        s.candidate_title = c["title"].as_str().unwrap_or("").to_string();
         s.candidate_start = c["start"].as_u64().unwrap_or(0) as usize;
         s.candidate_length = c["length"].as_u64().unwrap_or(0) as usize;
         s.highlight = c["highlight"].as_i64().unwrap_or(0);
@@ -1648,7 +1563,6 @@ impl Session {
             && self.client.connected()
             && self.idle_generation == self.client.generation()
             && self.client.alive();
-        let full_width = self.english_state.full_width;
         if !fresh {
             match self
                 .client
@@ -1660,18 +1574,12 @@ impl Session {
                     self.idle_info = Some(reply["info"].clone());
                     self.idle_generation = self.client.generation();
                 }
-                None => {
-                    return idle_key_from(
-                        self.idle_info.as_ref().unwrap_or(&Value::Null),
-                        key,
-                        full_width,
-                    )
-                }
+                None => return idle_key_from(self.idle_info.as_ref().unwrap_or(&Value::Null), key),
             }
         }
         self.idle_info
             .as_ref()
-            .is_some_and(|info| idle_key_from(info, key, full_width))
+            .is_some_and(|info| idle_key_from(info, key))
     }
 
     /// 是否已從引擎學到中英模式（debug log 用，只有 Windows 的 service 會讀）。
@@ -1926,15 +1834,13 @@ impl Session {
 
     /// 最後一次成功組字快照；沒有組字時回預設值。
     ///
-    /// `commit`、提示與 bell 都是一次性事件，重放時要清掉，避免同一次提交
-    /// 被送進文件兩次。`ok` 設為 true 讓外殼照常套用（內容等於目前畫面）。
+    /// `commit` 是一次性事件，重放時要清掉，避免同一次提交被送進文件兩次。
+    /// `ok` 設為 true 讓外殼照常套用（內容等於目前畫面）。
     fn kept_snapshot(&self, handled: bool) -> Snapshot {
         let mut kept = self.english_state.clone();
         kept.ok = true;
         kept.handled = handled;
         kept.commit.clear();
-        kept.notices.clear();
-        kept.bell = false;
         kept.reconnected = false;
         kept
     }
@@ -2108,7 +2014,6 @@ impl Session {
         // 引擎的片段模式只描述組字語言，不是外殼的中英模式。外殼模式
         // 一律由自己保存；片段語言留在 `preedit` 樣式與 suggestion 來源。
         s.english = want_english;
-        s.output_simplified = self.simplified;
         if kind == "output_simplified" {
             s.handled = true;
         }
@@ -2121,7 +2026,6 @@ impl Session {
         }
         self.english = s.english;
         if self.simplified_live {
-            self.simplified = s.output_simplified;
             self.simplified_at = Some(Instant::now());
         }
         self.mode_known = true;
@@ -2344,8 +2248,6 @@ impl Session {
         snapshot.english = self.english;
         // 上一次快照可能帶著已送出的 commit；切換模式不能再送一次。
         snapshot.commit.clear();
-        snapshot.notices.clear();
-        snapshot.bell = false;
         snapshot
     }
 }
@@ -2369,25 +2271,6 @@ impl Drop for Session {
 #[cfg(test)]
 mod parse_tests {
     use super::*;
-
-    #[test]
-    fn chinese_full_width_preflight_covers_literal_keys_without_claiming_tones() {
-        let snap = parse(&json!({"snapshot":{"mode":"zhuyin","full_width":true}}));
-        for key in ["A", "Z", " ", "'", "\"", "\\", "<", ">", "?"] {
-            assert!(snap.full_width_extra_key(key), "{key}");
-        }
-        for key in ["3", "a", "Tab", "ShiftSpace"] {
-            assert!(!snap.full_width_extra_key(key), "{key}");
-        }
-        assert!(!Snapshot::default().full_width_extra_key("\\"));
-        for key in ["KP1", "KP0", "KP*", "KP+", "KP-", "KP.", "KP/"] {
-            assert!(snap.full_width_keypad(key), "{key}");
-            assert!(!Snapshot::default().full_width_keypad(key), "半形 {key}");
-        }
-        for key in ["1", "KP", "Left", "@"] {
-            assert!(!snap.full_width_keypad(key), "{key}");
-        }
-    }
 
     #[test]
     fn suggestion_source_separates_zhuyin_from_english() {
@@ -2570,72 +2453,33 @@ mod parse_tests {
     }
 
     #[test]
-    fn bell_is_parsed() {
-        let s = parse(&json!({"snapshot": {"handled": true, "bell": true,
-            "preedit": [{"text": "ㄅㄩ", "style": "pending"}]}}));
-        assert!(s.bell && s.text() == "ㄅㄩ");
-        assert!(!parse(&json!({"snapshot": {"handled": true}})).bell);
-    }
-
-    #[test]
-    fn notices_and_marked_style_are_parsed() {
+    fn preedit_styles_are_parsed() {
         let s = parse(&json!({"snapshot": {"handled": true,
-            "preedit": [{"text": "我和", "style": "normal"}, {"text": "世傑", "style": "marked"}],
-            "notices": ["已加入詞庫：世傑", "", 3]}}));
-        assert_eq!(s.notices, vec!["已加入詞庫：世傑".to_string()]);
-        assert_eq!(s.notice(), "已加入詞庫：世傑");
+        "preedit": [
+            {"text": "我和", "style": "normal"},
+            {"text": "世傑", "style": "marked"},
+            {"text": "20", "style": "reading"}
+        ]}}));
         assert_eq!(s.preedit[1].style, "marked");
-        assert!(s.marking());
-        let two = parse(&json!({"snapshot": {"notices": ["甲", "乙"]}}));
-        assert_eq!(two.notice(), "甲；乙");
-        let old = parse(&json!({"snapshot": {"handled": true}}));
-        assert!(old.notices.is_empty() && old.notice().is_empty());
-        assert!(!two.marking() && !old.marking());
-    }
-
-    #[test]
-    fn reading_hint_is_parsed() {
-        let s = parse(&json!({"snapshot": {"handled": true,
-            "preedit": [{"text": "20", "style": "reading"}],
-            "reading_hint": {"start": 0, "length": 2, "text": "ㄉㄢ"}}}));
-        assert_eq!(s.reading_hint, "ㄉㄢ");
-        assert_eq!(s.preedit[0].style, "reading");
+        assert_eq!(s.preedit[2].style, "reading");
         assert!(parse(&json!({"snapshot": {"handled": true}}))
-            .reading_hint
+            .preedit
             .is_empty());
     }
 
     #[test]
-    fn japanese_snapshot_fields_are_parsed() {
+    fn japanese_segment_styles_are_parsed() {
         let s = parse(&json!({"snapshot": {
-            "handled": true, "converting": true, "clause_index": 1, "clause_count": 2,
+            "handled": true,
             "preedit": [{"text": "今日", "style": "clause"}, {"text": "は", "style": "clause_active"}]
         }}));
         assert!(!s.english, "片段語言不是外殼模式");
-        assert!(s.converting);
-        assert_eq!((s.clause_index, s.clause_count), (1, 2));
-        assert_eq!(s.clause_title(), "文節 2/2");
-        assert_eq!(s.candidate_title(), "文節 2/2");
         // 引擎沒有 capability 時仍保留核心給的文節樣式。
         assert_eq!(s.preedit[0].style, "clause");
         assert_eq!(s.preedit[1].style, "clause_active");
-        let old = parse(&json!({"snapshot": {"handled": true}}));
-        assert!(!old.converting && old.clause_title().is_empty());
-        assert_eq!(old.candidate_title(), "");
-    }
-
-    #[test]
-    fn clause_title_combines_with_candidate_title_and_guards_bad_indexes() {
-        let mut s = parse(&json!({"snapshot": {
-            "clause_index": 0, "clause_count": 3, "candidates": {"title": "変換", "items": []}}}));
-        assert_eq!(s.clause_title(), "文節 1/3");
-        assert_eq!(s.candidate_title(), "変換　文節 1/3");
-        s.clause_index = 9;
-        assert_eq!(s.clause_title(), "文節 3/3");
-        s.clause_index = -1;
-        assert_eq!(s.clause_title(), "文節 1/3");
-        s.clause_count = 0;
-        assert_eq!(s.candidate_title(), "変換");
+        assert!(parse(&json!({"snapshot": {"handled": true}}))
+            .preedit
+            .is_empty());
     }
 
     #[test]
@@ -2788,46 +2632,26 @@ mod idle_tone_key_tests {
     fn idle_keys_follow_the_engine_report() {
         let hsu = json!({"idle_keys": "!\"&'(),.:;<=>?[\\]^_`abcdefghijklmnoprstuvwxyz{}~", "mixed_input": "true", "tone_mark_keys": "true"});
         for key in ["1", "3", "4", "6", "7", "0", "-", "/", "q"] {
-            assert!(!idle_key_from(&hsu, key, false), "{key}");
+            assert!(!idle_key_from(&hsu, key), "{key}");
         }
         for key in ["=", "a", ","] {
-            assert!(idle_key_from(&hsu, key, false), "{key}");
+            assert!(idle_key_from(&hsu, key), "{key}");
         }
         let standard = json!({"emoji_shortcut": "equals", "tone_mark_keys": "true"});
         for key in ["1", "2", "5", "3", "7", "=", "-", "/"] {
-            assert!(idle_key_from(&standard, key, false), "{key}");
+            assert!(idle_key_from(&standard, key), "{key}");
         }
-        assert!(!idle_key_from(
-            &json!({"emoji_shortcut": "off"}),
-            "=",
-            false
-        ));
-        assert!(!idle_key_from(&json!({}), "3", false));
+        assert!(!idle_key_from(&json!({"emoji_shortcut": "off"}), "="));
+        assert!(!idle_key_from(&json!({}), "3"));
     }
 
     #[test]
-    fn full_width_idle_keys_follow_the_engine_report() {
-        let info = json!({
-            "idle_keys": "!\"&'(),-./0123456789:;<=>?[\\]^_`abcdefghijklmnopqrstuvwxyz{}~",
-            "idle_keys_full_width": "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
-        });
-        for key in ["@", "#", "$", "%", "*", "+", "|", "A"] {
-            assert!(!idle_key_from(&info, key, false), "半形 {key}");
-            assert!(idle_key_from(&info, key, true), "全形 {key}");
-        }
-        for key in ["j", "3", ",", "["] {
-            assert!(
-                idle_key_from(&info, key, false) && idle_key_from(&info, key, true),
-                "{key}"
-            );
-        }
-        assert!(!idle_key_from(&info, "KP1", true));
-        let partial = json!({"idle_keys": "abc", "idle_keys_full_width": "abc@"});
-        assert!(idle_key_from(&partial, "@", true));
-        assert!(!idle_key_from(&partial, "#", true));
-        let old = json!({"idle_keys": "abc"});
-        assert!(!idle_key_from(&old, "@", true));
-        assert!(idle_key_from(&old, "a", true));
+    fn idle_keys_ignore_the_unproduced_full_width_report() {
+        // 引擎 wire 沒有全形狀態；即使舊 health 帶了這個欄位，外殼仍只讀
+        // `idle_keys`，不會出現第二個真相。
+        let info = json!({"idle_keys": "abc", "idle_keys_full_width": "abc@"});
+        assert!(!idle_key_from(&info, "@"));
+        assert!(idle_key_from(&info, "a"));
     }
 }
 
@@ -2980,7 +2804,6 @@ mod tests {
         let response: jc_proto::Response = serde_json::from_value(wire).expect("state 要能解析");
         let snapshot = parse(&response_to_reply(&response));
         let menu = snapshot.menu.as_ref().expect("menu 要帶到 Snapshot");
-        assert_eq!(menu.kind, "symbols");
         assert_eq!(menu.title, "標點 · Tab → 括號引號");
         assert_eq!(menu.tabs, ["標點", "括號引號", "數學"]);
         assert_eq!(menu.tab, 1);
@@ -4023,7 +3846,7 @@ mod tests {
         assert_eq!(
             menu.simplified(),
             Some(false),
-            "jc 尚無對應 output_simplified 快照欄位"
+            "輸出簡體只由 health 更新；回覆快照不再帶這個欄位"
         );
         assert!(
             menu.log.iter().all(|r| r["type"] != "output_simplified"),
@@ -4032,27 +3855,6 @@ mod tests {
         menu.client.disconnect_for_test();
         assert!(menu.key("Enter").ok);
         assert_eq!(menu.simplified(), Some(false));
-    }
-
-    #[test]
-    fn full_width_preflight_matches_the_engine() {
-        let (mut s, _) = toy_session();
-        for key in ["KP1", "KP0", "KP*", "KP+", "KP-", "KP.", "KP/"] {
-            let want = s.english_state.full_width_keypad(key);
-            let snap = s.key(key);
-            // jc 的 Key 沒有鍵台旗標：`from_protocol` 把 KP1 還原成字元 '1'，
-            // 引擎看到的就是「1」。所以全寬鍵台完全由外殼的 `full_width_keypad`
-            // 決定——預測不消費時根本不會送出，這裡只驗送出去時引擎接得住。
-            assert!(snap.ok, "{key} 送出去後引擎要接得住：{snap:?}");
-            assert!(
-                !want || snap.handled,
-                "{key}：外殼預測要消費時引擎也要處理：{snap:?}"
-            );
-            s.reset();
-        }
-        for key in ["1", "KP", "Left", "@"] {
-            assert!(!Snapshot::default().full_width_keypad(key));
-        }
     }
 
     #[test]

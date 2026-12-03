@@ -10,16 +10,13 @@
 //! UI-less 宿主（`TF_TMAE_UIELEMENTENABLEDONLY`，例如遊戲）仍走
 //! [`crate::uielement::Elements`]：宿主自己畫時我們也不畫。
 
-use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::TextServices::ITfDocumentMgr;
 
 use crate::log::{zlog, zlog_always};
 use crate::ui_window::LocalWindow;
 use crate::uielement::Candidates;
 
-pub use crate::ui_message::{
-    notice_expires, UiCandidate, UiMessage, NOTICE_MS, WM_SELECT_CANDIDATE,
-};
+pub use crate::ui_message::{UiCandidate, UiMessage, WM_SELECT_CANDIDATE};
 
 /// 候選窗。畫面在 DLL 內自繪，沒有外部程序或 pipe。
 pub struct UiClient {
@@ -56,12 +53,7 @@ impl UiClient {
     /// 呈現候選窗。UI-less 宿主自行畫時只更新候選清單元件，不顯示自己的候選窗（#159）。
     ///
     /// 空候選一律收起：沒有東西可畫就不留一個空框。
-    pub fn present(
-        &mut self,
-        message: &UiMessage,
-        _owner: Option<HWND>,
-        document: Option<ITfDocumentMgr>,
-    ) {
+    pub fn present(&mut self, message: &UiMessage, document: Option<ITfDocumentMgr>) {
         let draw = self
             .elements
             .as_mut()

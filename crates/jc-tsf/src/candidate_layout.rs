@@ -152,8 +152,6 @@ pub struct Content {
     /// 1 起算的頁碼與總頁數；`pages <= 1` 不畫頁碼。
     pub page: i64,
     pub pages: i64,
-    /// 讀音提示，畫在候選上方。
-    pub reading: String,
     /// 要求的欄數；0 與 1 都當單欄。
     pub columns: usize,
     /// 選單標題，畫在分頁列上方；沒有選單時空字串。
@@ -209,7 +207,6 @@ pub struct Layout {
     pub title: Option<Line>,
     /// 選單分頁列；沒有選單時空陣列。
     pub tabs: Vec<Tab>,
-    pub header: Vec<Line>,
     pub rows: Vec<Row>,
     pub pager: Option<Line>,
     /// 反白的是 `rows` 的第幾項；沒有反白時 `None`。
@@ -354,11 +351,6 @@ pub fn layout(content: &Content, measure: impl Fn(&str, TextStyle) -> f32) -> La
         let column_width = widest.max(1.0);
         column_width * columns as f32 + COLUMN_GAP * (columns as f32 - 1.0)
     };
-    let reading_width = if content.reading.is_empty() {
-        0.0
-    } else {
-        measure(&content.reading, TextStyle::Small)
-    };
     let title_width = if content.title.is_empty() {
         0.0
     } else {
@@ -381,7 +373,6 @@ pub fn layout(content: &Content, measure: impl Fn(&str, TextStyle) -> f32) -> La
         .map(|text| measure(text, TextStyle::Small))
         .unwrap_or(0.0);
     let width = (content_width
-        .max(reading_width)
         .max(pager_width)
         .max(title_width)
         .max(tabs_width)
@@ -419,20 +410,7 @@ pub fn layout(content: &Content, measure: impl Fn(&str, TextStyle) -> f32) -> La
             selected: index == content.tab,
         });
     }
-    let header_top = PAD + title_height + tabs_height;
-    let header = if content.reading.is_empty() {
-        Vec::new()
-    } else {
-        vec![Line {
-            text: content.reading.clone(),
-            rect: DipRect::new(PAD, header_top, inner, HEADER_HEIGHT),
-        }]
-    };
-    let header_height = if header.is_empty() {
-        0.0
-    } else {
-        HEADER_HEIGHT
-    };
+    let rows_top = PAD + title_height + tabs_height;
     let row_count = if count == 0 { 0 } else { count.min(max_rows) };
     let rows_height = if row_count == 0 {
         0.0
@@ -440,8 +418,7 @@ pub fn layout(content: &Content, measure: impl Fn(&str, TextStyle) -> f32) -> La
         row_count as f32 * ROW_HEIGHT + (row_count as f32 - 1.0) * ROW_GAP
     };
     let footer_height = if pager.is_some() { FOOTER_HEIGHT } else { 0.0 };
-    let height =
-        PAD * 2.0 + title_height + tabs_height + header_height + rows_height + footer_height;
+    let height = PAD * 2.0 + title_height + tabs_height + rows_height + footer_height;
 
     for (index, (candidate, (text_width, key, note, _))) in
         content.candidates.iter().zip(cells).enumerate()
@@ -450,7 +427,7 @@ pub fn layout(content: &Content, measure: impl Fn(&str, TextStyle) -> f32) -> La
         let column = index / max_rows;
         let line = index % max_rows;
         let cell_left = PAD + column as f32 * (cell_width + COLUMN_GAP);
-        let cell_top = header_top + header_height + line as f32 * (ROW_HEIGHT + ROW_GAP);
+        let cell_top = rows_top + line as f32 * (ROW_HEIGHT + ROW_GAP);
         let cell = DipRect::new(cell_left, cell_top, cell_width, ROW_HEIGHT);
         let mut text_left = cell_left + INNER_PAD;
         let key = key.map(|(text, key_width)| {
@@ -491,7 +468,6 @@ pub fn layout(content: &Content, measure: impl Fn(&str, TextStyle) -> f32) -> La
         height,
         title,
         tabs,
-        header,
         rows,
         pager,
         highlighted,
@@ -522,7 +498,6 @@ mod tests {
             highlight: 0,
             page: 1,
             pages: 1,
-            reading: String::new(),
             columns: 0,
             title: String::new(),
             tabs: Vec::new(),
@@ -539,7 +514,6 @@ mod tests {
         ]);
         let layout = layout(&content, measure);
         assert_eq!(layout.rows.len(), 3);
-        assert_eq!(layout.header.len(), 0);
         assert_eq!(layout.pager, None);
         assert_eq!(layout.width, MIN_WIDTH, "窄候選不縮成小於最小寬度");
         let expected_height = PAD * 2.0 + 3.0 * ROW_HEIGHT + 2.0 * ROW_GAP;
@@ -656,31 +630,6 @@ mod tests {
         assert_eq!(rows[3], vec![3, 13]);
         assert_eq!(rows[9], vec![9, 19]);
         assert!(page_bounds(0, 4, 10, 0).is_empty());
-    }
-
-    #[test]
-    fn reading_hint_takes_a_header_row_and_is_not_clickable() {
-        let mut content = content(vec![candidate(1, "價", Some("1"), "")]);
-        content.reading = "ㄐㄧㄚˋ".into();
-        let layout = layout(&content, measure);
-        assert_eq!(layout.header.len(), 1);
-        assert_eq!(layout.header[0].text, "ㄐㄧㄚˋ");
-        assert_eq!(layout.header[0].rect.top, PAD);
-        assert_eq!(layout.rows[0].rect.top, PAD + HEADER_HEIGHT);
-        assert_eq!(
-            layout.height,
-            PAD * 2.0 + HEADER_HEIGHT + ROW_HEIGHT,
-            "讀音列加進高度"
-        );
-        assert_eq!(
-            hit_test(&layout, PAD + 1.0, PAD + 1.0),
-            None,
-            "讀音列不選字"
-        );
-        assert_eq!(
-            hit_test(&layout, PAD + 1.0, PAD + HEADER_HEIGHT + 1.0),
-            Some(1)
-        );
     }
 
     #[test]

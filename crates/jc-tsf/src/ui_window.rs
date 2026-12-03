@@ -592,16 +592,6 @@ impl Graphics {
                 };
                 self.draw_text(&tab.text, format, tab.rect, brush, ox, oy);
             }
-            for line in &layout.header {
-                self.draw_text(
-                    &line.text,
-                    text.format(TextStyle::Small),
-                    line.rect,
-                    &self.brush_dim,
-                    ox,
-                    oy,
-                );
-            }
             for (index, row) in layout.rows.iter().enumerate() {
                 let highlighted = layout.highlighted == Some(index);
                 let brush = if highlighted {
@@ -745,7 +735,6 @@ fn content(message: &UiMessage) -> Content {
         highlight: message.highlight,
         page: message.page,
         pages: message.pages,
-        reading: message.reading.clone(),
         columns: message.columns,
         title: message.menu_title.clone(),
         tabs: message.menu_tabs.clone(),
@@ -1259,14 +1248,6 @@ impl LocalWindow {
                 palette.dim
             };
             gdi_text(hdc, &tab.text, gdi_rect(tab.rect, scale), gdi_color(color));
-        }
-        for line in &layout.header {
-            gdi_text(
-                hdc,
-                &line.text,
-                gdi_rect(line.rect, scale),
-                gdi_color(palette.dim),
-            );
         }
         for (index, row) in layout.rows.iter().enumerate() {
             let highlighted = layout.highlighted == Some(index);

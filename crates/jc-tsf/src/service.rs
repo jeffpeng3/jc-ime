@@ -26,7 +26,6 @@ use std::time::{Duration, Instant};
 use jc_settings::keybinds::Keybinds;
 use serde_json::json;
 use windows::Win32::Foundation::{CloseHandle, E_INVALIDARG, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::System::Ole::CONNECT_E_ADVISELIMIT;
 use windows::Win32::System::Threading::{
     GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -46,7 +45,7 @@ use windows::Win32::UI::TextServices::{
     TF_TMAE_UIELEMENTENABLEDONLY, TF_TMF_IMMERSIVEMODE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, IsChild, MB_OK,
+    GetForegroundWindow, GetWindowThreadProcessId, IsChild,
 };
 use windows_core::{implement, ComObject, IUnknownImpl, Interface, Ref, BOOL, GUID, PWSTR};
 
@@ -195,15 +194,6 @@ enum Completed {
     BySelf,
 }
 
-/// 重送舊畫面時，提示已超過候選窗自己收起的時間就放棄這次重送。
-fn drop_expired_notice(message: &mut UiMessage, age: Duration) -> bool {
-    if ui::notice_expires(message) && age >= Duration::from_millis(ui::NOTICE_MS) {
-        message.notice.clear();
-        return false;
-    }
-    true
-}
-
 /// 候選窗最近一次的呈現：OnLayoutChange 時重查游標位置並補送。
 struct Shown {
     ctx: ITfContext,
@@ -214,7 +204,6 @@ struct Shown {
     exact: bool,
     /// 這個畫面版本已經因 OnLayoutChange 重查幾次。
     requeries: u32,
-    since: Instant,
     /// 最近一次送給候選窗的訊息；版面變了要改座標後原樣重送。
     message: UiMessage,
 }
@@ -280,12 +269,6 @@ impl EnglishKey {
     fn eats(&self) -> bool {
         matches!(self, EnglishKey::Literal(_))
     }
-}
-
-/// 打錯注音時的系統預設提示音（照使用者的音效配置）。
-fn bell() {
-    let ok = unsafe { MessageBeep(MB_OK) }.is_ok();
-    zdebug!("bell: MessageBeep ok={ok}");
 }
 
 /// `callback` 是候選窗的訊息視窗（Activate 建立、Deactivate 拆除）；它決定焦點 `Undecided`
@@ -680,9 +663,6 @@ impl TextService_Impl {
     fn present(&self, ctx: Option<&ITfContext>, snapshot: &Snapshot) -> bool {
         let eaten = self.present_in_edit(ctx, snapshot, None);
         self.sync_langbar();
-        if snapshot.bell {
-            bell();
-        }
         eaten
     }
 
@@ -828,33 +808,19 @@ impl TextService_Impl {
         if !snapshot.ok {
             return false;
         }
-        let (composition, client_id, atom, ending, ui_less) = {
+        let (composition, client_id, atom, ending) = {
             let st = self.state.borrow();
             (
                 st.composition.clone(),
                 st.client_id,
                 st.attr_atoms,
                 st.ending_composition.clone(),
-                st.ui_less,
             )
-        };
-        let notice = if ui_less {
-            String::new()
-        } else {
-            snapshot.notice()
-        };
-        let reading = if ui_less {
-            String::new()
-        } else {
-            snapshot.reading_hint.clone()
         };
         // 選單開著時一律顯示，不受 `navigating` 影響；其他情形沿用「組字中且
         // 使用者已進入選取」的規則。每次按鍵都彈一個框會蓋住上下文。
         let show = snapshot.wants_candidate_window()
-            && (!snapshot.candidates.is_empty()
-                || !snapshot.suggestion.is_empty()
-                || !reading.is_empty())
-            || !notice.is_empty();
+            && (!snapshot.candidates.is_empty() || !snapshot.suggestion.is_empty());
         let applied = match ctx {
             Some(ctx) => {
                 let _applying = Applying::enter(&self.applying, &self.layout_missed);
@@ -902,11 +868,10 @@ impl TextService_Impl {
         // 只在這個異常組合寫一行，正常打字不會洗版。
         if snapshot.navigating && !show {
             zlog!(
-                "present: navigating 但 show=false composing={} cands={} suggestion={} reading={}",
+                "present: navigating 但 show=false composing={} cands={} suggestion={}",
                 snapshot.composing(),
                 snapshot.candidates.len(),
-                snapshot.suggestion.is_empty(),
-                reading.is_empty()
+                snapshot.suggestion.is_empty()
             );
         }
         let (target, revision) = {
@@ -972,17 +937,10 @@ impl TextService_Impl {
             page: (page_start / page_size + 1) as i64,
             pages: pages as i64,
             columns: snapshot.columns,
-            kind: menu.map(|menu| menu.kind.clone()).unwrap_or_default(),
-            title: snapshot.candidate_title(),
-            menu_kind: menu.map(|menu| menu.kind.clone()).unwrap_or_default(),
             menu_title: menu.map(|menu| menu.title.clone()).unwrap_or_default(),
             menu_tabs: menu.map(|menu| menu.tabs.clone()).unwrap_or_default(),
             menu_tab: menu.map(|menu| menu.tab).unwrap_or(0),
             suggestion: snapshot.suggestion.clone(),
-            notice,
-            marking: snapshot.marking(),
-            reading,
-            owner: std::process::id(),
             target,
             revision,
         };
@@ -996,7 +954,7 @@ impl TextService_Impl {
             // 都可能在 composing 之外被打開，不能只看 menu_open。
             st.navigating = snapshot.navigating || snapshot.menu.is_some();
             st.composition = applied.composition;
-            st.ui.present(&message, owner, document.clone());
+            st.ui.present(&message, document.clone());
             if !st.composing {
                 st.anchor = None;
                 st.left_from = None;
@@ -1008,7 +966,6 @@ impl TextService_Impl {
                 document,
                 exact: placed.is_some_and(|(_, source)| source == caret::Source::Exact),
                 requeries: 0,
-                since: Instant::now(),
                 message,
             });
         }
@@ -1192,10 +1149,6 @@ impl TextService_Impl {
         let Some(shown) = st.shown.as_mut() else {
             return;
         };
-        if !drop_expired_notice(&mut shown.message, shown.since.elapsed()) {
-            st.shown = None;
-            return;
-        }
         let moved = (
             shown.message.x,
             shown.message.y,
@@ -1225,7 +1178,7 @@ impl TextService_Impl {
         if let Some(handle) = owner.filter(|handle| !handle.is_invalid()) {
             st.recent = Some((handle, rect));
         }
-        st.ui.present(&message, owner, document);
+        st.ui.present(&message, document);
         if first {
             st.notes.once("relocated", || {
                 Some("版面更新（OnLayoutChange）後取得游標位置".into())
@@ -1336,12 +1289,11 @@ impl TextService_Impl {
         // 記下 snapshot 的形狀，實機才能分辨「chord 沒送到」與「送到但沒有
         // 選單狀態」。menu 有值時候選窗由 menu 顯示，不再依賴 navigating。
         zlog!(
-            "handle_chord snapshot menu={} navigating={} candidates={} highlight={} title={:?}",
+            "handle_chord snapshot menu={} navigating={} candidates={} highlight={}",
             snapshot.menu.is_some(),
             snapshot.navigating,
             snapshot.candidates.len(),
-            snapshot.highlight,
-            snapshot.candidate_title()
+            snapshot.highlight
         );
         if snapshot.menu.is_none()
             && !snapshot.navigating
@@ -1839,8 +1791,6 @@ impl TextService_Impl {
         shown.candidate_notes.clear();
         shown.candidate_keys.clear();
         shown.suggestion.clear();
-        shown.reading_hint.clear();
-        shown.notices.clear();
         self.present(ctx, &shown);
         let (cuas, composition) = {
             let st = self.state.borrow();
@@ -2256,12 +2206,6 @@ impl TextService_Impl {
             if style_key.as_deref() == Some("ShiftSpace") {
                 return true;
             }
-            if style_key
-                .as_ref()
-                .is_some_and(|k| st.session.english_state.full_width_extra_key(k))
-            {
-                return true;
-            }
             // 選單開著時由選單吃鍵：Tab／Shift+Tab 換分頁、方向鍵移動、
             // 數字選字、Enter 插入、Esc 關閉。
             if st.menu_open {
@@ -2272,9 +2216,7 @@ impl TextService_Impl {
                 return keys::composing_wants(st.styled_key(vk, lparam, vocab, english).as_deref());
             }
             if keys::is_keypad(vk) {
-                return style_key
-                    .as_deref()
-                    .is_some_and(|k| st.session.english_state.full_width_keypad(k));
+                return false;
             }
             if keys::named(vk).is_some() {
                 return false;
