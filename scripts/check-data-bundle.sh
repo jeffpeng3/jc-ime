@@ -21,8 +21,8 @@
 #   - english/words.bin、english/manifest.json、english/NOTICE.txt 存在
 #   - 根 manifest.json 的每個 shipped: true 檔案都存在、size 相符
 #   - 必要檔案都有列進根 manifest 的 shipped 清單
-#   - 測試資料 0c-testdata/ 存在，但不含 golden/（golden 已進 repo 的
-#     testdata/golden/，測試期望必須進版控）
+#   - 測試資料 0c-testdata/ 存在；golden/ 可以存在也可以不存在
+#     （golden 已進 repo 的 testdata/golden/，舊 bundle 仍可能帶著）
 #
 # 失敗時以 ::error:: 印出缺少的檔案、預期路徑與重建指令，最後 exit 1。
 set -euo pipefail
@@ -293,13 +293,13 @@ PY
     fi
 fi
 
-# golden 已進 repo 的 testdata/golden/，資料包不該再帶一份。留著會讓同一份
-# 題庫同時存在版控與資料包，不同分支拿到不同內容。
+# golden 已進 repo 的 testdata/golden/，測試不再讀 bundle 的 golden。舊 bundle
+# 仍可能帶著 0c-testdata/golden；這裡只提示，不算失敗，等下次發版重傳。
 if [[ ! -d "${root}/0c-testdata" ]]; then
     fail "缺少測試資料目錄：0c-testdata/（fuzzy／ja／eval 測試會跳過）；請重新產生資料包。"
 fi
 if [[ -e "${root}/0c-testdata/golden" ]]; then
-    fail "資料包不應包含 0c-testdata/golden（golden 已進 repo 的 testdata/golden/）；請重新產生資料包。"
+    echo "note：bundle 仍含 golden，測試已改用 repo 版本"
 fi
 
 if (( failures > 0 )); then
