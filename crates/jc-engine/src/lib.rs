@@ -621,22 +621,27 @@ impl Engine {
                         }
                     }
                     Request::Literal { text, .. } => {
-                        match check_len("literal", text.len(), MAX_LITERAL_BYTES) {
-                            Ok(()) => state(session.literal(&text)),
-                            Err(response) => response,
+                        if let Some(response) = check_len("literal", text.len(), MAX_LITERAL_BYTES)
+                        {
+                            response
+                        } else {
+                            state(session.literal(&text))
                         }
                     }
                     Request::Restore {
                         preedit,
                         lane,
                         japanese,
-                    } => match check_len("restore", preedit.len(), MAX_RESTORE_BYTES) {
-                        Ok(()) => {
+                    } => {
+                        if let Some(response) =
+                            check_len("restore", preedit.len(), MAX_RESTORE_BYTES)
+                        {
+                            response
+                        } else {
                             let lane = effective_restore_lane(&lane, japanese);
                             state(session.restore(&preedit, lane))
                         }
-                        Err(response) => response,
-                    },
+                    }
                     Request::Idle { .. } => state(session.ja_live_idle()),
                     Request::Commit => Response::Committed {
                         text: session.commit(),
@@ -852,7 +857,7 @@ impl Engine {
                 })
             }
             Request::Literal { text, session: _ } => {
-                if let Err(response) = check_len("literal", text.len(), MAX_LITERAL_BYTES) {
+                if let Some(response) = check_len("literal", text.len(), MAX_LITERAL_BYTES) {
                     return response;
                 }
                 self.with_current(
@@ -871,7 +876,7 @@ impl Engine {
                 lane,
                 japanese,
             } => {
-                if let Err(response) = check_len("restore", preedit.len(), MAX_RESTORE_BYTES) {
+                if let Some(response) = check_len("restore", preedit.len(), MAX_RESTORE_BYTES) {
                     return response;
                 }
                 let lane = effective_restore_lane(&lane, japanese).to_string();
@@ -1414,19 +1419,15 @@ fn not_handshaked(op: &str) -> Response {
     Response::error(ErrorCode::Internal, "尚未完成握手")
 }
 
-/// 輸入長度上限檢查；訊息帶實際長度，讓外殼看得出送了多長。
-///
-/// `Response` 本身就是協定回應，直接當 `Err` 回傳比再多一層 `Box` 直觀；
-/// 這裡的錯誤路徑只在超長輸入時走一次。
-#[allow(clippy::result_large_err)]
-fn check_len(op: &str, len: usize, max: usize) -> Result<(), Response> {
+/// 輸入長度上限檢查；超過上限時回 `BadFrame`，訊息帶實際長度。
+fn check_len(op: &str, len: usize, max: usize) -> Option<Response> {
     if len > max {
-        return Err(Response::error(
+        return Some(Response::error(
             ErrorCode::BadFrame,
             format!("{op} 超過 {max} bytes：{len}"),
         ));
     }
-    Ok(())
+    None
 }
 
 /// 這次請求是否算一次使用者輸入（health 的 `idle_seconds` 用）。
