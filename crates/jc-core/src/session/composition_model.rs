@@ -306,6 +306,46 @@ fn literal_unit(text: &str) -> Unit {
     }
 }
 
+impl UnitMeta {
+    /// 這個來源對應的顯示語言。
+    fn lang(self) -> crate::lang::Lang {
+        match self {
+            Self::Kana | Self::Han => crate::lang::Lang::Ja,
+            Self::Zh => crate::lang::Lang::Zh,
+            Self::Literal => crate::lang::Lang::Mixed,
+        }
+    }
+
+    /// 這個來源對應的顯示 meta。
+    fn display(self) -> DisplayUnitMeta {
+        match self {
+            Self::Kana => DisplayUnitMeta::Kana,
+            Self::Han => DisplayUnitMeta::Han,
+            Self::Zh => DisplayUnitMeta::Zh,
+            Self::Literal => DisplayUnitMeta::Literal,
+        }
+    }
+
+    /// 這個來源在日文 lane 片段裡的語言。
+    ///
+    /// 日文 lane 只區分字面與非字面；注音來源在這裡仍算日文片段，維持
+    /// 原本逐字変換路徑的標籤。
+    fn ja_segment_lang(self) -> crate::lang::Lang {
+        match self {
+            Self::Literal => crate::lang::Lang::Mixed,
+            Self::Kana | Self::Han | Self::Zh => crate::lang::Lang::Ja,
+        }
+    }
+
+    /// 這個來源在片段裡的書寫系統。
+    fn script(self) -> crate::segment::Script {
+        match self {
+            Self::Literal => crate::segment::Script::Latin,
+            Self::Kana | Self::Han | Self::Zh => crate::segment::Script::Kana,
+        }
+    }
+}
+
 impl Unit {
     /// 由顯示 unit 建立模型 unit。
     pub(super) fn from_display(unit: &DisplayUnit) -> Self {
@@ -325,19 +365,13 @@ impl Unit {
 
     /// 轉回顯示 unit；語言只由來源種類決定，日文 lane 不另外保存語言。
     pub(super) fn to_display(&self) -> DisplayUnit {
-        let (meta, lang) = match self.meta {
-            UnitMeta::Kana => (DisplayUnitMeta::Kana, crate::lang::Lang::Ja),
-            UnitMeta::Han => (DisplayUnitMeta::Han, crate::lang::Lang::Ja),
-            UnitMeta::Zh => (DisplayUnitMeta::Zh, crate::lang::Lang::Zh),
-            UnitMeta::Literal => (DisplayUnitMeta::Literal, crate::lang::Lang::Mixed),
-        };
         DisplayUnit {
             surface: self.surface.clone(),
             keys: self.keys.clone(),
             reading: self.reading.clone(),
-            lang,
+            lang: self.meta.lang(),
             owner: self.owner,
-            meta,
+            meta: self.meta.display(),
         }
     }
 
@@ -362,12 +396,12 @@ fn ja_segments(model: &Composition) -> Vec<crate::segment::Segment> {
     let mut at = 0usize;
     for unit in &model.units {
         let end = at + unit.surface.len();
-        let (lang, script) = if unit.meta == UnitMeta::Literal {
-            (crate::lang::Lang::Mixed, crate::segment::Script::Latin)
-        } else {
-            (crate::lang::Lang::Ja, crate::segment::Script::Kana)
-        };
-        out.push(crate::segment::Segment::new(at, end, lang, script));
+        out.push(crate::segment::Segment::new(
+            at,
+            end,
+            unit.meta.ja_segment_lang(),
+            unit.meta.script(),
+        ));
         at = end;
     }
     out
@@ -684,14 +718,14 @@ impl Session {
             } else {
                 String::new()
             };
-            segments.push(crate::composition::CompSegment::new(
+            segments.push(crate::composition::CompSegment::from_lang(
                 at..at + width,
                 reading,
                 reading_units,
                 if reading_units > 0 {
-                    crate::composition::Lang::Ja
+                    crate::lang::Lang::Ja
                 } else {
-                    crate::composition::Lang::Literal
+                    crate::lang::Lang::Mixed
                 },
                 Owner::Auto,
             ));
@@ -708,7 +742,7 @@ impl Session {
             .replace_segments(display.to_string(), cursor_rune, segments);
         if !reading.is_empty() {
             self.composition.mark_user_units(
-                crate::composition::Lang::Ja,
+                crate::lang::Lang::Ja,
                 0,
                 reading.chars().count(),
                 &reading,

@@ -560,7 +560,7 @@ impl Session {
     /// 目標 rune 所屬的注音片段是否一個音節對多個顯示字元。
     pub(super) fn zh_segment_is_multi_char(&self, rune: usize) -> bool {
         self.composition.segments().iter().any(|segment| {
-            segment.lang == crate::composition::Lang::Zh
+            segment.lang == Lang::Zh
                 && rune >= segment.span.start
                 && rune < segment.span.start + segment.chars()
                 && segment.chars() > segment.units

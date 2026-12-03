@@ -41,7 +41,7 @@ pub use big5::big5_to_unicode;
 pub use candidate::{Candidate, CandidateSource};
 pub use composition::{
     AutoRun, CompSegment, Composition, ConvertBackend, ConvertContext, ConvertError, Converted,
-    Lang as CompLang, Owner, UserMark,
+    Owner, SegmentMeta, UserMark,
 };
 pub use decode::{Conversion, EngineError};
 pub use key::{Key, KeyCode};

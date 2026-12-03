@@ -252,16 +252,6 @@ pub struct VocabInfo {
     pub raw: Option<serde_json::Value>,
 }
 
-/// 核心的片段語言 [`Lang`] 轉成線格式名稱。
-fn mode_name(mode: Lang) -> &'static str {
-    match mode {
-        Lang::Zh => "zhuyin",
-        Lang::Ja => "japanese",
-        Lang::En => "english",
-        Lang::Mixed => "mixed",
-    }
-}
-
 /// 引擎端回報的錯誤種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -564,7 +554,7 @@ impl Response {
             .map(|segment| SegmentInfo {
                 start: jc_core::output::rune_offset(&preedit, segment.start),
                 end: jc_core::output::rune_offset(&preedit, segment.end),
-                mode: mode_name(segment.mode).to_string(),
+                mode: segment.mode.wire_name().to_string(),
                 script: segment.script.as_str().to_string(),
             })
             .collect();

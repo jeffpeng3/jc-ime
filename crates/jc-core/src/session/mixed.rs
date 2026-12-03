@@ -5,7 +5,7 @@
 
 use super::candidate_set::{AssemblyOptions, CandidateSet, SurfaceMatch};
 use super::*;
-use crate::composition::{CompSegment, Lang as CompLang, Owner};
+use crate::composition::{CompSegment, Owner};
 use crate::lang::Lang;
 use crate::lattice::Lexicon;
 use crate::mixed::{default_english, prototype, English};
@@ -3958,16 +3958,11 @@ impl Session {
             segments.push(Segment::new(start, end, item.mode, Script::Latin));
             let rune_start = crate::output::rune_len(&text[..start]);
             let rune_end = crate::output::rune_len(&text[..end]);
-            let lang = match item.mode {
-                Lang::Ja => CompLang::Ja,
-                Lang::Zh => CompLang::Zh,
-                _ => CompLang::Literal,
-            };
-            pieces.push(CompSegment::new(
+            pieces.push(CompSegment::from_lang(
                 rune_start..rune_end,
                 item.reading,
                 item.units,
-                lang,
+                item.mode,
                 Owner::Auto,
             ));
         }

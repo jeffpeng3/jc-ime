@@ -11,7 +11,8 @@
 //! `Auto`。
 
 use super::*;
-use crate::composition::{CompSegment, Composition, Lang, Owner, UserMark};
+use crate::composition::{CompSegment, Composition, Owner, UserMark};
+use crate::lang::Lang;
 
 /// 兩段讀音共同前綴的讀音單位數。
 ///
@@ -101,11 +102,10 @@ impl Session {
             ));
         }
         if !self.literal.is_empty() {
-            segments.push(CompSegment::new(
+            segments.push(CompSegment::literal(
                 literal_at..literal_at + literal_width,
                 "",
                 0,
-                Lang::Literal,
                 Owner::Auto,
             ));
         }
@@ -298,13 +298,13 @@ impl Session {
                     (surface, Lang::Zh, syllable.as_str().to_string(), 1usize)
                 }
                 super::mixed::AsciiPiece::Literal(text) => {
-                    (text.clone(), Lang::Literal, String::new(), 0usize)
+                    (text.clone(), Lang::Mixed, String::new(), 0usize)
                 }
             };
             let start = crate::output::rune_len(&base[..at.min(base.len())]);
             at = at.saturating_add(text.len()).min(base.len());
             let end = crate::output::rune_len(&base[..at]);
-            pieces.push(CompSegment::new(
+            pieces.push(CompSegment::from_lang(
                 start..end,
                 reading,
                 units,
@@ -317,11 +317,10 @@ impl Session {
             let pending = self.ascii.display_pending(&self.lexicon);
             let start = crate::output::rune_len(&text);
             text.push_str(&pending);
-            pieces.push(CompSegment::new(
+            pieces.push(CompSegment::literal(
                 start..start + crate::output::rune_len(&pending),
                 "",
                 0,
-                Lang::Literal,
                 Owner::Auto,
             ));
         }

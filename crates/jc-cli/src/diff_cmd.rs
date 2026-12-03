@@ -1105,7 +1105,7 @@ fn b_json(input: &str, result: &MixedResult) -> serde_json::Value {
         .iter()
         .map(|segment| {
             serde_json::json!({
-                "mode": mode_name(segment.mode),
+                "mode": segment.mode.code(),
                 "script": segment.script.as_str(),
                 "input_start": segment.input_start,
                 "input_end": segment.input_end,
@@ -1119,15 +1119,6 @@ fn b_json(input: &str, result: &MixedResult) -> serde_json::Value {
         "cost": result.cost,
         "segments": segments,
     })
-}
-
-fn mode_name(mode: jc_core::Lang) -> &'static str {
-    match mode {
-        jc_core::Lang::Zh => "zh",
-        jc_core::Lang::Ja => "ja",
-        jc_core::Lang::En => "en",
-        jc_core::Lang::Mixed => "mixed",
-    }
 }
 
 /// 人類可讀的單行摘要。
@@ -1157,7 +1148,7 @@ fn describe(case: &Case) -> String {
             .map(|segment| {
                 format!(
                     "{}/{} {}..{} {:?} → {:?}",
-                    mode_name(segment.mode),
+                    segment.mode.code(),
                     segment.script.as_str(),
                     segment.input_start,
                     segment.input_end,

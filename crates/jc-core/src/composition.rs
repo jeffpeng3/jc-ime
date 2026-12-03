@@ -21,37 +21,18 @@ use std::ops::Range;
 
 use thiserror::Error;
 
-/// 片段語言。
+use crate::lang::Lang;
+
+/// 片段的來源種類。
+///
+/// [`Lang`] 只回答「這是哪個語言」；不可轉換的字面不是語言，因此用這裡的
+/// [`SegmentMeta::Literal`] 表達。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Lang {
-    /// 注音（台灣繁體中文）。
-    Zh,
-    /// 日文（假名讀音）。
-    Ja,
-    /// 英數、標點與其他不轉換的字面文字。
+pub enum SegmentMeta {
+    /// 語言片段，`lang` 是實際語言。
+    Language,
+    /// 英數、標點與其他不轉換的字面。
     Literal,
-}
-
-impl Lang {
-    /// 這個語言是否會被送去轉換。
-    pub fn convertible(self) -> bool {
-        matches!(self, Self::Zh | Self::Ja)
-    }
-
-    /// 把同一段的多個讀音接成後端要的字串。
-    ///
-    /// 注音以空白分隔音節，日文直接串接假名。
-    fn join_readings(self, readings: &[String]) -> String {
-        match self {
-            Self::Zh => readings.join(" "),
-            Self::Ja | Self::Literal => readings.concat(),
-        }
-    }
-
-    /// 比較所有權時用的讀音鍵：忽略注音音節之間的空白。
-    fn reading_key(text: &str) -> String {
-        text.chars().filter(|ch| !ch.is_whitespace()).collect()
-    }
 }
 
 /// 片段所有權。
@@ -81,12 +62,14 @@ pub struct CompSegment {
     pub units: usize,
     /// 語言。
     pub lang: Lang,
+    /// 來源種類；字面不是語言，用 [`SegmentMeta::Literal`] 表示。
+    pub meta: SegmentMeta,
     /// 所有權。
     pub owner: Owner,
 }
 
 impl CompSegment {
-    /// 建立片段。
+    /// 建立語言片段。
     pub fn new(
         span: Range<usize>,
         reading: impl Into<String>,
@@ -99,8 +82,56 @@ impl CompSegment {
             reading: reading.into(),
             units,
             lang,
+            meta: SegmentMeta::Language,
             owner,
         }
+    }
+
+    /// 建立不可轉換的字面片段。
+    pub fn literal(
+        span: Range<usize>,
+        reading: impl Into<String>,
+        units: usize,
+        owner: Owner,
+    ) -> Self {
+        Self {
+            span,
+            reading: reading.into(),
+            units,
+            lang: Lang::Mixed,
+            meta: SegmentMeta::Literal,
+            owner,
+        }
+    }
+
+    /// 依語言建立片段；非注音、日文的一律視為字面。
+    pub fn from_lang(
+        span: Range<usize>,
+        reading: impl Into<String>,
+        units: usize,
+        lang: Lang,
+        owner: Owner,
+    ) -> Self {
+        if lang.convertible() {
+            Self::new(span, reading, units, lang, owner)
+        } else {
+            Self::literal(span, reading, units, owner)
+        }
+    }
+
+    /// 這個片段是否會被送去轉換。
+    pub fn convertible(&self) -> bool {
+        self.meta == SegmentMeta::Language && self.lang.convertible()
+    }
+
+    /// 是否為注音片段。
+    pub fn is_zh(&self) -> bool {
+        self.meta == SegmentMeta::Language && self.lang == Lang::Zh
+    }
+
+    /// 是否為日文片段。
+    pub fn is_ja(&self) -> bool {
+        self.meta == SegmentMeta::Language && self.lang == Lang::Ja
     }
 
     /// 顯示字數。
@@ -185,29 +216,56 @@ impl Composition {
         self.users.clear();
     }
 
-    /// 依序附加一個 `Auto` 片段。
+    /// 依序附加一個 `Auto` 語言片段。
     ///
     /// `text` 是顯示文字，`reading` 是讀音，`units` 是讀音單位數。
     pub fn push_auto(&mut self, text: &str, reading: &str, units: usize, lang: Lang) {
+        self.push_segment(
+            text,
+            CompSegment::new(0..0, reading, units, lang, Owner::Auto),
+        );
+    }
+
+    /// 依序附加一個 `Auto` 字面片段。
+    pub fn push_literal(&mut self, text: &str, reading: &str, units: usize) {
+        self.push_segment(
+            text,
+            CompSegment::literal(0..0, reading, units, Owner::Auto),
+        );
+    }
+
+    fn push_segment(&mut self, text: &str, mut segment: CompSegment) {
         let start = crate::output::rune_len(&self.text);
         self.text.push_str(text);
         let end = start + crate::output::rune_len(text);
-        self.segments.push(CompSegment::new(
-            start..end,
-            reading,
-            units,
-            lang,
-            Owner::Auto,
-        ));
+        segment.span = start..end;
+        self.segments.push(segment);
         self.cursor = end;
     }
 
-    /// 在 rune 位置 `at` 插入一個 `Auto` 片段。
+    /// 在 rune 位置 `at` 插入一個 `Auto` 語言片段。
     ///
     /// `at` 落在既有片段內部時，該片段被切成兩段：讀音與單位留在右半，
     /// 左半是零單位的文字。呼叫端若在意讀音對應，應在之後用
     /// [`Composition::replace_segments`] 重建。
     pub fn insert(&mut self, at: usize, text: &str, reading: &str, units: usize, lang: Lang) {
+        self.insert_segment(
+            at,
+            text,
+            CompSegment::new(0..0, reading, units, lang, Owner::Auto),
+        );
+    }
+
+    /// 在 rune 位置 `at` 插入一個 `Auto` 字面片段。
+    pub fn insert_literal(&mut self, at: usize, text: &str, reading: &str, units: usize) {
+        self.insert_segment(
+            at,
+            text,
+            CompSegment::literal(0..0, reading, units, Owner::Auto),
+        );
+    }
+
+    fn insert_segment(&mut self, at: usize, text: &str, mut segment: CompSegment) {
         let at = at.min(crate::output::rune_len(&self.text));
         let mut split = None;
         for (index, segment) in self.segments.iter().enumerate() {
@@ -223,13 +281,12 @@ impl Composition {
             self.segments[index].units = 0;
             self.segments.insert(
                 index + 1,
-                CompSegment::new(
-                    at..original.span.end,
-                    original.reading,
-                    original.units,
-                    original.lang,
-                    original.owner,
-                ),
+                CompSegment {
+                    span: at..original.span.end,
+                    reading: original.reading,
+                    units: original.units,
+                    ..original
+                },
             );
         }
         let added = crate::output::rune_len(text);
@@ -246,10 +303,8 @@ impl Composition {
             .iter()
             .position(|segment| segment.span.start >= at + added)
             .unwrap_or(self.segments.len());
-        self.segments.insert(
-            index,
-            CompSegment::new(at..at + added, reading, units, lang, Owner::Auto),
-        );
+        segment.span = at..at + added;
+        self.segments.insert(index, segment);
         if self.cursor >= at {
             self.cursor += added;
         }
@@ -546,7 +601,7 @@ impl Composition {
         let mut runs: Vec<AutoRun> = Vec::new();
         for segment in &self.segments {
             if segment.owner.is_user()
-                || !segment.lang.convertible()
+                || !segment.convertible()
                 || segment.units == 0
                 || segment.chars() == 0
             {
@@ -800,7 +855,7 @@ impl Composition {
             let Some((reading, surface)) = axis.reading_in(mark.start, mark.units) else {
                 continue;
             };
-            if Lang::reading_key(&reading) == Lang::reading_key(&mark.reading) {
+            if reading_key(&reading) == reading_key(&mark.reading) {
                 kept.push(UserMark {
                     reading,
                     surface,
@@ -815,7 +870,7 @@ impl Composition {
     fn unit_axes(&self) -> HashMap<Lang, UnitAxis<'_>> {
         let mut axes: HashMap<Lang, UnitAxis<'_>> = HashMap::new();
         for segment in &self.segments {
-            if !segment.lang.convertible() {
+            if !segment.convertible() {
                 continue;
             }
             axes.entry(segment.lang)
@@ -901,35 +956,38 @@ impl Composition {
 
 /// 依讀音單位把一段讀音切成左右兩份。
 fn split_reading(lang: Lang, reading: &str, units: usize, left_units: usize) -> (String, String) {
-    match lang {
-        Lang::Zh => {
-            let tokens: Vec<&str> = reading.split_whitespace().collect();
-            if tokens.len() == units {
-                return (
-                    tokens[..left_units].join(" "),
-                    tokens[left_units..].join(" "),
-                );
-            }
+    if lang == Lang::Zh {
+        let tokens: Vec<&str> = reading.split_whitespace().collect();
+        if tokens.len() == units {
+            return (
+                tokens[..left_units].join(" "),
+                tokens[left_units..].join(" "),
+            );
         }
-        Lang::Ja | Lang::Literal => {
-            let chars: Vec<char> = reading.chars().collect();
-            if chars.len() == units {
-                return (
-                    chars[..left_units].iter().collect(),
-                    chars[left_units..].iter().collect(),
-                );
-            }
+    } else {
+        let chars: Vec<char> = reading.chars().collect();
+        if chars.len() == units {
+            return (
+                chars[..left_units].iter().collect(),
+                chars[left_units..].iter().collect(),
+            );
         }
     }
     // 讀音對不上單位數時放棄精確切分；所有權仍以單位範圍為準。
     (reading.to_string(), String::new())
 }
 
+/// 比較所有權時用的讀音鍵：忽略注音音節之間的空白。
+fn reading_key(text: &str) -> String {
+    text.chars().filter(|ch| !ch.is_whitespace()).collect()
+}
+
 fn lang_order(lang: Lang) -> u8 {
     match lang {
         Lang::Zh => 0,
         Lang::Ja => 1,
-        Lang::Literal => 2,
+        Lang::En => 2,
+        Lang::Mixed => 3,
     }
 }
 
@@ -1247,7 +1305,7 @@ mod tests {
     fn literal_segment_breaks_auto_run() {
         let mut c = Composition::new();
         c.push_auto("台", "ㄊㄞˊ", 1, Lang::Zh);
-        c.push_auto("，", "", 0, Lang::Literal);
+        c.push_literal("，", "", 0);
         c.push_auto("北", "ㄅㄟˇ", 1, Lang::Zh);
         let runs = c.auto_runs();
         assert_eq!(runs.len(), 2);
@@ -1274,7 +1332,7 @@ mod tests {
     #[test]
     fn insert_and_delete_keep_spans_aligned() {
         let mut c = composition();
-        c.insert(1, "，", "", 0, Lang::Literal);
+        c.insert_literal(1, "，", "", 0);
         assert_eq!(c.text(), "台，北好");
         assert_eq!(c.segments()[1].span, 1..2);
         assert_eq!(c.segments()[2].span, 2..3);

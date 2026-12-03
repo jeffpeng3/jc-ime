@@ -10,8 +10,9 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::composition::{AutoRun, ConvertBackend, ConvertContext, ConvertError, Converted, Lang};
+use crate::composition::{AutoRun, ConvertBackend, ConvertContext, ConvertError, Converted};
 use crate::decode::Locks;
+use crate::lang::Lang;
 
 /// 注音轉換後端。
 pub struct ZhConvertBackend {
@@ -145,7 +146,7 @@ impl Session {
                         Some(backend) => backend.convert(&run, &ctx),
                         None => Err(ConvertError::Backend("沒有日文解碼器".to_string())),
                     },
-                    Lang::Literal => Err(ConvertError::Unsupported(run.lang)),
+                    _ => Err(ConvertError::Unsupported(run.lang)),
                 };
                 (run, result)
             })
@@ -265,7 +266,7 @@ mod tests {
         let mut composition = Composition::new();
         composition.push_auto("台", "ㄊㄞˊ", 1, Lang::Zh);
         composition.push_auto("東京", "とうきょう", 5, Lang::Ja);
-        composition.push_auto("abc", "", 0, Lang::Literal);
+        composition.push_literal("abc", "", 0);
         composition.push_auto("北", "ㄅㄟˇ", 1, Lang::Zh);
         // 使用者固定中間的日文片段。
         composition.mark_user(1..3);

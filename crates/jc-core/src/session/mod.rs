@@ -5052,9 +5052,7 @@ mod tests {
 
         s.ja_toggle_script();
         assert!(
-            s.user_marks()
-                .iter()
-                .any(|mark| mark.lang == crate::composition::Lang::Ja),
+            s.user_marks().iter().any(|mark| mark.lang == Lang::Ja),
             "切換假名要留下語言無關的 User 標記"
         );
 

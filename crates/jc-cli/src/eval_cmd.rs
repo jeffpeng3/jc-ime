@@ -781,7 +781,7 @@ pub fn mixed(
                         serde_json::json!({
                             "input_start": segment.input_start,
                             "input_end": segment.input_end,
-                            "mode": mode_name(segment.mode),
+                            "mode": segment.mode.code(),
                             "script": segment.script.as_str(),
                             "surface": segment.surface,
                         })
@@ -833,16 +833,6 @@ fn mode_of(language: &str) -> jc_core::Lang {
         "zh" | "zh-Hant" | "zh-Hans" => jc_core::Lang::Zh,
         "ja" => jc_core::Lang::Ja,
         _ => jc_core::Lang::En,
-    }
-}
-
-/// [`Mode`] 轉成 JSON 用的語言代號。
-fn mode_name(mode: jc_core::Lang) -> &'static str {
-    match mode {
-        jc_core::Lang::Zh => "zh",
-        jc_core::Lang::Ja => "ja",
-        jc_core::Lang::En => "en",
-        jc_core::Lang::Mixed => "mixed",
     }
 }
 

@@ -107,7 +107,7 @@ pub fn run(
             writeln!(
                 out,
                 "  {} {} {:?} → {:?}",
-                mode_name(segment.mode),
+                segment.mode.code(),
                 segment.script.as_str(),
                 segment.input,
                 segment.surface
@@ -135,7 +135,7 @@ fn write_steps(out: &mut dyn Write, trace: &mixed::Explain) -> Result<(), CliErr
             out,
             "  {:<7} {:<8} {:>3}..{:<3} {:?}",
             atom.kind,
-            atom.mode.map(mode_name).unwrap_or("-"),
+            atom.mode.map(Lang::code).unwrap_or("-"),
             atom.start,
             atom.end,
             atom.text
@@ -162,7 +162,7 @@ fn write_steps(out: &mut dyn Write, trace: &mixed::Explain) -> Result<(), CliErr
                 out,
                 "  {:<7} {:<8} {:>3}..{:<3} {:?}",
                 atom.kind,
-                atom.mode.map(mode_name).unwrap_or("-"),
+                atom.mode.map(Lang::code).unwrap_or("-"),
                 atom.start,
                 atom.end,
                 atom.text
@@ -174,7 +174,7 @@ fn write_steps(out: &mut dyn Write, trace: &mixed::Explain) -> Result<(), CliErr
         writeln!(
             out,
             "  {} {} {:>3}..{:<3} {:?}",
-            mode_name(plan.mode),
+            plan.mode.code(),
             plan.script.as_str(),
             plan.start,
             plan.end,
@@ -216,7 +216,7 @@ fn report_json(report: &Report) -> serde_json::Value {
         .iter()
         .map(|segment| {
             serde_json::json!({
-                "mode": mode_name(segment.mode),
+                "mode": segment.mode.code(),
                 "script": segment.script.as_str(),
                 "input": segment.input,
                 "surface": segment.surface,
@@ -241,7 +241,7 @@ fn report_json(report: &Report) -> serde_json::Value {
             "after_merge": trace.after_merge.iter().map(|plan| serde_json::json!({
                 "start": plan.start,
                 "end": plan.end,
-                "mode": mode_name(plan.mode),
+                "mode": plan.mode.code(),
                 "script": plan.script.as_str(),
                 "text": plan.text,
             })).collect::<Vec<_>>(),
@@ -270,19 +270,10 @@ fn atom_json(atom: &mixed::AtomView) -> serde_json::Value {
         "start": atom.start,
         "end": atom.end,
         "kind": atom.kind,
-        "mode": atom.mode.map(mode_name),
+        "mode": atom.mode.map(Lang::code),
         "script": atom.script.as_str(),
         "text": atom.text,
     })
-}
-
-fn mode_name(mode: Lang) -> &'static str {
-    match mode {
-        jc_core::Lang::Zh => "zh",
-        jc_core::Lang::Ja => "ja",
-        jc_core::Lang::En => "en",
-        jc_core::Lang::Mixed => "mixed",
-    }
 }
 
 /// 量測每個前綴的逐鍵延遲。

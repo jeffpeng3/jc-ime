@@ -41,6 +41,43 @@ pub enum Lang {
     Mixed,
 }
 
+impl Lang {
+    /// 是否會被送去轉換後端。
+    pub fn convertible(self) -> bool {
+        matches!(self, Self::Zh | Self::Ja)
+    }
+
+    /// 協議與設定檔使用的語言名稱。
+    pub fn wire_name(self) -> &'static str {
+        match self {
+            Self::Zh => "zhuyin",
+            Self::Ja => "japanese",
+            Self::En => "english",
+            Self::Mixed => "mixed",
+        }
+    }
+
+    /// CLI 與診斷輸出使用的短代號。
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Zh => "zh",
+            Self::Ja => "ja",
+            Self::En => "en",
+            Self::Mixed => "mixed",
+        }
+    }
+
+    /// 把同一段的多個讀音接成後端要的字串。
+    ///
+    /// 注音以空白分隔音節，其餘語言直接串接。
+    pub(crate) fn join_readings(self, readings: &[String]) -> String {
+        match self {
+            Self::Zh => readings.join(" "),
+            _ => readings.concat(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

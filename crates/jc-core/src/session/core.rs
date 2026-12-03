@@ -2729,7 +2729,7 @@ impl Session {
             0..display_runes,
             reading.clone(),
             reading.chars().count(),
-            crate::composition::Lang::Ja,
+            Lang::Ja,
             crate::composition::Owner::Auto,
         )];
         if tail_runes > 0 {
@@ -2737,20 +2737,15 @@ impl Session {
                 display_runes..display_runes + tail_runes,
                 tail.to_string(),
                 tail_runes,
-                crate::composition::Lang::Ja,
+                Lang::Ja,
                 crate::composition::Owner::Auto,
             ));
         }
         self.composition.clear();
         self.composition
             .replace_segments(format!("{display}{tail}"), display_runes, segments);
-        self.composition.mark_user_units(
-            crate::composition::Lang::Ja,
-            0,
-            reading.chars().count(),
-            &reading,
-            display,
-        );
+        self.composition
+            .mark_user_units(Lang::Ja, 0, reading.chars().count(), &reading, display);
     }
 
     /// 釘住按鍵之後、已完成的日文讀音字面。
@@ -2869,7 +2864,7 @@ impl Session {
         // 真正轉換時候選會整份換掉。
         let keep_ja_candidates = self.in_ja_lane() && self.live.is_some() && {
             let reading: String = self.romaji.units().iter().map(Unit::as_str).collect();
-            reading == self.composition.reading(crate::composition::Lang::Ja)
+            reading == self.composition.reading(Lang::Ja)
         };
         if !keep_ja_candidates {
             self.candidates.clear();
@@ -3948,21 +3943,15 @@ impl Session {
         let reading: String = units.iter().map(Unit::as_str).collect();
         // 先讓 `Composition` 判定這次編輯保留了哪些 User 片段，再推給控制器；
         // 控制器的清單只是快取，不自己決定所有權。
-        let previous = self.composition.reading(crate::composition::Lang::Ja);
+        let previous = self.composition.reading(Lang::Ja);
         let common = super::composition::common_prefix_units(&previous, &reading);
-        self.composition
-            .retain_units_through(crate::composition::Lang::Ja, common);
+        self.composition.retain_units_through(Lang::Ja, common);
         // 刪除後剩下的可見字面先固定成 User 片段，逐字変換才不會把 `わし`
         // 重新轉成 `はし`。只凍結刪除後的畫面，不重設整段組字。
         if let Some(surface) = self.ja_delete_surface.take() {
             if !units.is_empty() && !surface.is_empty() {
-                self.composition.mark_user_units(
-                    crate::composition::Lang::Ja,
-                    0,
-                    units.len(),
-                    &reading,
-                    &surface,
-                );
+                self.composition
+                    .mark_user_units(Lang::Ja, 0, units.len(), &reading, &surface);
             }
         }
         self.sync_ja_users();
@@ -4710,7 +4699,7 @@ mod tests {
         let changed = s.press(Key::new(KeyCode::Enter, None, false));
         assert_eq!(changed.preedit, "我像");
         assert_eq!(s.user_marks().len(), 1, "選字要留下 User 標記");
-        assert_eq!(s.user_marks()[0].lang, crate::composition::Lang::Zh);
+        assert_eq!(s.user_marks()[0].lang, Lang::Zh);
         assert!(
             changed.owners.contains(&Owner::User),
             "快照要標出 User 片段"

@@ -403,10 +403,10 @@ impl Session {
             } else {
                 raw.to_string()
             };
-            if segment.lang == crate::composition::Lang::Ja {
+            if segment.is_ja() {
                 ja_unit_at = ja_unit_at.saturating_add(segment.units);
             }
-            if segment.lang == crate::composition::Lang::Zh {
+            if segment.is_zh() {
                 zh_unit_at = zh_unit_at.saturating_add(segment.units);
             }
             let units = split_segment_units(&surface, segment, &raw);
@@ -753,15 +753,15 @@ fn split_segment_units(surface: &str, segment: &CompSegment, raw: &str) -> Vec<D
         // 畫面只要全是かな（含長音符），來源就是日文；按鍵照羅馬字還原，
         // 不要因為 segment 語言標成 Literal 就丟掉 `ko`／`-`。
         split_ja_units(&chars, segment, raw)
+    } else if segment.is_zh() {
+        split_zh_units(&chars, segment, raw)
+    } else if segment.is_ja() {
+        split_ja_units(&chars, segment, raw)
     } else {
-        match segment.lang {
-            crate::composition::Lang::Zh => split_zh_units(&chars, segment, raw),
-            crate::composition::Lang::Ja => split_ja_units(&chars, segment, raw),
-            crate::composition::Lang::Literal => chars
-                .iter()
-                .map(|ch| literal_unit(*ch, segment.owner))
-                .collect(),
-        }
+        chars
+            .iter()
+            .map(|ch| literal_unit(*ch, segment.owner))
+            .collect()
     };
     // fallback 只套在對不上的這一個 segment；其他 segment 的 provenance
     // 原樣保留。`compute_units` 只在整個結構壞掉時才退成整段字面。
@@ -1713,13 +1713,7 @@ mod tests {
     fn duplicate_class_keys_are_pruned_real_data() {
         // 同類別的新鍵取代舊鍵：`kka` 的兩個 k 都是韻母，畫面只有 ㄇㄜ。
         // 混打會把 `kka` 判成日文，所以注音路徑直接驗證逐符號 provenance。
-        let segment = CompSegment::new(
-            0..2,
-            "ㄇㄜ".to_string(),
-            1,
-            crate::composition::Lang::Zh,
-            Owner::Auto,
-        );
+        let segment = CompSegment::new(0..2, "ㄇㄜ".to_string(), 1, Lang::Zh, Owner::Auto);
         let units = split_zh_units(&['ㄇ', 'ㄜ'], &segment, "kka");
         assert_eq!(
             units
@@ -1816,20 +1810,8 @@ mod tests {
     /// 壞掉的 segment 只退自己，不動其他 segment 的 provenance。
     #[test]
     fn bad_segment_falls_back_without_touching_neighbors() {
-        let good = CompSegment::new(
-            0..1,
-            "我".to_string(),
-            1,
-            crate::composition::Lang::Zh,
-            Owner::Auto,
-        );
-        let bad = CompSegment::new(
-            1..3,
-            "今日".to_string(),
-            9,
-            crate::composition::Lang::Ja,
-            Owner::Auto,
-        );
+        let good = CompSegment::new(0..1, "我".to_string(), 1, Lang::Zh, Owner::Auto);
+        let bad = CompSegment::new(1..3, "今日".to_string(), 9, Lang::Ja, Owner::Auto);
         let good_units = split_segment_units("我", &good, "ji3");
         let bad_units = split_segment_units("今日", &bad, "kyou");
         assert_eq!(good_units[0].keys, "ji3");
