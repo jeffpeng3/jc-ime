@@ -101,14 +101,12 @@ struct KeyRecord {
 
 struct Args {
     data: PathBuf,
-    mode: String,
     script: PathBuf,
 }
 
 impl Args {
     fn parse() -> Result<Self> {
         let mut data = None;
-        let mut mode = "mixed".to_string();
         let mut script = None;
         let mut args = env::args().skip(1);
         while let Some(arg) = args.next() {
@@ -116,8 +114,12 @@ impl Args {
                 "--data" => {
                     data = Some(PathBuf::from(args.next().context("--data 需要資料目錄")?));
                 }
+                // 引擎只剩混打；保留參數給既有 behavior-diff 腳本，值不再使用。
                 "--mode" => {
-                    mode = args.next().context("--mode 需要 mixed、zh 或 ja")?;
+                    let value = args.next().context("--mode 需要 mixed、zh 或 ja")?;
+                    if !matches!(value.as_str(), "mixed" | "zh" | "ja") {
+                        bail!("--mode 只接受 mixed、zh、ja，收到 {value:?}");
+                    }
                 }
                 "--script" => {
                     script = Some(PathBuf::from(args.next().context("--script 需要檔案路徑")?));
@@ -129,12 +131,8 @@ impl Args {
                 other => bail!("未知參數 {other:?}；用 --help 看用法"),
             }
         }
-        if !matches!(mode.as_str(), "mixed" | "zh" | "ja") {
-            bail!("--mode 只接受 mixed、zh、ja，收到 {mode:?}");
-        }
         Ok(Self {
             data: data.context("缺少 --data <dir>")?,
-            mode,
             script: script.context("缺少 --script <file>")?,
         })
     }
@@ -142,8 +140,9 @@ impl Args {
 
 fn print_usage() {
     println!(
-        "replay --data <dir> --mode <mixed|zh|ja> --script <file>\n\
+        "replay --data <dir> [--mode <mixed|zh|ja>] --script <file>\n\
          \n\
+         --mode 已停用（引擎只有混打），保留給舊腳本。\n\
          環境變數：JC_ENGINE_BIN 指定引擎執行檔；預設是同一個 target 目錄的 jc-engine。\n\
          JC_REPLAY_LIVE_OFF=1 時用 `ja_conversion: \"sentence\"`（逐字変換關閉）啟動。\n\
          JC_REPLAY_NEURAL=on 時把 `--neural` 開起來（預設 off）。"
@@ -394,8 +393,6 @@ impl Engine {
             .env("RUST_LOG", engine_log)
             .arg("--data")
             .arg(&args.data)
-            .arg("--mode")
-            .arg(&args.mode)
             .arg("--neural")
             .arg(&neural)
             .arg("--settings")

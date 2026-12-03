@@ -34,8 +34,6 @@ impl EngineProcess {
         let mut command = Command::new(env!("CARGO_BIN_EXE_jc-engine"));
         command
             .arg("--allow-empty-data")
-            .arg("--mode")
-            .arg("zh")
             .arg("--socket")
             .arg(&path)
             .args(extra)

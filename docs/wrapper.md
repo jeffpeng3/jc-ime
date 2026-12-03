@@ -43,14 +43,13 @@ wrapper 啟動引擎，引擎不自我常駐，也不是系統服務。引擎只
 啟動指令：
 
 ```sh
-jc-engine --data <資料根目錄> [--mode zh|ja|mixed|en] \
+jc-engine --data <資料根目錄> \
           [--socket <路徑或 pipe 名稱>] [--max-frame <bytes>]
 ```
 
 | 參數 | 說明 |
 |---|---|
 | `--data <dir>` | 資料根目錄；沒給時讀 `JC_DATA`，兩者都沒有就結束（exit 1） |
-| `--mode` | 啟動時的輸入模式；中英切換由外殼保存，引擎沒有執行期 toggle |
 | `--socket <path>` | Unix 上用 domain socket；Windows 上取最後一段掛到 `\\.\pipe\`；`--supervise` 不給時用 `jc-ime-<SID 尾段>` |
 | `--max-frame` | 單一訊框上限，預設 1048576 |
 | `--allow-empty-data` | 不載入資料，只給協定測試用；**產品不可使用** |
@@ -413,17 +412,15 @@ Shift+Tab 有兩種表示：`{"kind":"shift_tab"}` 配 `shift:true`，或
 `Esc` 不保證一次清空：候選窗開著時只關窗，暫存注音還在時只清暫存。焦點
 遺失請連續送 `Esc` 直到 `preedit` 變空，最多 3 次。
 
-### 4.6 模式差異
+### 4.6 輸入模式
 
-| 模式 | 行為 | wrapper 注意 |
-|---|---|---|
-| `zh` | 注音鍵序列轉中文 | 一般情況 |
-| `ja` | 羅馬字轉かな再轉漢字 | 需要日文 pack，缺了引擎起不來 |
-| `en` | 直接累積英數到組字區 | Enter 會提交但不產生換行，見 §7.3 |
-| `mixed` | 自動判斷英數與注音／日文 | 候選清單可用，仍是新功能 |
+引擎只有一種輸入模式：混打。注音、日文羅馬字與英數由引擎內的分段器逐段
+判斷；沒有 `--mode`，也沒有純注音、純日文或純英文的啟動模式。中英切換由
+外殼保存，引擎沒有執行期 `Toggle`。
 
-啟動模式由 `--mode` 指定；中英切換由外殼保存，引擎沒有執行期 `Toggle`。
-要切換語言仍須重啟引擎。
+舊 wrapper 若仍傳 `--mode`，新引擎會把它當成不認得的參數並以 exit 2
+結束；啟動時請移除這個參數。舊設定檔的 `mode` 欄位仍會被讀取，只用來
+決定 `start_mode`（`en` 對應開機英文），不會改變引擎的輸入模式。
 
 ## 5. 組字顯示
 
@@ -716,9 +713,8 @@ Space 或數字選字時，引擎把結果放進待提交區並清空組字，�
 - `preedit` 非空時，Enter 被引擎吃掉並回 `Committed`，應用程式不會收到
   換行。這是注音與日文的預期行為。
 - `preedit` 空時，wrapper 必須把 Enter 傳給應用程式，不要送引擎。
-- `--mode en` 時，Enter 會提交整段英數但**不產生換行**。如果產品要保留
-  換行，wrapper 在收到 `Committed` 後要自己補一個 Enter 給應用程式。這是
-  目前的行為，已列入 §12。
+- 引擎的 Enter 只提交組字，不產生換行；英文直出由外殼處理，不會送進
+  引擎的組字區。
 
 ### 7.4 Undo 的責任
 
@@ -928,7 +924,7 @@ unix domain socket。`jc-linux`／`jc-mac` 的佔位 crate 沒有 `todo!()`，�
    wrapper 只能送 `reset_personal` 清空全部學習，不能單筆 undo。
 10. **日文 reranker 預設關閉**。重排由 Jinen small 取代，`ja_rerank` 只
     保留給實驗。
-11. **`--mode en` 的 Enter 不產生換行**，見 §7.3。
+11. **引擎沒有 `--mode`**。核心只剩混打；英文直出與中英切換由外殼處理。
 12. **右文脈沒進 Jinen**。`max_context_chars.right` 欄位存在，但 prompt
     只送左文脈。
 13. **引擎、CLI 與設定程式只建 x64**。TSF DLL 有 x64 與 x86 兩份，共用同一個

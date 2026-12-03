@@ -9,10 +9,13 @@
 - `--settings <path>` 有給就讀它；否則用 `jc_settings::paths::settings_path(資料根目錄)`。
 - 沒有資料根目錄（`--allow-empty-data` 且沒給 `--settings`）時不讀檔，使用平台
   預設值。
-- 優先序：CLI（`--mode`、`--neural`）→ `settings.json` 的 `ja_neural_mode` →
+- 優先序：CLI（`--neural`）→ `settings.json` 的 `ja_neural_mode` →
   舊欄位 `selection` 的遷移結果 → 平台預設。
-- `--print-settings` 印出合併後的生效值與 `settings_state`
-  （`ok`／`missing`／`corrupt`／`unreadable`），不載入資料。
+- `--mode` 已移除；語言由 `primary-language` 決定，引擎一律混打。
+- `--print-settings` 印出引擎真的會讀的生效值與 `settings_state`
+  （`ok`／`missing`／`corrupt`／`unreadable`），不載入資料。只給外殼用的
+  欄位（`esc_clear`、`space_selects`、`advance_after_select`、`left_shift` 等）
+  與舊的 `selection` 摘要不再出現在輸出。
 
 缺檔不警告；壞檔、讀不到或單一欄位不合法只記警告，引擎照常啟動。未知欄位保存在
 `Settings::extra`，存檔時原樣寫回；已退休的欄位直接丟棄，不警示也不寫回；schema
@@ -75,8 +78,8 @@ TSF 在 `Ready` 取得 bindings，取得焦點時刷新，按鍵路徑最多每 
 | `left-shift` | `toggle-key` 的舊 alias；舊檔遷移用 |
 | `language` | `primary-language` 的舊 alias；舊檔遷移用 |
 | `output-simplified` | `output-variant` 的舊 alias；舊檔遷移用 |
-| `esc-clear` | 核心 Escape 無條件清除；引擎仍投影欄位，等 engine 端清理 |
-| `simplified-hotkey` | 外殼會讀 health 的 `simplified_hotkey`，引擎尚未投影；等 engine 端接線 |
+| `esc-clear` | 外殼行為；引擎不投影、也不放進 `--print-settings` |
+| `simplified-hotkey` | 外殼行為；引擎不投影、也不放進 `--print-settings` |
 | `ja-rerank` | 有 runtime gate，但產品沒有隨附 reranker 資料；不顯示沒有效果的開關 |
 | `preview-0-2` | hidden spec 的相容 no-op：只接受 `on`、`keys()` 不列、不寫回 |
 

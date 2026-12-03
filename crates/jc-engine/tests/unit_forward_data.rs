@@ -12,7 +12,7 @@ use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
 
 fn spawn(root: &std::path::Path) -> Child {
     Command::new(env!("CARGO_BIN_EXE_jc-engine"))
-        .args(["--data", &root.to_string_lossy(), "--mode", "mixed"])
+        .args(["--data", &root.to_string_lossy()])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -43,8 +43,6 @@ fn spawn_live_off(root: &std::path::Path) -> Child {
     Command::new(env!("CARGO_BIN_EXE_jc-engine"))
         .arg("--data")
         .arg(root)
-        .arg("--mode")
-        .arg("mixed")
         .arg("--settings")
         .arg(&settings)
         .stdin(Stdio::piped())

@@ -556,7 +556,10 @@ impl Engine {
         }
     }
 
-    /// 目前 session 的輸入模式；沒有 session 時回 `Zh`。
+    /// 目前 session 的輸入模式；沒有 session 時回 `Mixed`。
+    ///
+    /// 核心只剩 `Mode::Mixed`，所以這個查詢目前恆為 `Mixed`；中英切換由外殼
+    /// 保存。保留它是為了既有 API，Stage E 會隨 `Mode` 一起移除。
     pub fn mode(&self) -> Mode {
         let id = lock(&self.shared).current.get(&self.conn).copied();
         match id.and_then(|id| self.local.sessions.get(&id)) {

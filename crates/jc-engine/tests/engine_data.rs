@@ -118,14 +118,8 @@ fn engine_converts_zhuyin_with_data() {
         return;
     };
     let root = root.into_os_string();
-    // 這筆驗證注音轉出的候選清單；Mixed 模式會直接轉出文字但不列候選，
-    // 所以明確用 Zh 模式執行，不要靠已改成 mixed 的預設。
-    let mut child = spawn(&[
-        std::ffi::OsStr::new("--data"),
-        &root,
-        std::ffi::OsStr::new("--mode"),
-        std::ffi::OsStr::new("zh"),
-    ]);
+    // 這筆驗證注音轉出的候選清單；引擎只有混打模式，直接驗證目前行為。
+    let mut child = spawn(&[std::ffi::OsStr::new("--data"), &root]);
     let mut output = hello(&mut child);
     press(&mut child, &mut output, "ji3");
     let snapshot = state(&mut child, &mut output);
@@ -168,12 +162,7 @@ fn caps_lock_zhuyin_runs_stay_zhuyin_with_real_engine() {
         return;
     };
     let root = root.into_os_string();
-    let mut child = spawn(&[
-        std::ffi::OsStr::new("--data"),
-        &root,
-        std::ffi::OsStr::new("--mode"),
-        std::ffi::OsStr::new("mixed"),
-    ]);
+    let mut child = spawn(&[std::ffi::OsStr::new("--data"), &root]);
     let mut output = hello(&mut child);
 
     for ch in "su3cl3".chars() {
@@ -228,12 +217,7 @@ fn caps_lock_english_run_and_shift_case_with_real_engine() {
         return;
     };
     let root = root.into_os_string();
-    let mut child = spawn(&[
-        std::ffi::OsStr::new("--data"),
-        &root,
-        std::ffi::OsStr::new("--mode"),
-        std::ffi::OsStr::new("mixed"),
-    ]);
+    let mut child = spawn(&[std::ffi::OsStr::new("--data"), &root]);
     let mut output = hello(&mut child);
 
     for ch in "hello".chars() {
@@ -270,12 +254,7 @@ fn engine_converts_japanese_with_data() {
         return;
     };
     let root = root.into_os_string();
-    let mut child = spawn(&[
-        std::ffi::OsStr::new("--data"),
-        &root,
-        std::ffi::OsStr::new("--mode"),
-        std::ffi::OsStr::new("ja"),
-    ]);
+    let mut child = spawn(&[std::ffi::OsStr::new("--data"), &root]);
     let mut output = hello(&mut child);
     press(&mut child, &mut output, "nihongo");
     let snapshot = state(&mut child, &mut output);
@@ -455,12 +434,7 @@ fn cursor_arrows_and_backspace_on_real_data() {
         return;
     };
     let root = root.into_os_string();
-    let mut child = spawn(&[
-        std::ffi::OsStr::new("--data"),
-        &root,
-        std::ffi::OsStr::new("--mode"),
-        std::ffi::OsStr::new("mixed"),
-    ]);
+    let mut child = spawn(&[std::ffi::OsStr::new("--data"), &root]);
     let mut output = hello(&mut child);
     for phrase in ["ji3", "ji394su3", "watashi"] {
         for ch in phrase.chars() {
@@ -569,12 +543,7 @@ fn backspace_at_end_then_delete_stays() {
         return;
     };
     let root = root.into_os_string();
-    let mut child = spawn(&[
-        std::ffi::OsStr::new("--data"),
-        &root,
-        std::ffi::OsStr::new("--mode"),
-        std::ffi::OsStr::new("mixed"),
-    ]);
+    let mut child = spawn(&[std::ffi::OsStr::new("--data"), &root]);
     let mut output = hello(&mut child);
     for (phrase, want_text, want_cursor) in [("ji394su3", "我愛", 2), ("ji3su3", "我", 1)] {
         for ch in phrase.chars() {

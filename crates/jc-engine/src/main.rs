@@ -4,7 +4,7 @@
 //! 用法：
 //!
 //! ```text
-//! jc-engine --data <dir> [--settings <path>] [--mode <zh|ja|mixed|en>]
+//! jc-engine --data <dir> [--settings <path>]
 //!           [--neural <on|off>] [--socket <path>] [--max-frame <bytes>]
 //!           [--max-connections <n>] [--personal-prefix <name>]
 //! jc-engine --supervise [--socket <name>] [--supervisor-log <path>]
@@ -52,7 +52,6 @@ use interprocess::local_socket::ListenerOptions;
 #[cfg(unix)]
 use interprocess::local_socket::{traits::Stream as _, ListenerNonblockingMode};
 use jc_core::session::{Session, SessionConfig};
-use jc_core::Mode;
 use jc_engine::config;
 use jc_engine::loader::load_engine_data;
 use jc_engine::supervise::{self, SupervisorConfig, SUPERVISOR_MUTEX_NAME};
@@ -69,33 +68,357 @@ enum Transport {
     Socket(PathBuf),
 }
 
-struct Options {
-    mode: Transport,
-    max_frame: usize,
-    /// 同時連線數上限；預設 [`DEFAULT_MAX_CONNECTIONS`]。
-    max_connections: usize,
-    data: Option<PathBuf>,
-    /// `--settings` 指定的設定檔；沒給時用資料根目錄的 `settings.json`。
-    settings: Option<PathBuf>,
-    /// `--mode`；`None` 表示由設定檔決定。
-    input: Option<Mode>,
-    /// `--neural`；`None` 表示由設定檔的 `selection` 決定。
-    neural: Option<bool>,
-    /// 只印出生效後的設定後結束。
-    print_settings: bool,
-    /// 跳過資料載入，只用空 session；僅供測試與協定除錯。
-    allow_empty_data: bool,
-    /// `--supervise`：啟動常駐監督者，而不是自己服務請求。
-    supervise: bool,
-    /// `--supervisor-log`：監督者 log 路徑；未指定時用平台預設位置。
-    supervisor_log: Option<PathBuf>,
-    /// `--personal-prefix`：個人學習檔名前綴；平行建置讓新版用不同值。
-    personal_prefix: String,
-    /// `--personal-dir`：個人學習資料目錄。未指定時用 `--settings` 的目錄，
-    /// 再退回使用者資料目錄；**不能**放在資料根目錄，那裡是共用的唯讀資料。
-    personal_dir: Option<PathBuf>,
-    /// `--instance`：監督者實例名；平行建置讓新版有獨立的鎖與 log。
-    instance: String,
+/// 選項是否吃一個值。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Arity {
+    Flag,
+    Value,
+}
+
+/// 命令列值的型別與解析方式。
+trait ArgKind {
+    type Value;
+    const ARITY: Arity;
+
+    fn parse(args: &[String], index: &mut usize, flag: &str) -> Result<Self::Value, String>;
+    fn to_arg(value: &Self::Value) -> OsString;
+    fn synopsis(flag: &str) -> String;
+
+    fn help_line(flag: &str, help: &str) -> String {
+        format!("{:<28} {}", Self::synopsis(flag), help)
+    }
+}
+
+struct FlagKind;
+impl ArgKind for FlagKind {
+    type Value = bool;
+    const ARITY: Arity = Arity::Flag;
+
+    fn parse(_args: &[String], _index: &mut usize, _flag: &str) -> Result<bool, String> {
+        Ok(true)
+    }
+
+    fn to_arg(_value: &bool) -> OsString {
+        OsString::new()
+    }
+
+    fn synopsis(flag: &str) -> String {
+        flag.to_string()
+    }
+}
+
+struct PathKind;
+impl ArgKind for PathKind {
+    type Value = Option<PathBuf>;
+    const ARITY: Arity = Arity::Value;
+
+    fn parse(args: &[String], index: &mut usize, flag: &str) -> Result<Self::Value, String> {
+        Ok(Some(PathBuf::from(value_of(args, index, flag)?)))
+    }
+
+    fn to_arg(value: &Self::Value) -> OsString {
+        value
+            .as_ref()
+            .expect("轉給 child 的路徑必須有值")
+            .as_os_str()
+            .to_os_string()
+    }
+
+    fn synopsis(flag: &str) -> String {
+        format!("{flag} <path>")
+    }
+}
+
+struct SocketKind;
+impl ArgKind for SocketKind {
+    type Value = Option<PathBuf>;
+    const ARITY: Arity = Arity::Value;
+
+    fn parse(args: &[String], index: &mut usize, flag: &str) -> Result<Self::Value, String> {
+        Ok(Some(PathBuf::from(value_of(args, index, flag)?)))
+    }
+
+    fn to_arg(value: &Self::Value) -> OsString {
+        value
+            .as_ref()
+            .expect("轉給 child 的路徑必須有值")
+            .as_os_str()
+            .to_os_string()
+    }
+
+    fn synopsis(flag: &str) -> String {
+        format!("{flag} <{}>", socket_value_name())
+    }
+}
+
+struct OnOffKind;
+impl ArgKind for OnOffKind {
+    type Value = Option<bool>;
+    const ARITY: Arity = Arity::Value;
+
+    fn parse(args: &[String], index: &mut usize, flag: &str) -> Result<Self::Value, String> {
+        let value = value_of(args, index, flag)?;
+        Ok(Some(match value.as_str() {
+            "on" => true,
+            "off" => false,
+            other => return Err(format!("--neural 只接受 on 或 off，收到 {other}")),
+        }))
+    }
+
+    fn to_arg(value: &Self::Value) -> OsString {
+        match value {
+            Some(true) => "on".into(),
+            _ => "off".into(),
+        }
+    }
+
+    fn synopsis(flag: &str) -> String {
+        format!("{flag} <on|off>")
+    }
+}
+
+struct PrefixKind;
+impl ArgKind for PrefixKind {
+    type Value = String;
+    const ARITY: Arity = Arity::Value;
+
+    fn parse(args: &[String], index: &mut usize, flag: &str) -> Result<Self::Value, String> {
+        let value = value_of(args, index, flag)?;
+        if value.is_empty() || value.contains('/') || value.contains('\\') {
+            return Err(format!(
+                "--personal-prefix 必須是非空白的檔名前綴，收到 {value}"
+            ));
+        }
+        Ok(value)
+    }
+
+    fn to_arg(value: &Self::Value) -> OsString {
+        value.clone().into()
+    }
+
+    fn synopsis(flag: &str) -> String {
+        format!("{flag} <name>")
+    }
+}
+
+struct InstanceKind;
+impl ArgKind for InstanceKind {
+    type Value = String;
+    const ARITY: Arity = Arity::Value;
+
+    fn parse(args: &[String], index: &mut usize, flag: &str) -> Result<Self::Value, String> {
+        let value = value_of(args, index, flag)?;
+        if value.is_empty() || value.contains('/') || value.contains('\\') {
+            return Err(format!("--instance 必須是非空白的實例名，收到 {value}"));
+        }
+        Ok(value)
+    }
+
+    fn to_arg(value: &Self::Value) -> OsString {
+        value.clone().into()
+    }
+
+    fn synopsis(flag: &str) -> String {
+        format!("{flag} <name>")
+    }
+}
+
+struct MaxFrameKind;
+impl ArgKind for MaxFrameKind {
+    type Value = usize;
+    const ARITY: Arity = Arity::Value;
+
+    fn parse(args: &[String], index: &mut usize, flag: &str) -> Result<Self::Value, String> {
+        let value = value_of(args, index, flag)?;
+        let parsed: usize = value
+            .parse()
+            .map_err(|_| format!("--max-frame 需要正整數，收到 {value}"))?;
+        if parsed == 0 || parsed > MAX_FRAME_LIMIT {
+            return Err(format!(
+                "--max-frame 必須介於 1 與 {MAX_FRAME_LIMIT} 之間，收到 {parsed}"
+            ));
+        }
+        Ok(parsed)
+    }
+
+    fn to_arg(value: &Self::Value) -> OsString {
+        value.to_string().into()
+    }
+
+    fn synopsis(flag: &str) -> String {
+        format!("{flag} <bytes>")
+    }
+}
+
+struct MaxConnectionsKind;
+impl ArgKind for MaxConnectionsKind {
+    type Value = usize;
+    const ARITY: Arity = Arity::Value;
+
+    fn parse(args: &[String], index: &mut usize, flag: &str) -> Result<Self::Value, String> {
+        let value = value_of(args, index, flag)?;
+        let parsed: usize = value
+            .parse()
+            .map_err(|_| format!("--max-connections 需要正整數，收到 {value}"))?;
+        if parsed == 0 {
+            return Err("--max-connections 必須大於 0".into());
+        }
+        Ok(parsed)
+    }
+
+    fn to_arg(value: &Self::Value) -> OsString {
+        value.to_string().into()
+    }
+
+    fn synopsis(flag: &str) -> String {
+        format!("{flag} <n>")
+    }
+}
+
+/// 命令列選項表：`Options`、解析、child 轉發與 help 都由這份清單產生。
+macro_rules! option_table {
+    ($(
+        $(#[$meta:meta])*
+        $field:ident : $flag:literal, $kind:ty, $default:expr, $forward:expr, $help:expr;
+    )*) => {
+        struct Options {
+            $(
+                $(#[$meta])*
+                $field: <$kind as ArgKind>::Value,
+            )*
+        }
+
+        impl Default for Options {
+            fn default() -> Self {
+                Self {
+                    $( $field: $default, )*
+                }
+            }
+        }
+
+        enum ParsedOptions {
+            Options(Options),
+            Help,
+            Version,
+        }
+
+        impl Options {
+            fn parse(args: &[String]) -> Result<ParsedOptions, String> {
+                let mut options = Self::default();
+                let mut index = 0;
+                while index < args.len() {
+                    let arg = args[index].as_str();
+                    match arg {
+                        "-h" | "--help" => return Ok(ParsedOptions::Help),
+                        "-V" | "--version" => return Ok(ParsedOptions::Version),
+                        $(
+                            $flag => {
+                                options.$field =
+                                    <$kind as ArgKind>::parse(args, &mut index, $flag)?;
+                            }
+                        )*
+                        other => return Err(format!("不認得的參數 {other}")),
+                    }
+                    index += 1;
+                }
+                Ok(ParsedOptions::Options(options))
+            }
+        }
+
+        fn child_args(options: &Options, socket: &Path) -> Vec<OsString> {
+            let mut args: Vec<OsString> = Vec::new();
+            $(
+                if $forward(options) {
+                    args.push($flag.into());
+                    if <$kind as ArgKind>::ARITY == Arity::Value {
+                        args.push(<$kind as ArgKind>::to_arg(&options.$field));
+                    }
+                }
+            )*
+            args.push("--socket".into());
+            args.push(socket.as_os_str().to_os_string());
+            args
+        }
+
+        fn print_option_help() {
+            $(
+                println!("  {}", <$kind as ArgKind>::help_line($flag, $help));
+            )*
+        }
+    };
+}
+
+option_table! {
+    /// 資料根目錄；未指定時讀 `JC_DATA`。
+    data: "--data", PathKind, None,
+        |options: &Options| options.data.is_some(),
+        "資料根目錄；未指定時讀 JC_DATA";
+    /// 設定檔路徑。
+    settings: "--settings", PathKind, None,
+        |options: &Options| options.settings.is_some(),
+        "設定檔；未指定時讀資料根目錄的 settings.json";
+    /// 日文神經轉換開關。
+    neural: "--neural", OnOffKind, None,
+        |options: &Options| options.neural.is_some(),
+        "日文神經轉換；預設由設定檔的 ja_neural_mode 決定";
+    /// 跳過資料載入。
+    allow_empty_data: "--allow-empty-data", FlagKind, false,
+        |options: &Options| options.allow_empty_data,
+        "不載入資料，只用空 session（測試／除錯用）";
+    /// 個人學習資料目錄。
+    personal_dir: "--personal-dir", PathKind, None,
+        |options: &Options| options.personal_dir.is_some(),
+        "個人學習資料目錄；預設同 --settings 的目錄";
+    /// 個人資料檔名前綴。
+    personal_prefix: "--personal-prefix", PrefixKind, DEFAULT_PERSONAL_PREFIX.to_string(),
+        |options: &Options| options.personal_prefix != DEFAULT_PERSONAL_PREFIX,
+        "個人資料檔名前綴，預設 personal";
+    /// 單一訊框上限。
+    max_frame: "--max-frame", MaxFrameKind, DEFAULT_MAX_FRAME,
+        |_options: &Options| true,
+        MAX_FRAME_HELP;
+    /// 同時連線數上限。
+    max_connections: "--max-connections", MaxConnectionsKind, DEFAULT_MAX_CONNECTIONS,
+        |options: &Options| options.max_connections != DEFAULT_MAX_CONNECTIONS,
+        "同時連線上限，預設 64";
+    /// local socket 路徑或 pipe 名稱。
+    socket: "--socket", SocketKind, None,
+        |_options: &Options| false,
+        SOCKET_HELP_TEXT;
+    /// 印出生效後的設定後結束。
+    print_settings: "--print-settings", FlagKind, false,
+        |_options: &Options| false,
+        "印出生效後的設定（JSON）後結束";
+    /// 常駐監督者。
+    supervise: "--supervise", FlagKind, false,
+        |_options: &Options| false,
+        "常駐監督子行程，結束後依退避曲線重啟";
+    /// 監督者 log 路徑。
+    supervisor_log: "--supervisor-log", PathKind, None,
+        |_options: &Options| false,
+        "監督者 log 路徑（預設 %LOCALAPPDATA%\\jc-ime\\supervisor.log）";
+    /// 監督者實例名。
+    instance: "--instance", InstanceKind, DEFAULT_INSTANCE.to_string(),
+        |_options: &Options| false,
+        "監督者實例名，預設 main（影響鎖與 log 檔名）";
+    /// 要求監督者結束。
+    stop: "--stop", FlagKind, false,
+        |_options: &Options| false,
+        "要求目前的監督者結束（升級／反安裝用）";
+    /// 驗證執行中的 binary。
+    verify_running: "--verify-running", FlagKind, false,
+        |_options: &Options| false,
+        "確認執行中的監督者與這個執行檔是同一顆 binary";
+}
+
+impl Options {
+    /// 由 `--socket` 決定傳輸方式；沒給就是 stdio。
+    fn transport(&self) -> Transport {
+        match &self.socket {
+            Some(path) => Transport::Socket(path.clone()),
+            None => Transport::Stdio,
+        }
+    }
 }
 
 /// 已發行的預設實例名。非預設值才會改鎖名與 log 檔名。
@@ -210,7 +533,6 @@ fn run(options: Options) -> anyhow::Result<()> {
         log::warn!("設定：{warning}");
     }
     let overrides = config::Overrides {
-        mode: options.input,
         neural: options.neural,
     };
     let effective = config::effective(&loaded.settings, &overrides, goos);
@@ -219,13 +541,15 @@ fn run(options: Options) -> anyhow::Result<()> {
         return Ok(());
     }
     log::info!(
-        "設定：模式 {}、選字 {}、候選 {}、混打 {}、Esc 清除 {}、空白開候選 {}、前文脈 {}",
+        "設定：模式 {}、選字 {}、候選 {}、混打 {}、前文脈 {}",
         config::mode_str(effective.mode),
-        effective.selection,
+        if effective.neural {
+            "neural"
+        } else {
+            "statistical"
+        },
         effective.max_candidates,
         effective.mixed_input,
-        effective.esc_clear,
-        effective.space_selects,
         effective.document_context
     );
     // T4：每條連線在 worker thread 裡用自己的 factory 建 Session，避免在
@@ -310,7 +634,7 @@ fn run(options: Options) -> anyhow::Result<()> {
     }
     engine.set_personal_prefix(options.personal_prefix.clone());
     engine.load_personal();
-    match options.mode {
+    match options.transport() {
         Transport::Stdio => {
             let stdin = io::stdin();
             let stdout = io::stdout();
@@ -330,8 +654,8 @@ fn run_supervisor(options: &Options) -> anyhow::Result<()> {
     if options.print_settings {
         bail!("--supervise 不能與 --print-settings 併用");
     }
-    let (socket, pipe_warning) = match &options.mode {
-        Transport::Socket(path) => (path.clone(), None),
+    let (socket, pipe_warning) = match options.transport() {
+        Transport::Socket(path) => (path, None),
         Transport::Stdio => supervisor_socket_with_warning(),
     };
     let instance = options.instance.clone();
@@ -360,8 +684,8 @@ fn run_supervisor(options: &Options) -> anyhow::Result<()> {
 /// `--stop`：先要求監督者優雅結束，真的不回應才送 `Shutdown` 存檔並強制結束。
 fn stop_engine(options: &Options) -> anyhow::Result<()> {
     let lock = supervisor_lock_name(&options.instance);
-    let socket = match &options.mode {
-        Transport::Socket(path) => path.clone(),
+    let socket = match options.transport() {
+        Transport::Socket(path) => path,
         Transport::Stdio => default_supervisor_socket(),
     };
     supervise::stop(&lock, &socket).with_context(|| format!("停止引擎失敗（{lock}）"))?;
@@ -449,48 +773,6 @@ fn default_personal_dir() -> Option<PathBuf> {
         return Some(PathBuf::from(dir).join("jc-ime"));
     }
     std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state/jc-ime"))
-}
-
-/// 把目前的參數原封不動轉給子行程，並強制使用 socket 模式。
-fn child_args(options: &Options, socket: &Path) -> Vec<OsString> {
-    let mut args: Vec<OsString> = Vec::new();
-    if let Some(data) = &options.data {
-        args.push("--data".into());
-        args.push(data.as_os_str().to_os_string());
-    }
-    if let Some(settings) = &options.settings {
-        args.push("--settings".into());
-        args.push(settings.as_os_str().to_os_string());
-    }
-    if let Some(mode) = options.input {
-        args.push("--mode".into());
-        args.push(config::mode_str(mode).into());
-    }
-    if let Some(neural) = options.neural {
-        args.push("--neural".into());
-        args.push(if neural { "on" } else { "off" }.into());
-    }
-    if options.allow_empty_data {
-        args.push("--allow-empty-data".into());
-    }
-    if let Some(dir) = &options.personal_dir {
-        args.push("--personal-dir".into());
-        args.push(dir.as_os_str().to_os_string());
-    }
-    // 舊版命令列保持不變；只有新版非預設前綴才多帶一個參數給子行程。
-    if options.personal_prefix != DEFAULT_PERSONAL_PREFIX {
-        args.push("--personal-prefix".into());
-        args.push(options.personal_prefix.as_str().into());
-    }
-    args.push("--max-frame".into());
-    args.push(options.max_frame.to_string().into());
-    if options.max_connections != DEFAULT_MAX_CONNECTIONS {
-        args.push("--max-connections".into());
-        args.push(options.max_connections.to_string().into());
-    }
-    args.push("--socket".into());
-    args.push(socket.as_os_str().to_os_string());
-    args
 }
 
 /// 監督模式的預設 socket。Windows 用與 TSF 共用的 pipe 名稱規則。
@@ -652,154 +934,28 @@ fn serve_socket(_engine: &Engine, _path: &Path, _max_frame: usize) -> anyhow::Re
 }
 
 fn parse_args(args: &[String]) -> Result<Parsed, String> {
-    let mut mode = Transport::Stdio;
-    let mut socket: Option<PathBuf> = None;
-    let mut max_frame = DEFAULT_MAX_FRAME;
-    let mut max_connections = DEFAULT_MAX_CONNECTIONS;
-    let mut data: Option<PathBuf> = None;
-    let mut settings: Option<PathBuf> = None;
-    let mut input: Option<Mode> = None;
-    let mut neural: Option<bool> = None;
-    let mut print_settings = false;
-    let mut allow_empty_data = false;
-    let mut supervise = false;
-    let mut supervisor_log: Option<PathBuf> = None;
-    let mut personal_prefix = DEFAULT_PERSONAL_PREFIX.to_string();
-    let mut personal_dir: Option<PathBuf> = None;
-    let mut instance = DEFAULT_INSTANCE.to_string();
-    let mut stop = false;
-    let mut verify_running = false;
-    let mut index = 0;
+    let options = match Options::parse(args)? {
+        ParsedOptions::Help => return Ok(Parsed::Help),
+        ParsedOptions::Version => return Ok(Parsed::Version),
+        ParsedOptions::Options(options) => options,
+    };
 
-    while index < args.len() {
-        let arg = args[index].as_str();
-        match arg {
-            "-h" | "--help" => return Ok(Parsed::Help),
-            "-V" | "--version" => return Ok(Parsed::Version),
-            "--socket" => {
-                let value = value_of(args, &mut index, "--socket")?;
-                socket = Some(PathBuf::from(value));
-            }
-            "--data" => {
-                let value = value_of(args, &mut index, "--data")?;
-                data = Some(PathBuf::from(value));
-            }
-            "--settings" => {
-                let value = value_of(args, &mut index, "--settings")?;
-                settings = Some(PathBuf::from(value));
-            }
-            "--print-settings" => print_settings = true,
-            "--allow-empty-data" => allow_empty_data = true,
-            "--supervise" => supervise = true,
-            "--stop" => stop = true,
-            "--verify-running" => verify_running = true,
-            "--supervisor-log" => {
-                let value = value_of(args, &mut index, "--supervisor-log")?;
-                supervisor_log = Some(PathBuf::from(value));
-            }
-            "--personal-dir" => {
-                let value = value_of(args, &mut index, "--personal-dir")?;
-                personal_dir = Some(PathBuf::from(value));
-            }
-            "--personal-prefix" => {
-                let value = value_of(args, &mut index, "--personal-prefix")?;
-                if value.is_empty() || value.contains('/') || value.contains('\\') {
-                    return Err(format!(
-                        "--personal-prefix 必須是非空白的檔名前綴，收到 {value}"
-                    ));
-                }
-                personal_prefix = value;
-            }
-            "--instance" => {
-                let value = value_of(args, &mut index, "--instance")?;
-                if value.is_empty() || value.contains('/') || value.contains('\\') {
-                    return Err(format!("--instance 必須是非空白的實例名，收到 {value}"));
-                }
-                instance = value;
-            }
-            "--mode" => {
-                let value = value_of(args, &mut index, "--mode")?;
-                input = Some(parse_mode(&value)?);
-            }
-            "--neural" => {
-                let value = value_of(args, &mut index, "--neural")?;
-                neural = Some(match value.as_str() {
-                    "on" => true,
-                    "off" => false,
-                    other => return Err(format!("--neural 只接受 on 或 off，收到 {other}")),
-                });
-            }
-            "--max-frame" => {
-                let value = value_of(args, &mut index, "--max-frame")?;
-                let parsed: usize = value
-                    .parse()
-                    .map_err(|_| format!("--max-frame 需要正整數，收到 {value}"))?;
-                if parsed == 0 || parsed > MAX_FRAME_LIMIT {
-                    return Err(format!(
-                        "--max-frame 必須介於 1 與 {MAX_FRAME_LIMIT} 之間，收到 {parsed}"
-                    ));
-                }
-                max_frame = parsed;
-            }
-            "--max-connections" => {
-                let value = value_of(args, &mut index, "--max-connections")?;
-                let parsed: usize = value
-                    .parse()
-                    .map_err(|_| format!("--max-connections 需要正整數，收到 {value}"))?;
-                if parsed == 0 {
-                    return Err("--max-connections 必須大於 0".into());
-                }
-                max_connections = parsed;
-            }
-            other => return Err(format!("不認得的參數 {other}")),
-        }
-        index += 1;
-    }
-
-    if stop && verify_running {
+    if options.stop && options.verify_running {
         return Err("--stop 與 --verify-running 不能同時使用".into());
     }
-    if stop && supervise {
+    if options.stop && options.supervise {
         return Err("--stop 不能與 --supervise 併用".into());
     }
-    if verify_running && supervise {
+    if options.verify_running && options.supervise {
         return Err("--verify-running 不能與 --supervise 併用".into());
     }
-    if let Some(path) = socket {
-        mode = Transport::Socket(path);
-    }
-    let options = Box::new(Options {
-        mode,
-        max_frame,
-        max_connections,
-        data,
-        settings,
-        input,
-        neural,
-        print_settings,
-        allow_empty_data,
-        supervise,
-        supervisor_log,
-        personal_prefix,
-        personal_dir,
-        instance,
-    });
-    if stop {
+    let options = Box::new(options);
+    if options.stop {
         Ok(Parsed::Stop(options))
-    } else if verify_running {
+    } else if options.verify_running {
         Ok(Parsed::Verify(options))
     } else {
         Ok(Parsed::Run(options))
-    }
-}
-
-/// 解析 `--mode`；`en` 併入混打，舊值仍可解析。
-fn parse_mode(value: &str) -> Result<Mode, String> {
-    match value {
-        "zh" => Ok(Mode::Mixed),
-        "ja" => Ok(Mode::Mixed),
-        "mixed" | "en" => Ok(Mode::Mixed),
-        other => Err(format!("--mode 只接受 zh、ja、mixed、en，收到 {other}")),
     }
 }
 
@@ -828,55 +984,50 @@ fn value_of(args: &[String], index: &mut usize, flag: &str) -> Result<String, St
         .ok_or_else(|| format!("{flag} 需要一個值"))
 }
 
-/// `--socket` 的說明文字依平台而不同。
+/// `--socket` 的說明文字與值名稱依平台而不同。
 #[cfg(unix)]
-const SOCKET_HELP: &str =
-    "  --socket <path>     改用 local socket（unix domain socket），一次服務一個連線\n";
+const SOCKET_HELP_TEXT: &str = "改用 local socket（unix domain socket），一次服務一個連線";
 /// Windows 的 `--socket` 是 named pipe 名稱或路徑。
 #[cfg(windows)]
-const SOCKET_HELP: &str =
-    "  --socket <name>     改用本機 named pipe（\\\\.\\pipe\\<name>），一次服務一個連線\n";
+const SOCKET_HELP_TEXT: &str = "改用本機 named pipe（\\\\.\\pipe\\<name>），一次服務一個連線";
 /// 其他平台沒有 socket 傳輸。
 #[cfg(not(any(unix, windows)))]
-const SOCKET_HELP: &str = "  --socket <path>     這個平台不支援，目前只支援 stdio\n";
+const SOCKET_HELP_TEXT: &str = "這個平台不支援，目前只支援 stdio";
+
+#[cfg(windows)]
+fn socket_value_name() -> &'static str {
+    "name"
+}
+#[cfg(not(windows))]
+fn socket_value_name() -> &'static str {
+    "path"
+}
+
+/// `--max-frame` 的說明文字；預設與上限都來自協定常數。
+const MAX_FRAME_HELP: &str = "單一訊框上限，預設 1048576，最大 8388608";
 
 fn print_usage() {
     println!(
         "jc-engine {}（協定 {}）\n\n\
-         用法：\n  jc-engine --data <dir> [--settings <path>] [--mode <zh|ja|mixed|en>]\n\
+         用法：\n  jc-engine --data <dir> [--settings <path>]\n\
          \x20           [--neural <on|off>] [--socket <path>] [--max-frame <bytes>]\n\
          \x20           [--max-connections <n>] [--personal-prefix <name>]\n\
 \x20 jc-engine --supervise [--socket <name>] [--supervisor-log <path>]\n\
 \x20           [--instance <name>]\n\
 \x20 jc-engine --stop [--instance <name>] [--socket <name>]\n\
 \x20 jc-engine --verify-running [--instance <name>]\n\n\
-         選項：\n\
-         \x20 --data <dir>        資料根目錄；未指定時讀 JC_DATA\n\
-         \x20 --settings <path>   設定檔；未指定時讀資料根目錄的 settings.json\n\
-         \x20 --personal-dir <dir> 個人學習資料目錄；預設同 --settings 的目錄\n\
-         \x20 --print-settings    印出生效後的設定（JSON）後結束\n\
-         \x20 --allow-empty-data  不載入資料，只用空 session（測試／除錯用）\n\
-         \x20 --supervise         常駐監督子行程，結束後依退避曲線重啟\n\
-         \x20 --supervisor-log <path>  監督者 log 路徑（預設 %LOCALAPPDATA%\\jc-ime\\supervisor.log）\n\
-\x20 --personal-prefix <name> 個人資料檔名前綴，預設 personal\n\
-\x20 --instance <name>        監督者實例名，預設 main（影響鎖與 log 檔名）\n\
-         \x20 --stop               要求目前的監督者結束（升級／反安裝用）\n\
-         \x20 --verify-running     確認執行中的監督者與這個執行檔是同一顆 binary\n\
-         \x20 --mode <mode>       輸入模式：zh、ja、mixed、en；預設由設定檔決定\n\
-         \x20 --neural <on|off>   日文神經轉換；預設由設定檔的 selection 決定\n\
-        {SOCKET_HELP}\
-         \x20 --max-frame <bytes> 單一訊框上限，預設 {DEFAULT_MAX_FRAME}，最大 {MAX_FRAME_LIMIT}\n\
-         \x20 --max-connections <n> 同時連線上限，預設 {DEFAULT_MAX_CONNECTIONS}\n\
-         \x20 -h, --help          顯示說明\n\
-         \x20 -V, --version       顯示版本",
+         選項：",
         env!("CARGO_PKG_VERSION"),
         PROTOCOL_VERSION
     );
+    print_option_help();
+    println!("  -h, --help                 顯示說明");
+    println!("  -V, --version              顯示版本");
 }
 
 fn print_usage_to_stderr() {
     eprintln!(
-        "用法：jc-engine --data <dir> [--settings <path>] [--personal-dir <dir>] [--mode <zh|ja|mixed|en>] [--neural <on|off>] [--socket <path>] [--max-frame <bytes>] [--max-connections <n>] [--personal-prefix <name>]\n\
+        "用法：jc-engine --data <dir> [--settings <path>] [--personal-dir <dir>] [--neural <on|off>] [--socket <path>] [--max-frame <bytes>] [--max-connections <n>] [--personal-prefix <name>]\n\
          \x20     jc-engine --supervise [--socket <name>] [--supervisor-log <path>] [--instance <name>]\n\
          \x20     jc-engine --stop [--instance <name>]\n\
          \x20     jc-engine --verify-running [--instance <name>]"
@@ -948,11 +1099,10 @@ mod tests {
         let Ok(Parsed::Run(options)) = parse(&[]) else {
             panic!("預設應該直接執行");
         };
-        assert!(matches!(options.mode, Transport::Stdio));
+        assert!(matches!(options.transport(), Transport::Stdio));
         assert_eq!(options.max_frame, 1 << 20);
         assert!(options.data.is_none(), "資料目錄由 JC_DATA 或 --data 決定");
         assert!(options.settings.is_none(), "設定檔由資料根目錄決定");
-        assert_eq!(options.input, None, "模式預設由設定檔決定");
         assert_eq!(options.neural, None, "神經轉換預設由設定檔決定");
         assert!(!options.print_settings);
         assert!(!options.allow_empty_data, "預設不可跳過資料載入");
@@ -1055,12 +1205,11 @@ mod tests {
     }
 
     #[test]
-    fn data_and_input_mode_are_parsed() {
-        let Ok(Parsed::Run(options)) = parse(&["--data", "/data/root", "--mode", "ja"]) else {
+    fn data_is_parsed() {
+        let Ok(Parsed::Run(options)) = parse(&["--data", "/data/root"]) else {
             panic!("應該解析成功");
         };
         assert_eq!(options.data, Some(PathBuf::from("/data/root")));
-        assert_eq!(options.input, Some(Mode::Mixed));
     }
 
     #[test]
@@ -1071,15 +1220,12 @@ mod tests {
             "--neural",
             "off",
             "--print-settings",
-            "--mode",
-            "mixed",
         ]) else {
             panic!("應該解析成功");
         };
         assert_eq!(options.settings, Some(PathBuf::from("/cfg/settings.json")));
         assert_eq!(options.neural, Some(false));
         assert!(options.print_settings);
-        assert_eq!(options.input, Some(Mode::Mixed));
     }
 
     #[test]
@@ -1090,15 +1236,13 @@ mod tests {
         assert!(err.contains("on 或 off"), "錯誤應列出可用值：{err}");
     }
 
+    /// `--mode` 四值一義且文件描述的行為不存在，已從引擎命令列移除。
     #[test]
-    fn bad_input_mode_fails() {
-        let Err(err) = parse(&["--mode", "kana"]) else {
-            panic!("不認得的模式應該失敗");
+    fn removed_input_mode_flag_is_rejected() {
+        let Err(err) = parse(&["--mode", "mixed"]) else {
+            panic!("--mode 已移除，不該解析成功");
         };
-        assert!(
-            err.contains("zh、ja、mixed、en"),
-            "錯誤應列出可用模式：{err}"
-        );
+        assert!(err.contains("--mode"), "錯誤要指出不認得的參數：{err}");
     }
 
     #[test]
@@ -1114,7 +1258,7 @@ mod tests {
             panic!("應該解析成功");
         };
         assert_eq!(options.max_frame, 4096);
-        match options.mode {
+        match options.transport() {
             Transport::Socket(path) => assert_eq!(path, PathBuf::from("/tmp/x.sock")),
             Transport::Stdio => panic!("應該是 socket 模式"),
         }
@@ -1173,8 +1317,6 @@ mod tests {
             "--supervise",
             "--data",
             "/data",
-            "--mode",
-            "ja",
             "--neural",
             "off",
             "--allow-empty-data",
@@ -1193,13 +1335,63 @@ mod tests {
             vec![
                 "--data",
                 "/data",
-                "--mode",
-                "mixed",
                 "--neural",
                 "off",
                 "--allow-empty-data",
                 "--max-frame",
                 "4096",
+                "--socket",
+                "/tmp/engine.sock",
+            ]
+        );
+    }
+
+    /// E5 的 child 轉發順序與逐字內容：除了已移除的 `--mode`，每個可轉發的
+    /// 旗標都照舊，且預設值不會被多帶。
+    #[test]
+    fn child_args_keep_the_existing_order_and_values() {
+        let Ok(Parsed::Run(options)) = parse(&[
+            "--supervise",
+            "--data",
+            "/data",
+            "--settings",
+            "/cfg/settings.json",
+            "--neural",
+            "on",
+            "--allow-empty-data",
+            "--personal-dir",
+            "/personal",
+            "--personal-prefix",
+            "next",
+            "--max-frame",
+            "4096",
+            "--max-connections",
+            "3",
+        ]) else {
+            panic!("應該解析成功");
+        };
+        let args: Vec<String> = child_args(&options, Path::new("/tmp/engine.sock"))
+            .into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "--data",
+                "/data",
+                "--settings",
+                "/cfg/settings.json",
+                "--neural",
+                "on",
+                "--allow-empty-data",
+                "--personal-dir",
+                "/personal",
+                "--personal-prefix",
+                "next",
+                "--max-frame",
+                "4096",
+                "--max-connections",
+                "3",
                 "--socket",
                 "/tmp/engine.sock",
             ]

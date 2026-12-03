@@ -4,6 +4,9 @@
 ///
 /// 收斂後核心只有混打：注音、日文羅馬字與英文都在 [`Mode::Mixed`] 內由
 /// 分段器逐段判定語言。純注音、純日文與純英文不再各自是一種輸入模式。
+///
+/// 這個列舉目前只剩一個分支，是為了保留 `SessionConfig.mode` 與協定欄位；
+/// Stage E 會連同型別一起移除，改由外殼的語言狀態表示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mode {
     /// 中英日混打。

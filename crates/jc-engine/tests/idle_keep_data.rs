@@ -17,8 +17,6 @@ fn spawn(neural: &str, root: &std::ffi::OsStr) -> Child {
     Command::new(env!("CARGO_BIN_EXE_jc-engine"))
         .arg("--data")
         .arg(root)
-        .arg("--mode")
-        .arg("mixed")
         .arg("--neural")
         .arg(neural)
         .stdin(Stdio::piped())

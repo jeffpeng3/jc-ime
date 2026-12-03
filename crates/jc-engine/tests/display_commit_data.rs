@@ -9,12 +9,10 @@ use jc_core::Key;
 use jc_proto::message::{read_message, write_message};
 use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
 
-fn spawn(mode: &str, root: &std::ffi::OsStr) -> Child {
+fn spawn(root: &std::ffi::OsStr) -> Child {
     Command::new(env!("CARGO_BIN_EXE_jc-engine"))
         .arg("--data")
         .arg(root)
-        .arg("--mode")
-        .arg(mode)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -136,22 +134,22 @@ fn long_real_input_display_matches_commit() {
     };
     let root = root.into_os_string();
     std::thread::scope(|scope| {
-        for (mode, keys) in [
+        for (label, keys) in [
             ("zh", "ji394su3ji394su3su3cl3"),
             ("mixed", "helloworldthisislongliteral"),
             ("ja", "watashihanihongowotukatteimasu"),
         ] {
             let root = &root;
             scope.spawn(move || {
-                let mut child = spawn(mode, root);
+                let mut child = spawn(root);
                 let mut output = hello(&mut child);
                 type_keys(&mut child, &mut output, keys);
                 let shown = snapshot(&mut child, &mut output);
-                assert!(!shown.is_empty(), "{mode} {keys:?} 的畫面不該是空的");
+                assert!(!shown.is_empty(), "{label} {keys:?} 的畫面不該是空的");
                 let committed = commit(&mut child, &mut output);
                 assert_eq!(
                     committed, shown,
-                    "{mode} {keys:?}：畫面與送出不一致；commit={committed:?}"
+                    "{label} {keys:?}：畫面與送出不一致；commit={committed:?}"
                 );
                 shutdown(child);
             });
@@ -168,7 +166,7 @@ fn long_japanese_clause_preview_only_replaces_target() {
         return;
     };
     let root = root.into_os_string();
-    let mut child = spawn("ja", &root);
+    let mut child = spawn(&root);
     let mut output = hello(&mut child);
     type_keys(&mut child, &mut output, "watashihanihongowotukatteimasu");
     let Response::State {

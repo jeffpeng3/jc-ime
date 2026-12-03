@@ -40,8 +40,6 @@ fn serialize_mode<S: Serializer>(mode: &Mode, serializer: S) -> Result<S::Ok, S:
 /// CLI 覆寫；有值的欄位優先於設定檔。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Overrides {
-    /// `--mode`：啟動時的輸入模式。
-    pub mode: Option<Mode>,
     /// `--neural`：是否啟用日文神經轉換。
     pub neural: Option<bool>,
 }
@@ -126,8 +124,9 @@ pub fn load(explicit: Option<&Path>, data_root: Option<&Path>, goos: &str) -> Lo
 
 /// 生效後的設定：檔案值與 CLI 覆寫合併的結果，也是 `--print-settings` 的內容。
 ///
-/// 只放引擎真的會用到的欄位，加上外殼需要知道但引擎本身不處理的欄位
-/// （`esc_clear`、`toggle_key` 等）；後者標在文件裡。
+/// 只放引擎真的會讀的欄位，加上外殼從 health 取得、引擎不自行處理的
+/// `toggle_key`／`start_mode`。只印不用的舊投影（`selection`、`esc_clear`、
+/// `space_selects`、`advance_after_select`、`left_shift`）不再放在這裡。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct EffectiveSettings {
     /// 啟動時的輸入模式。
@@ -137,9 +136,6 @@ pub struct EffectiveSettings {
     pub ja_only: bool,
     /// 一次轉換保留幾個候選。
     pub max_candidates: usize,
-    /// 選字方式：`neural` 或 `statistical`（已套用 `--neural` 與
-    /// `ja_neural_mode`）。
-    pub selection: String,
     /// 是否啟用日文神經轉換；`ja_neural_mode != off`。
     pub neural: bool,
     /// 日文神經轉換模式：`auto`、`quality` 或 `off`。
@@ -148,16 +144,8 @@ pub struct EffectiveSettings {
     pub ja_rerank: bool,
     /// 中英混打；開關已移除、欄位也從 JSON 契約刪除，引擎一律開啟。
     pub mixed_input: bool,
-    /// 按 Esc 清除組字；由外殼決定是否把 Esc 轉送引擎。
-    pub esc_clear: bool,
-    /// 空白鍵開候選；舊欄位，已停用。
-    pub space_selects: bool,
-    /// 選字後游標移到所選詞後面；本版由外殼處理。
-    pub advance_after_select: bool,
     /// 中英切換鍵；本版由外殼處理。
     pub toggle_key: String,
-    /// 舊欄位：左 Shift 是否切換（由 `toggle_key` 推出）。
-    pub left_shift: bool,
     /// 開始時的中英模式。
     pub start_mode: String,
     /// 依前文選字。
@@ -201,9 +189,7 @@ pub struct EffectiveSettings {
 ///
 /// 不合法的列舉值在讀檔時已退回預設；這裡只負責挑選與投影。
 pub fn effective(settings: &Settings, overrides: &Overrides, goos: &str) -> EffectiveSettings {
-    let mode = overrides
-        .mode
-        .unwrap_or_else(|| mode_from_settings(settings));
+    let mode = mode_from_settings();
     // CLI `--neural` 仍優先：on 對應 auto，off 對應 off。
     let ja_neural_mode = match overrides.neural {
         Some(true) => settings::JA_NEURAL_AUTO,
@@ -217,22 +203,12 @@ pub fn effective(settings: &Settings, overrides: &Overrides, goos: &str) -> Effe
         mode,
         ja_only: settings.japanese(),
         max_candidates: DEFAULT_MAX_CANDIDATES,
-        selection: if neural {
-            settings::NEURAL
-        } else {
-            settings::STATISTICAL
-        }
-        .to_string(),
         neural,
         ja_neural_mode,
         ja_rerank: settings.ja_rerank,
         // mixed_input 已從 JSON 契約移除；引擎一律對中文使用者用混打。
         mixed_input: true,
-        esc_clear: settings.esc_clear,
-        space_selects: settings.space_selects,
-        advance_after_select: settings.advance_after_select,
         toggle_key: settings.toggle_key.clone(),
-        left_shift: settings.left_shift,
         start_mode: settings.effective_start_mode(goos).to_string(),
         document_context: settings.document_context,
         punctuation: settings.punctuation,
@@ -256,9 +232,9 @@ pub fn effective(settings: &Settings, overrides: &Overrides, goos: &str) -> Effe
 
 /// 設定檔決定的啟動模式。
 ///
-/// 混打開關已移除：日文主要語言進 `Ja`，其餘中文使用者一律進 `Mixed`，
-/// 不再有純注音 `Zh` 的啟動模式。CLI `--mode` 一律優先。
-fn mode_from_settings(_settings: &Settings) -> Mode {
+/// 混打開關已移除，核心只剩 `Mixed`；不再有純注音 `Zh` 或純英文 `English`
+/// 的啟動模式。命令列也不再提供 `--mode`。
+fn mode_from_settings() -> Mode {
     Mode::Mixed
 }
 
@@ -370,15 +346,10 @@ mod tests {
         );
         let effective = effective(&settings, &Overrides::default(), "linux");
         assert_eq!(effective.mode, Mode::Mixed, "混打優先於開始模式");
-        assert_eq!(effective.selection, "statistical");
         assert!(!effective.neural);
         assert_eq!(effective.punct_mark, Some('，'));
         assert!(!effective.document_context);
-        assert!(!effective.esc_clear);
-        assert!(!effective.space_selects);
-        assert!(effective.advance_after_select);
         assert_eq!(effective.toggle_key, "left");
-        assert!(effective.left_shift);
         assert_eq!(
             effective.fuzzy_pairs,
             vec![('ㄗ', 'ㄓ'), ('ㄘ', 'ㄔ'), ('ㄙ', 'ㄕ'), ('ㄣ', 'ㄥ')],
@@ -417,11 +388,14 @@ mod tests {
         assert!(!config.ja_rerank);
     }
 
-    /// 預設不再開空白選字；`space_selects` 只有舊檔明確寫 true 才會有值。
+    /// 舊檔的 `space_selects` 不再投影到引擎設定；空白一律只插空格。
     #[test]
     fn default_settings_do_not_enable_space_selects() {
-        let effective = effective(&parsed("{}"), &Overrides::default(), "linux");
-        assert!(!effective.space_selects);
+        let effective = effective(
+            &parsed(r#"{"space_selects": true}"#),
+            &Overrides::default(),
+            "linux",
+        );
         let config = session_config(SessionConfig::default(), &effective);
         assert!(config.style.space_inserts_space, "空白一律只插空格");
     }
@@ -475,20 +449,12 @@ mod tests {
             &settings,
             &Overrides {
                 neural: Some(false),
-                ..Overrides::default()
             },
             "linux",
         );
         assert_eq!(off.ja_neural_mode, "off");
         assert!(!off.neural);
-        let on = effective(
-            &settings,
-            &Overrides {
-                neural: Some(true),
-                ..Overrides::default()
-            },
-            "linux",
-        );
+        let on = effective(&settings, &Overrides { neural: Some(true) }, "linux");
         assert_eq!(on.ja_neural_mode, "auto", "--neural on 回到低呼叫門檻");
         assert!(on.neural);
     }
@@ -553,18 +519,14 @@ mod tests {
         let settings = parsed(
             r#"{"selection": "statistical", "start_mode": "english", "mixed_input": false}"#,
         );
-        let overrides = Overrides {
-            mode: Some(Mode::Mixed),
-            neural: Some(true),
-        };
+        let overrides = Overrides { neural: Some(true) };
         let effective = effective(&settings, &overrides, "linux");
         assert_eq!(effective.mode, Mode::Mixed);
         assert!(effective.neural, "--neural on 蓋過 statistical");
-        assert_eq!(effective.selection, "neural");
         assert_eq!(effective.ja_neural_mode, "auto");
         assert_eq!(
             effective.start_mode, "english",
-            "start_mode 是檔案值，但不影響 CLI 已指定的模式"
+            "start_mode 是檔案值，不受選字模型影響"
         );
     }
 
@@ -587,7 +549,19 @@ mod tests {
         let config = session_config(SessionConfig::default(), &effective);
         assert_eq!(value["mode"], "mixed");
         assert_eq!(value["neural"], false);
-        assert_eq!(value["selection"], "statistical");
+        // 只印引擎真的會讀的投影；外殼欄位與舊的選字摘要不再出現在輸出。
+        for removed in [
+            "selection",
+            "esc_clear",
+            "space_selects",
+            "advance_after_select",
+            "left_shift",
+        ] {
+            assert!(
+                value.get(removed).is_none(),
+                "{removed} 只印不用，不該出現在 --print-settings：{json}"
+            );
+        }
         assert_eq!(value["ja_neural_mode"], "off");
         assert_eq!(value["punct_mark"], "，");
         assert_eq!(value["max_candidates"], config.max_candidates);

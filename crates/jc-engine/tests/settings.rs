@@ -33,15 +33,18 @@ fn print_settings_merges_file_and_cli() {
     let output = print_settings(&[
         std::ffi::OsStr::new("--settings"),
         path.as_os_str(),
-        std::ffi::OsStr::new("--mode"),
-        std::ffi::OsStr::new("en"),
+        std::ffi::OsStr::new("--neural"),
+        std::ffi::OsStr::new("off"),
     ]);
     assert!(output.status.success(), "{output:?}");
     let value: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("--print-settings 必須輸出 JSON");
-    assert_eq!(value["mode"], "mixed", "英文已併入混打");
-    assert_eq!(value["selection"], "statistical");
+    assert_eq!(value["mode"], "mixed", "核心只剩混打");
     assert_eq!(value["neural"], false);
+    assert!(
+        value.get("selection").is_none(),
+        "只印不用的選字摘要不該出現在輸出"
+    );
     assert_eq!(value["punct_mark"], "，");
     assert_eq!(value["settings_state"], "ok");
     fs::remove_dir_all(&dir).ok();

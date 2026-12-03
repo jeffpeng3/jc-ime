@@ -11,12 +11,8 @@ use jc_proto::message::{read_message, write_message};
 use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
 
 fn spawn(root: &std::path::Path) -> Child {
-    spawn_mode(root, "mixed")
-}
-
-fn spawn_mode(root: &std::path::Path, mode: &str) -> Child {
     Command::new(env!("CARGO_BIN_EXE_jc-engine"))
-        .args(["--data", &root.to_string_lossy(), "--mode", mode])
+        .args(["--data", &root.to_string_lossy()])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -474,8 +470,8 @@ fn r25_f7_transforms_selected_kanji_in_one_press() {
 /// 協定形狀：空白鍵在注音路徑是字面空格，不會變成 `Committed`。
 ///
 /// `jc-engine` 新增的 pending_commit 出口只服務「按鍵本身就把組字清空」
-/// 的路徑（Shift＋符號、選單候選）；空白鍵在 zh／mixed 都只插入空格並
-/// 保留組字，這裡釘住它仍然是 `State`，避免協定簡化誤傷既有語意。
+/// 的路徑（Shift＋符號、選單候選）；空白鍵只插入空格並保留組字，這裡釘住
+/// 它仍然是 `State`，避免協定簡化誤傷既有語意。
 #[test]
 fn space_does_not_commit_zhuyin() {
     let Some(root) = jc_testdata::root() else {
@@ -483,7 +479,7 @@ fn space_does_not_commit_zhuyin() {
         return;
     };
     for mode in ["zh", "mixed"] {
-        let mut child = spawn_mode(&root, mode);
+        let mut child = spawn(&root);
         let mut out = hello(&mut child);
         type_text(&mut child, &mut out, "5j");
         for press in 0..2 {
