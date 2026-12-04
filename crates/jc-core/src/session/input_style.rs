@@ -1162,6 +1162,121 @@ mod tests {
         }
     }
 
+    /// 微軟與標準風格共用同一組前導表；style 只影響前導以外的按鍵。
+    ///
+    /// 這裡逐鍵比對 preedit、游標、候選窗狀態與候選字面，任何一張表分岔都會
+    /// 讓其中一個 style 的結果不同。
+    #[test]
+    fn test_prefix_tables_are_equivalent_across_styles() {
+        let cases = [
+            ",", ".", "'", "\"", "<", ">", "?", "\\", ";", ":", "!", "(", ")", "/", "=", "~", "@",
+            "#", "$", "%", "^", "&", "*", "_", "{", "}", "|", "+", "0", "1", "5", "[", "]", "-",
+            "`", "q", "u4e00 ", "ba440 ",
+        ];
+        for text in cases {
+            let mut keys = vec![Key::char('`', false)];
+            keys.extend(text.chars().map(|ch| Key::char(ch, false)));
+            let mut microsoft = style_session("microsoft");
+            let mut standard = style_session("mcbopomofo");
+            let mut last_microsoft = microsoft.snapshot();
+            let mut last_standard = standard.snapshot();
+            for key in keys {
+                last_microsoft = microsoft.press(key);
+                last_standard = standard.press(key);
+                assert_eq!(
+                    last_microsoft.preedit, last_standard.preedit,
+                    "`{text} 的組字不一致"
+                );
+                assert_eq!(
+                    last_microsoft.cursor_rune, last_standard.cursor_rune,
+                    "`{text} 的游標不一致"
+                );
+                assert_eq!(
+                    last_microsoft.navigating, last_standard.navigating,
+                    "`{text} 的候選窗狀態不一致"
+                );
+                let microsoft_surfaces: Vec<&str> = last_microsoft
+                    .candidates
+                    .iter()
+                    .map(|candidate| candidate.surface.as_str())
+                    .collect();
+                let standard_surfaces: Vec<&str> = last_standard
+                    .candidates
+                    .iter()
+                    .map(|candidate| candidate.surface.as_str())
+                    .collect();
+                assert_eq!(
+                    microsoft_surfaces, standard_surfaces,
+                    "`{text} 的候選字面不一致"
+                );
+            }
+        }
+    }
+
+    /// 反引號後接數字、字母與標點：數字查前導表，字母照字面留下，
+    /// 標點查前導表。微軟與標準風格都要一致。
+    #[test]
+    fn test_backtick_followed_by_digit_letter_and_punctuation() {
+        for preset in ["microsoft", "mcbopomofo"] {
+            let mut s = style_session(preset);
+            s.press(Key::char('`', false));
+            let snap = s.press(Key::char('7', false));
+            assert_eq!(snap.preedit, "７", "{preset} `7");
+
+            let mut s = style_session(preset);
+            s.press(Key::char('`', false));
+            let snap = s.press(Key::char('q', false));
+            assert_eq!(snap.preedit, "`q", "{preset} `q 要留下反引號");
+
+            let mut s = style_session(preset);
+            s.press(Key::char('`', false));
+            let snap = s.press(Key::char(';', false));
+            assert_eq!(snap.preedit, "；", "{preset} `;");
+        }
+    }
+
+    /// Shift 符號在前導中走前導表，不受半形 Shift 規則影響。
+    #[test]
+    fn test_backtick_shift_symbols_use_the_prefix_table() {
+        for preset in ["microsoft", "mcbopomofo"] {
+            for (key, want) in [
+                ('!', "！"),
+                ('<', "＜"),
+                ('>', "＞"),
+                ('?', "？"),
+                ('"', "＂"),
+                ('~', "～"),
+            ] {
+                let mut s = style_session(preset);
+                s.press(Key::char('`', false));
+                let snap = s.press(Key::char(key, true));
+                assert_eq!(snap.preedit, want, "{preset} `{key}（Shift）");
+            }
+        }
+    }
+
+    /// 反引號一律由 `PrefixEngine` 先接走；`Session` 後段的
+    /// `else if key.code == Char('`')` 因此永遠到不了（本次重構刪除）。
+    #[test]
+    fn test_backtick_is_always_taken_by_the_prefix_engine() {
+        for preset in ["microsoft", "mcbopomofo"] {
+            let mut s = style_session(preset);
+            let key = Key::char('`', false);
+            assert!(s.prefix_engine_claims(&key), "{preset} 引擎要 Claim 反引號");
+            assert!(s.press_prefix_engine(&key), "{preset} 引擎直接處理反引號");
+            assert!(
+                s.engines.prefix().is_active(),
+                "{preset} 反引號後引擎要在前導狀態"
+            );
+
+            // 前導中的第二個反引號仍由引擎處理成 ‵；Session 的啟動分支
+            // 不會被求值。
+            assert!(s.prefix_engine_claims(&key));
+            let snap = s.press(key);
+            assert_eq!(snap.preedit, "‵", "{preset} 雙反引號");
+        }
+    }
+
     /// 對照 `TestMicrosoftRawPunctuationInComposition`：半形原字元取消未完成的
     /// 注音；已完成的字照舊留在組字區。
     #[test]
