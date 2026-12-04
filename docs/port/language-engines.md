@@ -143,21 +143,27 @@ if self.in_ja_lane() {
 
 ### 2.6 前導解析現況
 
-`session/input_style.rs`：
+`engine/prefix.rs`：
 
-- 既有反引號標點走 `prefix_single()`、`prefix_variants()`、
-  `microsoft_prefix_punctuation()`、`ctrl_punct()`、
-  `zh.keyboard().punct()`；變體由 `open_prefix_variants()` 開候選窗。
-- 風格版本另有一條 `symbol_prefix_key()`；P1.5 把兩條收斂到同一個
-  前導引擎的 ownership，行為以 `prefix_key()` 的現況為基準。
-- P1.5 已完成：`engine/prefix.rs` 的 `PrefixEngine` 持有 `u`／`b` 狀態機；
-  `Session::press()` 先問 `interest()`，反引號與前導序列由控制引擎獨佔。
-  Big5 使用 `crate::big5::big5_to_unicode` 的 `big5.bin` 查表。
+- `PrefixEngine` 是前導表唯一的來源：`prefix_single()` 管單一結果，
+  `prefix_variants()` 管多變體鍵；`prefix_variants_for_surface()` 供候選窗
+  找回整組變體。
+- 反引號與前導序列仍由控制引擎獨佔；`Session::press()` 先問 `interest()`。
+- 標點與雙反引號回 `PrefixEffect::Replace { from, to }`，多變體回
+  `PrefixEffect::Variants`，碼位完成回 `ReplaceRaw`；`Session` 只把效果寫進
+  組字，不再自己比對 style／prefix。
+- 舊 `symbol_prefix` 欄位、`prefix_key()`、`symbol_prefix_key()` 與
+  `microsoft_prefix_punctuation()`／`ctrl_punct()` 前導分支已刪除；
+  `Session` 後段不可達的反引號 `else if` 也一併移除。
 - 鎖住行為的測試：
   `test_prefix_u_inserts_unicode_scalar`、`test_prefix_b_inserts_big5_char`、
   `test_prefix_invalid_code_keeps_raw_literal`、`test_prefix_code_escape_cancels`、
   `test_prefix_code_backspace_edits_digits`、
-  `test_prefix_punctuation_still_uses_existing_tables`。
+  `test_prefix_punctuation_still_uses_existing_tables`、
+  `test_prefix_tables_are_equivalent_across_styles`、
+  `test_backtick_followed_by_digit_letter_and_punctuation`、
+  `test_backtick_shift_symbols_use_the_prefix_table`、
+  `test_backtick_is_always_taken_by_the_prefix_engine`。
 
 ## 3. 介面草案
 
@@ -977,7 +983,8 @@ enum PrefixState {
 
 實作沒有 `mark: Span`：前導狀態只存 `raw`／`digits`，畫面改寫由
 `Session::press_prefix_engine()` 依引擎回傳的 `PrefixEffect` 執行。
-`PrefixEffect` 有 `Start`／`Display`／`Replace`／`Remove`／`Keep`／`Release`；
+`PrefixEffect` 有 `Start`／`Display(char)`／`Replace { from, to }`／
+`ReplaceRaw`／`Variants`／`Remove`／`Keep`／`Release`；
 `replace_prefix_text()`／`remove_prefix_text()` 只處理組字尾端的 raw，不經過
 `CandidateAction`、`typed_span` 或 `rune_span`。
 
@@ -1017,7 +1024,9 @@ key.code == Char('`') 且 !key.ctrl    -> Claim
 | `Idle` | `` ` `` | 進 `AwaitKind`；回 `Start`，由 `Session::start_symbol_prefix()` 顯示反引號。 |
 | `AwaitKind` | `u`／`U` | 進 `Collect(Unicode)`；回 `Display`，把字元接在 raw 後面。 |
 | `AwaitKind` | `b`／`B` | 進 `Collect(Big5)`；回 `Display`。 |
-| `AwaitKind` | 既有標點鍵 | 回 `Release`；狀態回 `Idle`，由 `Session::prefix_key()` 的既有表處理。 |
+| `AwaitKind` | 既有標點鍵 | 回 `Replace { from: '`', to }`；狀態回 `Idle`，`Session` 只把畫面尾端的反引號換成標點。 |
+| `AwaitKind` | 多變體鍵（`[`／`]`／`-`／`<`／`>`） | 回 `Variants`；狀態回 `Idle`，`Session` 插入第一項並開候選窗。 |
+| `AwaitKind` | 第二個 `` ` `` | 回 `Replace { from: '`', to: '‵' }`。 |
 | `AwaitKind` | Esc／Backspace | 回 `Remove { raw_len: 1 }`；反引號移除，前文保留。 |
 | `AwaitKind` | 其他字元或具名鍵 | 回 `Release`；狀態回 `Idle`，反引號照字面留下。 |
 | `Collect` | 0–9／a–f／A–F | 追加並回 `Display`；超過上限或不是 hex 就進 `Invalid` 並顯示該鍵。 |
@@ -1059,7 +1068,7 @@ crate::big5::big5_to_unicode(code)
 成功時引擎回：
 
 ```rust
-PrefixEffect::Replace {
+PrefixEffect::ReplaceRaw {
     raw_len: 1 + 1 + digits.len(), // 反引號 + u/b + 碼位
     text: decoded.to_string(),
 }
