@@ -2568,8 +2568,9 @@ impl Session {
         self.pending_tone = None;
         self.base.clear();
         // 釘住的字面快取不能活過一次清空，否則 commit 之後 `京` 會被
-        // 快照復活成新的組字。
-        self.clear_unit_override();
+        // 快照復活成新的組字。這裡只清已套用快照，待套用快照維持舊
+        // `unit_override = None` 的失效範圍。
+        self.clear_applied_unit_override();
         self.pending.clear();
         self.last_hypotheses.clear();
         self.last_ja_results.clear();

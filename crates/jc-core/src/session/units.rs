@@ -644,11 +644,6 @@ impl Session {
         }
     }
 
-    /// 清除待套用與已套用快照；reset／commit 這種整段結束時用。
-    pub(super) fn clear_unit_override(&mut self) {
-        self.unit_override = None;
-    }
-
     /// 只丟掉已套用快照，待套用快照保留。
     ///
     /// 舊 `unit_override = None` 的語意：候選套用後失效只影響已寫進顯示的
