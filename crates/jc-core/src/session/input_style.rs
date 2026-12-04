@@ -559,12 +559,8 @@ impl Session {
         if !self.literal_tail.is_empty() {
             self.absorb_literal_tail();
         }
-        self.candidate_window = false;
-        self.candidate_expanded = false;
-        self.navigating = false;
-        self.keep_candidates = false;
+        self.close_candidate_ui();
         self.edit = None;
-        self.highlighted = 0;
         if self.in_zh_lane() {
             self.flush_zh_lane_for_mixed();
             self.ascii.seed_literal("`");
@@ -631,8 +627,9 @@ impl Session {
         self.candidates = candidates;
         self.mixed_choices = choices;
         self.mixed_target = Some(target);
-        self.highlighted = 0;
+        self.clear_candidate_highlight();
         self.candidate_window = true;
+        // 開窗一律從單欄、非選取模式開始。
         self.candidate_expanded = false;
         self.navigating = false;
         // 游標在符號右側。
@@ -693,7 +690,7 @@ impl Session {
             }
             "single" if self.composing() => {
                 self.candidate_window = true;
-                self.highlighted = 0;
+                self.clear_candidate_highlight();
             }
             _ => {}
         }

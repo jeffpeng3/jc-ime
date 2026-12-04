@@ -1579,8 +1579,9 @@ impl Session {
                 ja: false,
                 zhuyin: false,
             });
-            self.highlighted = 0;
+            self.clear_candidate_highlight();
             self.candidate_window = true;
+            // 開窗一律從單欄開始；導覽與 keep 由開窗路徑設定。
             self.candidate_expanded = false;
             self.navigating = true;
             self.keep_candidates = true;
@@ -1611,8 +1612,9 @@ impl Session {
         self.candidates = candidates;
         self.mixed_choices = choices;
         self.mixed_target = Some(target);
-        self.highlighted = 0;
+        self.clear_candidate_highlight();
         self.candidate_window = true;
+        // 開窗一律從單欄開始；導覽與 keep 由開窗路徑設定。
         self.candidate_expanded = false;
         self.navigating = true;
         self.keep_candidates = true;
@@ -2599,11 +2601,7 @@ impl Session {
         }
         self.mixed_target = None;
         self.mixed_choices.clear();
-        self.candidate_window = false;
-        self.candidate_expanded = false;
-        self.navigating = false;
-        self.keep_candidates = false;
-        self.highlighted = 0;
+        self.close_candidate_ui();
         self.rebuild();
         let rune_start = target.rune_start.min(self.composed_text().chars().count());
         let cursor = match action.cursor {
@@ -2834,11 +2832,7 @@ impl Session {
         self.locks.clear();
         self.composition.clear();
         self.edit = None;
-        self.keep_candidates = false;
-        self.highlighted = 0;
-        self.candidate_window = false;
-        self.candidate_expanded = false;
-        self.navigating = false;
+        self.close_candidate_ui();
         self.segment_manual = None;
         self.last_hypotheses.clear();
         self.pending.clear();
@@ -3060,9 +3054,8 @@ impl Session {
         // 當 pinned 前綴，否則下一次重建會把選好的 `わたし` 蓋回去。
         // 關掉候選預覽再同步：displayed_base 還在高亮舊候選時會把
         // `わたし` 換成 `私たし`，units 就跟著錯。
-        self.candidate_window = false;
-        self.navigating = false;
-        self.highlighted = 0;
+        self.close_candidate_window();
+        self.clear_candidate_highlight();
         // 不要留下 User 快照：F7 的 `clear_user_fix_for_script()` 會先
         // 重建一次，live 片段反而轉不動。
         self.clear_applied_unit_override();
@@ -3091,11 +3084,7 @@ impl Session {
         self.mixed_target = None;
         self.mixed_choices.clear();
         self.candidates.clear();
-        self.highlighted = 0;
-        self.candidate_window = false;
-        self.candidate_expanded = false;
-        self.navigating = false;
-        self.keep_candidates = false;
+        self.close_candidate_ui();
         let rune_start = target.rune_start.min(self.composed_text().chars().count());
         // 候選套用後游標一律停在插入字面的結尾；選回 raw 羅馬字也一樣，
         // 想再轉換同一段要自己把游標移回去。

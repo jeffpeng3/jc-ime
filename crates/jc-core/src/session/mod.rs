@@ -1062,11 +1062,8 @@ impl Session {
             };
             if let Some(target) = target {
                 if self.delete_literal_tail_rune(target) {
-                    self.candidate_window = false;
-                    self.navigating = false;
-                    self.keep_candidates = false;
+                    self.close_candidate_ui_keep_layout();
                     self.edit = None;
-                    self.highlighted = 0;
                     self.suggestion = None;
                     self.candidates.clear();
                     self.cursor_rune = if forward { at } else { at - 1 };
@@ -1205,11 +1202,8 @@ impl Session {
         if text.is_empty() {
             return self.snapshot();
         }
-        self.candidate_window = false;
-        self.navigating = false;
-        self.keep_candidates = false;
+        self.close_candidate_ui_keep_layout();
         self.edit = None;
-        self.highlighted = 0;
         self.accepted_completion = None;
         self.suggestion = None;
         self.candidates.clear();
@@ -1288,6 +1282,44 @@ impl Session {
         self.snapshot()
     }
 
+    /// 關閉候選 UI 並回到一般打字狀態。
+    ///
+    /// 五個收尾欄位一起歸零：關窗、退出選取、撤銷 keep、收合四欄、清高亮。
+    /// 少清任何一個都會留下 stale 狀態。需要保留欄數偏好時改用
+    /// [`Session::close_candidate_ui_keep_layout`]。
+    fn close_candidate_ui(&mut self) {
+        self.candidate_window = false;
+        self.candidate_expanded = false;
+        self.navigating = false;
+        self.keep_candidates = false;
+        self.highlighted = 0;
+    }
+
+    /// 關閉候選 UI，但保留四欄展開偏好。
+    ///
+    /// 字面輸入與清空組字等路徑關窗後仍沿用使用者上次的欄數；這些站點
+    /// 不能順手收合，否則下一次開窗的版面會變。
+    fn close_candidate_ui_keep_layout(&mut self) {
+        self.candidate_window = false;
+        self.navigating = false;
+        self.keep_candidates = false;
+        self.highlighted = 0;
+    }
+
+    /// 只關候選窗並退出選取模式。
+    ///
+    /// 高亮、`keep_candidates` 與欄數由呼叫端自行決定；選單關閉、數字
+    /// 選字等路徑會保留其中一兩項。
+    fn close_candidate_window(&mut self) {
+        self.candidate_window = false;
+        self.navigating = false;
+    }
+
+    /// 把候選高亮歸零，不動窗與選取模式。
+    fn clear_candidate_highlight(&mut self) {
+        self.highlighted = 0;
+    }
+
     /// 目前高亮的候選字串；沒有候選時回傳 `None`。
     pub fn highlighted_text(&self) -> Option<&str> {
         self.candidates
@@ -1301,7 +1333,7 @@ impl Session {
             self.highlighted = index;
             self.candidate_window = true;
         } else {
-            self.highlighted = 0;
+            self.clear_candidate_highlight();
         }
         self.rebuild();
         self.snapshot()
@@ -1814,7 +1846,7 @@ impl Session {
         self.personal.accept_learning();
         let changed = self.personal.forget(word);
         if changed {
-            self.highlighted = 0;
+            self.clear_candidate_highlight();
             // 排名資料變了，讓視窗 key 失配但保留前後已釘住的片段。
             self.zh_rank_epoch = self.zh_rank_epoch.wrapping_add(1);
         }
@@ -1884,6 +1916,52 @@ mod tests {
                 session.press(key);
             }
         }
+    }
+
+    #[test]
+    fn candidate_ui_helpers_reset_only_documented_fields() {
+        let mut s = session();
+        s.candidate_window = true;
+        s.candidate_expanded = true;
+        s.navigating = true;
+        s.keep_candidates = true;
+        s.highlighted = 3;
+
+        s.close_candidate_window();
+        assert!(!s.candidate_window);
+        assert!(!s.navigating);
+        assert!(s.candidate_expanded, "只關窗不得收合四欄");
+        assert!(s.keep_candidates, "只關窗不得撤銷 keep");
+        assert_eq!(s.highlighted, 3, "只關窗不得清高亮");
+
+        s.candidate_window = true;
+        s.navigating = true;
+        s.clear_candidate_highlight();
+        assert_eq!(s.highlighted, 0);
+        assert!(s.candidate_window, "只清高亮不得關窗");
+        assert!(s.navigating, "只清高亮不得退出選取");
+
+        s.candidate_expanded = true;
+        s.keep_candidates = true;
+        s.highlighted = 2;
+        s.close_candidate_ui_keep_layout();
+        assert!(!s.candidate_window);
+        assert!(!s.navigating);
+        assert!(!s.keep_candidates);
+        assert_eq!(s.highlighted, 0);
+        assert!(s.candidate_expanded, "保留欄數偏好");
+
+        s.candidate_window = true;
+        s.candidate_expanded = true;
+        s.navigating = true;
+        s.keep_candidates = true;
+        s.highlighted = 1;
+        s.close_candidate_ui();
+        assert!(!s.candidate_window);
+        assert!(!s.candidate_expanded);
+        assert!(!s.navigating);
+        assert!(!s.keep_candidates);
+        assert_eq!(s.highlighted, 0);
     }
 
     #[test]

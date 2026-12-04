@@ -249,9 +249,9 @@ impl Session {
             self.complete_pending();
             return;
         }
-        self.candidate_window = false;
+        self.close_candidate_window();
+        // 空白不重設選字高亮；只收合四欄並撤銷 keep。
         self.candidate_expanded = false;
-        self.navigating = false;
         self.keep_candidates = false;
         // 空白是字面空格：留在注音組字區，不開候選、不選字。
         if self.syllables.is_empty() {
@@ -267,17 +267,17 @@ impl Session {
 
     /// 日文路徑：空白只插入字面空格；日文候選改由 ↓ 開啟。
     fn space_ja(&mut self) {
-        self.candidate_window = false;
+        self.close_candidate_window();
+        // 日文空白只收合四欄，不撤銷 keep 與高亮。
         self.candidate_expanded = false;
-        self.navigating = false;
         self.literal_tail.push(' ');
     }
 
     /// 其餘混打路徑：空白只插入空格。
     fn space_mixed(&mut self) {
-        self.candidate_window = false;
+        self.close_candidate_window();
+        // 空白不重設選字高亮；只收合四欄並撤銷 keep。
         self.candidate_expanded = false;
-        self.navigating = false;
         self.keep_candidates = false;
         self.cursor_rune = Self::MIXED_CURSOR_END;
         // 待定按鍵是空的：這個空白是純字面，記進 `literal_spans`，重建時
@@ -310,12 +310,8 @@ impl Session {
     /// 字元（きょ、っか、今日），刪除時整個 unit 一起消失。pending 的
     /// 注音符号／羅馬字母本身就是 unit，所以一次只刪一個符號。
     fn delete_visible(&mut self, forward: bool) {
-        self.candidate_window = false;
-        self.candidate_expanded = false;
-        self.navigating = false;
-        self.keep_candidates = false;
+        self.close_candidate_ui();
         self.edit = None;
-        self.highlighted = 0;
         // 刪除會改寫讀音流；舊的模型游標與顯示不再代表新的內容，交給
         // 重建重新推導，下一次插入再建立模型。
         if self.in_ja_lane() {
@@ -545,8 +541,9 @@ impl Session {
         self.locks.clear();
         self.composition.clear();
         self.edit = None;
+        self.clear_candidate_highlight();
+        // 只撤銷保留旗標：窗與選取狀態由上方處理。
         self.keep_candidates = false;
-        self.highlighted = 0;
         self.segment_manual = None;
         self.last_hypotheses.clear();
         self.pending.clear();
@@ -594,6 +591,7 @@ impl Session {
         self.zh_syllable_keys.clear();
         self.locks.clear();
         self.composition.clear();
+        // 只撤銷保留旗標：窗與高亮不動（直接刪顯示字元）。
         self.keep_candidates = false;
         self.segment_manual = None;
         self.last_hypotheses.clear();
@@ -862,11 +860,8 @@ impl Session {
         match self.escape_layer() {
             EscapeLayer::LiteralTail => self.clear_composition(),
             EscapeLayer::CandidateWindow => {
-                self.candidate_window = false;
-                self.navigating = false;
-                self.keep_candidates = false;
+                self.close_candidate_ui_keep_layout();
                 self.edit = None;
-                self.highlighted = 0;
             }
             EscapeLayer::PendingZhuyin => self.clear_pending_zhuyin(),
             EscapeLayer::Composition => self.clear_composition(),
@@ -903,8 +898,7 @@ impl Session {
         self.pending_tone = None;
         self.zh_pending_keys.clear();
         self.zh_pending_caps.clear();
-        self.candidate_window = false;
-        self.navigating = false;
+        self.close_candidate_window();
     }
 }
 

@@ -167,12 +167,8 @@ impl Session {
         let window = self.candidate_window || self.menu.is_some();
         if window {
             self.menu = None;
-            self.candidate_window = false;
-            self.candidate_expanded = false;
-            self.navigating = false;
-            self.keep_candidates = false;
+            self.close_candidate_ui();
             self.edit = None;
-            self.highlighted = 0;
             self.mixed_target = None;
             self.mixed_choices.clear();
             self.rebuild();
@@ -253,6 +249,7 @@ impl Session {
         self.shift_locks(at, 1);
         self.cursor_rune = start.saturating_add(advance);
         self.edit = None;
+        // 只撤銷保留旗標：窗與高亮不動（插入音節不關窗）。
         self.keep_candidates = false;
     }
 
@@ -282,6 +279,7 @@ impl Session {
             self.cursor_rune = self.cursor_rune.min(self.base_rune_count());
         }
         self.edit = None;
+        // 只撤銷保留旗標：窗與高亮不動（刪除音節不關窗）。
         self.keep_candidates = false;
         true
     }
@@ -369,8 +367,7 @@ impl Session {
             return false;
         };
         self.accepted_completion = Some(text);
-        self.candidate_window = false;
-        self.navigating = false;
+        self.close_candidate_window();
         true
     }
 
@@ -429,6 +426,7 @@ impl Session {
         if self.candidate_window && self.navigating && self.menu.is_none() {
             if let Some(selected) = self.select_by_digit(ch) {
                 if selected {
+                    // 數字選字成功：只關窗，選取旗標與高亮維持既有行為。
                     self.candidate_window = false;
                 }
                 return;
@@ -444,10 +442,7 @@ impl Session {
             self.ascii.tone(ch, &self.lexicon);
             self.accepted_completion = None;
             self.suggestion = None;
-            self.candidate_window = false;
-            self.navigating = false;
-            self.keep_candidates = false;
-            self.highlighted = 0;
+            self.close_candidate_ui_keep_layout();
             self.cursor_rune = Self::MIXED_CURSOR_END;
             self.rebuild();
             return;
@@ -456,6 +451,7 @@ impl Session {
         if self.candidate_window {
             if let Some(selected) = self.select_by_digit(ch) {
                 if selected {
+                    // 數字選字成功：只關窗，選取旗標與高亮維持既有行為。
                     self.candidate_window = false;
                 }
                 return;
@@ -463,29 +459,30 @@ impl Session {
         }
         self.accepted_completion = None;
         self.suggestion = None;
+        // 窗已在上方分支關閉，這裡只退出選取模式。
         self.navigating = false;
         let window = self.candidate_window;
         if self.menu.is_some() {
             let kind = self.menu.map(|menu| menu.kind);
             if ch == '=' && kind == Some(MenuKind::Emoji) {
                 self.menu = None;
-                self.candidate_window = false;
-                self.highlighted = 0;
+                self.close_candidate_window();
+                self.clear_candidate_highlight();
                 self.push_literal("=");
                 return;
             }
             if ch == '`' && kind == Some(MenuKind::Symbols) {
                 self.menu = None;
-                self.candidate_window = false;
-                self.highlighted = 0;
+                self.close_candidate_window();
+                self.clear_candidate_highlight();
                 return;
             }
             self.menu = None;
-            self.highlighted = 0;
+            self.clear_candidate_highlight();
         }
-        self.candidate_window = false;
+        self.close_candidate_window();
         if !window {
-            self.highlighted = 0;
+            self.clear_candidate_highlight();
         }
         // 注音 lane 遇到撇號：先交回已完成音節，再把鍵盤上的中文標點接在
         // 後面。撇號不是注音鍵，整段重播會讓混打把 `u ek7m,4'` 當成英數
@@ -879,10 +876,7 @@ impl Session {
         self.locks.clear();
         self.composition.clear();
         self.edit = None;
-        self.keep_candidates = false;
-        self.highlighted = 0;
-        self.candidate_window = false;
-        self.navigating = false;
+        self.close_candidate_ui_keep_layout();
         if extra.is_some() {
             self.candidates.clear();
         }
@@ -1182,9 +1176,9 @@ impl Session {
         }
         if from_target {
             // 由 ↓ 開的單字元 target：選完關窗，組字留著。
-            self.candidate_window = false;
+            self.close_candidate_window();
+            // 保留高亮：選字流程稍後自行決定 highlighted。
             self.candidate_expanded = false;
-            self.navigating = false;
             self.keep_candidates = false;
         }
         self.set_zh_cell((edit.start + 1).min(self.syllables.len()));
@@ -1303,11 +1297,7 @@ impl Session {
         self.mixed_target = None;
         self.mixed_choices.clear();
         self.candidates.clear();
-        self.candidate_window = false;
-        self.candidate_expanded = false;
-        self.navigating = false;
-        self.keep_candidates = false;
-        self.highlighted = 0;
+        self.close_candidate_ui();
         let cursor = target.rune_start + insert.chars().count();
         let cursor = cursor.min(self.rune_count());
         self.set_mixed_rune(cursor);
@@ -1331,9 +1321,8 @@ impl Session {
 
     /// 關閉混合候選窗，保留組字。
     fn close_mixed_choice_window(&mut self) {
-        self.candidate_window = false;
-        self.navigating = false;
-        self.highlighted = 0;
+        self.close_candidate_window();
+        self.clear_candidate_highlight();
         self.cursor_rune = Self::MIXED_CURSOR_END;
     }
 
@@ -1382,11 +1371,7 @@ impl Session {
             chars.splice(at..at, action.leftover.chars());
         }
         self.literal_tail = chars.into_iter().collect();
-        self.candidate_window = false;
-        self.candidate_expanded = false;
-        self.navigating = false;
-        self.keep_candidates = false;
-        self.highlighted = 0;
+        self.close_candidate_ui();
         self.mixed_target = None;
         self.mixed_choices.clear();
         self.candidates.clear();
@@ -1423,11 +1408,7 @@ impl Session {
 
     /// 選字完成後與 `press` 相同的收尾：關掉候選窗並重建顯示。
     pub(super) fn finish_choice(&mut self) -> Snapshot {
-        self.candidate_window = false;
-        self.candidate_expanded = false;
-        self.navigating = false;
-        self.keep_candidates = false;
-        self.highlighted = 0;
+        self.close_candidate_ui();
         self.mixed_target = None;
         self.mixed_choices.clear();
         self.rebuild();
@@ -1455,7 +1436,7 @@ impl Session {
         self.mark_zh_user_syllables(edit.start, edit.len, &candidate.surface);
         self.segment_manual = None;
         self.rebuild();
-        self.highlighted = 0;
+        self.clear_candidate_highlight();
         self.candidate_window = true;
         self.navigating = true;
         self.keep_candidates = true;
@@ -1517,7 +1498,7 @@ impl Session {
         };
         // 片段變換後舊候選已不對應目前詞面；清掉才不會用舊候選蓋住組字區。
         self.candidates.clear();
-        self.highlighted = 0;
+        self.clear_candidate_highlight();
         let units = self.romaji.units().to_vec();
         let mut base = String::new();
         let mut segments = Vec::new();
@@ -1631,9 +1612,10 @@ impl Session {
         if pos == before {
             return false;
         }
-        self.keep_candidates = false;
+        self.clear_candidate_highlight();
+        // 只退出選取並撤銷保留；候選窗狀態不在這裡關。
         self.navigating = false;
-        self.highlighted = 0;
+        self.keep_candidates = false;
         self.edit = if pos < self.syllables.len() {
             self.cell_segment(pos)
                 .map(|(start, len)| EditWindow { start, len })
@@ -1676,9 +1658,10 @@ impl Session {
             self.set_zh_cell(anchor);
         }
         self.candidate_window = true;
+        // 以顯示模式重開：退出選取、撤銷保留、清高亮。
+        self.clear_candidate_highlight();
         self.navigating = false;
         self.keep_candidates = false;
-        self.highlighted = 0;
     }
 
     /// 快照的補全尾綴：注音用路徑補全，混打用英文前綴補全。
@@ -1918,7 +1901,7 @@ impl Session {
         let names = self.menu_tab_names(kind);
         let tab = tab.min(names.len().saturating_sub(1));
         self.menu = Some(Menu { kind, tab });
-        self.highlighted = 0;
+        self.clear_candidate_highlight();
         self.candidate_window = true;
         self.rebuild();
         self.snapshot()
@@ -1981,7 +1964,7 @@ impl Session {
             .collect();
         self.candidate_window = true;
         if self.highlighted >= self.candidates.len() {
-            self.highlighted = 0;
+            self.clear_candidate_highlight();
         }
     }
 
@@ -2007,12 +1990,13 @@ impl Session {
                     kind: menu.kind,
                     tab,
                 });
-                self.highlighted = 0;
+                self.clear_candidate_highlight();
                 true
             }
             KeyCode::Backspace | KeyCode::Escape | KeyCode::Delete => {
                 // 只關選單，不刪除已組好的字。
                 self.menu = None;
+                // 只關選單視窗：選取旗標與高亮維持既有行為。
                 self.candidate_window = false;
                 true
             }
@@ -2181,12 +2165,8 @@ impl Session {
                 rune
             };
         }
-        self.candidate_window = false;
-        self.candidate_expanded = false;
-        self.navigating = false;
-        self.keep_candidates = false;
+        self.close_candidate_ui();
         self.edit = None;
-        self.highlighted = 0;
         self.mixed_target = None;
         self.mixed_choices.clear();
         true
@@ -2473,9 +2453,10 @@ impl Session {
             // 清掉逐字元 target，畫面與清單才會立刻反映忘記後的排序。
             self.mixed_target = None;
             self.mixed_choices.clear();
+            // 只收合四欄，不動窗與高亮（忘記候選後重建）。
             self.candidate_expanded = false;
         }
-        self.highlighted = 0;
+        self.clear_candidate_highlight();
     }
 
     /// 自訂詞變動後重建詞典。
@@ -2549,7 +2530,6 @@ impl Session {
         self.zh_syllable_keys.clear();
         self.cursor_rune = Self::MIXED_CURSOR_END;
         self.edit = None;
-        self.keep_candidates = false;
         self.romaji.reset();
         self.ascii.reset();
         self.literal_spans.clear();
@@ -2558,9 +2538,7 @@ impl Session {
         self.literal_offset = 0;
         self.literal_tail.clear();
         self.candidates.clear();
-        self.highlighted = 0;
-        self.candidate_window = false;
-        self.navigating = false;
+        self.close_candidate_ui_keep_layout();
         self.segments.clear();
         self.composition.clear();
         self.locks.clear();
@@ -2828,6 +2806,7 @@ impl Session {
         if !self.candidate_window {
             self.mixed_target = None;
             self.mixed_choices.clear();
+            // 只收合四欄，不動窗與高亮（窗已關時重建）。
             self.candidate_expanded = false;
         }
         // 逐字元候選窗開著時，重建會把剛產生的清單換掉；游標與組字內容
@@ -2924,7 +2903,7 @@ impl Session {
             self.rebuild_mixed();
         }
         if self.highlighted >= self.candidates.len() {
-            self.highlighted = 0;
+            self.clear_candidate_highlight();
         }
         self.sync_units();
         self.remember_zh_window_units();
