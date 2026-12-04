@@ -2085,7 +2085,7 @@ impl Session {
                 }
             }
             // 反引號前導的多變體符號：候選是同一組的其他寫法。
-            if let Some(variants) = super::input_style::prefix_variants_for_surface(&surface) {
+            if let Some(variants) = crate::engine::prefix_variants_for_surface(&surface) {
                 for variant in variants {
                     if *variant == surface
                         || out

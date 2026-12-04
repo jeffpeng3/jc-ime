@@ -179,100 +179,6 @@ fn microsoft_raw_punctuation(key: char) -> bool {
     matches!(key, '\\' | '\'' | '"' | '<' | '>' | '?')
 }
 
-/// 微軟注音前導表的單一結果。
-fn prefix_single(key: char) -> Option<&'static str> {
-    Some(match key {
-        ',' => "，",
-        '.' => "。",
-        '\'' => "、",
-        ';' => "；",
-        ':' => "：",
-        '?' => "？",
-        '!' => "！",
-        '(' => "（",
-        ')' => "）",
-        '/' => "／",
-        '\\' => "＼",
-        '=' => "＝",
-        '~' => "～",
-        '"' => "＂",
-        '@' => "＠",
-        '#' => "＃",
-        '$' => "＄",
-        '%' => "％",
-        '^' => "︿",
-        '&' => "＆",
-        '*' => "＊",
-        '_' => "＿",
-        '{' => "｛",
-        '}' => "｝",
-        '|' => "｜",
-        '+' => "＋",
-        '0' => "０",
-        '1' => "１",
-        '2' => "２",
-        '3' => "３",
-        '4' => "４",
-        '5' => "５",
-        '6' => "６",
-        '7' => "７",
-        '8' => "８",
-        '9' => "９",
-        _ => return None,
-    })
-}
-
-/// 微軟注音前導表的多變體鍵；第一項是預設插入值。
-fn prefix_variants(key: char) -> Option<&'static [&'static str]> {
-    match key {
-        '[' => Some(&["［", "「", "『", "【", "〔", "︹", "︻", "﹁", "﹃", "﹝"]),
-        ']' => Some(&["］", "」", "』", "】", "〕", "︺", "︼", "﹂", "﹄", "﹞"]),
-        '-' => Some(&["－", "…", "→", "←"]),
-        '<' => Some(&["＜", "〈", "《"]),
-        '>' => Some(&["＞", "〉", "》"]),
-        _ => None,
-    }
-}
-
-/// 給定已插入的變體，找回整組候選；逐字元候選窗用得到。
-pub(super) fn prefix_variants_for_surface(surface: &str) -> Option<&'static [&'static str]> {
-    ['[', ']', '-', '<', '>']
-        .into_iter()
-        .find_map(|key| prefix_variants(key).filter(|variants| variants.contains(&surface)))
-}
-
-/// 微軟參考風格反引號前導打出的全形標點。
-fn microsoft_prefix_punctuation(key: char) -> Option<&'static str> {
-    match key {
-        '\\' => Some("＼"),
-        '\'' => Some("、"),
-        '"' => Some("＂"),
-        '<' => Some("＜"),
-        '>' => Some("＞"),
-        '?' => Some("？"),
-        _ => None,
-    }
-}
-
-/// Ctrl＋標點打出的全形標點。
-///
-/// 對照上游 `proto.CtrlPunct`；只涵蓋本埠 `press_ctrl` 認得的鍵與反引號前導
-/// 會用到的鍵。
-fn ctrl_punct(key: char) -> Option<&'static str> {
-    match key {
-        ',' => Some("，"),
-        '.' => Some("。"),
-        '\'' => Some("、"),
-        ';' => Some("；"),
-        '?' => Some("？"),
-        '!' => Some("！"),
-        ':' => Some("："),
-        '(' => Some("（"),
-        ')' => Some("）"),
-        _ => None,
-    }
-}
-
 /// 沒在組字、注音模式時輸入法會處理的可見 ASCII 按鍵（0x21–0x7e，不含空白）。
 ///
 /// 對照上游 `IdleKeys`：注音鍵、標點、反引號符號選單、等號 Emoji 選單，以及
@@ -517,47 +423,62 @@ impl Session {
         let effect = self.engines.prefix_mut().press(key, &context);
         let active_after = self.engines.prefix().is_active();
         let after_raw = self.engines.prefix().raw();
+        // 引擎不再持有的顯示字元數；單退一位與整段取消都依前後 raw 的差額
+        // 計算，不能拿 effect 的 raw_len 直接扣 mark_len。
+        let consumed = |raw: &str, active: bool| {
+            let before = before_raw.chars().count().saturating_sub(mark_len);
+            let after = if active {
+                raw.chars().count().saturating_sub(mark_len)
+            } else {
+                0
+            };
+            before.saturating_sub(after)
+        };
         let handled = match effect {
             PrefixEffect::Start => {
                 self.prefix_mark_literal = false;
                 self.start_symbol_prefix();
                 true
             }
-            PrefixEffect::Display(text) => {
-                // `u`／`b` 之後由前導引擎獨佔，不再走舊的標點前導。
-                self.symbol_prefix = false;
-                self.append_prefix_text(&text);
+            PrefixEffect::Display(ch) => {
+                self.append_prefix_text(&ch.to_string());
                 self.mark_prefix_literal();
                 self.rebuild();
                 true
             }
-            PrefixEffect::Replace { raw_len, text } => {
-                self.symbol_prefix = false;
+            PrefixEffect::Replace { from, to } => {
+                debug_assert!(
+                    before_raw.ends_with(from),
+                    "前導替換要從 {from:?} 開始：{before_raw:?}"
+                );
+                // 標點只換掉反引號；detached 的反引號已在一般組字，不計入。
+                let count = consumed(&after_raw, active_after);
+                self.remove_prefix_text(count);
+                self.append_prefix_text(&to.to_string());
+                true
+            }
+            PrefixEffect::ReplaceRaw { raw_len, text } => {
                 // 完成時替換整段碼位；detached 的反引號已在一般組字，不計入。
                 let raw_len = raw_len.saturating_sub(mark_len);
                 self.replace_prefix_text(raw_len, &text);
                 self.rebuild();
                 true
             }
+            PrefixEffect::Variants(variants) => {
+                let count = consumed(&after_raw, active_after);
+                self.remove_prefix_text(count);
+                let default = variants.first().copied().unwrap_or("");
+                self.open_prefix_variants(default, variants);
+                true
+            }
             PrefixEffect::Remove { .. } => {
-                self.symbol_prefix = false;
-                // 只刪「引擎不再持有的碼位字元」：單退一位與整段取消都依
-                // 前後 raw 的差額計算，不能拿 effect 的 raw_len 直接扣
-                // mark_len（單退一位會被扣成 0）。
-                let before_code = before_raw.chars().count().saturating_sub(mark_len);
-                let after_code = if active_after {
-                    after_raw.chars().count().saturating_sub(mark_len)
-                } else {
-                    0
-                };
-                let count = before_code.saturating_sub(after_code);
+                let count = consumed(&after_raw, active_after);
                 self.remove_prefix_text(count);
                 self.mark_prefix_literal();
                 self.rebuild();
                 true
             }
             PrefixEffect::Keep => {
-                self.symbol_prefix = false;
                 self.mark_prefix_literal();
                 self.rebuild();
                 true
@@ -656,7 +577,6 @@ impl Session {
             self.cursor_rune = Self::MIXED_CURSOR_END;
             self.rebuild();
         }
-        self.symbol_prefix = true;
     }
 
     /// 把前導打出的全形字接進按鍵流。
@@ -719,40 +639,6 @@ impl Session {
         self.set_mixed_rune(runes);
     }
 
-    /// 前導狀態下的下一個按鍵；回傳是否已處理。
-    pub(super) fn prefix_key(&mut self, key: &Key) -> bool {
-        if matches!(key.code, KeyCode::Escape | KeyCode::Backspace) {
-            self.symbol_prefix = false;
-            self.clear_prefix_mark();
-            return true;
-        }
-        let KeyCode::Char(ch) = key.code else {
-            // 空白、Enter 與具名鍵：反引號照字面送出，按鍵照常處理。
-            self.symbol_prefix = false;
-            return false;
-        };
-        let ch = key.text.unwrap_or(ch);
-        self.symbol_prefix = false;
-        if ch == '`' {
-            self.clear_prefix_mark();
-            self.append_prefix_text("‵");
-            return true;
-        }
-        if let Some(variants) = prefix_variants(ch) {
-            self.clear_prefix_mark();
-            let default = variants.first().copied().unwrap_or("");
-            self.open_prefix_variants(default, variants);
-            return true;
-        }
-        if let Some(punct) = prefix_single(ch) {
-            self.clear_prefix_mark();
-            self.append_prefix_text(punct);
-            return true;
-        }
-        // 非表內鍵：反引號留在組字區，這個鍵照常處理。
-        false
-    }
-
     /// 風格要求的立即送出：先清空組字，下一次 [`Session::commit`] 取走。
     pub(super) fn commit_style_text(&mut self, text: String) {
         let text = self.finalize(text);
@@ -813,48 +699,6 @@ impl Session {
         }
     }
 
-    /// 反引號前導中的按鍵。
-    ///
-    /// 對照上游 `styleKey` 的 `symbolPrefix` 分支：單一字元依序查微軟前導表、
-    /// Ctrl 標點表、排列標點，最後打全形；Esc／退格只取消前導，不留字元。
-    fn symbol_prefix_key(&mut self, key: &Key) -> bool {
-        let ch = match key.code {
-            KeyCode::Char(ch) => Some(key.text.unwrap_or(ch)),
-            _ => None,
-        };
-        let Some(ch) = ch else {
-            if matches!(key.code, KeyCode::Escape | KeyCode::Backspace) {
-                self.symbol_prefix = false;
-                self.clear_prefix_mark();
-                return true;
-            }
-            // 具名鍵不當成可列印字元；反引號留在組字區（送出時保留），
-            // 一般路徑（Enter、方向鍵）接手。
-            self.symbol_prefix = false;
-            return false;
-        };
-        self.symbol_prefix = false;
-        self.clear_prefix_mark();
-        if let Some(punct) = microsoft_prefix_punctuation(ch) {
-            self.insert_style_literal(punct);
-            return true;
-        }
-        if let Some(punct) = ctrl_punct(ch) {
-            self.insert_style_literal(punct);
-            return true;
-        }
-        if let Some(punct) = self.zh.keyboard().punct(ch) {
-            self.insert_style_literal(punct);
-            return true;
-        }
-        if single_printable(ch) {
-            let text = self.full_width_text(&ch.to_string());
-            self.insert_style_literal(&text);
-            return true;
-        }
-        true
-    }
-
     /// 風格按鍵；回傳是否已處理。
     ///
     /// [`Session::press`] 在一般按鍵路徑之前呼叫。風格版本為 0 時直接回
@@ -867,9 +711,6 @@ impl Session {
             self.style_shift_space();
             return true;
         }
-        if self.symbol_prefix {
-            return self.symbol_prefix_key(key);
-        }
         // 微軟風格的半形原字元在候選窗開啟時交由候選處理。
         if self.candidate_window {
             return false;
@@ -881,12 +722,6 @@ impl Session {
             } else {
                 self.commit_style_text(wide);
             }
-            return true;
-        }
-        // 微軟風格：反引號是標點前導，不開符號選單。
-        if self.style.rules.punctuation == "microsoft" && key.code == KeyCode::Char('`') {
-            self.insert_style_literal("`");
-            self.symbol_prefix = true;
             return true;
         }
         let ch = match key.code {
@@ -1178,11 +1013,9 @@ mod tests {
             keys.extend(text.chars().map(|ch| Key::char(ch, false)));
             let mut microsoft = style_session("microsoft");
             let mut standard = style_session("mcbopomofo");
-            let mut last_microsoft = microsoft.snapshot();
-            let mut last_standard = standard.snapshot();
             for key in keys {
-                last_microsoft = microsoft.press(key);
-                last_standard = standard.press(key);
+                let last_microsoft = microsoft.press(key);
+                let last_standard = standard.press(key);
                 assert_eq!(
                     last_microsoft.preedit, last_standard.preedit,
                     "`{text} 的組字不一致"

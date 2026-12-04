@@ -728,8 +728,6 @@ pub struct Session {
     pub(super) style: InputStyle,
     /// 是否為全形（Shift＋空白切換）；風格狀態，不存檔。
     pub(super) full_width: bool,
-    /// 微軟風格的反引號前導是否等待下一個字元。
-    pub(super) symbol_prefix: bool,
     /// 前導開始後才插入的 literal 是否把反引號留在一般組字。
     ///
     /// 此時引擎的 raw_len 仍包含反引號，但畫面改寫要跳過那一個字元。
@@ -874,7 +872,6 @@ impl Session {
             key_consumed: true,
             style,
             full_width: false,
-            symbol_prefix: false,
             prefix_mark_literal: false,
             output_simplified: false,
         };
@@ -1085,19 +1082,6 @@ impl Session {
         // 私密欄位裡的反悔鍵不該動到前一個一般欄位的學習。
         if !self.private {
             self.resolve_pending_learning(&key);
-        }
-        // 反引號前導：只在中文組字路徑生效；英文由外殼直接放行。
-        if !key.ctrl {
-            if self.symbol_prefix {
-                if self.prefix_key(&key) {
-                    self.rebuild();
-                    return self.snapshot();
-                }
-            } else if key.code == KeyCode::Char('`') {
-                self.start_symbol_prefix();
-                self.rebuild();
-                return self.snapshot();
-            }
         }
         // R24：沒有組字、沒有候選窗時，Shift＋符號直接送出半形字元。
         // 有組字時照原規則插入字面，不改變組字內容。

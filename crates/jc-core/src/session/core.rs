@@ -582,7 +582,7 @@ impl Session {
             syllables_empty: self.syllables.is_empty(),
             zh_pending: !self.zh_pending_keys.is_empty(),
             ja_available: self.config.ja.is_some(),
-            prefix_active: self.engines.prefix().is_active() || self.symbol_prefix,
+            prefix_active: self.engines.prefix().is_active(),
             keyboard: self.zh.keyboard(),
         };
         let active = if self.in_ja_lane() {
@@ -2576,7 +2576,6 @@ impl Session {
         self.accepted_completion = None;
         self.suggestion = None;
         self.menu = None;
-        self.symbol_prefix = false;
         self.prefix_mark_literal = false;
         self.engines.prefix_mut().reset();
         if let Some(live) = &mut self.live {

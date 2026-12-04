@@ -32,6 +32,7 @@ pub use context::{InputContext, LaneView};
 pub use hypothesis::{CommitUnit, Hypothesis, ReleaseReason, Released, StyleHint};
 pub use id::{Interest, LanguageId};
 pub use ja::JaEngine;
+pub(crate) use prefix::prefix_variants_for_surface;
 pub(crate) use prefix::PrefixEffect;
 pub use prefix::PrefixEngine;
 pub use r#trait::{EngineKind, LanguageEngine};

@@ -74,16 +74,84 @@ enum PrefixState {
 pub(crate) enum PrefixEffect {
     /// 開始反引號前導；由 `Session` 走既有 lane 交給混打管線。
     Start,
-    /// 把字面接在目前組字後面。
-    Display(String),
-    /// 用 `text` 取代最後 `raw_len` 個顯示字元。
-    Replace { raw_len: usize, text: String },
+    /// 把一個字接在目前組字後面。
+    Display(char),
+    /// 用 `to` 取代組字尾端的前導字元 `from`（標點與雙反引號）。
+    Replace { from: char, to: char },
+    /// 碼位完成：用 `text` 取代最後 `raw_len` 個顯示字元。
+    ReplaceRaw { raw_len: usize, text: String },
+    /// 反引號變體：先插入第一項，再由 `Session` 開候選窗。
+    Variants(&'static [&'static str]),
     /// 移除最後 `raw_len` 個顯示字元。
     Remove { raw_len: usize },
     /// 前導結束，畫面維持原樣（錯誤時 raw 照字面留下）。
     Keep,
-    /// 前導放開這一鍵，交給既有路徑（標點前導或一般按鍵）。
+    /// 前導放開這一鍵，交給一般按鍵路徑。
     Release,
+}
+
+/// 微軟注音前導表的單一結果。
+///
+/// 這是前導表唯一的來源；微軟、標準與其他風格都共用它。
+fn prefix_single(key: char) -> Option<char> {
+    Some(match key {
+        ',' => '，',
+        '.' => '。',
+        '\'' => '、',
+        ';' => '；',
+        ':' => '：',
+        '?' => '？',
+        '!' => '！',
+        '(' => '（',
+        ')' => '）',
+        '/' => '／',
+        '\\' => '＼',
+        '=' => '＝',
+        '~' => '～',
+        '"' => '＂',
+        '@' => '＠',
+        '#' => '＃',
+        '$' => '＄',
+        '%' => '％',
+        '^' => '︿',
+        '&' => '＆',
+        '*' => '＊',
+        '_' => '＿',
+        '{' => '｛',
+        '}' => '｝',
+        '|' => '｜',
+        '+' => '＋',
+        '0' => '０',
+        '1' => '１',
+        '2' => '２',
+        '3' => '３',
+        '4' => '４',
+        '5' => '５',
+        '6' => '６',
+        '7' => '７',
+        '8' => '８',
+        '9' => '９',
+        _ => return None,
+    })
+}
+
+/// 微軟注音前導表的多變體鍵；第一項是預設插入值。
+fn prefix_variants(key: char) -> Option<&'static [&'static str]> {
+    match key {
+        '[' => Some(&["［", "「", "『", "【", "〔", "︹", "︻", "﹁", "﹃", "﹝"]),
+        ']' => Some(&["］", "」", "』", "】", "〕", "︺", "︼", "﹂", "﹄", "﹞"]),
+        '-' => Some(&["－", "…", "→", "←"]),
+        '<' => Some(&["＜", "〈", "《"]),
+        '>' => Some(&["＞", "〉", "》"]),
+        _ => None,
+    }
+}
+
+/// 給定已插入的變體，找回整組候選；逐字元候選窗用得到。
+pub(crate) fn prefix_variants_for_surface(surface: &str) -> Option<&'static [&'static str]> {
+    ['[', ']', '-', '<', '>']
+        .into_iter()
+        .find_map(|key| prefix_variants(key).filter(|variants| variants.contains(&surface)))
 }
 
 /// 前導解析引擎。
@@ -188,9 +256,21 @@ impl PrefixEngine {
                             kind,
                             digits: String::new(),
                         };
-                        PrefixEffect::Display(ch.to_string())
+                        PrefixEffect::Display(ch)
+                    } else if ch == '`' {
+                        // 連按兩下反引號是 ‵。
+                        PrefixEffect::Replace {
+                            from: '`', to: '‵'
+                        }
+                    } else if let Some(variants) = prefix_variants(ch) {
+                        PrefixEffect::Variants(variants)
+                    } else if let Some(punct) = prefix_single(ch) {
+                        PrefixEffect::Replace {
+                            from: '`',
+                            to: punct,
+                        }
                     } else {
-                        // 既有標點前導接手；狀態已回到 Idle。
+                        // 非表內鍵：反引號照字面留下，按鍵走一般路徑。
                         PrefixEffect::Release
                     }
                 } else {
@@ -215,7 +295,7 @@ impl PrefixEngine {
                     match kind.decode(&digits) {
                         Some(ch) => {
                             let raw_len = kind_raw_len(kind, &digits);
-                            PrefixEffect::Replace {
+                            PrefixEffect::ReplaceRaw {
                                 raw_len,
                                 text: ch.to_string(),
                             }
@@ -229,11 +309,11 @@ impl PrefixEngine {
                     if ch.is_ascii_hexdigit() && digits.len() < kind.max_digits() {
                         digits.push(ch);
                         self.state = PrefixState::Collect { kind, digits };
-                        PrefixEffect::Display(ch.to_string())
+                        PrefixEffect::Display(ch)
                     } else {
                         let raw = format!("`{}{digits}{ch}", kind_char(kind));
                         self.state = PrefixState::Invalid { raw };
-                        PrefixEffect::Display(ch.to_string())
+                        PrefixEffect::Display(ch)
                     }
                 } else if named {
                     // Enter／方向鍵等：清除前導，raw 留下。
@@ -261,7 +341,7 @@ impl PrefixEngine {
                 } else if let Some(ch) = ch {
                     raw.push(ch);
                     self.state = PrefixState::Invalid { raw };
-                    PrefixEffect::Display(ch.to_string())
+                    PrefixEffect::Display(ch)
                 } else if named {
                     PrefixEffect::Release
                 } else {
@@ -444,7 +524,7 @@ mod tests {
         assert_eq!(effects[0], PrefixEffect::Start);
         assert_eq!(
             effects.last(),
-            Some(&PrefixEffect::Replace {
+            Some(&PrefixEffect::ReplaceRaw {
                 raw_len: 6,
                 text: "一".to_string(),
             })
@@ -458,7 +538,7 @@ mod tests {
         press(&mut engine, "`b");
         assert_eq!(
             engine.press(&Key::char('a', false), &ctx()),
-            PrefixEffect::Display("a".to_string())
+            PrefixEffect::Display('a')
         );
         assert_eq!(
             engine.press(&Key::new(KeyCode::Backspace, None, false), &ctx()),
@@ -485,11 +565,11 @@ mod tests {
         press(&mut engine, "`u");
         assert_eq!(
             engine.press(&Key::char('z', false), &ctx()),
-            PrefixEffect::Display("z".to_string())
+            PrefixEffect::Display('z')
         );
         assert_eq!(
             engine.press(&Key::char('z', false), &ctx()),
-            PrefixEffect::Display("z".to_string())
+            PrefixEffect::Display('z')
         );
         assert_eq!(
             engine.press(&Key::new(KeyCode::Space, None, false), &ctx()),
@@ -499,14 +579,54 @@ mod tests {
     }
 
     #[test]
-    fn non_kind_key_releases_to_the_punctuation_tables() {
+    fn non_table_key_releases_to_the_general_path() {
+        let mut engine = PrefixEngine::new();
+        press(&mut engine, "`");
+        assert_eq!(
+            engine.press(&Key::char('q', false), &ctx()),
+            PrefixEffect::Release
+        );
+        assert!(!engine.is_active());
+    }
+
+    #[test]
+    fn punctuation_is_resolved_inside_the_engine() {
         let mut engine = PrefixEngine::new();
         press(&mut engine, "`");
         assert_eq!(
             engine.press(&Key::char(',', false), &ctx()),
-            PrefixEffect::Release
+            PrefixEffect::Replace {
+                from: '`',
+                to: '，'
+            }
         );
         assert!(!engine.is_active());
+
+        let mut engine = PrefixEngine::new();
+        press(&mut engine, "`");
+        assert_eq!(
+            engine.press(&Key::char('`', false), &ctx()),
+            PrefixEffect::Replace {
+                from: '`', to: '‵'
+            }
+        );
+        assert!(!engine.is_active());
+    }
+
+    #[test]
+    fn variants_are_selected_by_the_engine() {
+        let mut engine = PrefixEngine::new();
+        press(&mut engine, "`");
+        assert_eq!(
+            engine.press(&Key::char('[', false), &ctx()),
+            PrefixEffect::Variants(&["［", "「", "『", "【", "〔", "︹", "︻", "﹁", "﹃", "﹝"])
+        );
+        assert!(!engine.is_active());
+        assert_eq!(
+            prefix_variants_for_surface("「"),
+            Some(&["［", "「", "『", "【", "〔", "︹", "︻", "﹁", "﹃", "﹝"][..])
+        );
+        assert_eq!(prefix_variants_for_surface("q"), None);
     }
 
     #[test]
