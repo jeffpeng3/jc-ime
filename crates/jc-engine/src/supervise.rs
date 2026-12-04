@@ -451,9 +451,9 @@ fn acquire_with_timeout(name: &str, timeout: Duration) -> Result<InstanceLock, E
 
 /// 連上引擎 pipe，送 `Shutdown` 讓它 flush 個人學習資料後離開。
 pub fn shutdown_engine(socket: &Path) -> Result<(), Error> {
-    let name = jc_windows::socket_name(socket).map_err(Error::State)?;
-    let mut stream =
-        jc_windows::LocalSocket::connect(&name, Duration::from_millis(500)).map_err(|error| {
+    let name = jc_transport::socket_name(socket).map_err(Error::State)?;
+    let mut stream = jc_transport::LocalSocket::connect(&name, Duration::from_millis(500))
+        .map_err(|error| {
             Error::State(io::Error::other(format!("連線引擎 {name} 失敗：{error}")))
         })?;
     jc_proto::write_message(
@@ -472,10 +472,10 @@ pub fn shutdown_engine(socket: &Path) -> Result<(), Error> {
 ///
 /// 身分檔可能因為權限或磁碟問題沒寫成；這時不能只看身分檔就當成舊版。
 fn engine_socket_alive(socket: &Path) -> bool {
-    let Ok(name) = jc_windows::socket_name(socket) else {
+    let Ok(name) = jc_transport::socket_name(socket) else {
         return false;
     };
-    jc_windows::LocalSocket::connect(&name, Duration::from_millis(200)).is_ok()
+    jc_transport::LocalSocket::connect(&name, Duration::from_millis(200)).is_ok()
 }
 
 /// 停止要求要等多久。
@@ -1360,10 +1360,10 @@ mod platform {
     /// 引擎改用 interprocess 後，Linux 監聽的是 abstract namespace，沒有 socket
     /// 檔可以探測；因此健康檢查也用同一套名稱解析與連線 API。
     pub(super) fn health_ok(socket: &std::path::Path) -> bool {
-        let Ok(name) = jc_windows::socket_name(socket) else {
+        let Ok(name) = jc_transport::socket_name(socket) else {
             return false;
         };
-        let Ok(ns) = jc_windows::ns_name(&name) else {
+        let Ok(ns) = jc_transport::ns_name(&name) else {
             return false;
         };
         interprocess::local_socket::ConnectOptions::new()
@@ -1716,7 +1716,7 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// 把 socket 設定轉成完整 pipe 名稱；與 `jc_windows::socket_name` 的規則一致。
+/// 把 socket 設定轉成完整 pipe 名稱；與 `jc_transport::socket_name` 的規則一致。
 #[cfg(windows)]
 fn pipe_path(socket: &Path) -> String {
     let raw = socket.as_os_str().to_string_lossy();
@@ -1982,7 +1982,7 @@ mod tests {
 
         let dir = temp_dir("socket-gone");
         let path = dir.join("engine.sock");
-        let name = jc_windows::socket_name(&path).expect("socket 名稱");
+        let name = jc_transport::socket_name(&path).expect("socket 名稱");
         let address =
             std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes()).expect("abstract");
         let listener = std::os::unix::net::UnixListener::bind_addr(&address).expect("綁定");

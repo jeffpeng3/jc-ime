@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn local_socket_round_trip() {
         let tag = format!(
-            "jc-windows-transport-{}-{}",
+            "jc-transport-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

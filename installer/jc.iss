@@ -205,7 +205,7 @@ Root: HKLM32; Subkey: "Software\Classes\CLSID\{{2F6B41D8-9E07-4C3A-B5F1-8D2C6A9E
 ; 啟動 jc-engine.exe。jc-engine 本身是 console subsystem，Run 直接指它會在
 ; 登入時開一個終端機視窗，關掉視窗等於殺掉引擎。
 ; 升級時先刪舊值再寫新值，避免新舊兩條登入命令同時存在、各帶起一份引擎。
-; pipe 名由 jc_windows::resolve_pipe_name() 決定，TIP 與引擎都呼叫同一函式，
+; pipe 名由 jc_transport::resolve_pipe_name() 決定，TIP 與引擎都呼叫同一函式，
 ; 所以 autostart 絕對不能帶 --socket（帶了反而和 TIP 腳踏）。
 ; --personal-dir 必須指向使用者目錄：資料根目錄是 ProgramData，寫入會失敗。
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "jc-ime-engine"

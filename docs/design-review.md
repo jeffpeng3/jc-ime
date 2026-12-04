@@ -145,7 +145,7 @@
 
 | ID | 對應 | 位置 | 一句話說明 | 優先 | 狀態 | 依賴 | 來源 |
 |---|---|---|---|---|---|---|---|
-| K-01 | A | `crates/jc-windows/`、根 `Cargo.toml`、`jc-tsf`／`jc-engine`／`jc-tsf-smoke` 的 `use` 與文件 | `jc-windows` 改名 `jc-transport`，名稱反映跨平台 local socket | P1 | 進行中（`crate-layout-p1`） | 無 | crate-layout A |
+| K-01 | A | `crates/jc-transport/`、根 `Cargo.toml`、`jc-tsf`／`jc-engine`／`jc-tsf-smoke` 的 `use` 與文件 | `jc-windows` 改名 `jc-transport`，名稱反映跨平台 local socket | P1 | 已修（`crate-layout-p1`） | 無 | crate-layout A |
 | K-02 | B | `crates/jc-tsf-smoke/`、`installer/`、`.github/workflows/ci.yml`、文件 | `jc-tsf-smoke` 改名 `jc-tsf-doctor`，對齊出貨診斷角色 | P2 | 待處理 | 無 | crate-layout B |
 | K-03 | C | `crates/jc-linux/`、`crates/jc-mac/`、根 `Cargo.toml`、adapter 文件 | 刪除沒有依賴者的平台空殼，adapter 改用平台名稱 | P1 | 進行中（`crate-layout-p1`） | 無 | crate-layout C |
 | K-04 | D | `crates/jc-proto/`、`crates/jc-core/`、wrapper 的 `use` | 切斷 `jc-proto -> jc-core`，client 不再建置推論堆疊 | P1 決策、P2 實作 | 待處理（待 B 階段決策） | K-01、K-03 | crate-layout D |

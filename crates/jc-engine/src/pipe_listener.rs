@@ -59,14 +59,14 @@ const SDDL_REVISION_1: u32 = 1;
 /// 也寫進覆寫值，這裡先剝掉，避免產生雙前綴。沒有覆寫時用 `--socket` 的
 /// 最後一段（監督模式傳進来的就是 `resolve_pipe_name()` 的 SID 推導結果）。
 fn pipe_name(path: &Path) -> io::Result<String> {
-    if let Ok(value) = std::env::var(jc_windows::PIPE_ENV) {
+    if let Ok(value) = std::env::var(jc_transport::PIPE_ENV) {
         let value = value.trim();
         if !value.is_empty() {
             let value = value.strip_prefix(PIPE_PREFIX).unwrap_or(value);
             return Ok(format!("{PIPE_PREFIX}{value}"));
         }
     }
-    let name = jc_windows::socket_name(path)?;
+    let name = jc_transport::socket_name(path)?;
     Ok(format!("{PIPE_PREFIX}{name}"))
 }
 
@@ -221,7 +221,7 @@ impl Write for &PipeStream {
 /// 在 named pipe 上接受多條連線，每條一個 worker thread。
 pub(super) fn serve(engine: &Engine, path: &Path, max_frame: usize) -> anyhow::Result<()> {
     let name = pipe_name(path)?;
-    let sid = jc_windows::current_user_sid()
+    let sid = jc_transport::current_user_sid()
         .ok_or_else(|| anyhow!("取不到目前使用者 SID，無法建立 pipe 的 SDDL"))?;
     log::info!("jc-engine 監聽 named pipe {name}（多連線）");
 

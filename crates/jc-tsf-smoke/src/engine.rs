@@ -1,6 +1,6 @@
 //! 引擎 pipe 的探測（檢查 6 與 12）。
 //!
-//! 用 `jc-windows` 的 client，與 `jc-tsf` 的 worker 走完全相同的路徑：連線時
+//! 用 `jc-transport` 的 client，與 `jc-tsf` 的 worker 走完全相同的路徑：連線時
 //! 先送 `Hello` 握手，再送一個 `Key`，最後問 `Health`。引擎**不在**是正常情況
 //! （還沒啟動或沒安裝），只印警告、不判定失敗；但連不上的原因要分清楚：
 //! pipe 不存在、`CreateFileW` 被拒、握手失敗、協定版本不符，四種的修復方式不同。
@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use jc_proto::{HealthInfo, Key, KeyCode, Request, Response, PROTOCOL_VERSION};
-use jc_windows::{Client, Error, LocalSocket};
+use jc_transport::{Client, Error, LocalSocket};
 
 use crate::engine_failure::{self, FailureKind};
 
@@ -149,12 +149,12 @@ impl Probe {
     }
 }
 
-/// 解析引擎 pipe 名稱；規則與 `jc-tsf`、`jc-engine` 共用 `jc-windows`。
+/// 解析引擎 pipe 名稱；規則與 `jc-tsf`、`jc-engine` 共用 `jc-transport`。
 ///
 /// 沒有另寫一份：`JC_IME_PIPE` > `HKCU\Software\jc-ime\EnginePipe` >
 /// `jc-ime-<SID 尾段>`，取不到 SID 才退回 `jc-ime`。警告只在解析失敗時出現一次。
 pub fn pipe_name() -> String {
-    let resolved = jc_windows::resolve_pipe_name();
+    let resolved = jc_transport::resolve_pipe_name();
     if let Some(warning) = &resolved.warning {
         eprintln!("[jc-tsf-smoke 警告] {warning}");
     }
@@ -310,7 +310,7 @@ fn describe(response: &Response) -> String {
 mod tests {
     use super::*;
 
-    /// 名稱解析共用 `jc-windows`，這裡只確認不會拿到空字串。
+    /// 名稱解析共用 `jc-transport`，這裡只確認不會拿到空字串。
     #[test]
     fn pipe_name_is_never_empty() {
         assert!(!pipe_name().is_empty());

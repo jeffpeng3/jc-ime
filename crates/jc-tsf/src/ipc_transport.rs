@@ -35,7 +35,7 @@ impl PipeTransport {
 /// 引擎執行檔與 argv。
 ///
 /// 只帶 `--supervise` 與 `--data`：
-/// - pipe 名由 `jc_windows::resolve_pipe_name()` 決定，引擎與 TIP 呼叫同一函式，
+/// - pipe 名由 `jc_transport::resolve_pipe_name()` 決定，引擎與 TIP 呼叫同一函式，
 ///   所以**不要**自己算 `--socket`，那只會多一個出錯點。
 /// - 個人資料目錄由引擎解析到 `%LOCALAPPDATA%\jc-ime`（`--personal-dir` 的預設）。
 fn engine_command() -> Option<EngineCommand> {

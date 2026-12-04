@@ -11,7 +11,7 @@ jc-data = { path = "../jc-data" }
 jc-ja = { path = "../jc-ja" }
 jc-proto = { path = "../jc-proto" }
 jc-settings = { path = "../jc-settings" }
-jc-windows = { path = "../jc-windows" }
+jc-transport = { path = "../jc-transport" }
 anyhow.workspace = true
 thiserror.workspace = true
 log.workspace = true

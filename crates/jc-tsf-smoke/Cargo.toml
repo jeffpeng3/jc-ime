@@ -40,4 +40,4 @@ windows = { version = "0.62", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 jc-proto = { path = "../jc-proto" }
-jc-windows = { path = "../jc-windows" }
+jc-transport = { path = "../jc-transport" }

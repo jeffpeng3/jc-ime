@@ -25,7 +25,7 @@ TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式
 | 引擎行程 | stdio、Unix domain socket、Windows named pipe；`--supervise` 提供單一實例與崩潰重啟 |
 | Windows TSF | x64 `setup.exe` 安裝「jc 注音」：組字、候選窗、滑鼠點選、虛線底線、`Win+Space` |
 | 設定程式 | `jc-settings-ui`（GPUI Kit）讀寫 `settings.json`，引擎每秒 stat 熱重載 |
-| client crate | `jc-windows` 可連 named pipe；`jc-linux`／`jc-mac` 是佔位，回 `Unsupported` |
+| client crate | `jc-transport` 可連 named pipe；`jc-linux`／`jc-mac` 是佔位，回 `Unsupported` |
 | 平台 wrapper | Windows TSF 完成（x64）；Fcitx5、macOS 尚未實作 |
 
 
@@ -46,7 +46,7 @@ TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式
 | `jc-englishpack` | 英文詞表建置與打包 |
 | `jc-settings` | 設定與模型包的資料模型、驗證、原子寫檔 |
 | `jc-settings-ui` | GPUI Kit 設定程式，讀寫 `settings.json` |
-| `jc-windows` | wrapper 端 client：named pipe 傳輸、握手、逾時與重連、pipe 名稱解析 |
+| `jc-transport` | wrapper 端 client：named pipe 傳輸、握手、逾時與重連、pipe 名稱解析 |
 | `jc-tsf` | Windows TSF 文字服務（x64 cdylib）：組字、候選窗、顯示屬性與按鍵 |
 | `jc-tsf-smoke` | 免管理員的 TSF 註冊與載入冒煙測試 |
 | `jc-linux` | 佔位，之後接 Unix socket client；目前回 `Unsupported` |

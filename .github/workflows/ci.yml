@@ -693,7 +693,7 @@ jobs:
       - name: Clippy（Windows 專屬 crate）
         run: >
           cargo clippy
-          -p jc-tsf -p jc-windows -p jc-tsf-register -p jc-tsf-smoke -p jc-cli
+          -p jc-tsf -p jc-transport -p jc-tsf-register -p jc-tsf-smoke -p jc-cli
           --all-targets -- -D warnings
 
       # 32 位元目標只做 check、不連結：i686 的 TSF DLL 由 build.ps1 建置，

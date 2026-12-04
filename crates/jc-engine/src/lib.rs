@@ -51,13 +51,13 @@ pub fn engine_label() -> String {
     format!("jc-engine {}", env!("CARGO_PKG_VERSION"))
 }
 
-/// 監督模式的 pipe 名稱；TIP 與引擎共用 `jc-windows` 的同一份解析。
+/// 監督模式的 pipe 名稱；TIP 與引擎共用 `jc-transport` 的同一份解析。
 ///
 /// `main` 的 `default_supervisor_socket()` 呼叫這個函式；解析警告不在這裡寫
 /// log，而是帶回 [`crate::supervise::SupervisorConfig::pipe_warning`]，等
 /// supervisor log 開檔後再補寫。
-pub fn supervisor_pipe_name() -> jc_windows::ResolvedPipeName {
-    jc_windows::resolve_pipe_name()
+pub fn supervisor_pipe_name() -> jc_transport::ResolvedPipeName {
+    jc_transport::resolve_pipe_name()
 }
 
 /// 用注入的輸入解析監督模式 pipe 名稱。
@@ -66,9 +66,9 @@ pub fn supervisor_pipe_name() -> jc_windows::ResolvedPipeName {
 /// 機碼／SID，確認與 TIP 的正式入口得到同一個名稱。
 #[doc(hidden)]
 pub fn supervisor_pipe_name_from(
-    inputs: &jc_windows::PipeNameInputs,
-) -> jc_windows::ResolvedPipeName {
-    jc_windows::resolve_pipe_name_from(inputs)
+    inputs: &jc_transport::PipeNameInputs,
+) -> jc_transport::ResolvedPipeName {
+    jc_transport::resolve_pipe_name_from(inputs)
 }
 
 /// 一條連線的識別字。session 歸屬檢查以其為單位。

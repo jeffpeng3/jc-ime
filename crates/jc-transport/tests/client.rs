@@ -1,4 +1,4 @@
-//! `jc-windows` 的行為測試。
+//! `jc-transport` 的行為測試。
 //!
 //! 只用假串流，不連真的引擎，也不需要 Windows。
 
@@ -8,7 +8,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jc_proto::{write_message, ErrorCode, Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
-use jc_windows::{Client, Error};
+use jc_transport::{Client, Error};
 
 /// 測試與假串流共用的觀察窗口。
 #[derive(Clone)]

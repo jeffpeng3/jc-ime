@@ -1,17 +1,17 @@
-//! 引擎 pipe 名稱：TSF 與引擎共用 `jc-windows` 的同一份解析規則。
+//! 引擎 pipe 名稱：TSF 與引擎共用 `jc-transport` 的同一份解析規則。
 //!
 //! 順序固定為 `JC_IME_PIPE` > `HKCU\Software\jc-ime\EnginePipe` >
 //! `jc-ime-<SID 尾段>` > `jc-ime`。這裡不再自己讀環境變數或推 SID；只把
 //! [`resolve_pipe_name`] 的結果加上 Win32 前綴，並把警告寫進 log。使用者只設
 //! 機碼值時，兩端因此還是會算出同一個名稱。
 
-use jc_windows::{PipeNameInputs, ResolvedPipeName};
+use jc_transport::{PipeNameInputs, ResolvedPipeName};
 
 use crate::log::zlog;
 
-/// 解析目前使用者的 pipe 名稱，並把 `jc-windows` 的警告寫進 log。
+/// 解析目前使用者的 pipe 名稱，並把 `jc-transport` 的警告寫進 log。
 ///
-/// 找不到 SID、或註冊機碼讀取失敗時，`jc-windows` 會在 `warning` 說明原因與
+/// 找不到 SID、或註冊機碼讀取失敗時，`jc-transport` 會在 `warning` 說明原因與
 /// 退回的名稱；這裡只負責輸出，兩端因此記錄同一件事。
 pub fn resolve_pipe_name() -> ResolvedPipeName {
     resolve_pipe_name_from(&PipeNameInputs::from_os())
@@ -19,7 +19,7 @@ pub fn resolve_pipe_name() -> ResolvedPipeName {
 
 /// 用注入的輸入解析 pipe 名稱；測試用它餵假的機碼結果。
 pub fn resolve_pipe_name_from(inputs: &PipeNameInputs) -> ResolvedPipeName {
-    let resolved = jc_windows::resolve_pipe_name_from(inputs);
+    let resolved = jc_transport::resolve_pipe_name_from(inputs);
     if let Some(warning) = &resolved.warning {
         zlog!("pipe: {warning}");
     }
@@ -28,7 +28,7 @@ pub fn resolve_pipe_name_from(inputs: &PipeNameInputs) -> ResolvedPipeName {
 
 /// 把不含前綴的名稱轉成完整 Win32 路徑。
 pub fn full_pipe_path(name: &str) -> String {
-    jc_windows::full_pipe_path(name)
+    jc_transport::full_pipe_path(name)
 }
 
 /// 引擎 pipe 的完整 Win32 路徑：`\\.\pipe\<name>`。
@@ -48,7 +48,7 @@ pub fn server_pipe_from(inputs: &PipeNameInputs) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jc_windows::{RegistryOverride, BASE_PIPE_NAME};
+    use jc_transport::{RegistryOverride, BASE_PIPE_NAME};
     use std::sync::Mutex;
 
     /// 只有需要動 `JC_IME_PIPE` 的測試拿這把鎖；`cargo test` 同一個 binary
@@ -103,15 +103,15 @@ mod tests {
     #[test]
     fn production_server_pipe_uses_os_inputs() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-        let previous = std::env::var_os(jc_windows::PIPE_ENV);
-        std::env::set_var(jc_windows::PIPE_ENV, "shared-test-pipe");
+        let previous = std::env::var_os(jc_transport::PIPE_ENV);
+        std::env::set_var(jc_transport::PIPE_ENV, "shared-test-pipe");
 
         let tip = server_pipe();
-        let expected = full_pipe_path(&jc_windows::resolve_pipe_name().name);
+        let expected = full_pipe_path(&jc_transport::resolve_pipe_name().name);
 
         match previous {
-            Some(value) => std::env::set_var(jc_windows::PIPE_ENV, value),
-            None => std::env::remove_var(jc_windows::PIPE_ENV),
+            Some(value) => std::env::set_var(jc_transport::PIPE_ENV, value),
+            None => std::env::remove_var(jc_transport::PIPE_ENV),
         }
 
         assert_eq!(tip, r"\\.\pipe\shared-test-pipe");

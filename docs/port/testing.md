@@ -160,7 +160,7 @@ C 外來語人名、D 混打五組，印出轉換次數與 `neural_requests`。�
   `skipped`。目前 workspace 的程式測試沒有 `#[ignore]`；唯一的 ignored 是
   `jc-testdata` 的 `require_data!` 文件範例（`crates/jc-testdata/src/lib.rs`
   第 44 行），本來就標成 `ignore`，保留不動。另有一個會執行的 doctest 在
-  `jc-windows` 的 `pipe_name::name_from_sid`。
+  `jc-transport` 的 `pipe_name::name_from_sid`。
 - **預設 fail-fast**。nextest 遇到第一個失敗會取消其餘測試；要完整統計用
   `--no-fail-fast`。失敗時 exit code 是 100，cargo test 是 101。兩者都會讓
   `set -e` 的腳本停下。

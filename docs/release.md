@@ -277,7 +277,7 @@ Windows 的程式有 66 處 `#[cfg(windows)]`，Linux 的 `cargo test` 完全看
 
 1. `cargo test --workspace --no-fail-fast --exclude jc-settings-ui`。`jc-settings-ui`
    依賴 GPUI，與 Linux job 一樣排除；`--no-fail-fast` 讓一次 run 看到所有失敗的 crate。
-2. `cargo clippy -p jc-tsf -p jc-windows -p jc-tsf-register -p jc-tsf-smoke -p jc-cli --all-targets -- -D warnings`。
+2. `cargo clippy -p jc-tsf -p jc-transport -p jc-tsf-register -p jc-tsf-smoke -p jc-cli --all-targets -- -D warnings`。
    Linux 的 `--workspace` clippy 只編得到非 Windows 分支，這一步才檢查 Windows 專屬程式。
 3. `cargo check -p jc-tsf -p jc-tsf-register -p jc-tsf-smoke --all-targets --target i686-pc-windows-msvc`。
    32 位元 TSF DLL 的型別檢查；不連結，實際 DLL 由 `build-windows` 建置。

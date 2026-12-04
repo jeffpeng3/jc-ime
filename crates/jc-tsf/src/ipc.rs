@@ -9,7 +9,7 @@
 //! - **spawn 保留 jc 做法**：用 [`std::process::Command::args()`] 而不是 0c 的字串
 //!   組法，用 `CREATE_NO_WINDOW` 而不是 `DETACHED_PROCESS`（see [`spawn_engine`]）。
 //! - **pipe 名稱用現行前綴** `jc-ime-<RID>`，由 [`crate::pipe::server_pipe`] 交給
-//!   `jc-windows::resolve_pipe_name()` 決定（環境變數 → 註冊機碼 → SID）；呼叫端
+//!   `jc-transport::resolve_pipe_name()` 決定（環境變數 → 註冊機碼 → SID）；呼叫端
 //!   也能用 [`Client::with_pipe`] 指定。資料格式維持 4-byte LE + JSON。
 //! - 0c 的 `engine.json`／installer 版本目錄解析（`dll_dir`、`engine_dir`、
 //!   `programs_dir`）依重做計畫捨棄，改由 adapter 用 [`Client::set_engine_command`]
@@ -64,12 +64,12 @@ pub const RESTART_WAIT: Duration = Duration::from_secs(5);
 /// 單一訊框上限：與 `jc_proto::frame::DEFAULT_MAX_FRAME` 相同（1 MiB）。
 pub const MAX_FRAME: u32 = jc_proto::frame::DEFAULT_MAX_FRAME as u32;
 
-/// 引擎 pipe 前綴；與引擎共用 `jc-windows` 的預設名稱。
-pub const PIPE_PREFIX: &str = jc_windows::BASE_PIPE_NAME;
+/// 引擎 pipe 前綴；與引擎共用 `jc-transport` 的預設名稱。
+pub const PIPE_PREFIX: &str = jc_transport::BASE_PIPE_NAME;
 /// 已移除舊版的前綴；只給對照用，現行 TIP 不連它。
 pub const LEGACY_PIPE_PREFIX: &str = "jc-ime";
 /// 引擎與 TIP 共用的 pipe 覆寫變數。
-pub const PIPE_ENV: &str = jc_windows::PIPE_ENV;
+pub const PIPE_ENV: &str = jc_transport::PIPE_ENV;
 
 /// 以 NUL 結尾的 UTF-16。
 pub fn wide(s: &str) -> Vec<u16> {

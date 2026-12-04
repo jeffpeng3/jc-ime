@@ -4341,8 +4341,8 @@ dependencies = [
  "jc-proto",
  "jc-settings",
  "jc-testdata",
+ "jc-transport",
  "jc-tsf",
- "jc-windows",
  "libc",
  "log",
  "serde",
@@ -4478,13 +4478,23 @@ name = "jc-testdata"
 version = "0.1.43"
 
 [[package]]
+name = "jc-transport"
+version = "0.1.43"
+dependencies = [
+ "interprocess",
+ "jc-proto",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "jc-tsf"
 version = "0.1.43"
 dependencies = [
  "jc-proto",
  "jc-settings",
+ "jc-transport",
  "jc-tsf-register",
- "jc-windows",
  "serde",
  "serde_json",
  "windows 0.62.2",
@@ -4503,22 +4513,12 @@ name = "jc-tsf-smoke"
 version = "0.1.43"
 dependencies = [
  "jc-proto",
- "jc-windows",
+ "jc-transport",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "windows 0.62.2",
-]
-
-[[package]]
-name = "jc-windows"
-version = "0.1.43"
-dependencies = [
- "interprocess",
- "jc-proto",
- "thiserror 2.0.21",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

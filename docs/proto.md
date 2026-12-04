@@ -13,7 +13,7 @@
 | Windows | named pipe（`--socket` 或 `--supervise`） | 已實作 | `crates/jc-engine/src/pipe_listener.rs` |
 
 Windows 的 `--socket` 只取最後一段，掛到 `\\.\pipe\`；`--supervise` 沒給
-`--socket` 時由 `jc_windows::resolve_pipe_name()` 依 SID 尾段決定名稱。
+`--socket` 時由 `jc_transport::resolve_pipe_name()` 依 SID 尾段決定名稱。
 
 每條連線由一個 worker thread 服務，同連線內的請求序列處理；不同連線可以
 並行。斷線後可重連，新連線會拿到新的 session id；需要保留組字狀態的外殼要
@@ -318,7 +318,7 @@ UTF-16 位移的外殼請自己從 `cursor_rune` 換算，不要假設 `cursor` 
    `caps_lock` 回 `unsupported`。
 7. 一條連線內的請求序列處理；多條連線已可並行，但組字狀態按 session 隔離，
    跨應用程式共用時仍要由 wrapper 決定焦點切換的行為。
-8. 沒有 client crate 給 Linux／macOS：`jc-windows` 可用，`jc-linux`／`jc-mac`
+8. 沒有 client crate 給 Linux／macOS：`jc-transport` 可用，`jc-linux`／`jc-mac`
    仍是佔位。
 
 ### 尚未提供

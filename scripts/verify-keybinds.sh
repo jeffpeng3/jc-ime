@@ -56,7 +56,7 @@ sock_path, settings_path = sys.argv[1], sys.argv[2]
 
 
 def connect(deadline=5.0):
-    # jc-windows 在 Linux 把 --socket 當 abstract namespace 名稱（不建檔案）。
+    # jc-transport 在 Linux 把 --socket 當 abstract namespace 名稱（不建檔案）。
     address = b"\0" + sock_path.encode()
     end = time.monotonic() + deadline
     while time.monotonic() < end:

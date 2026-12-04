@@ -84,7 +84,7 @@ require_line 'WindowsInstaller'
 require_line 'msiexec.exe'
 
 # 引擎 autostart 必須用 --supervise，資料、設定與個人資料路徑都不能少。
-# --socket **不能**出現：pipe 名由 jc_windows::resolve_pipe_name() 決定，TIP 與
+# --socket **不能**出現：pipe 名由 jc_transport::resolve_pipe_name() 決定，TIP 與
 # 引擎呼叫同一個函式；autostart 自己算 rid 只會多一個出錯點。
 #
 # Run 值必須指向 windows subsystem 的啟動器，不能直接指 console subsystem 的

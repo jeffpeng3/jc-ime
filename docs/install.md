@@ -45,7 +45,7 @@ jc-ime-0.1.0-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=%TEMP%\
 4. 寫入引擎開機啟動：`HKLM\Software\Microsoft\Windows\CurrentVersion\Run\jc-ime-engine`。
    Run 值執行 `jc-engine-launcher.exe --supervise`，並帶 `--data`、`--settings`、
    `--personal-dir` 與 `--personal-prefix personal`；**不帶** `--socket`，pipe
-   名稱由引擎與 TIP 共用的 `jc_windows::resolve_pipe_name()` 從目前使用者 SID
+   名稱由引擎與 TIP 共用的 `jc_transport::resolve_pipe_name()` 從目前使用者 SID
    推出。啟動器是 windows subsystem，用 `CREATE_NO_WINDOW` 帶起 console
    subsystem 的 `jc-engine.exe`，登入時不會出現終端機視窗。升級時安裝器先刪
    舊 Run 值再寫新值，不會同時啟動兩份。

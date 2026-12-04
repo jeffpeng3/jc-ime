@@ -28,7 +28,7 @@
   啟動 `jc-engine.exe`，並把啟動器收到的 argv 原樣轉交。
 - `--personal-dir` 必須指向使用者目錄；資料根目錄在 `ProgramData`，引擎寫入
   個人資料會失敗。
-- **不要加 `--socket`**：引擎與 TIP 都呼叫 `jc_windows::resolve_pipe_name()`，
+- **不要加 `--socket`**：引擎與 TIP 都呼叫 `jc_transport::resolve_pipe_name()`，
   用目前使用者的 SID 尾段推出同一條 `jc-ime-<rid>`。登入時另外指定 `--socket`
   會讓兩邊名稱不一致，TIP 就連不上。`--socket` 只留給手動除錯或 Unix socket。
 - `--supervise` 不能省；直接伺服模式沒給 `--socket` 會退回 stdio。
@@ -64,7 +64,7 @@ pipe 時會自行啟動引擎：
 
 ## pipe 與連線
 
-- Windows 用 named pipe，名稱由 `jc_windows::resolve_pipe_name()` 決定，預設
+- Windows 用 named pipe，名稱由 `jc_transport::resolve_pipe_name()` 決定，預設
   `jc-ime-<SID 尾段>`；`JC_IME_PIPE` 或
   `HKCU\Software\jc-ime\EnginePipe` 可覆寫。
 - Unix 用 Unix domain socket；手動啟動時可用 `--socket` 指定路徑。
@@ -81,4 +81,4 @@ pipe 時會自行啟動引擎：
 | 登入用無視窗啟動器 | `crates/jc-engine-launcher/src/main.rs`、`lib.rs` |
 | TIP 連線與按需 spawn | `crates/jc-tsf/src/ipc.rs`（`spawn_engine`、`spawn_server`、`connect`） |
 | TIP 的引擎命令 | `crates/jc-tsf/src/ipc_transport.rs`（`engine_command`） |
-| pipe 名稱 | `crates/jc-windows/src/pipe_name.rs`、`crates/jc-tsf/src/ipc.rs` |
+| pipe 名稱 | `crates/jc-transport/src/pipe_name.rs`、`crates/jc-tsf/src/ipc.rs` |

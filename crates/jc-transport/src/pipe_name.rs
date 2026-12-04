@@ -1,7 +1,7 @@
 //! 引擎 pipe 名稱的解析規則。
 //!
 //! 三個使用端共用同一套規則：`jc-tsf`（client）、`jc-engine`（server）與
-//! `jc-windows` 自己。優先順序固定為：
+//! `jc-transport` 自己。優先順序固定為：
 //!
 //! 1. 環境變數 [`PIPE_ENV`]（除錯與非 Windows 平台用）；
 //! 2. `HKCU\Software\jc-ime\EnginePipe`（Windows）；
@@ -109,10 +109,10 @@ pub struct ResolvedPipeName {
 ///
 /// ```
 /// assert_eq!(
-///     jc_windows::name_from_sid("S-1-5-21-1-2-3-1001").as_deref(),
+///     jc_transport::name_from_sid("S-1-5-21-1-2-3-1001").as_deref(),
 ///     Some("jc-ime-1001")
 /// );
-/// assert_eq!(jc_windows::name_from_sid(""), None);
+/// assert_eq!(jc_transport::name_from_sid(""), None);
 /// ```
 pub fn name_from_sid(sid: &str) -> Option<String> {
     let sid = sid.trim();

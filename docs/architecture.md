@@ -6,17 +6,17 @@
 wrapper（各平台獨立）                  引擎行程
   TSF DLL ─┐                          jc-engine ── jc-proto ── jc-core
   候選窗   ├─ client crate ── proto ──┘    │
-  設定程式 ┘   jc-windows                  ├── jc-core ── jc-data
+  設定程式 ┘   jc-transport                  ├── jc-core ── jc-data
                jc-linux（佔位）            │      │
                jc-mac（佔位）              │      └── jc-model
                                            │            │
                                            │            └── candle（Jinen、注音 Q8_0）
                                            │                ort（對照後端，執行期偵測）
                                            ├── jc-settings
-                                           └── jc-windows（pipe 名稱規則）
+                                           └── jc-transport（pipe 名稱規則）
 
 jc-tsf ── jc-proto、jc-tsf-register
-jc-tsf-smoke ── jc-proto、jc-windows
+jc-tsf-smoke ── jc-proto、jc-transport
 jc-settings-ui ── jc-data、jc-settings
 jc-cli ── jc-core、jc-data、jc-model、jc-eval、jc-engine、jc-testdata（開發工具）
 jc-jadic ── Mozc 匯入與 pack v2 寫出          （資料匯入）
@@ -29,17 +29,17 @@ jc-platform ── wrapper 契約                    （引擎尚未依賴它）
 相依方向是單向的：
 
 - `jc-proto` → `jc-core`；線格式直接重用核心的 `Key`、`Mode` 與 `Snapshot`。
-- `jc-windows`／`jc-linux`／`jc-mac` → `jc-proto`；client 不依賴核心。
-- `jc-engine` → `jc-core`、`jc-data`、`jc-model`、`jc-proto`、`jc-settings`、`jc-windows`。
+- `jc-transport`／`jc-linux`／`jc-mac` → `jc-proto`；client 不依賴核心。
+- `jc-engine` → `jc-core`、`jc-data`、`jc-model`、`jc-proto`、`jc-settings`、`jc-transport`。
 - `jc-core` → `jc-data`、`jc-model`；神經 runtime 的 worker 在 `jc-core`。
 - `jc-eval` 不依賴 `jc-core`，轉換器由呼叫端注入。
 - `jc-settings` → `jc-core`，只為了共用輸入習慣規則表。
-- `jc-tsf` → `jc-proto`、`jc-tsf-register`；`jc-tsf-smoke` → `jc-proto`、`jc-windows`。
+- `jc-tsf` → `jc-proto`、`jc-tsf-register`；`jc-tsf-smoke` → `jc-proto`、`jc-transport`。
 - `jc-settings-ui` → `jc-data`、`jc-settings`，不經過 client crate。
 
 workspace 目前 20 個成員：`jc-core`、`jc-testdata`、`jc-data`、`jc-model`、
 `jc-proto`、`jc-platform`、`jc-eval`、`jc-engine`、`jc-engine-launcher`、
-`jc-windows`、`jc-linux`、`jc-mac`、`jc-cli`、`jc-jadic`、`jc-englishpack`、
+`jc-transport`、`jc-linux`、`jc-mac`、`jc-cli`、`jc-jadic`、`jc-englishpack`、
 `jc-settings`、`jc-tsf`、`jc-tsf-register`、`jc-settings-ui`、`jc-tsf-smoke`。
 
 ## 責任
@@ -58,7 +58,7 @@ workspace 目前 20 個成員：`jc-core`、`jc-testdata`、`jc-data`、`jc-mode
 | `jc-cli` | 評測、轉換、bench 的開發入口 | 產品執行期 |
 | `jc-englishpack` | 英文詞表建置與打包 | 執行期轉換 |
 | `jc-settings` | 設定與模型包的資料模型、驗證、原子寫檔 | UI |
-| `jc-windows` | local socket client（Windows named pipe、Unix domain socket）、握手、逾時與重連、pipe 名稱規則 | 平台外殼 |
+| `jc-transport` | local socket client（Windows named pipe、Unix domain socket）、握手、逾時與重連、pipe 名稱規則 | 平台外殼 |
 | `jc-linux`／`jc-mac` | Unix socket client 的佔位 | 目前全部回 `Unsupported` |
 | `jc-tsf` | Windows TSF 文字服務、按鍵 sink、組字與候選窗、D2D／DComp 自繪、`ITfDisplayAttributeProvider` | 轉換決策 |
 | `jc-tsf-register` | 共用的 COM／TSF 註冊常式 | COM 匯出（由 `jc-tsf` 提供） |
@@ -149,7 +149,7 @@ runtime；沒有模型時 handle 是 `None`，轉換完全走統計，不報錯�
 
 - `jc-platform` 的契約與測試已完成，但 `jc-engine` 還沒有依賴它。Windows TSF
   外殼已實作（`jc-tsf`、`jc-tsf-register`）。
-- `jc-windows` 已是可用的 local socket client（Windows named pipe／Unix domain
+- `jc-transport` 已是可用的 local socket client（Windows named pipe／Unix domain
   socket）；`jc-linux`／`jc-mac` 只回 `Unsupported`。
 - `jc-model` 已接進 `jc-core` 的注音選字；`jc-engine` 啟動時若資料根目錄有
   `models/` 就安裝，缺檔只警告並維持統計排序。

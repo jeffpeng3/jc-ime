@@ -14,7 +14,7 @@
 //! Windows 正式啟動與 autostart 都要用 `--supervise`，且**不帶** `--socket`：
 //! 直接伺服模式沒給 `--socket` 會走 stdio，完全不開 pipe；監督模式的
 //! `run_supervisor()` → `default_supervisor_socket()` 才會呼叫
-//! `jc_windows::resolve_pipe_name()`，從 SID 尾段推出 `jc-ime-<rid>`，與
+//! `jc_transport::resolve_pipe_name()`，從 SID 尾段推出 `jc-ime-<rid>`，與
 //! `jc-tsf` 一致。顯式 `--socket` 會跳過 SID 推導；要手動指定，必須同時把
 //! `JC_IME_PIPE` 或 `HKCU\Software\jc-ime\EnginePipe` 設成同一個值，讓兩端一致。
 //!
@@ -31,7 +31,7 @@
 //!
 //! stdio 模式在所有平台都能跑。`--socket` 在 Windows 直接走 Win32
 //! `CreateNamedPipeW`（見 [`pipe_listener`]），在 unix 走 interprocess 的 unix
-//! domain socket；兩端的名稱解析共用 `jc_windows`。其他平台回報尚未實作。
+//! domain socket；兩端的名稱解析共用 `jc_transport`。其他平台回報尚未實作。
 
 #[cfg(windows)]
 mod pipe_listener;
@@ -777,7 +777,7 @@ fn default_personal_dir() -> Option<PathBuf> {
 
 /// 監督模式的預設 socket。Windows 用與 TSF 共用的 pipe 名稱規則。
 ///
-/// 名稱由 `jc-windows` 解析：`JC_IME_PIPE` > `HKCU\Software\jc-ime\EnginePipe` >
+/// 名稱由 `jc-transport` 解析：`JC_IME_PIPE` > `HKCU\Software\jc-ime\EnginePipe` >
 /// `jc-ime-<SID 尾段>`；取不到 SID 時退回 `jc-ime`，警告由 supervisor log
 /// 開檔後補寫。
 #[cfg(windows)]
@@ -855,8 +855,8 @@ fn serve_socket(engine: &Engine, path: &Path, max_frame: usize) -> anyhow::Resul
 fn serve_socket(engine: &Engine, path: &Path, max_frame: usize) -> anyhow::Result<()> {
     use std::thread;
 
-    let name = jc_windows::socket_name(path)?;
-    let options = ListenerOptions::new().name(jc_windows::ns_name(&name)?);
+    let name = jc_transport::socket_name(path)?;
+    let options = ListenerOptions::new().name(jc_transport::ns_name(&name)?);
     let listener = options
         .create_sync()
         .with_context(|| format!("監聽 local socket 失敗：{name}"))?;

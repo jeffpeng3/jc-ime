@@ -1,11 +1,11 @@
 //! macOS wrapper 用的引擎 client（佔位）。
 //!
-//! 公開介面形狀與 `jc-windows` 相同，之後接 Unix domain socket；常駐引擎的
+//! 公開介面形狀與 `jc-transport` 相同，之後接 Unix domain socket；常駐引擎的
 //! 啟動與監看會走 launchd。目前所有連線嘗試都回 [`Error::Unsupported`]：沒有
 //! `todo!()`、不會 panic。
 //!
 //! 傳輸規劃：以 `UnixStream` 連 `--socket <path>`，握手、逾時與重連策略沿用
-//! `jc-windows` 的設計；`launchd` 的 plist 與 socket 活化不屬於這個 crate。
+//! `jc-transport` 的設計；`launchd` 的 plist 與 socket 活化不屬於這個 crate。
 //!
 //! # 平台邊界
 //!
@@ -37,7 +37,7 @@ use jc_proto::{ErrorCode, Request, Response};
 
 /// 佔位 client。
 ///
-/// 形狀與 `jc_windows::Client` 相同，等 Unix socket 傳輸補上後才會有實際行為。
+/// 形狀與 `jc_transport::Client` 相同，等 Unix socket 傳輸補上後才會有實際行為。
 pub struct Client<S> {
     /// 佔位；真的實作會把串流移到背景執行緒。
     _transport: PhantomData<fn() -> S>,
@@ -78,7 +78,7 @@ impl<S: Read + Write> Client<S> {
     }
 }
 
-/// client 的錯誤，變體與 `jc-windows` 相同。
+/// client 的錯誤，變體與 `jc-transport` 相同。
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// 底層讀寫失敗。

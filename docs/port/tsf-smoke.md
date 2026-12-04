@@ -110,7 +110,7 @@ release DLL 沒有這個符號是正常出貨狀態，診斷程式只會印一�
 | 3 | `dll.vtable` | `CreateInstance` 後 QI 四個介面，再比對 `ITfKeyEventSink` 與 `ITfTextInputProcessor` 的 `IUnknown` 指標 | 四個 QI 全 `S_OK`，且兩個介面是同一個 COM 物件 | 每個 QI 的 HRESULT |
 | 4 | `tsf.thread_mgr` | `CoCreateInstance(CLSID_TF_ThreadMgr, CLSCTX_INPROC_SERVER)` | `S_OK` | — |
 | 5 | `tsf.activate` | `ITfThreadMgr::Activate()` 取得**應用程式** client id；`ActivateProfile(TF_IPPMF_FORPROCESS)` 後用 `ITfKeystrokeMgr::GetForeground` 確認 msctf 是否已激活本 TIP；不是本產品時才用 `ITfClientId::GetClientId(&CLSID_JC_TSF)` 取得 **TIP** client id，再呼叫自己建立的 `ITfTextInputProcessor::Activate(tm, tip_id)` | `GetForeground` 是本產品（已激活且 key sink 已安裝）；或手動 `Activate` 回 `S_OK`／`CONNECT_E_ADVISELIMIT` | `ActivateProfile` 前後的前景 CLSID、兩個 client id、`ITfKeystrokeMgr::TestKeyDown('u')` 的 consumed |
-| 6 | `engine.pipe` | `jc-windows` 的 `LocalSocket::connect` → `Client::handshake` → `Hello` → `Key(Escape)` | 連得上且兩個往返都成功 | 連不上只印 `[SKIP]`，**不算失敗**；失敗原因會分類 |
+| 6 | `engine.pipe` | `jc-transport` 的 `LocalSocket::connect` → `Client::handshake` → `Hello` → `Key(Escape)` | 連得上且兩個往返都成功 | 連不上只印 `[SKIP]`，**不算失敗**；失敗原因會分類 |
 | 7 | `registry.tip` | 兩個機碼檢視（`/reg:64`、`/reg:32`）各讀 `CTF\TIP\{CLSID}` 與 `HKCR\CLSID\{CLSID}\InprocServer32` | 兩邊都有同一個 CLSID，而且分別指到 `jc-tsf.dll` 與 `jc-tsf-x86.dll` | 只看得到一邊或指到錯的 DLL → `[FAIL]`；兩邊都沒有 → `[SKIP]`（尚未安裝） |
 | 8 | `install.files` | 從 `InprocServer32` 推安裝目錄，檢查 `jc-tsf.dll`、`jc-tsf-x86.dll`、`jc-engine.exe`、`%ProgramData%\jc-ime\data\manifest.json` | 四個檔案都存在 | 每個檔案的 SHA-256；PE 沒有版本資源只 `[WARN]` |
 | 9 | `profile.machine` | `HKLM\SOFTWARE\Microsoft\CTF\TIP\{CLSID}\LanguageProfile\0x00000404\{PROFILE}` 的 64／32 位元檢視 | 兩邊都存在，`Description` 非空 | `Enable`、`IconFile`；缺 `Enable`／`IconFile` 只 `[WARN]` |
@@ -520,7 +520,7 @@ jc-ime 安裝診斷（jc 注音）
 
 | # | 看到的 HRESULT／現象 | 可能原因 |
 |---|---|---|
-| 1 | `0x8007007E` | 找不到 DLL 或它依賴的 DLL；`jc-windows`／VC runtime 沒在旁邊 |
+| 1 | `0x8007007E` | 找不到 DLL 或它依賴的 DLL；`jc-transport`／VC runtime 沒在旁邊 |
 | 1 | `0x800700C1` | 架構不符（32 位元 DLL 給 64 位元 exe，反之亦然） |
 | 1 | `0x80070005` | DLL 檔案被鎖住或沒有讀取權限 |
 | 1 | 找不到 `DllCanUnloadNow` | 載到別的 DLL、匯出被 strip，或建置腳本漏了 `#[no_mangle]` |
@@ -583,7 +583,7 @@ Go 參考實作（`/mnt/work/jc/ref/0c-ime`）沒有 TSF 外殼、沒有 Windows
 | n/a | `crates/jc-tsf-smoke/src/registry.rs`（`CTF\TIP`、`LanguageProfile`、`InprocServer32`、HKCU 語言清單，64 位元與 32 位元兩個檢視） | rewritten |
 | n/a | `crates/jc-tsf-smoke/src/install.rs`（安裝檔案、SHA-256、PE 版本資源） | rewritten |
 | n/a | `crates/jc-tsf-smoke/src/tsf_profile.rs`（`IsEnabledLanguageProfile`、`EnumLanguageProfiles`、`GetActiveProfile`） | rewritten |
-| n/a | `crates/jc-tsf-smoke/src/engine.rs`、`engine_failure.rs`（引擎 pipe、健康狀態、失敗分類） | rewritten；連線與握手交給 `jc-windows` |
+| n/a | `crates/jc-tsf-smoke/src/engine.rs`、`engine_failure.rs`（引擎 pipe、健康狀態、失敗分類） | rewritten；連線與握手交給 `jc-transport` |
 | n/a | `crates/jc-tsf-smoke/src/ui_probe.rs`（host 視窗、`SendInput`、候選窗輪詢） | 新增；沒有互動桌面時回 `[SKIP]` |
 | n/a | `crates/jc-tsf-smoke/src/ui_probe_rules.rs`（rect／插入點／提交文字／Esc 的判定） | 新增；純函式，Linux 也有單元測試 |
 | n/a | `crates/jc-tsf-smoke/src/report.rs`（人類輸出與 `jc-ime-doctor/1` JSON） | rewritten；Linux 也會編譯 |

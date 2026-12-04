@@ -36,7 +36,7 @@ pub(crate) mod ipc_budget;
 #[cfg(any(windows, test))]
 pub(crate) mod window_guard;
 
-/// 引擎 pipe 名稱：與 `jc-windows` 共用同一份解析規則（Linux 也編、也測）。
+/// 引擎 pipe 名稱：與 `jc-transport` 共用同一份解析規則（Linux 也編、也測）。
 pub mod pipe;
 
 /// 候選窗的純版面（Linux 也編、也測）。

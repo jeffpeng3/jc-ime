@@ -31,7 +31,7 @@ impl SocketEngine {
             .stderr(Stdio::null())
             .spawn()
             .expect("jc-engine 應該可以啟動");
-        let name = jc_windows::socket_name(&path).expect("socket 名稱");
+        let name = jc_transport::socket_name(&path).expect("socket 名稱");
         let engine = Self { child, path, name };
         engine.wait_until_listening();
         engine
@@ -50,7 +50,7 @@ impl SocketEngine {
     }
 
     fn try_connect(&self) -> std::io::Result<Stream> {
-        let ns = jc_windows::ns_name(&self.name)?;
+        let ns = jc_transport::ns_name(&self.name)?;
         ConnectOptions::new().name(ns).connect_sync()
     }
 

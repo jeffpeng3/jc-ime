@@ -4,7 +4,7 @@
 //! 的用法一律留在這裡：非 unix 目標改編 `unsupported.rs`，碰不到這些型別。
 //!
 //! 目前只是佔位：真的實作會用 `UnixStream::connect(path)` 連上引擎的
-//! `--socket`，握手、逾時與重連沿用 `jc-windows` 的設計；`launchd` 的 socket
+//! `--socket`，握手、逾時與重連沿用 `jc-transport` 的設計；`launchd` 的 socket
 //! 活化與 plist 不在這個 crate。
 
 #![cfg(unix)]

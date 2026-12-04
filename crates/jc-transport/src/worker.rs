@@ -36,7 +36,7 @@ impl Worker {
     pub(crate) fn spawn<S: Read + Write + Send + 'static>(stream: S) -> Result<Self, Error> {
         let (jobs, incoming) = mpsc::channel();
         let handle = thread::Builder::new()
-            .name("jc-windows-io".into())
+            .name("jc-transport-io".into())
             .spawn(move || run(stream, incoming))?;
         let thread_handle = raw_thread_handle(&handle);
         // 不 join：執行緒可能正卡在讀取，join 會把呼叫端一起卡住。

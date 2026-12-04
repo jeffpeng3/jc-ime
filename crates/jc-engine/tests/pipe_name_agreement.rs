@@ -2,11 +2,11 @@
 //!
 //! TIP 端走 `jc_tsf::pipe::server_pipe()`（或注入輸入的 `server_pipe_from`），
 //! 引擎端走 `jc_engine::supervisor_pipe_name()`（或注入輸入的
-//! `supervisor_pipe_name_from`）。兩邊都只是 `jc-windows` 的薄包裝；這個測試
+//! `supervisor_pipe_name_from`）。兩邊都只是 `jc-transport` 的薄包裝；這個測試
 //! 鎖住「薄包裝沒有再偷加規則」。
 
+use jc_transport::{full_pipe_path, PipeNameInputs, RegistryOverride, ResolvedPipeName};
 use jc_tsf::pipe::{resolve_pipe_name_from as tip_resolved, server_pipe_from};
-use jc_windows::{full_pipe_path, PipeNameInputs, RegistryOverride, ResolvedPipeName};
 
 fn tip_path(inputs: &PipeNameInputs) -> String {
     server_pipe_from(inputs)
@@ -116,7 +116,7 @@ mod windows_registry {
     use std::ffi::OsString;
     use std::sync::Mutex;
 
-    use jc_windows::PIPE_ENV;
+    use jc_transport::PIPE_ENV;
     use windows_sys::Win32::Foundation::ERROR_SUCCESS;
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegQueryValueExW, RegSetValueExW,
