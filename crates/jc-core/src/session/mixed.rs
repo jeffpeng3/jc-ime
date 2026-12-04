@@ -6761,6 +6761,116 @@ mod tests {
         assert_eq!(after.pending(), "hello3", "未完成時只把按鍵留在 pending");
     }
 
+    /// 24 字元門檻的注音尾巴：剛好 24 個小寫字母後接完整音節仍要轉字。
+    #[test]
+    fn test_long_run_zh_suffix_at_threshold() {
+        for (len, suffix, want) in [(24, "su3", "你"), (24, "ji3", "我"), (30, "g4", "是")] {
+            let mut s = long_run_zh_session();
+            mixed_type(&mut s, &format!("{}{suffix}", "z".repeat(len)));
+            assert_eq!(
+                s.snapshot().preedit,
+                format!("{}{want}", "z".repeat(len)),
+                "z×{len} + {suffix}"
+            );
+        }
+    }
+
+    /// 30 字元長 run 整段字面，後續字母接上仍不重解。
+    #[test]
+    fn test_thirty_char_long_run_stays_literal() {
+        let mut s = Session::new(SessionConfig::new(Mode::Mixed));
+        mixed_type(&mut s, &"z".repeat(30));
+        assert_eq!(s.snapshot().preedit, "z".repeat(30));
+        mixed_type(&mut s, "abc");
+        assert_eq!(s.snapshot().preedit, "z".repeat(30) + "abc");
+
+        let mut s = Session::new(SessionConfig::new(Mode::Mixed));
+        mixed_type(&mut s, &"a".repeat(30));
+        assert_eq!(s.snapshot().preedit, "a".repeat(30));
+    }
+
+    /// 長 run 尾巴的聲調逐鍵完成音節，不必先按完整串。
+    #[test]
+    fn test_long_run_tail_tone_completes_syllable() {
+        for (body, tone, want) in [("su", '3', "你"), ("ji", '3', "我"), ("g", '4', "是")] {
+            let mut s = long_run_zh_session();
+            mixed_type(&mut s, &format!("{}{body}", "z".repeat(100)));
+            s.press(Key::char(tone, false));
+            assert_eq!(
+                s.snapshot().preedit,
+                format!("{}{want}", "z".repeat(100)),
+                "z×100 + {body} + {tone}"
+            );
+        }
+    }
+
+    /// 長 run 中間插入英文字母仍整段字面，不切成かな或注音。
+    #[test]
+    fn test_long_run_with_middle_letters_stays_literal() {
+        for keys in [
+            format!("{}abc{}", "z".repeat(30), "z".repeat(30)),
+            format!("{}hello{}", "z".repeat(30), "z".repeat(30)),
+        ] {
+            let mut s = Session::new(SessionConfig::new(Mode::Mixed));
+            mixed_type(&mut s, &keys);
+            assert_eq!(s.snapshot().preedit, keys);
+            assert!(
+                !s.snapshot()
+                    .preedit
+                    .chars()
+                    .any(|ch| ('\u{3100}'..='\u{312f}').contains(&ch)
+                        || ('\u{3040}'..='\u{30ff}').contains(&ch)),
+                "長 run 中間的字母被切成注音或かな：{:?}",
+                s.snapshot().preedit
+            );
+        }
+    }
+
+    /// 長 run 後 Backspace 只刪一個字元；注音尾巴則刪掉整個已顯示音節。
+    #[test]
+    fn test_long_run_backspace_after_literal_and_zh_tail() {
+        let mut s = Session::new(SessionConfig::new(Mode::Mixed));
+        mixed_type(&mut s, &"z".repeat(30));
+        s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(s.snapshot().preedit, "z".repeat(29));
+
+        let mut s = Session::new(SessionConfig::new(Mode::Mixed));
+        mixed_type(&mut s, &format!("{}abc", "z".repeat(30)));
+        s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(s.snapshot().preedit, "z".repeat(30) + "ab");
+
+        let mut s = long_run_zh_session();
+        mixed_type(&mut s, &format!("{}su3", "z".repeat(100)));
+        assert_eq!(s.snapshot().preedit, "z".repeat(100) + "你");
+        s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(s.snapshot().preedit, "z".repeat(100));
+    }
+
+    /// 已顯示漢字穩定：凍結前段與已轉出的音節不因下一鍵重解。
+    #[test]
+    fn test_long_run_displayed_hanzi_stays_stable() {
+        let prefix = "z".repeat(100);
+        let mut s = long_run_zh_session();
+        mixed_type(&mut s, &format!("{prefix}ji3"));
+        assert_eq!(s.snapshot().preedit, format!("{prefix}我"));
+
+        mixed_type(&mut s, "su");
+        assert_eq!(s.snapshot().preedit, format!("{prefix}我ㄋㄧ"));
+        s.press(Key::char('3', false));
+        assert_eq!(s.snapshot().preedit, format!("{prefix}我你"));
+
+        mixed_type(&mut s, "g");
+        s.press(Key::char('4', false));
+        assert_eq!(s.snapshot().preedit, format!("{prefix}我你是"));
+
+        s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(
+            s.snapshot().preedit,
+            format!("{prefix}我你"),
+            "退格只刪最後一個已顯示音節，前面的漢字不能重解"
+        );
+    }
+
     /// 切換欄數只改版面，高亮仍停在同一個候選。
     #[test]
     fn test_layout_switch_keeps_highlight_on_same_candidate() {
