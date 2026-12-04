@@ -316,6 +316,8 @@ pub struct Snapshot {
     pub english: bool,
     /// 目前組字是否走日文 lane；重連重建時要沿用，不能退回注音。
     pub japanese: bool,
+    /// 引擎回覆的字形開關；舊引擎沒送時為 `None`，由 health 的值頂著。
+    pub output_simplified: Option<bool>,
     /// 由 session 的 generation 變化計算，不來自 jc。
     pub reconnected: bool,
     /// jc `State::menu`：開啟中的符號／表情選單；沒有開選單時為 `None`。
@@ -378,6 +380,7 @@ pub fn state_to_snapshot_value(response: &Response) -> Value {
         columns,
         handled,
         menu,
+        output_simplified,
         ..
     } = response
     else {
@@ -478,6 +481,8 @@ pub fn state_to_snapshot_value(response: &Response) -> Value {
             "items": items,
         },
         "navigating": navigating,
+        // 舊引擎沒有這個欄位時是 `None`，`parse` 才分得出「沒回報」與「關閉」。
+        "output_simplified": output_simplified,
         "menu": menu.as_ref().map(|menu| json!({
             "title": menu.title,
             "tabs": menu.tabs,
@@ -1066,6 +1071,8 @@ fn parse(reply: &Value) -> Snapshot {
     s.commit = j["commit"].as_str().unwrap_or("").to_string();
     s.suggestion = j["suggestion"].as_str().unwrap_or("").to_string();
     s.japanese = j["japanese"].as_bool().unwrap_or(false);
+    // 舊引擎的 State 沒有這個欄位；缺席時留 `None`，不要當成關閉。
+    s.output_simplified = j["output_simplified"].as_bool();
     if let Some(p) = j["preedit"].as_array() {
         for g in p {
             s.preedit.push(Segment {
@@ -1197,8 +1204,8 @@ pub struct Session {
     japanese_cap: bool,
     convert_keys_cap: bool,
     clause_display_cap: bool,
-    simplified_live: bool,
-    simplified: bool,
+    /// 引擎目前的「輸出簡體字」：`None` 表示沒有回報能力，`Some` 是權威值。
+    simplified: Option<bool>,
     simplified_at: Option<Instant>,
     idle_info: Option<Value>,
     idle_generation: u32,
@@ -1265,8 +1272,7 @@ impl Session {
             japanese_cap: false,
             convert_keys_cap: false,
             clause_display_cap: false,
-            simplified_live: false,
-            simplified: false,
+            simplified: None,
             simplified_at: None,
             idle_info: None,
             idle_generation: 0,
@@ -1284,12 +1290,15 @@ impl Session {
     }
 
     /// 從 health／open 的 info 記下「輸出簡體字」的能力與目前的值。
+    ///
+    /// 只有引擎宣告 `output_simplified_live` 時才會有值；舊引擎沒有這個
+    /// 能力時保持 `None`，指示器與快捷鍵都當成不可用。
     fn learn_simplified(&mut self, info: &Value) -> bool {
-        let before = (self.simplified_live, self.simplified);
-        self.simplified_live = info["output_simplified_live"] == "true";
-        self.simplified = self.simplified_live && info["output_simplified"] == "true";
+        let before = self.simplified;
+        self.simplified =
+            (info["output_simplified_live"] == "true").then(|| info["output_simplified"] == "true");
         self.simplified_at = Some(Instant::now());
-        before != (self.simplified_live, self.simplified)
+        before != self.simplified
     }
 
     /// 從 health／open 的 info 記下日文能力旗標。
@@ -1398,9 +1407,9 @@ impl Session {
         let _ = self.refresh_bindings();
     }
 
-    /// 「輸出簡體字」目前的值。
+    /// 「輸出簡體字」目前的值；`None` 表示引擎沒有回報這個能力。
     pub fn simplified(&self) -> Option<bool> {
-        self.simplified_live.then_some(self.simplified)
+        self.simplified
     }
 
     /// 換欄位時重新確認「輸出簡體字」。
@@ -1432,7 +1441,7 @@ impl Session {
 
     /// 切換「輸出簡體字」。
     pub fn output_simplified(&mut self, on: bool) -> Snapshot {
-        if !self.simplified_live {
+        if self.simplified.is_none() {
             return Snapshot::default();
         }
         self.handle(json!({"type": "output_simplified", "on": on}))
@@ -1539,7 +1548,7 @@ impl Session {
             return false;
         };
         self.learn_simplified(&reply["info"]);
-        self.simplified_live && reply["info"]["simplified_hotkey"] == "true"
+        self.simplified.is_some() && reply["info"]["simplified_hotkey"] == "true"
     }
 
     /// 引擎是否認得 Ctrl＋標點的鍵名而且設定開著。
@@ -2084,8 +2093,14 @@ impl Session {
             self.log.push(request);
         }
         self.english = s.english;
-        if self.simplified_live {
-            self.simplified_at = Some(Instant::now());
+        // 引擎的 State 是字形開關的權威值；舊引擎沒送時才沿用 health。
+        // 能力以 health 的 `output_simplified_live` 為準，不在這裡把 `None`
+        // 變成 `Some(false)`，否則沒有轉換器的引擎會被誤判成可用。
+        if let Some(on) = s.output_simplified {
+            if self.simplified.is_some() || on {
+                self.simplified = Some(on);
+                self.simplified_at = Some(Instant::now());
+            }
         }
         self.mode_known = true;
         self.english_state = s.clone();
@@ -2353,6 +2368,7 @@ mod parse_tests {
             columns: 0,
             handled: None,
             menu: None,
+            output_simplified: None,
         };
         // 補全尾綴仍照引擎給的來源顯示；外殼不再自行分類成英文待選字。
         let zhuyin = parse(&response_to_reply(&state("zhuyin", Some("你"))));
@@ -2485,6 +2501,7 @@ mod parse_tests {
             columns: 1,
             handled: None,
             menu: None,
+            output_simplified: None,
         };
         let s = parse(&response_to_reply(&response));
         assert_eq!(s.candidate_keys, vec!["1", "2"]);
@@ -2612,6 +2629,7 @@ mod parse_tests {
             columns: 0,
             handled: None,
             menu: None,
+            output_simplified: None,
         };
         let reply = response_to_reply(&state);
         let s = parse(&reply);
@@ -2636,6 +2654,7 @@ mod parse_tests {
             columns: 0,
             handled: None,
             menu: None,
+            output_simplified: None,
         };
         let s = parse(&response_to_reply(&no_suggestion));
         assert!(s.suggestion.is_empty(), "沒有 suggestion 就是空字串");
@@ -3001,6 +3020,7 @@ mod tests {
                 columns: 0,
                 handled: None,
                 menu: None,
+                output_simplified: None,
             })),
             _ => Some(json!({"ok": true})),
         });
@@ -3040,6 +3060,7 @@ mod tests {
                 columns: 0,
                 handled: Some(false),
                 menu: None,
+                output_simplified: None,
             })),
             _ => Some(json!({"ok": true})),
         });
@@ -3132,6 +3153,7 @@ mod tests {
                 columns: 0,
                 handled: Some(true),
                 menu: None,
+                output_simplified: None,
             })),
             _ => Some(json!({"ok": true})),
         });
@@ -3238,6 +3260,8 @@ mod tests {
         restore_unknown: bool,
         /// 下一個請求原樣回這則 reply（模擬引擎錯誤碼）。
         error_replies: Vec<Value>,
+        /// State 不帶 `output_simplified`，模擬舊引擎。
+        omit_state_simplified: bool,
     }
 
     impl MockState {
@@ -3272,6 +3296,7 @@ mod tests {
                 restore_fail_left: 0,
                 restore_unknown: false,
                 error_replies: Vec::new(),
+                omit_state_simplified: false,
             }
         }
     }
@@ -3462,7 +3487,9 @@ mod tests {
                 Some(json!(toy_state(st)))
             }
             "output_simplified" => {
-                st.info["output_simplified"] = request["on"].clone();
+                // health 的 info 是字串 map；這裡照引擎的線路形狀存。
+                st.info["output_simplified"] =
+                    Value::from(request["on"].as_bool().unwrap_or(false).to_string());
                 Some(json!(toy_state(st)))
             }
             "snapshot" => Some(json!(toy_state(st))),
@@ -3527,6 +3554,7 @@ mod tests {
             columns: 0,
             handled: None,
             menu: None,
+            output_simplified: None,
         }
     }
 
@@ -3547,6 +3575,7 @@ mod tests {
             columns: 0,
             handled: None,
             menu: None,
+            output_simplified: None,
         }
     }
 
@@ -3673,6 +3702,13 @@ mod tests {
             columns: 0,
             handled: None,
             menu: None,
+            // 假引擎預設像新版：每次 State 都帶目前值；`omit_state_simplified`
+            // 模擬舊引擎，讓外殼退回 health。
+            output_simplified: (!st.omit_state_simplified).then(|| {
+                // health 的 info 是字串 map；output_simplified 請求記的是布林。
+                st.info["output_simplified"].as_bool() == Some(true)
+                    || st.info["output_simplified"].as_str() == Some("true")
+            }),
         }
     }
 
@@ -3899,7 +3935,7 @@ mod tests {
     }
 
     #[test]
-    fn output_simplified_switches_live_and_is_not_replayed() {
+    fn output_simplified_reply_updates_the_single_value() {
         let (mut menu, st) = toy_session();
         st.lock().unwrap().info =
             json!({"output_simplified_live": "true", "output_simplified": "false"});
@@ -3911,16 +3947,107 @@ mod tests {
         assert!(snap.ok && snap.handled, "{:?}", snap);
         assert_eq!(
             menu.simplified(),
-            Some(false),
-            "輸出簡體只由 health 更新；回覆快照不再帶這個欄位"
+            Some(true),
+            "切換後要立刻採用引擎 State 的值，不能等下一次 health"
+        );
+        assert_eq!(
+            snap.output_simplified,
+            Some(true),
+            "回覆快照本身也要帶引擎的權威值"
         );
         assert!(
             menu.log.iter().all(|r| r["type"] != "output_simplified"),
             "不記進重播紀錄"
         );
+        // 下一次普通按鍵的 State 也要回報同一個值。
+        assert!(menu.key("j").ok);
+        assert_eq!(menu.simplified(), Some(true));
         menu.client.disconnect_for_test();
         assert!(menu.key("Enter").ok);
-        assert_eq!(menu.simplified(), Some(false));
+        assert_eq!(menu.simplified(), Some(true));
+    }
+
+    #[test]
+    fn simplified_reply_keeps_health_value_when_old_engine_omits_it() {
+        let (mut s, st) = {
+            let (s, st) = toy_session();
+            st.lock().unwrap().info =
+                json!({"output_simplified_live": "true", "output_simplified": "true"});
+            (s, st)
+        };
+        assert!(s.refresh_simplified());
+        assert_eq!(s.simplified(), Some(true));
+        st.lock().unwrap().omit_state_simplified = true;
+        // 舊引擎的 State 沒有欄位；切換請求也一樣，值必須維持 health 的結果。
+        let snap = s.output_simplified(false);
+        assert!(snap.ok, "{:?}", snap);
+        assert_eq!(snap.output_simplified, None, "舊引擎的 State 不帶欄位");
+        assert_eq!(
+            s.simplified(),
+            Some(true),
+            "沒回報時退回 health 的值，不能自行清零"
+        );
+    }
+
+    #[test]
+    fn simplified_menu_check_matches_the_applied_state() {
+        let (mut s, st) = toy_session();
+        st.lock().unwrap().info =
+            json!({"output_simplified_live": "true", "output_simplified": "false"});
+        assert!(s.refresh_simplified());
+
+        let snap = s.output_simplified(true);
+        assert!(snap.ok && snap.handled, "{:?}", snap);
+        // service 的查詢結果就是指示器唯一的輸入。
+        let simplified = s.simplified();
+        let item = crate::indicator::items(simplified)
+            .into_iter()
+            .find(|item| item.id == crate::indicator::ID_SIMPLIFIED)
+            .expect("選單要有輸出簡體字");
+        assert!(item.checked, "引擎說開啟時選單要打勾");
+        assert_eq!(
+            s.english_state.output_simplified,
+            Some(true),
+            "交給文件的快照也要標成簡體輸出"
+        );
+    }
+
+    #[test]
+    fn simplified_hotkey_three_presses_toggle_from_the_latest_reply() {
+        let (mut s, st) = toy_session();
+        st.lock().unwrap().info =
+            json!({"output_simplified_live": "true", "output_simplified": "false"});
+        assert!(s.refresh_simplified());
+        assert_eq!(s.simplified(), Some(false));
+
+        let mut sent = Vec::new();
+        for _ in 0..3 {
+            let on = !s.simplified().unwrap_or(false);
+            sent.push(on);
+            let snap = s.output_simplified(on);
+            assert!(snap.ok && snap.handled, "{:?}", snap);
+        }
+        assert_eq!(
+            sent,
+            vec![true, false, true],
+            "連按三次要依上一則回覆推算，不能一直用舊值送 on=true"
+        );
+        assert_eq!(s.simplified(), Some(true));
+    }
+
+    #[test]
+    fn simplified_state_survives_reconnect() {
+        let (mut s, st) = toy_session();
+        st.lock().unwrap().info =
+            json!({"output_simplified_live": "true", "output_simplified": "false"});
+        assert!(s.refresh_simplified());
+        assert!(s.output_simplified(true).handled);
+        assert_eq!(s.simplified(), Some(true));
+
+        s.client.disconnect_for_test();
+        let snap = s.key("j");
+        assert!(snap.ok, "{:?}", snap);
+        assert_eq!(s.simplified(), Some(true), "重連後 health 的簡體狀態不能丟");
     }
 
     #[test]
@@ -5024,7 +5151,6 @@ mod tests {
         assert!(s.japanese_cap);
         assert!(s.convert_keys_cap);
         assert!(s.clause_display_cap);
-        assert!(s.simplified_live);
         assert_eq!(s.simplified(), Some(true));
 
         s.client.disconnect_for_test();
@@ -5032,7 +5158,6 @@ mod tests {
         assert!(s.japanese_cap, "重連後 japanese 能力不能清掉");
         assert!(s.convert_keys_cap);
         assert!(s.clause_display_cap);
-        assert!(s.simplified_live);
         assert_eq!(s.simplified(), Some(true));
         let healths = st
             .lock()

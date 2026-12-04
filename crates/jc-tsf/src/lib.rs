@@ -46,6 +46,9 @@ pub mod pipe;
 /// 候選窗的純版面（Linux 也編、也測）。
 pub mod candidate_layout;
 
+/// 輸入指示器的純狀態：圖示文字、提示與選單（Linux 也編、也測）。
+pub mod indicator;
+
 /// 候選窗呈現失敗的重試上限與軟體繪製退回（Linux 也編、也測）。
 pub mod render_fallback;
 

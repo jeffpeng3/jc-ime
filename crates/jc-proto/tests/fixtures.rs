@@ -172,6 +172,7 @@ fn response_state_minimal_accepts_version_one_shape() {
             columns: 0,
             handled: None,
             menu: None,
+            output_simplified: None,
         }
     );
 }
@@ -197,6 +198,7 @@ fn response_state_v2_round_trips_all_new_fields() {
             columns: 0,
             handled: None,
             menu: None,
+            output_simplified: None,
         }
     );
     match response {

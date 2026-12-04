@@ -333,6 +333,7 @@ mod tests {
             columns: 0,
             handled: None,
             menu: None,
+            output_simplified: None,
         };
         assert_eq!(describe(&state), "State（組字 \"ㄨ\"、候選 2 個）");
         assert_eq!(

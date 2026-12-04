@@ -112,9 +112,10 @@ pub struct SegmentInfo {
 /// 引擎健康狀態，對應 0c `Reply.Info`。
 ///
 /// `health`、`apply_settings` 與 `drain` 都回報這個結構。各欄位都有預設值，
-/// 舊引擎只回 `ok` 時也能解成全預設。字形開關（`output_simplified`）放在這裡
-/// 而不是 [`Response::State`]，因為它是引擎的全域設定，與單次組字無關；T1a
-/// 的 Snapshot 轉換從 [`HealthInfo::as_info`] 讀取。
+/// 舊引擎只回 `ok` 時也能解成全預設。字形開關在這裡是「目前 session 的值」與
+/// 能力旗標 [`HealthInfo::capabilities`] 的 `output_simplified_live`；
+/// [`Response::State`] 另帶每次回覆的權威值，外殼以 State 為準、缺席時退回
+/// 這裡的 `output_simplified`。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HealthInfo {
     /// 是否正在更新交接。0c 收到 `true` 會準備重連新版引擎。
@@ -496,6 +497,12 @@ pub enum Response {
         /// 開啟中的符號／表情選單；沒有開選單時省略。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         menu: Option<MenuState>,
+        /// 這條 session 目前的字形開關（是否輸出簡體字）。
+        ///
+        /// 舊引擎沒有這個欄位，反序列化時是 `None`，外殼退回 health 的值。
+        /// 新引擎一定送目前值；`Some(false)` 與「沒送」在線上有區別。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_simplified: Option<bool>,
     },
     /// 一次提交的結果。
     Committed { text: String },
@@ -635,7 +642,23 @@ impl Response {
                 tabs: menu.tabs,
                 tab: menu.tab,
             }),
+            // 核心快照不含字形開關；由引擎在回應前補上目前 session 的值。
+            output_simplified: None,
         }
+    }
+
+    /// 補上這條 session 目前的字形開關。
+    ///
+    /// 只影響 [`Response::State`]；其他回應原樣返回。`None` 保留「舊引擎
+    /// 沒回報」的語意，所以呼叫端只在確定有能力時才設定。
+    pub fn with_output_simplified(mut self, on: bool) -> Self {
+        if let Self::State {
+            output_simplified, ..
+        } = &mut self
+        {
+            *output_simplified = Some(on);
+        }
+        self
     }
 }
 
@@ -800,6 +823,32 @@ mod tests {
     }
 
     #[test]
+    fn state_carries_output_simplified_only_when_known() {
+        let state = Response::state(jc_core::Snapshot::default());
+        let value = serde_json::to_value(&state).unwrap();
+        assert!(
+            value.get("output_simplified").is_none(),
+            "沒有能力時不要送 false，舊外殼才分得出沒回報"
+        );
+
+        let state = state.with_output_simplified(true);
+        let value = serde_json::to_value(&state).unwrap();
+        assert_eq!(value["output_simplified"], true);
+
+        // 舊訊框沒有這個欄位；反序列化要是 None，不是 false。
+        let old: Response =
+            serde_json::from_str(r#"{"op":"state","preedit":"","cursor":0,"candidates":[]}"#)
+                .unwrap();
+        let Response::State {
+            output_simplified, ..
+        } = old
+        else {
+            panic!("應收到 State");
+        };
+        assert_eq!(output_simplified, None);
+    }
+
+    #[test]
     fn state_accepts_version_one_shape() {
         let old = r#"{"op":"state","preedit":"我","cursor":1,"candidates":["我"]}"#;
         let resp: Response = serde_json::from_str(old).unwrap();
@@ -820,6 +869,7 @@ mod tests {
                 columns: 0,
                 handled: None,
                 menu: None,
+                output_simplified: None,
             }
         );
     }

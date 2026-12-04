@@ -59,6 +59,7 @@ fn state(preedit: &str) -> Response {
         columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
         ..jc_core::Snapshot::from_preedit(preedit)
     })
+    .with_output_simplified(false)
 }
 
 fn state_handled(preedit: &str, handled: bool) -> Response {
@@ -70,6 +71,7 @@ fn state_handled(preedit: &str, handled: bool) -> Response {
         },
         Some(handled),
     )
+    .with_output_simplified(false)
 }
 
 #[test]

@@ -85,6 +85,7 @@ fn state(preedit: &str) -> Response {
         columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
         ..jc_core::Snapshot::from_preedit(preedit)
     })
+    .with_output_simplified(false)
 }
 
 fn temp_socket(name: &str) -> PathBuf {

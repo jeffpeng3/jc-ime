@@ -997,7 +997,9 @@ impl Engine {
             }
             log.push_back(request);
         }
-        let response = f(session);
+        // State 要帶這條 session 目前的字形開關；引擎是唯一權威，外殼不必
+        // 再從 health 猜。其他回應由 `with_output_simplified` 原樣返回。
+        let response = f(session).with_output_simplified(session.output_simplified());
         let composing = !session.preedit().is_empty();
         {
             let mut registry = lock(&self.shared);
@@ -1679,11 +1681,14 @@ mod tests {
     }
 
     fn state_of(preedit: &str) -> Response {
+        // 引擎回應一律帶目前 session 的字形開關；這裡的 session 沒有轉換器，
+        // 所以是明確的 `false`，不是「沒回報」。
         Response::state(Snapshot {
             rows: jc_core::candidate_layout::DEFAULT_ROWS,
             columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
             ..Snapshot::from_preedit(preedit)
         })
+        .with_output_simplified(false)
     }
 
     #[test]
@@ -2433,7 +2438,25 @@ mod tests {
         assert!(!info.as_info().contains_key("output_simplified"));
 
         let response = engine.handle(Request::OutputSimplified { on: true });
-        assert!(matches!(response, Response::State { .. }));
+        let Response::State {
+            output_simplified, ..
+        } = response
+        else {
+            panic!("output_simplified 應回 State");
+        };
+        assert_eq!(
+            output_simplified,
+            Some(true),
+            "切換後的回覆要帶引擎目前的字形開關"
+        );
+        // 下一次 State 也要是同一份權威值，外殼不必等 health。
+        let Response::State {
+            output_simplified, ..
+        } = engine.handle(Request::Snapshot)
+        else {
+            panic!("snapshot 應回 State");
+        };
+        assert_eq!(output_simplified, Some(true));
         let Response::Health { info } = engine.handle(Request::Health) else {
             panic!("health 應回 Health");
         };
@@ -2452,7 +2475,13 @@ mod tests {
             }
         );
 
-        engine.handle(Request::OutputSimplified { on: false });
+        let Response::State {
+            output_simplified, ..
+        } = engine.handle(Request::OutputSimplified { on: false })
+        else {
+            panic!("output_simplified 應回 State");
+        };
+        assert_eq!(output_simplified, Some(false), "關閉也要明確回報 false");
         for reading in ["ㄊㄞˊ", "ㄨㄢ"] {
             type_syllable(&mut engine, reading);
         }

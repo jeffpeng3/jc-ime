@@ -13,7 +13,6 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
-use std::sync::{Arc, Mutex, MutexGuard};
 
 use windows::Win32::Foundation::{
     COLORREF, E_INVALIDARG, E_POINTER, E_UNEXPECTED, HANDLE, POINT, RECT,
@@ -42,78 +41,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::{implement, w, AsImpl, Interface, Ref, BSTR, GUID, PCWSTR};
 
 use crate::guids::{CLSID_ZUIN, DESCRIPTION};
+use crate::indicator::{
+    indicator_text, items, tooltip_text, MenuItem, ID_RECHECK, ID_SETTINGS, ID_SIMPLIFIED,
+};
 use crate::log::{self, guarded, object_created, object_destroyed, zlog_always};
 
 const SINK_COOKIE: u32 = 0x0c0c;
-
-/// 選單項目 id。0c 的 id 依更新狀態位移；這裡固定三項。
-const ID_SIMPLIFIED: u32 = 1;
-const ID_RECHECK: u32 = 2;
-const ID_SETTINGS: u32 = 3;
-
-/// 一項選單。`args` 是送給 jc-settings-ui 的參數（目前只有「設定…」用得到）。
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct MenuItem {
-    id: u32,
-    label: &'static str,
-    checked: bool,
-    separator: bool,
-}
-
-fn items(simplified: Option<bool>) -> Vec<MenuItem> {
-    vec![
-        MenuItem {
-            id: ID_SIMPLIFIED,
-            label: "輸出簡體字",
-            checked: simplified.unwrap_or(false),
-            separator: false,
-        },
-        MenuItem {
-            id: ID_RECHECK,
-            label: "重新檢查狀態",
-            checked: false,
-            separator: false,
-        },
-        MenuItem {
-            id: ID_SEPARATOR,
-            label: "",
-            checked: false,
-            separator: true,
-        },
-        MenuItem {
-            id: ID_SETTINGS,
-            label: "設定…",
-            checked: false,
-            separator: false,
-        },
-    ]
-}
-
-const ID_SEPARATOR: u32 = 0;
-
-/// 狀態快取：背景不讀個人資料，只在開選單時由引擎提供「輸出簡體字」目前的值。
-fn lock(status: &Mutex<Option<bool>>) -> MutexGuard<'_, Option<bool>> {
-    status.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// 輸入指示器的字：`英`／`简`／`中`。日文片段不改變外殼模式。
-pub fn indicator_text(english: bool, simplified: bool) -> &'static str {
-    match (english, simplified) {
-        (true, _) => "英",
-        (false, true) => "简",
-        (false, false) => "中",
-    }
-}
-
-/// 滑鼠停在輸入指示器上的說明。
-pub fn tooltip_text(english: bool, simplified: bool) -> String {
-    let mode = match (english, simplified) {
-        (true, _) => "英文",
-        (false, true) => "中・簡體輸出",
-        (false, false) => "中文",
-    };
-    format!("jc 注音 Mixed（{mode}）")
-}
 
 fn dword(path: PCWSTR, name: PCWSTR) -> Option<u32> {
     let mut value = 0u32;
@@ -269,9 +202,13 @@ fn spawn(path: &std::path::Path) {
 
 #[implement(ITfLangBarItemButton, ITfLangBarItem, ITfSource)]
 pub struct LangBarButton {
-    english: Cell<bool>,
-    simplified: Cell<Option<bool>>,
-    status: Arc<Mutex<Option<bool>>>,
+    /// 中英與「輸出簡體字」的唯一來源：service 目前的 session 狀態。
+    ///
+    /// 指示器不自己存值；圖示、提示與選單每次要畫時才問 service，避免
+    /// 引擎已切換但按鈕還停在舊值。
+    query: Box<dyn Fn() -> (bool, Option<bool>)>,
+    /// 最近一次通知宿主的狀態，只用來避免重複 `OnUpdate`；不參與顯示決策。
+    notified: Cell<Option<(bool, Option<bool>)>>,
     sink: RefCell<Option<ITfLangBarItemSink>>,
     /// 最近一次交給系統的選單項目：選取時依它找 id，不被背景狀態更新位移。
     shown: RefCell<Vec<MenuItem>>,
@@ -281,20 +218,18 @@ pub struct LangBarButton {
 }
 
 impl LangBarButton {
-    /// 建立指示器按鈕；三個 closure 分別是左鍵切換、輸出簡體字、開選單前重新確認。
-    #[allow(clippy::too_many_arguments)]
+    /// 建立指示器按鈕；`query` 讀 service，其餘 closure 分別是左鍵切換、
+    /// 輸出簡體字與開選單前重新確認。
     pub fn create(
-        english: bool,
-        simplified: Option<bool>,
+        query: Box<dyn Fn() -> (bool, Option<bool>)>,
         toggle: Box<dyn Fn()>,
         simplify: Box<dyn Fn(bool) -> bool>,
         recheck: Box<dyn Fn()>,
     ) -> ITfLangBarItemButton {
         object_created();
         LangBarButton {
-            english: Cell::new(english),
-            simplified: Cell::new(simplified),
-            status: Arc::new(Mutex::new(simplified)),
+            query,
+            notified: Cell::new(None),
             sink: RefCell::new(None),
             shown: RefCell::new(Vec::new()),
             toggle,
@@ -311,20 +246,19 @@ impl Drop for LangBarButton {
     }
 }
 
-/// 中英／日文狀態或「輸出簡體字」改變時更新圖示與文字（「中」／「简」／「英」／「あ」／「カ」）。
-pub fn set_state(button: &ITfLangBarItemButton, english: bool, simplified: Option<bool>) {
+/// service 的狀態改變後重新查詢；只有顯示內容真的變了才通知宿主。
+pub fn refresh(button: &ITfLangBarItemButton) {
     let this = unsafe { button.as_impl() };
-    let before = (this.english.get(), this.simplified.get());
-    this.english.set(english);
-    this.simplified.set(simplified);
-    *lock(&this.status) = simplified;
-    if before != (english, simplified) {
-        // 先取出再通知：OnUpdate 期間宿主可能回頭呼叫 AdviseSink／UnadviseSink。
-        let sink = this.sink.try_borrow().ok().and_then(|s| s.clone());
-        if let Some(sink) = sink {
-            unsafe {
-                let _ = sink.OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
-            }
+    let state = (this.query)();
+    if this.notified.get() == Some(state) {
+        return;
+    }
+    this.notified.set(Some(state));
+    // 先取出再通知：OnUpdate 期間宿主可能回頭呼叫 AdviseSink／UnadviseSink。
+    let sink = this.sink.try_borrow().ok().and_then(|s| s.clone());
+    if let Some(sink) = sink {
+        unsafe {
+            let _ = sink.OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
         }
     }
 }
@@ -332,7 +266,7 @@ pub fn set_state(button: &ITfLangBarItemButton, english: bool, simplified: Optio
 impl LangBarButton_Impl {
     fn menu_items(&self) -> Vec<MenuItem> {
         (self.recheck)();
-        let simplified = (*lock(&self.status)).or_else(|| self.simplified.get());
+        let (_, simplified) = (self.query)();
         let list = items(simplified);
         if let Ok(mut shown) = self.shown.try_borrow_mut() {
             *shown = list.clone();
@@ -341,20 +275,19 @@ impl LangBarButton_Impl {
     }
 
     fn select(&self, id: u32) {
+        let (_, simplified) = (self.query)();
         let list = self
             .shown
             .try_borrow()
             .map(|shown| (*shown).clone())
-            .unwrap_or_else(|_| items(self.simplified.get()));
+            .unwrap_or_else(|_| items(simplified));
         let Some(item) = list.into_iter().find(|i| i.id == id && !i.separator) else {
             return;
         };
         match item.id {
             ID_SIMPLIFIED => {
-                let on = !self.simplified.get().unwrap_or(false);
-                if (self.simplify)(on) {
-                    *lock(&self.status) = Some(on);
-                }
+                let on = !simplified.unwrap_or(false);
+                (self.simplify)(on);
             }
             ID_RECHECK => (self.recheck)(),
             ID_SETTINGS => launch_settings_ui(),
@@ -455,9 +388,10 @@ impl ITfLangBarItem_Impl for LangBarButton_Impl {
     }
     fn GetTooltipString(&self) -> windows_core::Result<BSTR> {
         guarded("LangBar.GetTooltipString", || {
+            let (english, simplified) = (self.query)();
             Ok(BSTR::from(tooltip_text(
-                self.english.get(),
-                self.simplified.get().unwrap_or(false),
+                english,
+                simplified.unwrap_or(false),
             )))
         })
     }
@@ -513,18 +447,17 @@ impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
     }
     fn GetIcon(&self) -> windows_core::Result<HICON> {
         guarded("LangBar.GetIcon", || {
-            text_icon(indicator_text(
-                self.english.get(),
-                self.simplified.get().unwrap_or(false),
-            ))
-            .ok_or_else(|| windows_core::Error::from(windows::Win32::Foundation::E_FAIL))
+            let (english, simplified) = (self.query)();
+            text_icon(indicator_text(english, simplified.unwrap_or(false)))
+                .ok_or_else(|| windows_core::Error::from(windows::Win32::Foundation::E_FAIL))
         })
     }
     fn GetText(&self) -> windows_core::Result<BSTR> {
         guarded("LangBar.GetText", || {
+            let (english, simplified) = (self.query)();
             Ok(BSTR::from(indicator_text(
-                self.english.get(),
-                self.simplified.get().unwrap_or(false),
+                english,
+                simplified.unwrap_or(false),
             )))
         })
     }

@@ -878,10 +878,23 @@ impl TextService_Impl {
         }
     }
 
+    /// 通知指示器重新查詢 service 的狀態。
+    ///
+    /// 先複製按鈕再放掉 `state` 借用：`langbar::refresh` 會回呼
+    /// [`TextService::langbar_state`]，同一條執行緒不能再持有 `RefCell`。
     fn sync_langbar(&self) {
-        let st = self.state.borrow();
-        if let Some((_, button)) = st.langbar.as_ref() {
-            langbar::set_state(button, st.session.english(), st.session.simplified());
+        let button = self.state.borrow().langbar.as_ref().map(|(_, b)| b.clone());
+        if let Some(button) = button {
+            langbar::refresh(&button);
+        }
+    }
+
+    /// 指示器要顯示的中英與「輸出簡體字」狀態；唯一來源是目前的 session。
+    pub(crate) fn langbar_state(&self) -> (bool, Option<bool>) {
+        match self.state.try_borrow() {
+            Ok(st) => (st.session.english(), st.session.simplified()),
+            // 重入時不 panic；下一次 sync 會再查一次。
+            Err(_) => (false, None),
         }
     }
 
@@ -2642,8 +2655,6 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 st.ui.set_elements(elements);
                 // 引擎已在執行就先問起始模式，不為此啟動引擎。
                 st.session.learn_mode(false);
-                let english = st.session.english();
-                let simplified = st.session.simplified();
                 drop(st);
                 // 全域快捷鍵：專用執行緒負責 RegisterHotKey 與訊息迴圈；轉送視窗
                 // 留在這條 UI 執行緒，熱鍵執行緒只把 chord 排進共用佇列。
@@ -2651,12 +2662,12 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 // 輸入指示器的中／英按鈕與選單；按鈕持有本服務的參考，Deactivate 時移除以解開循環。
                 let tm = self.state.borrow().thread_mgr.clone();
                 if let Some(Ok(mgr)) = tm.map(|tm| tm.cast::<ITfLangBarItemMgr>()) {
+                    let query = self.to_object();
                     let service = self.to_object();
                     let simplify = self.to_object();
                     let recheck = self.to_object();
                     let button = langbar::LangBarButton::create(
-                        english,
-                        simplified,
+                        Box::new(move || query.langbar_state()),
                         Box::new(move || service.toggle_mode()),
                         Box::new(move |on| simplify.set_output_simplified(on)),
                         Box::new(move || recheck.recheck_simplified()),

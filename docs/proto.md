@@ -175,6 +175,7 @@ variant，不改變既有請求的 JSON 形狀。
 | `rows` | usize | 候選窗一頁最多幾列；0 時省略，舊引擎視為十列 |
 | `columns` | usize | 候選窗一列最多幾項；0 時省略，舊引擎視為單欄 |
 | `menu` | MenuState? | 開啟中的符號／表情選單；沒有開選單時省略 |
+| `output_simplified` | bool? | 這條 session 目前是否輸出簡體字；舊引擎沒有這個欄位時省略，外殼退回 `health` 的值 |
 
 **游標**：`cursor_rune` 是權威值，單位是 Unicode scalar value（rune）。`cursor`
 沿用版本 1 的定義，值是 `preedit` 的字元數，只為舊 wrapper 相容而保留。需要
@@ -356,3 +357,4 @@ UTF-16 位移的外殼請自己從 `cursor_rune` 換算，不要假設 `cursor` 
 | 3 擴充 | 2026-11-26 | `State` 新增選填 `rows`／`columns`；`CandidateDetail` 新增選填 `key`／`note`，核心對所有來源填好，舊 wrapper 可忽略 |
 | 3 擴充 | 2026-11-27 | `State` 新增選填 `menu`（`kind`、`title`、`tabs`、`tab`），選單開著時帶分頁列；沒有選單時省略 |
 | 4 | 2026-12-05 | 不相容：`ErrorCode` 新增 `not_handshaked`、`ownership`（舊 TSF 的 serde 無 catch-all 會解析失敗，握手須拒絕 v3）；`Shutdown` 回應改為空快照（仍是 `State`，保留 `rows`／`columns`） |
+| 4 擴充 | 2026-12-05 | `State` 新增選填 `output_simplified`：這條 session 目前的字形開關。舊引擎沒有時外殼退回 `health`；沿用版本 4 |

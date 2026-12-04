@@ -157,6 +157,7 @@ fn empty_state() -> Response {
         columns: 0,
         handled: None,
         menu: None,
+        output_simplified: None,
     }
 }
 
