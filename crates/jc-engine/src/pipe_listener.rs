@@ -340,7 +340,7 @@ mod tests {
                     session: *second_id
                 }]
             )[0],
-            Response::error(ErrorCode::Internal, "session 不存在或不屬於這個連線")
+            Response::error(ErrorCode::Ownership, "session 不存在或不屬於這個連線")
         );
         assert_eq!(
             serve_wire(

@@ -161,7 +161,7 @@ fn temp_socket(name: &str) -> PathBuf {
 fn assert_handshake_error(response: Response, op: &str) {
     match response {
         Response::Error { code, message } => {
-            assert_eq!(code, ErrorCode::Internal, "{op} 的錯誤碼");
+            assert_eq!(code, ErrorCode::NotHandshaked, "{op} 的錯誤碼");
             assert_eq!(message, "尚未完成握手", "{op} 的錯誤訊息");
         }
         other => panic!("{op} 未握手應被拒絕，收到 {other:?}"),

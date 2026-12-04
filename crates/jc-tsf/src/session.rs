@@ -506,7 +506,9 @@ pub fn response_to_reply(response: &Response) -> Value {
         Response::Committed { text } => json!({
             "ok": true, "snapshot": {"handled": true, "commit": text},
         }),
-        Response::Error { message, .. } => json!({"ok": false, "error": message}),
+        Response::Error { code, message } => {
+            json!({"ok": false, "code": code, "error": message})
+        }
         // T3 擴充的 op：health 的 info 攤成 0c 的字串 map，learn_simplified()
         // 就能讀到 output_simplified；其餘回報照 0c Reply 的形狀組。
         Response::Health { info } => json!({
@@ -1139,6 +1141,25 @@ struct ApplyReply<'a> {
     keep_composition: bool,
 }
 
+/// 引擎錯誤回覆的分類；只讀 `code`，不比對 `error` 訊息。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReplyError {
+    /// session 已不屬於這條連線：丟掉 id，下一次按鍵重新握手。
+    Ownership,
+    /// 這條連線未握手：重新握手一次再送同一個請求。
+    NotHandshaked,
+    /// 其他錯誤：維持原本的致命路徑。
+    Other,
+}
+
+fn classify_reply_error(reply: &Value) -> ReplyError {
+    match reply["code"].as_str() {
+        Some("ownership") => ReplyError::Ownership,
+        Some("not_handshaked") => ReplyError::NotHandshaked,
+        _ => ReplyError::Other,
+    }
+}
+
 /// 重連後要重建的畫面：preedit 與它原本的語言 lane。
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RestoreState {
@@ -1607,7 +1628,11 @@ impl Session {
             return false;
         };
         if !reply["ok"].as_bool().unwrap_or(false) {
-            zlog_always!("open: {}", reply["error"].as_str().unwrap_or("?"));
+            zlog_always!(
+                "open: code={} error={}",
+                reply["code"].as_str().unwrap_or("-"),
+                reply["error"].as_str().unwrap_or("?")
+            );
             self.id = 0;
             return false;
         }
@@ -1931,12 +1956,32 @@ impl Session {
             self.id,
             request
         );
-        let envelope = json!({"op": "handle", "session": self.id, "req": request});
-        let reply = if idle {
+        let envelope = json!({"op": "handle", "session": self.id, "req": request.clone()});
+        let mut reply = if idle {
             self.client.call_idle(&envelope)
         } else {
             self.client.call_key(envelope)
         };
+        // 引擎說這條連線還沒握手（例如引擎重開過）：重新握手一次，再把同一個
+        // 請求送一次。只重試一次；第二次仍失敗就回現有失敗路徑。
+        if reply.as_ref().is_some_and(|value| {
+            value["ok"].as_bool() == Some(false)
+                && classify_reply_error(value) == ReplyError::NotHandshaked
+        }) {
+            zlog_always!("handle op={kind} 引擎回 not_handshaked：重新握手後重送一次");
+            self.id = 0;
+            self.down = false;
+            reply = if self.ensure_open() {
+                let envelope = json!({"op": "handle", "session": self.id, "req": request.clone()});
+                if idle {
+                    self.client.call_idle(&envelope)
+                } else {
+                    self.client.call_key(envelope)
+                }
+            } else {
+                None
+            };
+        }
         let Some(reply) = reply else {
             if idle {
                 zlog_always!("handle op={kind} 逾時：保留組字與連線");
@@ -1981,13 +2026,27 @@ impl Session {
         let idle = kind == "idle";
         self.epoch = self.epoch.wrapping_add(1);
         if !reply["ok"].as_bool().unwrap_or(false) {
+            let failure = classify_reply_error(&reply);
             zlog_always!(
-                "handle op={} 引擎回 ok=false error={}",
+                "handle op={} 引擎回 ok=false code={} error={}",
                 kind,
+                reply["code"].as_str().unwrap_or("-"),
                 reply["error"].as_str().unwrap_or("?")
             );
-            self.id = 0;
-            self.down = true;
+            match failure {
+                // session 已不屬於這條連線：下一次按鍵重新握手即可。不要標成
+                // down／restart，否則會多一次失敗往返與 backoff。
+                ReplyError::Ownership => {
+                    self.id = 0;
+                    self.down = false;
+                }
+                // not_handshaked 已在 handle_once 重試過一次；走到這裡代表重試
+                // 也失敗，維持原本的致命路徑。
+                ReplyError::NotHandshaked | ReplyError::Other => {
+                    self.id = 0;
+                    self.down = true;
+                }
+            }
             return self.keep_or_default(if idle { keep_idle } else { keep_composition });
         }
         let mut s = parse(&reply);
@@ -3177,7 +3236,7 @@ mod tests {
         /// restore 回舊引擎的 unknown，模擬沒有這個 op。
         restore_unknown: bool,
         /// 下一個請求原樣回這則 reply（模擬引擎錯誤碼）。
-        error_reply: Option<Value>,
+        error_replies: Vec<Value>,
     }
 
     impl MockState {
@@ -3211,7 +3270,7 @@ mod tests {
                 restore_lane: String::new(),
                 restore_fail_left: 0,
                 restore_unknown: false,
-                error_reply: None,
+                error_replies: Vec::new(),
             }
         }
     }
@@ -3312,8 +3371,8 @@ mod tests {
         if let Some(error) = st.info["error"].as_str() {
             return Some(json!({"ok": false, "error": error}));
         }
-        if let Some(reply) = st.error_reply.take() {
-            return Some(reply);
+        if !st.error_replies.is_empty() {
+            return Some(st.error_replies.remove(0));
         }
         if st.reject_left > 0 {
             st.reject_left -= 1;
@@ -4297,38 +4356,143 @@ mod tests {
         );
     }
 
-    /// T-16 之前：`apply_reply` 只看 `ok`，引擎回什麼 `code` 都走同一條致命
-    /// 路徑（id=0、down=true），不會針對 ownership 重新握手。
+    /// 分類只讀 `code`：message 寫什麼都不影響，沒有 code 就回舊的致命路徑。
     #[test]
-    fn engine_error_codes_are_currently_all_fatal() {
-        for code in ["ownership", "not_handshaked", "internal"] {
-            let (mut s, st) = toy_session();
-            assert!(s.key("j").ok);
-            assert_eq!(s.id, 1, "{code}: 先開好 session");
-            let requests_before = st.lock().unwrap().requests.len();
-            st.lock().unwrap().error_reply =
-                Some(json!({"ok": false, "code": code, "error": "測試錯誤"}));
-            let _ = s.key("k");
-            assert_eq!(s.id, 0, "{code}: 舊行為一律丟掉 session");
-            assert!(s.down, "{code}: 舊行為一律標成 down");
-            assert!(
-                !s.client.restart_pending(),
-                "{code}: 錯誤回覆本身不設 restart"
-            );
-            assert_eq!(
-                st.lock().unwrap().requests.len(),
-                requests_before + 1,
-                "{code}: 舊行為不會重新握手"
-            );
-        }
+    fn reply_error_classification_reads_code_not_message() {
+        assert_eq!(
+            classify_reply_error(&json!({
+                "ok": false, "code": "ownership", "error": "尚未完成握手"
+            })),
+            ReplyError::Ownership,
+            "message 不參與分類"
+        );
+        assert_eq!(
+            classify_reply_error(&json!({"ok": false, "code": "not_handshaked"})),
+            ReplyError::NotHandshaked
+        );
+        assert_eq!(
+            classify_reply_error(&json!({"ok": false, "error": "尚未完成握手"})),
+            ReplyError::Other,
+            "沒有 code 維持舊行為"
+        );
+        assert_eq!(
+            classify_reply_error(&json!({"ok": false, "code": "internal", "error": "ownership"})),
+            ReplyError::Other,
+            "只認 code，不認 message"
+        );
     }
 
-    /// T-16 之前 `response_to_reply` 把錯誤碼丟掉，外殼只看得到 message。
     #[test]
-    fn error_reply_currently_drops_the_code() {
-        let reply = response_to_reply(&Response::error(jc_proto::ErrorCode::Internal, "測試錯誤"));
-        assert!(reply.get("code").is_none(), "舊行為沒有 code：{reply}");
+    fn error_reply_carries_the_code() {
+        let reply = response_to_reply(&Response::error(jc_proto::ErrorCode::Ownership, "測試錯誤"));
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["code"], "ownership");
         assert_eq!(reply["error"], "測試錯誤");
+    }
+
+    /// ownership：session 已不屬於這條連線。丟掉 id、不標 down、不設 restart；
+    /// 下一次按鍵重新握手就恢復。
+    #[test]
+    fn ownership_error_reopens_on_the_next_key_without_restart() {
+        let (mut s, st) = toy_session();
+        assert!(s.key("j").ok);
+        assert_eq!(s.id, 1, "先開好 session");
+        let hellos = |st: &Arc<Mutex<MockState>>| {
+            st.lock()
+                .unwrap()
+                .requests
+                .iter()
+                .filter(|request| request["op"] == "hello")
+                .count()
+        };
+        let hello_count = hellos(&st);
+
+        st.lock().unwrap().error_replies = vec![json!({
+            "ok": false, "code": "ownership", "error": "session 不存在或不屬於這個連線"
+        })];
+        let snap = s.key("k");
+        assert!(snap.ok, "保留目前畫面");
+        assert_eq!(s.id, 0, "ownership 要丟掉 session id");
+        assert!(!s.down, "ownership 不是引擎故障，不標 down");
+        assert!(!s.client.restart_pending(), "ownership 不設 restart");
+        assert_eq!(hellos(&st), hello_count, "這一鍵不重新握手");
+
+        // 下一次按鍵重新握手後正常送出。
+        let snap = s.key("k");
+        assert!(snap.ok);
+        assert_eq!(s.id, 1);
+        assert_eq!(hellos(&st), hello_count + 1, "下一鍵重新握手一次");
+        assert_eq!(
+            st.lock().unwrap().keys.last().map(String::as_str),
+            Some("k"),
+            "重新握手後同一個按鍵送達"
+        );
+    }
+
+    /// not_handshaked：先重新握手，再把同一個請求送一次。
+    #[test]
+    fn not_handshaked_rehandshakes_and_resends_once() {
+        let (mut s, st) = toy_session();
+        assert!(s.key("j").ok);
+        let before = st.lock().unwrap().requests.len();
+        st.lock().unwrap().error_replies = vec![json!({
+            "ok": false, "code": "not_handshaked", "error": "尚未完成握手"
+        })];
+
+        let snap = s.key("k");
+        assert!(snap.ok, "重試後成功");
+        assert_eq!(s.id, 1);
+        assert!(!s.down);
+        let requests = st.lock().unwrap().requests.clone();
+        let tail = &requests[before..];
+        assert_eq!(
+            tail.iter()
+                .filter(|request| request["op"] == "hello")
+                .count(),
+            1,
+            "重試前要重新握手：{tail:?}"
+        );
+        assert_eq!(
+            tail.iter()
+                .filter(|request| request["op"] == "key" && request["key"]["text"] == "k")
+                .count(),
+            2,
+            "同一個請求只重送一次：{tail:?}"
+        );
+        assert!(
+            tail.iter()
+                .any(|request| request["op"] == "key" && request["key"]["text"] == "j"),
+            "重新握手後要重播之前的按鍵：{tail:?}"
+        );
+    }
+
+    /// 重試一次仍 not_handshaked：回現有失敗路徑。
+    #[test]
+    fn repeated_not_handshaked_falls_back_to_the_failure_path() {
+        let (mut s, st) = toy_session();
+        assert!(s.key("j").ok);
+        let error = json!({"ok": false, "code": "not_handshaked", "error": "尚未完成握手"});
+        st.lock().unwrap().error_replies = vec![error.clone(), error];
+        let _ = s.key("k");
+        assert_eq!(s.id, 0);
+        assert!(s.down, "重試一次仍失敗才標 down");
+    }
+
+    /// 其他錯誤碼（含沒有 code）維持原本的致命路徑。
+    #[test]
+    fn other_error_codes_keep_the_fatal_path() {
+        for reply in [
+            json!({"ok": false, "code": "internal", "error": "引擎壞了"}),
+            json!({"ok": false, "error": "沒有 code"}),
+        ] {
+            let (mut s, st) = toy_session();
+            assert!(s.key("j").ok);
+            st.lock().unwrap().error_replies = vec![reply.clone()];
+            let _ = s.key("k");
+            assert_eq!(s.id, 0, "{reply}: 丟掉 session");
+            assert!(s.down, "{reply}: 維持 down");
+            assert!(!s.client.restart_pending(), "{reply}: 不自行設 restart");
+        }
     }
 
     #[test]

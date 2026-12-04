@@ -1510,7 +1510,7 @@ fn applied_state_with_handled(snapshot: Snapshot, handled: bool, policy: Apply) 
 /// 未握手請求的統一錯誤；`op` 只寫進 log，回應格式與其他錯誤相同。
 fn not_handshaked(op: &str) -> Response {
     log::warn!("拒絕未握手請求 op={op}：尚未完成握手");
-    Response::error(ErrorCode::Internal, "尚未完成握手")
+    Response::error(ErrorCode::NotHandshaked, "尚未完成握手")
 }
 
 /// 輸入長度上限檢查；超過上限時回 `BadFrame`，訊息帶實際長度。
@@ -1533,7 +1533,7 @@ fn is_user_input(request: &Request) -> bool {
 }
 
 fn ownership_error() -> Response {
-    Response::error(ErrorCode::Internal, "session 不存在或不屬於這個連線")
+    Response::error(ErrorCode::Ownership, "session 不存在或不屬於這個連線")
 }
 
 /// 把核心快照轉成協定回應。
@@ -2019,16 +2019,16 @@ mod tests {
         let mut engine = Engine::new();
         assert_eq!(
             engine.handle(Request::Commit),
-            Response::error(ErrorCode::Internal, "尚未完成握手")
+            Response::error(ErrorCode::NotHandshaked, "尚未完成握手")
         );
         assert_eq!(engine.composition(), "");
     }
 
     /// `Close` 之後這條連線已經沒有 current session；下一個按鍵走
-    /// `with_current` 的「沒有 current」分支。T-16 之前它與未握手共用
-    /// `Internal`，外殼只能靠訊息文字猜原因。
+    /// `with_current` 的「沒有 current」分支，回 `NotHandshaked`，外殼才知道
+    /// 要重新握手，而不是把引擎當成壞掉。
     #[test]
-    fn key_after_close_reports_the_same_code_as_missing_handshake() {
+    fn key_after_close_is_not_handshaked() {
         let mut engine = Engine::new();
         hello(&mut engine);
         let id = engine.session_ids()[0];
@@ -2040,7 +2040,7 @@ mod tests {
             engine.handle(Request::Key {
                 key: Key::char('a', false),
             }),
-            Response::error(ErrorCode::Internal, "尚未完成握手")
+            Response::error(ErrorCode::NotHandshaked, "尚未完成握手")
         );
     }
 
@@ -2096,7 +2096,7 @@ mod tests {
             let mut engine = Engine::new();
             assert_eq!(
                 engine.handle(request),
-                Response::error(ErrorCode::Internal, "尚未完成握手"),
+                Response::error(ErrorCode::NotHandshaked, "尚未完成握手"),
                 "{op} 未握手應被拒絕"
             );
             assert!(!engine.is_closing(), "{op} 未握手不得關閉連線");
@@ -2140,7 +2140,7 @@ mod tests {
 
         assert_eq!(
             engine.handle(Request::ResetPersonal),
-            Response::error(ErrorCode::Internal, "尚未完成握手")
+            Response::error(ErrorCode::NotHandshaked, "尚未完成握手")
         );
         assert!(
             engine.personal_store().is_learned("保留詞"),
@@ -2161,7 +2161,7 @@ mod tests {
         let mut engine = Engine::new();
         assert_eq!(
             engine.handle(Request::Shutdown),
-            Response::error(ErrorCode::Internal, "尚未完成握手")
+            Response::error(ErrorCode::NotHandshaked, "尚未完成握手")
         );
         assert!(!engine.is_shutdown(), "未握手不得關引擎");
         assert!(!engine.is_closing());
@@ -2176,13 +2176,13 @@ mod tests {
         let mut engine = Engine::new();
         assert_eq!(
             engine.handle(Request::Drain),
-            Response::error(ErrorCode::Internal, "尚未完成握手")
+            Response::error(ErrorCode::NotHandshaked, "尚未完成握手")
         );
         assert_eq!(
             engine.handle(Request::ApplySettings {
                 settings: BTreeMap::new(),
             }),
-            Response::error(ErrorCode::Internal, "尚未完成握手")
+            Response::error(ErrorCode::NotHandshaked, "尚未完成握手")
         );
         assert!(!engine.is_drain_done());
         assert!(!engine.is_shutdown());
@@ -2441,7 +2441,7 @@ mod tests {
         let mut engine = Engine::new();
         assert_eq!(
             engine.handle(Request::OutputSimplified { on: true }),
-            Response::error(ErrorCode::Internal, "尚未完成握手")
+            Response::error(ErrorCode::NotHandshaked, "尚未完成握手")
         );
     }
 
@@ -2472,7 +2472,7 @@ mod tests {
         let mut engine = Engine::new();
         assert_eq!(
             engine.handle(Request::Snapshot),
-            Response::error(ErrorCode::Internal, "尚未完成握手")
+            Response::error(ErrorCode::NotHandshaked, "尚未完成握手")
         );
     }
 
@@ -2566,7 +2566,7 @@ mod tests {
         let mut engine = Engine::new();
         assert_eq!(
             engine.handle(Request::Select { index: 0 }),
-            Response::error(ErrorCode::Internal, "尚未完成握手")
+            Response::error(ErrorCode::NotHandshaked, "尚未完成握手")
         );
     }
 

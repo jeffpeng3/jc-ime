@@ -55,7 +55,7 @@ fn serve_all(engine: &mut Engine, requests: &[Request]) -> Vec<Response> {
 }
 
 fn ownership_error() -> Response {
-    Response::error(ErrorCode::Internal, "session 不存在或不屬於這個連線")
+    Response::error(ErrorCode::Ownership, "session 不存在或不屬於這個連線")
 }
 
 #[test]

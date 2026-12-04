@@ -275,6 +275,14 @@ pub enum ErrorCode {
     Unsupported,
     /// 引擎內部狀態不允許這個請求。
     Internal,
+    /// 這條連線還沒完成握手，請求被拒絕。
+    ///
+    /// 外殼收到時要重新握手一次；這不是引擎故障，不該進重啟等待。
+    NotHandshaked,
+    /// session 不存在，或不屬於這條連線。
+    ///
+    /// 外殼收到時丟掉記住的 session id，下一次按鍵重新握手即可。
+    Ownership,
 }
 
 /// wrapper 送給引擎的請求。
@@ -742,6 +750,20 @@ mod tests {
             r#"{"op":"error","code":"version_mismatch","message":"版本不符"}"#
         );
         assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), resp);
+
+        // T-16：外殼靠 code 分類，不能只看 message；新值同樣是 snake_case。
+        for (code, name) in [
+            (ErrorCode::NotHandshaked, "not_handshaked"),
+            (ErrorCode::Ownership, "ownership"),
+        ] {
+            let text = serde_json::to_string(&Response::error(code, "x")).unwrap();
+            assert_eq!(
+                text,
+                format!(r#"{{"op":"error","code":"{name}","message":"x"}}"#)
+            );
+            let parsed: Response = serde_json::from_str(&text).unwrap();
+            assert_eq!(parsed, Response::error(code, "x"));
+        }
     }
 
     #[test]
