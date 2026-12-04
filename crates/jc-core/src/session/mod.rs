@@ -6305,4 +6305,145 @@ mod tests {
         );
         assert_eq!(s.commit(), "わたし");
     }
+
+    /// 注音候選套用後游標左移：已選字面不能因重建被快照蓋回。
+    ///
+    /// 涵蓋 `rebuild()` 對 `!in_zh_lane()` 的清除，以及套用快照與顯示字元的
+    /// 失效順序；游標左移後 Backspace 只刪游標前那個字元。
+    #[test]
+    fn test_zh_candidate_pin_dropped_on_cursor_move() {
+        let mut s = session();
+        type_syllable(&mut s, "ㄨㄛˇ");
+        s.press(Key::new(KeyCode::Down, None, false));
+        s.choose_candidate(1).expect("選原始輸入");
+        assert_eq!(s.snapshot().preedit, "ji3", "套用快照要寫進顯示");
+
+        let snap = s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        assert_eq!(snap.preedit, "ji3", "游標左移不得改動已套用字面");
+        assert_eq!(snap.cursor_rune, 2);
+
+        let snap = s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(snap.preedit, "j3", "只刪游標前的 i，不得復活整段快照");
+        assert_eq!(snap.cursor_rune, 1);
+    }
+
+    /// 注音候選套用後直接輸入下一個注音：舊快照不能吃掉新音節。
+    #[test]
+    fn test_zh_candidate_pin_dropped_on_next_syllable() {
+        let mut s = session();
+        type_syllable(&mut s, "ㄨㄛˇ");
+        type_syllable(&mut s, "ㄒㄧㄤˇ");
+        s.press(Key::new(KeyCode::Down, None, false));
+        let index = s
+            .candidates()
+            .iter()
+            .position(|candidate| candidate.surface == "想")
+            .expect("想 應在候選中");
+        s.select(index);
+        s.choose_candidate(index).expect("選 想");
+        assert_eq!(s.snapshot().preedit, "我想");
+
+        type_syllable(&mut s, "ㄔ");
+        let snap = s.snapshot();
+        assert_eq!(snap.preedit, "我想吃", "新音節要接在已選字面後");
+        assert_eq!(snap.cursor_rune, 3);
+    }
+
+    /// 注音候選套用後 Backspace：只刪已選的那一個字，不留殘影。
+    #[test]
+    fn test_zh_candidate_pin_dropped_on_backspace() {
+        let mut s = session();
+        type_syllable(&mut s, "ㄨㄛˇ");
+        type_syllable(&mut s, "ㄒㄧㄤˇ");
+        s.press(Key::new(KeyCode::Down, None, false));
+        let index = s
+            .candidates()
+            .iter()
+            .position(|candidate| candidate.surface == "想")
+            .expect("想 應在候選中");
+        s.select(index);
+        s.choose_candidate(index).expect("選 想");
+        assert_eq!(s.snapshot().preedit, "我想");
+
+        let snap = s.press(Key::new(KeyCode::Backspace, None, false));
+        assert_eq!(snap.preedit, "我", "Backspace 刪掉剛選的字");
+        assert_eq!(snap.cursor_rune, 1);
+
+        type_syllable(&mut s, "ㄔ");
+        assert_eq!(s.snapshot().preedit, "我吃", "刪除後仍能接新音節");
+    }
+
+    /// 注音候選套用後切到混打／日文 lane：注音快照失效，但字面保留。
+    #[test]
+    fn test_zh_unit_override_cleared_when_leaving_zh_lane() {
+        let mut s = session();
+        type_syllable(&mut s, "ㄨㄛˇ");
+        s.press(Key::new(KeyCode::Down, None, false));
+        s.choose_candidate(1).expect("選原始輸入");
+        assert_eq!(s.snapshot().preedit, "ji3");
+
+        // 逗號不屬於注音鍵：整段交回混打，注音 lane 結束。
+        let snap = s.press(Key::char(',', false));
+        assert_eq!(snap.preedit, "我,", "離開注音 lane 後回到已解碼字面");
+        assert!(!s.in_zh_lane());
+
+        for ch in "ka".chars() {
+            s.press(Key::char(ch, false));
+        }
+        assert_eq!(s.snapshot().preedit, "我,か", "後續羅馬字要接在後面");
+    }
+
+    /// `edit` 片段存在時選字：快照只換這一段，失效後不得蓋回舊片段。
+    #[test]
+    fn test_zh_unit_override_invalidated_with_edit_window() {
+        let mut s = session();
+        type_syllable(&mut s, "ㄨㄛˇ");
+        type_syllable(&mut s, "ㄒㄧㄤˇ");
+        type_syllable(&mut s, "ㄔ");
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        s.press(Key::new(KeyCode::Down, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, true));
+        assert!(s.edit.is_some(), "調整詞長後要有片段編輯視窗");
+        assert_eq!(s.snapshot().preedit, "我想吃");
+
+        let index = s
+            .candidates()
+            .iter()
+            .position(|candidate| candidate.surface == "vu;3")
+            .expect("原始輸入候選");
+        s.select(index);
+        s.choose_candidate(index).expect("選片段原始輸入");
+        assert_eq!(s.snapshot().preedit, "我vu;3吃", "只換片段，前後字不動");
+
+        type_syllable(&mut s, "ㄔ");
+        assert_eq!(
+            s.snapshot().preedit,
+            "我想吃吃",
+            "失效後重建不得留下片段快照"
+        );
+    }
+
+    /// 日文候選選完再接注音：`ja_units` 不因注音輸入被改寫。
+    #[test]
+    fn test_ja_selection_keeps_ja_units_before_zh_input() {
+        let mut s = session();
+        for ch in "watashi".chars() {
+            s.press(Key::char(ch, false));
+        }
+        s.press(Key::new(KeyCode::Down, None, false));
+        let index = s
+            .candidates()
+            .iter()
+            .position(|candidate| candidate.surface == "シ")
+            .expect("片假名候選");
+        s.select(index);
+        s.choose_candidate(index).expect("選 シ");
+        assert_eq!(s.snapshot().preedit, "わたシ");
+        let ja_units = s.ja_units.clone();
+
+        type_syllable(&mut s, "ㄔ");
+        assert_eq!(s.snapshot().preedit, "わたシ吃", "注音接在日文字面後");
+        assert_eq!(s.ja_units, ja_units, "注音輸入不得改寫 ja_units");
+    }
 }
