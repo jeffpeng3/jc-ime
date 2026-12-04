@@ -83,7 +83,7 @@ flowchart LR
 | `Drain` | 升級交接的外部 client | engine `handle` | 等組字結束、flush、斷線，讓外殼重連新版 |
 | `Vocab { directive, vocab }` | 目前沒有 TSF 生產者；詞彙工具可送 | engine `handle` | 自訂詞彙指令。目前 engine 未實作，落到 `Unsupported` |
 | `ResetPersonal` | 目前沒有 TSF 生產者；外部工具可送 | engine `handle` | 清空個人學習並存檔，回 `Acknowledged` |
-| `Shutdown` | 測試、smoke 或外部 client | engine `handle` | 整個引擎行程結束，回目前 snapshot |
+| `Shutdown` | 測試、smoke 或外部 client | engine `handle` | 整個引擎行程結束，回空 snapshot（保留 rows／columns） |
 | `Unknown` | serde `other` | engine `handle` | 不認得的 op，回 `UnknownOp` |
 
 ### 2.2 `Response`

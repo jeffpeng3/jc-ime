@@ -199,8 +199,7 @@ fn shutdown(mut child: Child, mut output: BufReader<std::process::ChildStdout>) 
     if let Some(input) = child.stdin.as_mut() {
         let _ = write_message(input, &Request::Shutdown, DEFAULT_MAX_FRAME);
         let _ = input.flush();
-        // Shutdown 也會回一份快照；選單開著時候選很多，沒讀掉會把管線
-        // 塞滿，測試與引擎互相等對方。
+        // Shutdown 會回一份空快照；仍讀掉回應，避免依賴管線緩衝。
         let _ = read_message::<_, Response>(&mut output, DEFAULT_MAX_FRAME);
     }
     drop(child.stdin.take());

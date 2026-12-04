@@ -269,7 +269,7 @@ UTF-16 位移的外殼請自己從 `cursor_rune` 換算，不要假設 `cursor` 
   ├─ Snapshot ▶ State
   ├─ Commit ──▶ Committed（文字可能為空字串）
   │
-  └─ Shutdown ▶ State（回完後行程結束）；或直接關閉連線
+  └─ Shutdown ▶ State（空快照，回完後行程結束）；或直接關閉連線
 ```
 
 | 請求 | 回應 |
@@ -282,7 +282,7 @@ UTF-16 位移的外殼請自己從 `cursor_rune` 換算，不要假設 `cursor` 
 | `ping`／`close`／`reset_personal` | `acknowledged` |
 | `health`／`apply_settings`／`drain` | `health` |
 | `output_simplified` | `state` |
-| `shutdown` | `state`，之後行程結束 |
+| `shutdown` | `state`（空快照），之後行程結束 |
 | 未實作的擴充 op | `error`（`unsupported`） |
 | 不認得的 `op` | `error`（`unknown_op`） |
 
@@ -295,7 +295,7 @@ UTF-16 位移的外殼請自己從 `cursor_rune` 換算，不要假設 `cursor` 
 - 取消（Esc）由核心處理，回應仍是 `State`。候選窗開著時只關窗，暫存注音還在
   時只清暫存，最後才清整段組字；wrapper 要連送直到 `preedit` 變空。
 - 引擎不會主動推送訊息；wrapper 以請求／回應為單位。`Shutdown` 目前會先回
-  一個 `State` 再結束行程。
+  一個空 `State`（保留 `rows`／`columns`，不帶組字與候選）再結束行程。
 
 ## 6. 效能預算
 

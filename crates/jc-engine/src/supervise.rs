@@ -462,7 +462,7 @@ pub fn shutdown_engine(socket: &Path) -> Result<(), Error> {
         jc_proto::DEFAULT_MAX_FRAME,
     )
     .map_err(|error| Error::State(io::Error::other(format!("送出 Shutdown 失敗：{error}"))))?;
-    // Shutdown 會先 flush 再回快照；讀不讀得到回應都不影響已送出的停止要求。
+    // Shutdown 會先 flush 再回空快照；讀不讀得到回應都不影響已送出的停止要求。
     let _ =
         jc_proto::read_message::<_, jc_proto::Response>(&mut stream, jc_proto::DEFAULT_MAX_FRAME);
     Ok(())

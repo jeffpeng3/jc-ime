@@ -579,7 +579,7 @@ impl Engine {
     }
 
     fn shutdown(mut self) -> Result<()> {
-        // Shutdown 的回應是提交後的空快照；這裡只要求行程正常結束。
+        // Shutdown 的回應是空快照；這裡只要求行程正常結束。
         let _ = self.call(&Request::Shutdown)?;
         let status = self.child.wait().context("等待引擎結束")?;
         if !status.success() {

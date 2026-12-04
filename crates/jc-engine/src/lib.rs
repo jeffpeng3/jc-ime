@@ -847,18 +847,23 @@ impl Engine {
             Request::Shutdown => {
                 self.flush_all();
                 self.begin_shutdown();
-                self.snapshot()
+                // 關閉時回空快照：保留 rows／columns，不帶組字與候選。
+                // 完整 snapshot 在候選多時可達 19KB，pipe 只有 8KB 時會讓
+                // 不讀回應的關閉端死鎖（見 idle_keep_data 的 shutdown()）。
+                self.with_current(Record::Nothing, |session| {
+                    let current = session.snapshot();
+                    state(jc_core::Snapshot {
+                        rows: current.rows,
+                        columns: current.columns,
+                        ..jc_core::Snapshot::from_preedit("")
+                    })
+                })
             }
             Request::Unknown => Response::error(ErrorCode::UnknownOp, "未知的操作"),
             // 0c 的 vocab 等 op 在 T6 接手前回明確的「不支援」，讓 adapter
             // 能區分協定不認識與引擎尚未實作。
             other => Response::error(ErrorCode::Unsupported, format!("jc 尚未支援 {other:?}")),
         }
-    }
-
-    /// 目前的完整快照。
-    fn snapshot(&mut self) -> Response {
-        self.with_current(Record::Nothing, |session| state(session.snapshot()))
     }
 
     /// 為這條連線開一個 session；已有 current session 時直接沿用。
