@@ -55,7 +55,7 @@
 | C-03 | jc-core/src/session | `core.rs:848/894` | `materialize_zh_lane` 與 `flush_zh_lane_for_mixed` 是同一條 lane handoff 的兩份實作 | 必修 | 進行中 | core-zh | CORE 6.1-3 |
 | C-04 | jc-core/src/session | `mod.rs:1276`、`core.rs:1767/1790` | `finish_composition`／`finalize_lane`／`commit` 各自做一次 finalize、grace 與 clear | 必修 | 進行中 | core-zh | CORE 6.1-4 |
 | C-05 | jc-core/src/session | `mod.rs`、`core.rs`、`mixed.rs`、`key_policy.rs` 等 5 個檔案 | 候選 UI 收尾散落：31×`candidate_window=false`、29×`navigating=false`、26×`keep_candidates=false`、19×`candidate_expanded=false`、39×`highlighted=0` | 必修 | 待處理 | - | CORE 6.1-5 |
-| C-06 | jc-core/src/session | `mod.rs:497/502/508`、`core.rs:3344`、`composition_model.rs:415` | `unit_pin`／`unit_override`／`ja_units` 是同一畫面的三份真相 | 必修 | 待處理 | - | CORE 6.1-6、CORE 1.1 |
+| C-06 | jc-core/src/session | `mod.rs:497/502/508`、`core.rs:3344`、`composition_model.rs:415` | `unit_pin`／`unit_override`／`ja_units` 是同一畫面的三份真相 | 必修 | 已修 | 8ab5dcf | CORE 6.1-6、CORE 1.1 |
 | C-07 | jc-core/src/session | `core.rs:3057/3128`（另 6 個設定點） | `zh_window_dirty` 是手動失效旗標，漏設就用到舊候選 | 必修 | 進行中 | core-zh | CORE 6.1-7 |
 | C-08 | jc-core/src/session | `engine/prefix.rs:309`、`input_style.rs:498/513/723/820`、`mod.rs:1048-1061` | 反引號前導有三套實作共用 `symbol_prefix`，哪張標點表生效取決於 `PrefixEngine` 是否 release | 必修 | 待處理 | - | CORE 6.1-8 |
 | C-09 | jc-core/src/session | `mod.rs:460-708` | 79 個欄位依生命週期收成 `CandidateUi`／`LiteralState`／`CandidateContext`／`RebuildHints`／`MenuStore`／`RuntimeFlags` | 建議 | 待處理 | - | CORE 6.2-1 |
@@ -306,6 +306,7 @@
 | 2026-12-04 | K-01–K-08 | 新增 crate 佈局追蹤表，來源為 `port/crate-layout.md` A–H；P1／P2／P3 與 0.2.0 範圍分開看。 |
 | 2026-12-04 | C-01、T-02、T-11、T-14、T-15、T-18、T-21、T-22、T-23、R-06、R-07、R-08、R-10、R-12、R-15、R-20、R-21、R-25、R-27 | 依 `git log main` 把已完成項目改成 `已修` 並填 commit；C-03／C-04／C-07 的實作在 `core-zh`，尚未併入 `main`，標 `進行中`。 |
 | 2026-12-04 | K-01、K-03 | `crate-layout-p1` 完成 `jc-windows` → `jc-transport` 與刪除 `jc-linux`／`jc-mac`；K-01／K-03 改 `已修`。 |
+| 2026-12-04 | C-06 | 第一階段完成：`unit_pin` 併入 `unit_override` 的階段快照（`UnitOverride::{Pending, Applied}`）；`ja_units` 依完成條件留給 C-14。 |
 
 ## 更新規則
 
