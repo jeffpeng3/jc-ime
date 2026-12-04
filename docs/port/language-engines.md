@@ -431,7 +431,8 @@ pub(crate) struct CandidateAction {
     pub cursor: ChoiceCursor,
     pub syllable_edit: Option<EditWindow>,
     pub learn: bool,
-    pub commit_on_apply: bool,
+    /// 套用語意；`ApplyKind::Menu` 表示選單候選一次送出。
+    pub kind: ApplyKind,
 }
 ```
 
@@ -1189,7 +1190,7 @@ P1 的具體工作順序：
 | 延遲 | `interest()` 若偷查字典，每鍵成本回升；平行池的排程與鎖也可能比單執行緒慢 | `interest()` 只做 O(1) 形狀判斷；P2 先量單鍵 p50／p95／p99，再決定池大小與 deadline | 待量測 |
 | 候選爆炸 | 多引擎同 span 競爭，`CandidateSet` 名額 200 可能被單一引擎吃滿 | 每引擎先截斷到 `max_candidates`；合併後再截斷；監測候選數與 JSON 大小 | 待量測 |
 | 按鍵衝突 | `zh`／`ja`／`ascii` 都回 `Maybe`，或 `Claim` 重疊 | 固定 `Claim` 排他規則；多 `Claim` 進最短路徑 DP 並記 diagnostic；golden 鎖行為 | P1 驗收 |
-| commit 單位 | 前導只插入一個字、注音以音節、日文以文節、ASCII 以 run | `CommitUnit` 明確化；`CandidateAction.commit_on_apply` 仍是最終資料；Enter／空白分開測 | P1／P1.5 |
+| commit 單位 | 前導只插入一個字、注音以音節、日文以文節、ASCII 以 run | `CommitUnit` 明確化；選單一次送出由 `CandidateAction.kind = ApplyKind::Menu` 表達，仍是最終資料；Enter／空白分開測 | P1／P1.5 |
 | 執行緒安全 | 引擎持有 `Arc<Mutex<...>>`，`Session` 同時讀寫同一 lane 可能死鎖 | 一鍵期間只有 router 呼叫引擎；`Session` 不在 worker 內執行；鎖的順序固定為 registry → engine lane | P2 |
 | IME 執行緒模型 | TSF／engine 的按鍵執行緒不能長時間阻塞；神經推論在背景 | `feed()` 有 deadline；late result 用 epoch 丟棄；live／neural 留在輸出側 | P2 |
 | Big5 對照 | `encoding_rs` 的 WHATWG Big5 與 CP950 可能有差異 | §7.7 的 golden gate；必要時 vendored CP950 表 | P1.5 |

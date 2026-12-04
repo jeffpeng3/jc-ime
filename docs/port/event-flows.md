@@ -823,7 +823,7 @@ ALL RESTRICTED APPLICATION PACKAGES），讓 Windows Terminal／UWP 等沙箱宿
 實際是：
 
 - 注音片段與日文文節候選開著時，第一次 Enter 的 `finish_composition` 只套用高亮候選並保留組字，engine 回 `State`；第二次 Enter 才 `finalize_lane`，engine 回 `Committed`。
-- 選單候選的 `CandidateAction.commit_on_apply` 為真，`apply_menu_action` 直接設 `pending_commit` 並 `clear_composition`；同一次 Enter 的 engine 就會走到 `Session::commit`，只插入一次。
+- 選單候選的 `CandidateAction.kind` 是 `ApplyKind::Menu`，`apply()` 走 `apply_commit_action` 直接設 `pending_commit` 並 `clear_composition`；同一次 Enter 的 engine 就會走到 `Session::commit`，只插入一次。
 - `ActionLane::Insert` 的 `apply_insert_action` 也是一次送出。其他 lane 的套用動作若保留組字，就還是兩段式；engine 只依 `snapshot.composing()` 決定回 `State` 或 `Committed`。
 
 位置 `crates/jc-core/src/session/core.rs:1750`、`crates/jc-core/src/session/core.rs:902`、`crates/jc-core/src/session/core.rs:1005`、`crates/jc-engine/src/lib.rs:655`。
