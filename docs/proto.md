@@ -65,8 +65,8 @@ wrapper 必須在握手階段被明確拒絕，不能靜默接受。
 
 沒有握手時只允許 `hello`、`ping`、`health`。其他請求（含 `apply_settings`、
 `drain`、`reset_personal`、`shutdown`）一律回
-`Error { code: "internal", message: "尚未完成握手" }`，引擎寫一行 log 記錄
-op 與原因。握手完成後同樣的 op 才生效。
+`Error { code: "not_handshaked", message: "尚未完成握手" }`，引擎寫一行 log
+記錄 op 與原因。握手完成後同樣的 op 才生效。
 
 ## 4. 訊息
 
@@ -260,7 +260,9 @@ UTF-16 位移的外殼請自己從 `cursor_rune` 換算，不要假設 `cursor` 
 | `frame_too_large` | 超過長度上限 |
 | `unknown_op` | 不認得的 `op` |
 | `unsupported` | 引擎認得這個 op，但目前版本還沒實作 |
-| `internal` | 狀態不允許，或引擎內部錯誤 |
+| `internal` | 引擎內部狀態不允許或內部錯誤 |
+| `not_handshaked` | 這條連線尚未完成握手，請求被拒絕 |
+| `ownership` | session 不存在，或不屬於這條連線 |
 
 ## 5. 生命週期
 

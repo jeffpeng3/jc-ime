@@ -1,6 +1,6 @@
 # 目前狀態
 
-最後更新：2026-12-04（對應版本 `0.1.43`）
+最後更新：2026-12-05（對應版本 `0.1.43`）
 
 這一頁只放現況與可查證的事實；版本細節見 [`CHANGELOG.md`](CHANGELOG.md)，模型與
 資料見 [`models.md`](models.md) 與 [`port/data.md`](port/data.md)。

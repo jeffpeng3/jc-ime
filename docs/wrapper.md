@@ -286,7 +286,7 @@ wrapper                                   engine
 - `Ready.session` 是這條連線的 session id；第一條連線是 1，舊引擎沒有這個
   欄位時預設 1。`close` 要帶自己的 id。
 - 沒握手時只允許 `hello`、`ping`、`health`；送 `Key`／`Snapshot`／`Commit`／
-  `Shutdown` 等一律回 `internal`，訊息是 `尚未完成握手`。見 §8.4。
+  `Shutdown` 等一律回 `not_handshaked`，訊息是 `尚未完成握手`。見 §8.4。
 - `client` 是自由字串，建議 `<產品>/<版本>`，方便看日誌。
 - `Ready.engine` 只供顯示與診斷，不要解析它來判斷能力。`Ready` 沒有
   `max_frame` 或 `features`；需要能力旗標時另外送 `health`。
@@ -744,7 +744,9 @@ Space 或數字選字時，引擎把結果放進待提交區並清空組字，�
 | `frame_too_large` | 超過 `--max-frame` | 關線重連；確認兩邊上限一致 |
 | `unknown_op` | 不認得的 `op` | 不關線；修正 wrapper，不要重試 |
 | `unsupported` | 引擎認得這個 op，但尚未實作 | 不關線；改走已實作的請求 |
-| `internal` | 尚未握手，或引擎內部狀態不允許 | 先確認握手；仍發生就當 bug 記錄 |
+| `internal` | 引擎內部不一致 | 仍發生就當 bug 記錄 |
+| `not_handshaked` | 這條連線尚未完成握手 | 重新握手一次；不要當引擎故障重啟 |
+| `ownership` | session 不存在，或不屬於這條連線 | 丟掉記住的 session id，下一次按鍵重新握手 |
 
 `bad_frame` 與 `frame_too_large` 發生後，引擎回完 `Error` 就關線，因為資料
 流已經不可信。`unknown_op` 不會關線，可以繼續用同一條連線。
@@ -783,7 +785,8 @@ Jinen 在互動路徑有 60 ms 逾時（批次 180 ms），會自動回退統計
 - 實作在關線前回一個 `State`；`docs/proto.md` 已同步成這個行為。wrapper 可以
   讀完再關線，也可以送完直接關線並等子行程結束。
 - 未完成 `hello` 的連線只能送 `hello`、`ping`、`health`；`shutdown`、
-  `drain`、`reset_personal`、`apply_settings` 一律回「尚未完成握手」並寫 log。
+  `drain`、`reset_personal`、`apply_settings` 一律回 `not_handshaked`（訊息
+  「尚未完成握手」）並寫 log。
 - socket 沒有認證，也沒有 ACL；**Linux peer 驗證仍未實作**（見 §2.3 的 TODO）。
   pipe 的自訂 SDDL 授權目前使用者與兩個 AppContainer SID，沒有
   `PIPE_REJECT_REMOTE_CLIENTS`。請把 socket 放在只有本人能進入的目錄。
