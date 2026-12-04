@@ -1418,7 +1418,7 @@ fn spawn_clean(root: &std::path::Path, name: &str) -> Child {
     std::fs::create_dir_all(&personal).expect("建立乾淨個人資料目錄");
     let settings = dir.join("settings.json");
     Command::new(env!("CARGO_BIN_EXE_jc-engine"))
-        .args(["--data", &root.to_string_lossy(), "--mode", "mixed"])
+        .args(["--data", &root.to_string_lossy()])
         .arg("--settings")
         .arg(&settings)
         .arg("--personal-dir")
