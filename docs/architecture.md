@@ -55,7 +55,7 @@ workspace 目前 20 個成員：`jc-core`、`jc-testdata`、`jc-data`、`jc-infe
 | `jc-infer` | 共用推論 primitive：錯誤型別、量化矩陣乘法、GGUF／safetensors 載入、張量 helper | 語言特定的 prompt、tokenizer 與輸出解碼 |
 | `jc-ja` | 日文 reranker、Jinen、SentencePiece tokenizer、模型 manifest | 解碼排序、個人化、session |
 | `jc-zh` | 中文注音選字模型的 forward、權重載入與量化匯出 | 解碼排序、個人化、session |
-| `jc-proto` | v3 訊框、請求／回應列舉、版本握手、錯誤碼、候選明細 | 組字狀態 |
+| `jc-proto` | v4 訊框、請求／回應列舉、版本握手、錯誤碼、候選明細 | 組字狀態 |
 | `jc-platform` | `InputHost`、`HostEvent`、`Clock`、`Scheduler` 的語意契約 | 任何視窗或 OS handle |
 | `jc-engine` | 每條連線的請求迴圈、握手、資料與模型載入、把按鍵交給 `Session`、個人學習檔載入與 flush | 轉換邏輯 |
 | `jc-eval` | 題庫 loader、top-1／top-5／邊界／延遲指標、`Report`、gate | 引擎與資料載入 |
@@ -106,7 +106,7 @@ runtime；沒有模型時 handle 是 `None`，轉換完全走統計，不報錯�
 
 - 傳輸：4-byte 小端長度前綴 + JSON（serde）；預設訊框上限 1 MiB，硬上限
   8 MiB；同時連線預設上限 64。
-- 版本：`jc_proto::PROTOCOL_VERSION`（目前 `3`），握手不一致即回
+- 版本：`jc_proto::PROTOCOL_VERSION`（目前 `4`），握手不一致即回
   `VersionMismatch` 並收線。
 - 請求：`Hello`、`Key`、`Toggle`、`Snapshot`、`Commit`、`Shutdown`，另有
   `Ping`、`Health`、`Close`、`ResetPersonal`、`OutputSimplified` 等 0c 擴充 op；

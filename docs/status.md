@@ -12,7 +12,7 @@
 | 版本 | `0.1.43`（`Cargo.toml` 的 `[workspace.package] version`） |
 | Rust | 1.100.0（`rust-toolchain.toml`） |
 | workspace | 20 個成員，含 `jc-core`、`jc-engine`、`jc-tsf`、`jc-settings-ui`、`jc-cli` |
-| 協定 | `PROTOCOL_VERSION = 3`（v3 凍結） |
+| 協定 | `PROTOCOL_VERSION = 4`（v4 凍結） |
 | 安裝 | Inno Setup per-machine `setup.exe`，x64 與 x86 兩份 TSF DLL |
 
 ## 已接上的路徑

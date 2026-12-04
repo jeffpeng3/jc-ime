@@ -1709,6 +1709,29 @@ mod tests {
     }
 
     #[test]
+    fn hello_rejects_protocol_three_and_accepts_four() {
+        let mut old = Engine::new();
+        assert_eq!(
+            old.handle(Request::Hello {
+                protocol: 3,
+                client: "old".into(),
+            }),
+            Response::error(ErrorCode::VersionMismatch, "協定版本不符：客戶端 3，引擎 4")
+        );
+        assert!(old.is_closing(), "舊版握手要收線");
+
+        let mut current = Engine::new();
+        let response = current.handle(Request::Hello {
+            protocol: 4,
+            client: "current".into(),
+        });
+        assert!(
+            matches!(response, Response::Ready { protocol: 4, .. }),
+            "v4 握手應回 Ready：{response:?}"
+        );
+    }
+
+    #[test]
     fn key_edits_composition_and_commit_takes_it() {
         let mut engine = Engine::new();
         hello(&mut engine);

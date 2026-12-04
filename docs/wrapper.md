@@ -1,4 +1,4 @@
-# wrapper 作者規格（協定 v3）
+# wrapper 作者規格（協定 v4）
 
 這份文件給寫 Windows TSF、Fcitx5、macOS 外殼的人看。只描述 wrapper 與
 `jc-engine` 之間的介面，不需要讀 Rust 原始碼。
@@ -16,7 +16,7 @@
 | Unix domain socket | 已實作，限 unix | 同上 |
 | Windows named pipe | 已實作，`--socket` 或 `--supervise` 走 pipe | `crates/jc-engine/src/pipe_listener.rs` |
 | 長度前綴＋JSON 訊框 | 已實作，上限 1 MiB | `crates/jc-proto/src/frame.rs` |
-| 版本握手 | 已實作，精確比對 `3` | `crates/jc-engine/src/lib.rs` |
+| 版本握手 | 已實作，精確比對 `4` | `crates/jc-engine/src/lib.rs` |
 | 按鍵／快照／提交／關機 | 已實作 | `jc-proto` 的 `Request`／`Response` |
 | 候選明細與分段 | 已實作，v3 新增；日文候選帶 `pos` | `State.details`、`State.segments` |
 | IME 開關 | 引擎沒有這個概念，由 wrapper 自己管 | 無 |
@@ -76,7 +76,7 @@ jc-engine --data <資料根目錄> \
 timeout；握手完成前把狀態顯示成「初始化中」。Jinen 的載入與推論成本見
 `docs/port/neural.md`。
 
-`jc-engine --version` 會印 `jc-engine <版本>（協定 3）` 後結束。這段文字是給
+`jc-engine --version` 會印 `jc-engine <版本>（協定 4）` 後結束。這段文字是給
 人看的，不是穩定格式。wrapper 判斷版本一律以握手回應為準。
 
 ### 1.2 何時啟動
@@ -273,15 +273,15 @@ SID 只取最後一段（RID），名稱只含 `[A-Za-z0-9-]`。同一台機器�
 
 ```text
 wrapper                                   engine
-   │  {"op":"hello","protocol":3,          │
+   │  {"op":"hello","protocol":4,          │
    │   "client":"jc-tsf/<version>"}       │
    │ ────────────────────────────────────▶ │
-   │  {"op":"ready","protocol":3,          │
+   │  {"op":"ready","protocol":4,          │
    │   "engine":"jc-engine <版本>","session":1} │
    │ ◀──────────────────────────────────── │
 ```
 
-- 版本必須完全相同。`PROTOCOL_VERSION` 目前是 `3`。
+- 版本必須完全相同。`PROTOCOL_VERSION` 目前是 `4`。
 - 不同版本回 `{"op":"error","code":"version_mismatch",...}` 然後關線。
 - `Ready.session` 是這條連線的 session id；第一條連線是 1，舊引擎沒有這個
   欄位時預設 1。`close` 要帶自己的 id。
@@ -902,7 +902,7 @@ unix domain socket。Linux／macOS adapter 尚未實作；未來用 `jc-fcitx5`�
 
 ## 11. 已知限制
 
-以下都是目前 v3 的真實限制，不是設定問題。
+以下都是目前 v4 的真實限制，不是設定問題。
 
 1. **沒有學習次數與來源權重**。`details` 有讀音、來源、成本、`learned` 與
    `pos`，但沒有次數、時間或來源權重。
@@ -939,7 +939,7 @@ unix domain socket。Linux／macOS adapter 尚未實作；未來用 `jc-fcitx5`�
 | 2 | 沒有候選窗開關旗標 | 數字鍵與 Space 的語意無法預測 | 加 `candidate_window: bool` |
 | 3 | 沒有「這個鍵被吃掉」的回應 | pass-through 只能靠 `preedit` 猜 | 加 `handled: bool` 或 `consumed` |
 | 4 | ~~`Shutdown` 不檢查握手~~ | 已修：未 hello 只允許 `hello`／`ping`／`health` | 仍需 Linux peer 驗證，見 §2.3 |
-| 5 | 沒有學習次數與來源權重 | 候選窗無法顯示「常用」或信心 | v4 加欄位，保持舊 wrapper 可解析 |
+| 5 | 沒有學習次數與來源權重 | 候選窗無法顯示「常用」或信心 | 後續版本加欄位，保持舊 wrapper 可解析 |
 | 6 | `Ready` 沒有通告 `max_frame` 與完整能力 | wrapper 只能猜；能力要另外送 `health` | 加 `max_frame`，`features` 可先沿用 `HealthInfo.capabilities` |
 | 7 | ~~`Toggle` 只能在目前語言與 En 間切換~~ | 已移除 `Toggle`；中英模式由外殼保存 | 不需要再加 `set_mode` |
 | 8 | ~~`apply_settings` 只收下設定，沒有套用~~ | 已修：引擎熱重載並可立即 `apply_settings` | 舊引擎仍要重啟；wrapper 可看 `settings_revision` |
@@ -956,8 +956,8 @@ unix domain socket。Linux／macOS adapter 尚未實作；未來用 `jc-fcitx5`�
 `--allow-empty-data` 就能重現。
 
 ```text
-→ [len]"{"op":"hello","protocol":3,"client":"jc-tsf/<version>"}"
-← [len]"{"op":"ready","protocol":3,"engine":"jc-engine <version>","session":1}"
+→ [len]"{"op":"hello","protocol":4,"client":"jc-tsf/<version>"}"
+← [len]"{"op":"ready","protocol":4,"engine":"jc-engine <version>","session":1}"
 
 → [len]"{"op":"key","key":{"code":{"kind":"char","value":"ㄇ"},"text":"ㄇ","shift":false}}"
 ← [len]"{"op":"state","preedit":"ㄇ","cursor":1,"candidates":[],"cursor_rune":1}"

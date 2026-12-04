@@ -24,10 +24,15 @@ pub use message::{read_message, read_payload, write_message, FrameReader};
 /// 欄位都有預設值，舊 wrapper 讀到的 JSON 形狀只多不減，但握手版本一定要是
 /// [`PROTOCOL_VERSION`]，不能靜默接受舊版本。
 ///
-/// 0c adapter 的擴充 op（見 [`Request`]）沿用版本 3：新 op 都是獨立 variant，
-/// 既有 hello／key／toggle／snapshot／commit 的 JSON 形狀完全不變，舊 DLL 不必
-/// 升級；不認識新 op 的舊引擎由 [`Request::Unknown`] 收下並回 `UnknownOp`。
-pub const PROTOCOL_VERSION: u32 = 3;
+/// 版本 4 是不相容變更：`ErrorCode` 新增 `NotHandshaked` 與 `Ownership`，
+/// 舊 TSF 的 serde 沒有 catch-all，收到新錯誤碼會解析失敗；`Shutdown` 改回
+/// 空快照（仍是 [`Response::State`]，保留 `rows`／`columns`，不帶組字與候選）。
+/// 因此握手必須明確拒絕版本 3 的舊引擎／舊 wrapper。
+///
+/// 0c adapter 的擴充 op（見 [`Request`]）自版本 3 起提供，v4 仍沿用：新 op
+/// 都是獨立 variant，既有 hello／key／toggle／snapshot／commit 的 JSON 形狀
+/// 完全不變；不認識新 op 的舊引擎由 [`Request::Unknown`] 收下並回 `UnknownOp`。
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// `literal` op 一次最多附加的位元組數；超過由引擎回 `ok=false`。
 pub const MAX_LITERAL_BYTES: usize = 256;
@@ -336,7 +341,7 @@ pub enum Request {
     /// 要求引擎結束行程。
     Shutdown,
 
-    // ---- 以下是 0c adapter 需要的擴充 op，全部沿用協定版本 3。 ----
+    // ---- 以下是 0c adapter 需要的擴充 op，自協定版本 3 起提供，v4 沿用。 ----
     // 每個欄位都有 #[serde(default)]，舊 DLL 省略欄位或引擎還沒支援時都能
     // 序列化／反序列化；T1a 送出的精簡 JSON（只帶 on 等）也收得下。
     /// 0c `ping`：最簡易的存活檢查。引擎回 [`Response::Acknowledged`]。
@@ -648,7 +653,7 @@ mod tests {
             client: "test".into(),
         };
         let text = serde_json::to_string(&hello).unwrap();
-        assert_eq!(text, r#"{"op":"hello","protocol":3,"client":"test"}"#);
+        assert_eq!(text, r#"{"op":"hello","protocol":4,"client":"test"}"#);
         assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), hello);
     }
 
@@ -707,8 +712,11 @@ mod tests {
     }
 
     #[test]
-    fn protocol_version_is_three() {
-        assert_eq!(PROTOCOL_VERSION, 3, "版本 3 才認得結構化候選欄位");
+    fn protocol_version_is_four() {
+        assert_eq!(
+            PROTOCOL_VERSION, 4,
+            "版本 4 才認得新錯誤碼與 Shutdown 空快照"
+        );
     }
 
     #[test]
@@ -1181,7 +1189,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_string(&hello).unwrap(),
-            r#"{"op":"hello","protocol":3,"client":"old"}"#
+            r#"{"op":"hello","protocol":4,"client":"old"}"#
         );
     }
 
@@ -1341,7 +1349,7 @@ mod tests {
         let text = serde_json::to_string(&ready).unwrap();
         assert_eq!(
             text,
-            r#"{"op":"ready","protocol":3,"engine":"jc-engine 0.1.0","session":7}"#
+            r#"{"op":"ready","protocol":4,"engine":"jc-engine 0.1.0","session":7}"#
         );
         assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), ready);
     }
@@ -1352,7 +1360,7 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Response>(old).unwrap(),
             Response::Ready {
-                protocol: PROTOCOL_VERSION,
+                protocol: 3,
                 engine: "jc-engine/0.1.0".into(),
                 session: 1,
                 bindings: BTreeMap::new(),

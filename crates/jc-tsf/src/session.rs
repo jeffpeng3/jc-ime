@@ -2379,7 +2379,7 @@ mod parse_tests {
         let open = open_request();
         assert_eq!(open["op"], "hello", "adapter 改點一：0c open 改成 jc hello");
         assert_eq!(open["protocol"], PROTOCOL_VERSION);
-        assert_eq!(open["protocol"], 3);
+        assert_eq!(open["protocol"], 4);
         assert_eq!(open["client"], CLIENT_NAME);
         assert!(open.get("version").is_none());
         assert!(open.get("language").is_none(), "open 不能帶語言：{open}");
@@ -2654,6 +2654,7 @@ mod parse_tests {
         assert_eq!(reply["session"], 23, "adapter 不可再寫死 session 1");
         assert_eq!(reply["engine"], "jc-engine test");
 
+        // 模擬 protocol 3 的舊引擎：Ready 沒有 session 欄位。
         let old: Response =
             serde_json::from_str(r#"{"op":"ready","protocol":3,"engine":"old"}"#).unwrap();
         assert_eq!(
