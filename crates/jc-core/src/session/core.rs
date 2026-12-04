@@ -967,7 +967,6 @@ impl Session {
                 kind: ApplyKind::Menu,
                 index,
                 insert,
-                commit_on_apply: true,
                 ..CandidateAction::default()
             });
         }
@@ -975,13 +974,7 @@ impl Session {
             // 逐字元候選窗有自己的套用動作（拆回原始輸入、換假名等）。
             // 動作直接帶著 target 的 span 與 keys，套用端不讀目前 lane。
             if let Some(Some(mut action)) = self.mixed_choices.get(index).cloned() {
-                action.kind = ApplyKind::Replace;
                 action.index = index;
-                action.key_source = if self.in_zh_lane() {
-                    KeySource::DisplayUnits
-                } else {
-                    KeySource::AsciiTyped
-                };
                 if let Some(target) = &self.mixed_target {
                     if action.typed_span.is_none() {
                         action.typed_span = Some(target.typed);
@@ -993,6 +986,7 @@ impl Session {
                         action.target = Some(target.clone());
                     }
                 }
+                action.kind = self.apply_kind_for(&action);
                 action.learn = action.syllable_edit.is_some()
                     || action.target.as_ref().is_some_and(|target| {
                         target.ja
@@ -1068,7 +1062,7 @@ impl Session {
             .map(|syllable| self.decode_syllable(syllable).chars().count())
             .sum();
         CandidateAction {
-            kind: ApplyKind::Replace,
+            kind: ApplyKind::Edit,
             index,
             rune_span: Some((rune_start, rune_len)),
             insert: self.candidates[index].surface.clone(),
@@ -1078,24 +1072,73 @@ impl Session {
         }
     }
 
+    /// 由建立動作當下的狀態決定 [`ApplyKind`]；`apply()` 不再重推。
+    ///
+    /// 這裡是唯一讀 `live`／`literal_tail`／lane 來分類的地方。分類只在
+    /// 動作建立時做一次，之後套用端只看 `kind`。
+    fn apply_kind_for(&self, action: &CandidateAction) -> ApplyKind {
+        if action.syllable_edit.is_some() {
+            return ApplyKind::Edit;
+        }
+        let Some(target) = action.target.as_ref() else {
+            return ApplyKind::Insert;
+        };
+        // 字面尾巴上的羅馬字音節（k、y、o 三個 unit）：target 不在解碼器
+        // 按鍵流裡，只能換 `literal_tail` 上那幾個字元。
+        if target.reading.is_none()
+            && !target.ja
+            && !target.zhuyin
+            && target.rune_len > 1
+            && target.raw.chars().all(|ch| ch.is_ascii_alphabetic())
+            && target.typed == (0, 0)
+            && !self.literal_tail.is_empty()
+        {
+            return ApplyKind::LiteralToken;
+        }
+        // 日文 lane 的字面 unit：romaji 已清空，或 live 關閉沒有控制器
+        // 可以套用片段時，直接換顯示範圍。
+        if self.in_ja_lane()
+            && self.ascii.typed().is_empty()
+            && target.reading.is_none()
+            && !target.ja
+            && !target.zhuyin
+        {
+            return ApplyKind::JaLiteralUnit;
+        }
+        // live 關閉時沒有控制器可以修 unit，只能直接改顯示範圍。
+        if target.ja && self.in_ja_lane() && self.live.is_none() {
+            return ApplyKind::JaLiteralUnit;
+        }
+        if target.ja {
+            return if self.live.is_some() {
+                ApplyKind::JaUnitFix
+            } else {
+                ApplyKind::UnitReplace
+            };
+        }
+        if self.in_zh_lane() {
+            ApplyKind::UnitReplace
+        } else {
+            ApplyKind::TypedReplace
+        }
+    }
+
     /// 執行一個候選動作；回傳是否真的套用成功。
     ///
-    /// 這是唯一的套用入口：動作自己帶 span、keys 來源與要插入的值，語言只
-    /// 在產生清單時挑解碼器。這裡不再分派 per-lane 函式，也不回頭讀
-    /// `mixed_target` 或 lane 狀態來猜要做什麼。
+    /// 這是唯一的套用入口：動作建立時已由 [`Self::apply_kind_for`] 決定
+    /// `kind`，這裡只依 `kind` 分派，不再讀 `live`／`literal_tail`／
+    /// `in_ja_lane()` 重推一次。
     pub(super) fn apply(&mut self, action: &CandidateAction) -> bool {
-        // 選單候選代表立即插入；`commit_on_apply` 讓「一次送出」變成資料。
-        if action.commit_on_apply {
-            return self.apply_commit_action(action);
+        match action.kind {
+            ApplyKind::Menu => self.apply_commit_action(action),
+            ApplyKind::Edit => self.apply_edit_action(action),
+            ApplyKind::Insert => self.apply_insert(action),
+            ApplyKind::LiteralToken => self.apply_literal_token(action),
+            ApplyKind::JaLiteralUnit => self.apply_ja_literal_unit(action),
+            ApplyKind::JaUnitFix => self.apply_ja_unit_fix(action),
+            ApplyKind::UnitReplace => self.apply_units_action(action),
+            ApplyKind::Run | ApplyKind::TypedReplace => self.apply_typed_action(action),
         }
-        // 片段編輯是 action 的欄位，不是語言 lane；有 edit window 就只換那段。
-        if action.syllable_edit.is_some() {
-            return self.apply_edit_action(action);
-        }
-        if action.target.is_none() {
-            return self.apply_insert(action);
-        }
-        self.apply_key_action(action)
     }
 
     /// 選單候選：插入字面並一次送出。
@@ -1157,7 +1200,11 @@ impl Session {
     ///
     /// `わtaし` 的 `ta` 選 `た` 只改這兩個 rune；右側的 `し` 與左側的
     /// `わ` 保持原樣。`romaji` 已清空時沒有按鍵流可重播，只能改顯示。
-    fn apply_ja_literal_unit(&mut self, action: &CandidateAction, target: &MixedTarget) -> bool {
+    fn apply_ja_literal_unit(&mut self, action: &CandidateAction) -> bool {
+        let Some(target) = action.target.clone() else {
+            return false;
+        };
+        let target = &target;
         // 先依舊畫面取得要換的 unit 範圍，再改顯示字串；插入後字數可能
         // 變少（`ta` → `た`），不能拿新座標重算。
         self.sync_units();
@@ -1290,63 +1337,25 @@ impl Session {
         self.cursor_rune = Self::MIXED_CURSOR_END;
     }
 
-    /// 有 target 的候選：依 action 的 keys 來源走同一條取代路徑。
-    fn apply_key_action(&mut self, action: &CandidateAction) -> bool {
-        // 字面羅馬字音節（k、y、o 三個 unit）的 target 不在解碼器按鍵流
-        // 裡；直接換掉字面尾巴上的那幾個字元，保留原始 keys。
-        if action.target.as_ref().is_some_and(|target| {
-            target.reading.is_none()
-                && !target.ja
-                && !target.zhuyin
-                && target.rune_len > 1
-                && target.raw.chars().all(|ch| ch.is_ascii_alphabetic())
-                && target.typed == (0, 0)
-        }) && !self.literal_tail.is_empty()
-        {
-            return self.apply_literal_token(action);
-        }
-        if self.in_ja_lane() && self.ascii.typed().is_empty() {
-            if let Some(target) = &action.target {
-                if target.reading.is_none() && !target.ja && !target.zhuyin {
-                    return self.apply_ja_literal_unit(action, target);
-                }
+    /// 日文 live 控制器的 unit 修正；控制器沒有結果時退回顯示字元替換。
+    ///
+    /// `ライブ変換が無い、または固定結果が選んだ字を表示していない` 場合は
+    /// unit の keys からそのまま差し替える。ここで止めると候補を選んでも
+    /// 何も起きず、Enter が元のかなを送出してしまう（R25）。
+    fn apply_ja_unit_fix(&mut self, action: &CandidateAction) -> bool {
+        let fixed = self.apply_unit_fix(action);
+        if fixed && self.composed_text().contains(&action.insert) {
+            // 選過的 unit 標成 User：游標移動或下一次重建不得重推。
+            self.sync_units();
+            let index = self.unit_index_at_rune(action.target.as_ref().map_or(0, |t| t.rune_start));
+            let mut units = self.units.clone();
+            if let Some(unit) = units.get_mut(index) {
+                unit.owner = crate::composition::Owner::User;
+                self.override_units(units);
             }
-        }
-        // 逐字変換關閉時沒有 live 控制器可以套用片段；直接換掉 target 的
-        // units，其他 unit 原樣保留。沒有這條，選 わたし 會落到整段插入，
-        // 畫面仍是 私，下一次重建再從讀音重解成 は確か。
-        if self.live.is_none() && self.in_ja_lane() {
-            if let Some(target) = &action.target {
-                if target.ja {
-                    return self.apply_ja_literal_unit(action, target);
-                }
-            }
-        }
-        if action.target.as_ref().is_some_and(|target| target.ja) {
-            // ライブ変換が無い、または固定結果が選んだ字を表示していない
-            // 場合は、unit の keys からそのまま差し替える。ここで止めると
-            // 候補を選んでも何も起きず、Enter が元のかなを送出してしまう
-            // （R25）。
-            let fixed = self.live.is_some() && self.apply_unit_fix(action);
-            let applied = if fixed && self.composed_text().contains(&action.insert) {
-                // 選過的 unit 標成 User：游標移動或下一次重建不得重推。
-                self.sync_units();
-                let index =
-                    self.unit_index_at_rune(action.target.as_ref().map_or(0, |t| t.rune_start));
-                let mut units = self.units.clone();
-                if let Some(unit) = units.get_mut(index) {
-                    unit.owner = crate::composition::Owner::User;
-                    self.override_units(units);
-                }
-                true
-            } else {
-                self.apply_units_action(action)
-            };
-            return applied;
-        }
-        match action.key_source {
-            KeySource::DisplayUnits => self.apply_units_action(action),
-            KeySource::AsciiTyped => self.apply_typed_action(action),
+            true
+        } else {
+            self.apply_units_action(action)
         }
     }
 
@@ -1748,7 +1757,7 @@ impl Session {
             // 唯一的兩段式判斷點：高亮就是組字現值時，第一次 Enter 只關窗、
             // 保留組字；反引號前導變體由 action 的 `skip_when_current_literal`
             // 決定，直接送出整段。其他動作一律交給同一個 `apply()`。
-            if action.kind == ApplyKind::Replace && self.highlighted_choice_is_current_literal() {
+            if action.kind.replaces_target() && self.highlighted_choice_is_current_literal() {
                 if action.skip_when_current_literal {
                     self.stage_final_lane();
                 } else {
@@ -3478,8 +3487,11 @@ impl Session {
                 .get(1)
                 .map(|candidate| candidate.surface.as_str());
             if second != Some(raw.as_str()) {
+                // 空清單沒有第 2 項可插；放回第 1 項，讓原始輸入仍看得到，
+                // 不 panic 也不吞掉這一鍵（`ji3 ↓ 選0 ↓ 選1 ji3`）。
+                let at = self.candidates.len().min(1);
                 self.candidates.insert(
-                    1,
+                    at,
                     Candidate::new(raw, reading.clone(), 0, CandidateSource::Literal),
                 );
             }
@@ -4801,5 +4813,105 @@ mod tests {
         assert_eq!(s.commit(), "想");
         assert_eq!(s.committed(), "我想");
         assert!(s.user_marks().is_empty(), "提交後不得留下所有權狀態");
+    }
+
+    fn ja_kind_session(live_enabled: bool) -> Option<Session> {
+        let decoder = crate::test_support::ja_decoder_copy()?.with_particle_rewrite(true);
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.ja = Some(std::sync::Arc::new(decoder));
+        config.ja_only = true;
+        config.ja_live = crate::ja::live::Config {
+            enabled: live_enabled,
+            idle_delay: std::time::Duration::ZERO,
+            ..crate::ja::live::Config::default()
+        };
+        Some(Session::new(config))
+    }
+
+    fn kind_at(session: &Session, index: usize) -> ApplyKind {
+        session
+            .candidate_action(index)
+            .unwrap_or_else(|| panic!("索引 {index} 沒有候選動作"))
+            .kind
+    }
+
+    fn surface_index(session: &Session, surface: &str) -> usize {
+        session
+            .candidates()
+            .iter()
+            .position(|candidate| candidate.surface == surface)
+            .unwrap_or_else(|| panic!("找不到候選 {surface}"))
+    }
+
+    /// C-02：每一種套用分支都由 `candidate_action()` 決定 `kind`。
+    ///
+    /// 這是 `apply()` 分派的唯一來源；測試直接鎖住建立動作時的型別，避免
+    /// 之後又從 `live`／`literal_tail`／lane 重推一次。
+    #[test]
+    fn test_candidate_action_kinds_cover_every_apply_branch() {
+        // 注音目前值走片段編輯；原始輸入與其他候選換顯示字元 keys。
+        let mut zh = session();
+        type_syllable(&mut zh, "ㄨㄛˇ");
+        zh.press(Key::new(KeyCode::Down, None, false));
+        assert_eq!(kind_at(&zh, 0), ApplyKind::Edit, "目前值是片段編輯");
+        assert_eq!(
+            kind_at(&zh, surface_index(&zh, "ji3")),
+            ApplyKind::UnitReplace,
+            "原始輸入換顯示字元 keys"
+        );
+
+        // 選單：插入即送出。
+        let menu = zh.open_symbol_menu();
+        assert!(!menu.candidates.is_empty());
+        assert_eq!(kind_at(&zh, 0), ApplyKind::Menu);
+
+        // 套用後 UI 直接指定高亮、沒有 mixed_choices：整段插入。
+        let mut ins = session();
+        type_syllable(&mut ins, "ㄨㄛˇ");
+        ins.press(Key::new(KeyCode::Down, None, false));
+        ins.choose_candidate(0).expect("選目前值");
+        ins.select(0);
+        assert_eq!(kind_at(&ins, 0), ApplyKind::Insert, "沒有 target 只做插入");
+
+        // 英文 ↓ 有逐字 target：改寫 typed()。
+        let mut typed = Session::new(SessionConfig::new(Mode::Mixed));
+        for ch in "hello".chars() {
+            typed.press(Key::char(ch, false));
+        }
+        typed.press(Key::new(KeyCode::Down, None, false));
+        assert_eq!(kind_at(&typed, 0), ApplyKind::TypedReplace);
+
+        // 外殼直接選整段英文 pending：Run 也在同一條 typed 路徑。
+        let mut run = Session::new(SessionConfig::new(Mode::Mixed));
+        for ch in "hello".chars() {
+            run.press(Key::char(ch, false));
+        }
+        run.select(0);
+        assert_eq!(kind_at(&run, 0), ApplyKind::Run);
+
+        // 字面羅馬字尾巴：只換 literal_tail 上的字元。
+        let mut literal = Session::new(SessionConfig::new(Mode::Mixed));
+        literal.literal("kyo");
+        for _ in 0..3 {
+            literal.press(Key::new(KeyCode::ArrowLeft, None, false));
+        }
+        literal.press(Key::new(KeyCode::Down, None, false));
+        assert_eq!(kind_at(&literal, 0), ApplyKind::LiteralToken);
+
+        // 日文：live 關閉直接換顯示範圍，live 開啟由控制器修 unit。
+        if let Some(mut ja) = ja_kind_session(false) {
+            for ch in "watashi".chars() {
+                ja.press(Key::char(ch, false));
+            }
+            ja.press(Key::new(KeyCode::Down, None, false));
+            assert_eq!(kind_at(&ja, 0), ApplyKind::JaLiteralUnit);
+        }
+        if let Some(mut ja) = ja_kind_session(true) {
+            for ch in "watashi".chars() {
+                ja.press(Key::char(ch, false));
+            }
+            ja.press(Key::new(KeyCode::Down, None, false));
+            assert_eq!(kind_at(&ja, 0), ApplyKind::JaUnitFix);
+        }
     }
 }

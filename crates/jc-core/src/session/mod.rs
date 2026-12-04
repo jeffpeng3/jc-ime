@@ -379,16 +379,6 @@ pub(super) const ZH_WINDOW_SYLLABLES: usize = 4;
 /// 視窗左右再多帶幾個已釘住的音節當語言模型上下文。
 pub(super) const ZH_WINDOW_CONTEXT: usize = 2;
 
-/// 候選套用時，`span` 指向哪一份按鍵流。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum KeySource {
-    /// `AsciiInput::typed()`：混打與英文字面。
-    #[default]
-    AsciiTyped,
-    /// `compute_units()` 串接的 keys：純注音顯示字元。
-    DisplayUnits,
-}
-
 /// 一個候選套用後要怎麼改狀態。
 ///
 /// 這是「套用什麼」的唯一資料來源：`choose_candidate` 只找 action、交給
@@ -405,11 +395,9 @@ pub(crate) struct CandidateAction {
     pub(crate) engine: Option<LanguageId>,
     /// 候選在目前清單裡的索引；學習與片段套用要用。
     pub(crate) index: usize,
-    /// 要取代的原始按鍵範圍；搭配 [`Self::key_source`] 決定是 `typed()`
-    /// 還是顯示字元串接的 keys。
+    /// 要取代的原始按鍵範圍；搭配 [`Self::kind`] 決定是 `typed()` 還是
+    /// 顯示字元串接的 keys。
     pub(crate) typed_span: Option<(usize, usize)>,
-    /// `typed_span` 指向的按鍵流。
-    pub(crate) key_source: KeySource,
     /// 要取代的顯示範圍（rune 起點與長度）；沒有時為 `None`。
     pub(crate) rune_span: Option<(usize, usize)>,
     /// 這個動作鎖定的顯示字元 target；套用端不再回頭猜 lane 或游標。
@@ -429,8 +417,6 @@ pub(crate) struct CandidateAction {
     pub(crate) syllable_edit: Option<EditWindow>,
     /// 成功套用後要不要記一次學習；只在套用成功後執行，且每次套用只執行一次。
     pub(crate) learn: bool,
-    /// 選單候選為 `true`：一次送出，不保留組字。
-    pub(crate) commit_on_apply: bool,
     /// 反引號前導的變體窗為 `true`：高亮項就是組字現值時，Enter
     /// 直接送出整段，不讓使用者為沒有變化的套用多按一次。
     ///
@@ -439,17 +425,48 @@ pub(crate) struct CandidateAction {
 }
 
 /// 候選套用的語意種類；語言差異只留在產生清單與解碼器。
+///
+/// `candidate_action()` 在建立動作時就決定好這一格，`apply()` 只依它分派，
+/// 不再回頭讀 `live`、`literal_tail` 或 `in_ja_lane()` 猜要做哪一種替換。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum ApplyKind {
-    /// 依 action 的 target／span 取代按鍵流。
+    /// 沒有 target，直接插入字面並送出整段組字。
     #[default]
-    Replace,
+    Insert,
     /// 符號／表情選單：插入即送出。
     Menu,
-    /// 整段英文 run 的補全／拼字修正。
+    /// 整段英文 run 的補全／拼字修正；改寫 `AsciiInput::typed()`。
     Run,
-    /// 沒有 target，直接插入字面並送出整段組字。
-    Insert,
+    /// 走既有的音節片段選字，只換 action 指定的音節。
+    Edit,
+    /// 改寫 `AsciiInput::typed()` 的 action 範圍。
+    TypedReplace,
+    /// 改寫 `compute_units()` 串接的顯示字元 keys。
+    UnitReplace,
+    /// 日文 lane 的字面 unit：直接換顯示範圍，不重播按鍵。
+    JaLiteralUnit,
+    /// 日文 live 控制器的 unit 修正；失敗時退回 `UnitReplace`。
+    JaUnitFix,
+    /// 字面尾巴上的羅馬字音節，只換那幾個字元。
+    LiteralToken,
+}
+
+impl ApplyKind {
+    /// 這一種動作是否會先套用片段、保留組字。
+    ///
+    /// Enter 的兩段式判斷只對這幾種生效；選單、整段 run 補全與純插入仍
+    /// 維持原本的一次送出。
+    pub(crate) fn replaces_target(self) -> bool {
+        matches!(
+            self,
+            Self::Edit
+                | Self::TypedReplace
+                | Self::UnitReplace
+                | Self::JaLiteralUnit
+                | Self::JaUnitFix
+                | Self::LiteralToken
+        )
+    }
 }
 
 /// 套用候選後的游標位置。

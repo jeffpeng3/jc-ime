@@ -2548,11 +2548,6 @@ impl Session {
         };
         let learn_whole_english =
             target.rune_len == english_raw.chars().count() && !english_raw.is_empty();
-        // 日文 lane 的狀態存在 romaji／live，不在 AsciiInput；候選內容仍由
-        // 同一份 unit target 產生，套用時才由這裡改寫對應的讀音單位。
-        if target.ja {
-            return self.apply_unit_fix(action);
-        }
         let typed = self.ascii.typed().to_string();
         let (start, end) = action.typed_span.unwrap_or(target.typed);
         if start > end || end > typed.len() || !typed.is_char_boundary(start) {
