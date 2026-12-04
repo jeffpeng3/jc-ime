@@ -51,7 +51,7 @@
 | ID | 區域 | 位置 | 一句話說明 | 類別 | 狀態 | commit | 來源 |
 |---|---|---|---|---|---|---|---|
 | C-01 | jc-core/src/session | `mixed.rs:693/764/816/863/899/356`、`core.rs:441` | `tone_completes()` 只試 `mixed_reading` 與 `boundary`，`tone()` 另走 `long_run_zh_boundary` 與 `planned_boundary`；`space`／`tone` 共 5–6 條切點規則，舊 `boundary` 仍在 commit 路徑 | 必修 | 已修 | c8fbde4 | CORE 6.1-1、REST M1 |
-| C-02 | jc-core/src/session | `core.rs:1108/1316`、`mixed.rs:2524/2713` | `CandidateAction` 已帶 target 與 lane，`apply()` 又從 `live`／`literal_tail`／`in_ja_lane()` 重推一次 | 必修 | 待處理 | - | CORE 6.1-2 |
+| C-02 | jc-core/src/session | `core.rs:1108/1316`、`mixed.rs:2524/2713` | `CandidateAction` 已帶 target 與 lane，`apply()` 又從 `live`／`literal_tail`／`in_ja_lane()` 重推一次 | 必修 | 已修 | 7aa8276 | CORE 6.1-2 |
 | C-03 | jc-core/src/session | `core.rs:848/894` | `materialize_zh_lane` 與 `flush_zh_lane_for_mixed` 是同一條 lane handoff 的兩份實作 | 必修 | 進行中 | core-zh | CORE 6.1-3 |
 | C-04 | jc-core/src/session | `mod.rs:1276`、`core.rs:1767/1790` | `finish_composition`／`finalize_lane`／`commit` 各自做一次 finalize、grace 與 clear | 必修 | 進行中 | core-zh | CORE 6.1-4 |
 | C-05 | jc-core/src/session | `mod.rs`、`core.rs`、`mixed.rs`、`key_policy.rs` 等 5 個檔案 | 候選 UI 收尾散落：31×`candidate_window=false`、29×`navigating=false`、26×`keep_candidates=false`、19×`candidate_expanded=false`、39×`highlighted=0` | 必修 | 待處理 | - | CORE 6.1-5 |
