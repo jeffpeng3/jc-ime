@@ -1330,21 +1330,28 @@ impl Apply {
     }
 }
 
-/// 對 session 套用一個請求。`handle` 與 `replay_into` 都走這一條路徑，
-/// 各 op 的語意只這裡維護一份。
-fn apply(session: &mut Session, request: Request, policy: Apply) -> Response {
-    // replay 的學習抑制只包住這一個請求；先存回原值，避免 replay 巢狀或
-    // 呼叫端原本就抑制學習時被永久改寫。
+/// 依 policy 包住一次 session 操作：`learn=false` 時暫停學習，結束後還原。
+///
+/// 先存回原值，避免 replay 巢狀或呼叫端原本就抑制學習時被永久改寫。
+fn with_learning<T>(session: &mut Session, policy: Apply, f: impl FnOnce(&mut Session) -> T) -> T {
     let previous = if policy.learn {
         None
     } else {
         Some(session.set_suppress_learn(true))
     };
-    let response = apply_request(session, request, policy);
+    let value = f(session);
     if let Some(previous) = previous {
         session.set_suppress_learn(previous);
     }
-    response
+    value
+}
+
+/// 對 session 套用一個請求。`handle` 與 `replay_into` 都走這一條路徑，
+/// 各 op 的語意只這裡維護一份。
+fn apply(session: &mut Session, request: Request, policy: Apply) -> Response {
+    with_learning(session, policy, |session| {
+        apply_request(session, request, policy)
+    })
 }
 
 fn apply_request(session: &mut Session, request: Request, policy: Apply) -> Response {
@@ -1471,10 +1478,15 @@ fn apply_key(session: &mut Session, key: Key, policy: Apply) -> Response {
 }
 
 /// 快捷鍵命中：live 與 replay 都執行同一個 action，再依 policy 決定回應。
+///
+/// 這條路徑不經 `apply_request`，但同樣要遵守 `Apply::learn`；否則 replay
+/// 的快捷鍵會繞過學習抑制。
 fn apply_keymap(session: &mut Session, action: &'static str, policy: Apply) -> Response {
-    session.clear_ja_lane_grace();
-    let _ = session.command(action);
-    applied_state_with_handled(session.snapshot(), true, policy)
+    with_learning(session, policy, |session| {
+        session.clear_ja_lane_grace();
+        let _ = session.command(action);
+        applied_state_with_handled(session.snapshot(), true, policy)
+    })
 }
 
 /// 成功套用後的 State；replay 沒有外殼，改回 Ack。
@@ -1548,20 +1560,32 @@ fn request_op(request: &Request) -> String {
         .to_string()
 }
 
-/// 請求的線路長度（JSON 位元組），慢請求 log 用。只計數，不配置緩衝。
-fn request_input_len(request: &Request) -> usize {
-    struct Count(usize);
-    impl Write for Count {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0 += buf.len();
-            Ok(buf.len())
+/// 從原始訊框內容取出 serde `op` tag。只給慢請求路徑用。
+fn request_op_from_wire(wire: &[u8]) -> String {
+    let value = match serde_json::from_slice::<serde_json::Value>(wire) {
+        Ok(value) => value,
+        Err(err) => {
+            log::warn!("解析慢請求失敗，op 以 unknown 記錄：{err}");
+            return "unknown".to_string();
         }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut count = Count(0);
-    serde_json::to_writer(&mut count, request).map_or(0, |()| count.0)
+    };
+    value
+        .get("op")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("unknown")
+        .to_string()
+}
+
+/// 協定錯誤的統一收尾：寫出錯誤回應並結束連線。
+fn write_protocol_error<W: Write>(
+    output: &mut W,
+    err: ProtoError,
+    max_frame: usize,
+) -> Result<(), ServeError> {
+    log::warn!("協定錯誤，結束連線：{err}");
+    let response = Response::error(err.code(), err.to_string());
+    write_message(output, &response, max_frame)?;
+    Ok(())
 }
 
 /// 服務一條連線直到 EOF、`Shutdown`、drain 或協定錯誤。
@@ -1575,15 +1599,23 @@ pub fn serve<R: Read, W: Write>(
     // WouldBlock，已讀的前綴與 payload 進度要留在這裡，下一輪才能接續。
     let mut frames = FrameReader::new(max_frame);
     loop {
-        match frames.read_message::<_, Request>(input) {
+        // 直接讀原始 payload：一般請求只需要長度，慢請求才從同一份 bytes
+        // 解析 op。不要在每個按鍵重跑 serde_json::to_value。
+        match frames.read_payload(input) {
             Ok(None) => return Ok(()),
-            Ok(Some(request)) => {
-                let op = request_op(&request);
-                let input_len = request_input_len(&request);
+            Ok(Some(payload)) => {
+                let request = match serde_json::from_slice::<Request>(&payload) {
+                    Ok(request) => request,
+                    Err(err) => {
+                        return write_protocol_error(output, err.into(), max_frame);
+                    }
+                };
+                let input_len = payload.len();
                 let started = Instant::now();
                 let response = engine.handle(request);
                 let elapsed = started.elapsed();
                 if elapsed > SLOW_REQUEST {
+                    let op = request_op_from_wire(&payload);
                     engine.note_slow_request(&op, elapsed, input_len);
                 }
                 write_message(output, &response, max_frame)?;
@@ -1600,12 +1632,7 @@ pub fn serve<R: Read, W: Write>(
                 }
                 continue;
             }
-            Err(err) => {
-                log::warn!("協定錯誤，結束連線：{err}");
-                let response = Response::error(err.code(), err.to_string());
-                write_message(output, &response, max_frame)?;
-                return Ok(());
-            }
+            Err(err) => return write_protocol_error(output, err, max_frame),
         }
     }
 }
@@ -2931,36 +2958,37 @@ mod tests {
     #[test]
     fn apply_restore_legacy_japanese_alias_matches_new_lane() {
         let preedit = "にほん";
-        for (lane, japanese, label) in [
-            ("", Some(true), "舊 japanese=true"),
-            ("ja", None, "新 lane=ja"),
-            ("", Some(false), "舊 japanese=false"),
-            ("zh", None, "新 lane=zh"),
+        // restore 完再送同一個羅馬字鍵，讓後續按鍵依 lane 分流：
+        // ja 走「にほんあ」，zh 走「にほんㄇ」。只比 restore 當下的
+        // snapshot 看不到 lane 差異。
+        let requests_for = |lane: &str, japanese: Option<bool>| {
+            vec![
+                Request::Restore {
+                    preedit: preedit.into(),
+                    lane: lane.into(),
+                    japanese,
+                },
+                Request::Key {
+                    key: Key::char('a', false),
+                },
+            ]
+        };
+        for (lane, japanese, expected, label) in [
+            ("", Some(true), "にほんあ", "舊 japanese=true"),
+            ("ja", None, "にほんあ", "新 lane=ja"),
+            ("", Some(false), "にほんㄇ", "舊 japanese=false"),
+            ("zh", None, "にほんㄇ", "新 lane=zh"),
         ] {
-            let request = Request::Restore {
-                preedit: preedit.into(),
-                lane: lane.into(),
-                japanese,
-            };
-            let (live, _, _, _) =
-                run_live_and_replay(&format!("restore {label}"), std::slice::from_ref(&request));
-            assert_eq!(live.preedit, preedit, "{label} restore 要保留組字");
-            assert_eq!(live.committed, "", "{label} restore 不得送出");
+            let requests = requests_for(lane, japanese);
+            let (live, _, _, _) = run_live_and_replay(&format!("restore {label}"), &requests);
+            assert_eq!(live.preedit, expected, "{label} restore 後按鍵要走對 lane");
+            assert_eq!(live.committed, "", "{label} 不得送出");
         }
 
-        let legacy = Request::Restore {
-            preedit: preedit.into(),
-            lane: String::new(),
-            japanese: Some(true),
-        };
-        let lane = Request::Restore {
-            preedit: preedit.into(),
-            lane: "ja".into(),
-            japanese: None,
-        };
-        let (legacy_view, _, _, _) =
-            run_live_and_replay("舊 japanese", std::slice::from_ref(&legacy));
-        let (lane_view, _, _, _) = run_live_and_replay("新 lane", std::slice::from_ref(&lane));
+        let legacy = requests_for("", Some(true));
+        let lane = requests_for("ja", None);
+        let (legacy_view, _, _, _) = run_live_and_replay("舊 japanese", &legacy);
+        let (lane_view, _, _, _) = run_live_and_replay("新 lane", &lane);
         assert_eq!(
             legacy_view, lane_view,
             "japanese=true 與 lane=ja 必須得到同一個 session 狀態"
@@ -2989,6 +3017,33 @@ mod tests {
             replies.last(),
             Some(&Response::Committed { text: "我".into() })
         );
+    }
+
+    /// keymap 命中的 replay 也必須走 `Apply::learn=false`，不能繞過學習抑制。
+    #[test]
+    fn replaying_keymap_action_suppresses_learning() {
+        let engine = engine_with_settings(None);
+        let mut source = engine.accept().into_engine();
+        hello(&mut source);
+        let chord = Request::Key {
+            key: Key::char(';', false).with_ctrl().with_alt(),
+        };
+        let response = source.handle(chord);
+        assert_eq!(handled(&response), Some(true));
+        let from = source.session_ids()[0];
+        assert!(source.local.sessions[&from].menu_tab().is_some());
+
+        let mut target = engine.accept().into_engine();
+        hello(&mut target);
+        let to = target.session_ids()[0];
+        let baseline = target.local.sessions[&to].personal().clone();
+        let before_events = target.local.sessions[&to].learn_events();
+        target.replay_into(from, to);
+
+        let replayed = &target.local.sessions[&to];
+        assert_eq!(replayed.learn_events(), before_events);
+        assert_eq!(replayed.personal(), &baseline);
+        assert!(replayed.menu_tab().is_some(), "replay 也要開同一個選單");
     }
 
     #[test]
@@ -3081,6 +3136,12 @@ mod tests {
                 "wire tag 不得改變：{request:?}"
             );
             assert_eq!(request_op(&request), expected, "{request:?}");
+            let wire = serde_json::to_vec(&request).expect("請求要能序列化");
+            assert_eq!(
+                request_op_from_wire(&wire),
+                expected,
+                "慢請求路徑的 op 也要相同：{request:?}"
+            );
         }
     }
 
