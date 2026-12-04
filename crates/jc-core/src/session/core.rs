@@ -2569,7 +2569,7 @@ impl Session {
         self.base.clear();
         // 釘住的字面快取不能活過一次清空，否則 commit 之後 `京` 會被
         // 快照復活成新的組字。
-        self.unit_override = None;
+        self.clear_unit_override();
         self.pending.clear();
         self.last_hypotheses.clear();
         self.last_ja_results.clear();
@@ -2688,7 +2688,7 @@ impl Session {
 
     /// 釘住的顯示字面與它覆蓋的按鍵。
     fn pinned_display_and_keys(&self) -> Option<(String, String)> {
-        let (units, _) = self.unit_override.as_ref()?;
+        let (units, _) = self.applied_unit_override()?;
         if !units
             .iter()
             .any(|unit| unit.owner == crate::composition::Owner::User)
@@ -2822,7 +2822,7 @@ impl Session {
         // 否則重建會把游標指向不存在的注音區塊。
         if !self.in_zh_lane() {
             self.pending_cursor = None;
-            self.unit_pin = None;
+            self.clear_pending_unit_override();
         }
         if !self.candidate_window {
             self.mixed_target = None;
@@ -3052,7 +3052,7 @@ impl Session {
     /// key 只收會改變解碼結果的讀音與鎖定；字面、編輯、補全與未完成注音
     /// 的位置先排除，和 `fuzzy_cache` 一樣用輸入本身判斷失效。
     fn zh_window_key(&mut self) -> Option<ZhWindowKey> {
-        if self.edit.is_some() || self.unit_pin.is_some() {
+        if self.edit.is_some() || self.pending_unit_override().is_some() {
             return None;
         }
         // 字面與補全不屬於已釘住的注音片段，留給完整重建處理。
@@ -3142,7 +3142,7 @@ impl Session {
         }
         let syllables = self.syllables.to_vec();
         if syllables.is_empty() {
-            self.unit_pin = None;
+            self.clear_pending_unit_override();
             self.zh_window = None;
             self.sync_composition_zh(&[], &[]);
             return;
@@ -3350,7 +3350,7 @@ impl Session {
         self.segments = Self::segments_of(&display_segments, Lang::Zh, Script::Bopomofo);
         // 刪除一個 unit 後，其餘 unit 的字面與 keys 不變；只有按鍵流仍
         // 完全相同時才套用，下一次真正改讀音就自然失效。
-        if let Some((pin_units, pin_spans)) = self.unit_pin.take() {
+        if let Some((pin_units, pin_spans)) = self.take_pending_unit_override() {
             let pin_keys: String = pin_units.iter().map(|unit| unit.keys.as_str()).collect();
             let keys = self.zh_keys_for_range(0, self.syllables.len());
             if !pin_keys.is_empty() && pin_keys == keys {
@@ -3361,7 +3361,7 @@ impl Session {
                     0,
                     self.syllables.len(),
                 )];
-                self.unit_override = Some((pin_units, pin_spans));
+                self.unit_override = Some(units::UnitOverride::Applied((pin_units, pin_spans)));
             }
         }
         // 字面插在音節格 `literal_anchor`。用片段路徑把音節格換成

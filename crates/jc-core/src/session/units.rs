@@ -73,7 +73,44 @@ impl DisplayUnit {
 }
 
 /// 固定下來的 provenance：units 與平行的按鍵範圍。
-pub(super) type UnitSnapshot = (Vec<DisplayUnit>, Vec<(usize, usize)>);
+pub(crate) type UnitSnapshot = (Vec<DisplayUnit>, Vec<(usize, usize)>);
+
+/// 注音候選套用的階段狀態。
+///
+/// 兩個階段共用同一個欄位，同一時間只有一份「套用中」的真相：
+///
+/// - [`Self::Pending`]：候選剛選完、還沒寫進顯示的待套用快照。只活一次
+///   `rebuild`；重建時按鍵流仍相同才套用，否則丟掉、維持原本畫面。
+/// - [`Self::Applied`]：已寫進顯示的字面，供 provenance 與重建當快取。
+///
+/// `Pending` 帶著先前的已套用快照，是因為兩者的失效點不同：待套用快照沒
+/// 命中時，原本的已套用快照要原樣留著，不能因為一次未命中的套用而消失。
+#[derive(Debug, Clone)]
+pub(crate) enum UnitOverride {
+    Pending {
+        pin: UnitSnapshot,
+        applied: Option<UnitSnapshot>,
+    },
+    Applied(UnitSnapshot),
+}
+
+impl UnitOverride {
+    /// 目前的已套用快照；待套用階段回傳它帶著的舊快照。
+    fn applied(&self) -> Option<&UnitSnapshot> {
+        match self {
+            Self::Applied(snapshot) => Some(snapshot),
+            Self::Pending { applied, .. } => applied.as_ref(),
+        }
+    }
+
+    /// 待套用快照；只在 `Pending` 階段有值。
+    fn pending(&self) -> Option<&UnitSnapshot> {
+        match self {
+            Self::Pending { pin, .. } => Some(pin),
+            Self::Applied(_) => None,
+        }
+    }
+}
 
 /// 建立 unit 時暫存的顯示位置與按鍵範圍。
 struct Built {
@@ -86,7 +123,7 @@ struct Built {
 impl Session {
     /// 重新計算顯示字元 provenance。
     pub(super) fn sync_units(&mut self) {
-        if let Some((units, spans)) = self.unit_override.clone() {
+        if let Some((units, spans)) = self.applied_unit_override().cloned() {
             let joined: String = units.iter().map(|unit| unit.surface.as_str()).collect();
             if joined == self.composed_text() {
                 self.units = units;
@@ -97,7 +134,7 @@ impl Session {
             // 也要保留，讓下一次 rebuild 用 units + tail 推導。live 開著時
             // 仍照舊清掉，交給控制器重解，片段分類才不會變。
             if self.live.is_some() {
-                self.unit_override = None;
+                self.clear_applied_unit_override();
             }
         }
         let (units, spans) = self.compute_units();
@@ -112,7 +149,10 @@ impl Session {
         if refresh {
             // 尾巴沒有未完成按鍵時，快照直接跟到最新 units。下一次重建
             // 才能用完整字面（`わたしか`）而不是只蓋回舊前綴（`わたし`）。
-            self.unit_override = Some((self.units.clone(), self.unit_spans.clone()));
+            self.unit_override = Some(UnitOverride::Applied((
+                self.units.clone(),
+                self.unit_spans.clone(),
+            )));
         }
         #[cfg(test)]
         {
@@ -208,7 +248,7 @@ impl Session {
 
     pub(super) fn compute_units(&self) -> (Vec<DisplayUnit>, Vec<(usize, usize)>) {
         let text = self.composed_text();
-        if let Some((units, spans)) = &self.unit_override {
+        if let Some((units, spans)) = self.applied_unit_override() {
             let joined: String = units.iter().map(|unit| unit.surface.as_str()).collect();
             if joined == text {
                 return (units.clone(), spans.clone());
@@ -560,7 +600,80 @@ impl Session {
 
     fn set_unit_override(&mut self, units: Vec<DisplayUnit>, spans: Vec<(usize, usize)>) {
         self.adopt_ja_override_units(&units);
-        self.unit_override = Some((units, spans));
+        self.unit_override = Some(UnitOverride::Applied((units, spans)));
+    }
+
+    /// 目前的已套用顯示快照。
+    pub(super) fn applied_unit_override(&self) -> Option<&UnitSnapshot> {
+        self.unit_override.as_ref().and_then(UnitOverride::applied)
+    }
+
+    /// 目前的待套用顯示快照。
+    pub(super) fn pending_unit_override(&self) -> Option<&UnitSnapshot> {
+        self.unit_override.as_ref().and_then(UnitOverride::pending)
+    }
+
+    /// 記下待套用快照；先前的已套用快照一起帶著，未命中時原樣還原。
+    pub(super) fn set_pending_unit_override(
+        &mut self,
+        units: Vec<DisplayUnit>,
+        spans: Vec<(usize, usize)>,
+    ) {
+        let applied = self.unit_override.take().and_then(|state| match state {
+            UnitOverride::Applied(snapshot) => Some(snapshot),
+            UnitOverride::Pending { applied, .. } => applied,
+        });
+        self.unit_override = Some(UnitOverride::Pending {
+            pin: (units, spans),
+            applied,
+        });
+    }
+
+    /// 取走待套用快照；先前的已套用快照先還原，等呼叫端決定是否覆蓋。
+    pub(super) fn take_pending_unit_override(&mut self) -> Option<UnitSnapshot> {
+        match self.unit_override.take() {
+            Some(UnitOverride::Pending { pin, applied }) => {
+                self.unit_override = applied.map(UnitOverride::Applied);
+                Some(pin)
+            }
+            Some(state @ UnitOverride::Applied(_)) => {
+                self.unit_override = Some(state);
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// 清除待套用與已套用快照；reset／commit 這種整段結束時用。
+    pub(super) fn clear_unit_override(&mut self) {
+        self.unit_override = None;
+    }
+
+    /// 只丟掉已套用快照，待套用快照保留。
+    ///
+    /// 舊 `unit_override = None` 的語意：候選套用後失效只影響已寫進顯示的
+    /// 字面，不能順手丟掉還沒套用的快照。
+    pub(super) fn clear_applied_unit_override(&mut self) {
+        match self.unit_override.take() {
+            Some(UnitOverride::Pending { pin, .. }) => {
+                self.unit_override = Some(UnitOverride::Pending { pin, applied: None });
+            }
+            Some(UnitOverride::Applied(_)) | None => {}
+        }
+    }
+
+    /// 只丟掉待套用快照，已套用快照還原。
+    ///
+    /// 舊 `unit_pin = None` 的語意：離開注音 lane 或音節清空時，待套用快照
+    /// 不能再套用，但已寫進顯示的選字要留著。
+    pub(super) fn clear_pending_unit_override(&mut self) {
+        match self.unit_override.take() {
+            Some(UnitOverride::Pending { applied, .. }) => {
+                self.unit_override = applied.map(UnitOverride::Applied);
+            }
+            Some(state @ UnitOverride::Applied(_)) => self.unit_override = Some(state),
+            None => {}
+        }
     }
 
     /// 刪一個只剩顯示 provenance 的字面 unit（`わtaし` 的 t／a）。
@@ -595,7 +708,7 @@ impl Session {
         // 重建（游標移動、下一次按鍵）才不會拿舊讀音（わたし）重新轉換。
         self.literal_tail = next;
         self.base.clear();
-        self.unit_override = None;
+        self.clear_applied_unit_override();
         self.ja_run = false;
         self.ja_run_keys.clear();
         self.romaji.reset();

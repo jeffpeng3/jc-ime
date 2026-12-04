@@ -579,7 +579,10 @@ impl Session {
         self.cursor_rune = cursor_rune;
         self.units = model.units.iter().map(Unit::to_display).collect();
         self.unit_spans = super::units::key_spans(&self.units);
-        self.unit_override = Some((self.units.clone(), self.unit_spans.clone()));
+        self.unit_override = Some(super::units::UnitOverride::Applied((
+            self.units.clone(),
+            self.unit_spans.clone(),
+        )));
         self.segments = ja_segments(&model);
         self.ja_run_keys = self.romaji.raw_keys();
         self.ja_units = model;

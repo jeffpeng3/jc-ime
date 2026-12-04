@@ -405,7 +405,7 @@ impl Session {
                         }
                     }
                     let spans = super::units::key_spans(&desired);
-                    self.unit_pin = Some((desired, spans));
+                    self.set_pending_unit_override(desired, spans);
                     self.rebuild();
                     return true;
                 }
@@ -523,7 +523,7 @@ impl Session {
                 .collect();
             if self.remove_syllable(syllable) {
                 let spans = super::units::key_spans(&desired);
-                self.unit_pin = Some((desired, spans));
+                self.set_pending_unit_override(desired, spans);
                 return true;
             }
         }

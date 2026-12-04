@@ -299,8 +299,8 @@ sequenceDiagram
 4. Enter 第一次只套用高亮候選，第二次才 `finalize_lane`。選單是例外，套用即送出。
 5. 未完成注音的游標可以停在符號之間；`pending_cursor` 記住區塊內位移，新符號
    插在游標位置，Backspace 刪左邊的 unit，不再把整段凍結成原始按鍵。
-6. 刪除一個 unit 後 `unit_pin` 保留其餘 unit；`徵召` 選了第一個 unit 後，第二個
-   unit 仍可改選 `兆`。`Composition` rematch 先依 `User` 標記切片段。
+6. 刪除一個 unit 後待套用快照（`UnitOverride::Pending`）保留其餘 unit；`徵召`
+   選了第一個 unit 後，第二個 unit 仍可改選 `兆`。`Composition` rematch 先依 `User` 標記切片段。
 7. `-` 是 ㄦ 的注音鍵：`-6`→而、`-3`→爾、`-4`→二、單獨 `-` 加空白→兒，
    不走標點字面。
 

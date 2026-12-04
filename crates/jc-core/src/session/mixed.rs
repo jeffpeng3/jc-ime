@@ -2726,7 +2726,7 @@ impl Session {
         };
         let target = &target;
         // 注音的已完成音節：只換游標所在的那一個音節，範圍不跨詞。
-        // 其餘 unit 用 `unit_pin` 固定，詞外的 surface／keys 不會被整句
+        // 其餘 unit 用待套用快照固定，詞外的 surface／keys 不會被整句
         // 重播成 raw 或換語言（R19）。
         if self.in_zh_lane()
             && !target.zhuyin
@@ -2784,7 +2784,7 @@ impl Session {
                         );
                     }
                     let spans = super::units::key_spans(&desired);
-                    self.unit_pin = Some((desired, spans));
+                    self.set_pending_unit_override(desired, spans);
                     self.rebuild();
                     let cursor = target.rune_start + action.insert.chars().count();
                     self.pending_choice_cursor = Some(cursor);
@@ -3065,7 +3065,7 @@ impl Session {
         self.highlighted = 0;
         // 不要留下 User 快照：F7 的 `clear_user_fix_for_script()` 會先
         // 重建一次，live 片段反而轉不動。
-        self.unit_override = None;
+        self.clear_applied_unit_override();
         self.sync_units();
         // 候選只換目標片段；finish_choice 的重建不能再讓 live 舊 draft
         // 把選定的片假名蓋回平假名。
@@ -6107,7 +6107,7 @@ mod tests {
         let units = s.units().to_vec();
         let spans = s.unit_spans.clone();
         s.ja_run = false;
-        s.unit_override = Some((units, spans));
+        s.unit_override = Some(crate::session::units::UnitOverride::Applied((units, spans)));
 
         let snap = s.press(Key::new(KeyCode::Down, None, false));
         let mixed: Vec<String> = snap

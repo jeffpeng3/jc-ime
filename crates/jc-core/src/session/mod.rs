@@ -524,17 +524,11 @@ pub struct Session {
     /// 顯示 units 是推導結果，游標是 unit 索引而不是顯示 rune。中間插入
     /// 就是 `cursor != units.len()`，不記錄游標是怎麼來的。
     pub(super) ja_units: composition_model::Composition,
-    /// 重建用的 units 快照（純快取）：串接字面等於目前畫面時直接沿用。
+    /// 注音候選套用的階段快照（待套用／已套用）。
     ///
     /// 不是第二份真相：keys 仍由各 lane 的按鍵流決定，畫面一變就丟掉重算。
     /// 選字、刪除與關閉 live 快取後用它保留已完成 unit，避免從讀音重解。
-    pub(super) unit_override: Option<units::UnitSnapshot>,
-    /// 注音候選套用後保留其餘 unit 的一次性快照。
-    ///
-    /// 只服務注音 lane 的單一音節替換（`unit_target_syllable_window`）；
-    /// 日文改用 [`Session::unit_override`] 與 `Owner::User`。留著是因為注音
-    /// 候選路徑還會消費一次，不是多餘狀態。
-    pub(super) unit_pin: Option<units::UnitSnapshot>,
+    pub(super) unit_override: Option<units::UnitOverride>,
     /// 候選窗是否已展開成四欄；第一次按 → 展開，Esc 或重新開窗時重設。
     pub(super) candidate_expanded: bool,
     /// 這一次開啟的候選窗要作用在哪裡；`None` 時沿用舊的片段／音節路徑。
@@ -803,7 +797,6 @@ impl Session {
             unit_spans: Vec::new(),
             ja_units: composition_model::Composition::new(),
             unit_override: None,
-            unit_pin: None,
             candidate_expanded: false,
             mixed_target: None,
             mixed_choices: Vec::new(),
@@ -1488,7 +1481,7 @@ impl Session {
                 .as_mut()
                 .is_some_and(|live| live.unconvert(span).is_some());
             if changed {
-                self.unit_override = None;
+                self.clear_applied_unit_override();
                 self.capture_ja_users();
                 self.refresh_ja_live();
                 let end = self
@@ -1509,13 +1502,13 @@ impl Session {
     /// 讓 `segments()` 與 live 片段同步，否則固定 unit 會讓一次轉換只清掉
     /// 固定、第二次才真的變字形。
     fn clear_user_fix_for_script(&mut self) {
-        let has_user = self.unit_override.as_ref().is_some_and(|(units, _)| {
+        let has_user = self.applied_unit_override().is_some_and(|(units, _)| {
             units
                 .iter()
                 .any(|unit| unit.owner == crate::composition::Owner::User)
         });
         if has_user {
-            self.unit_override = None;
+            self.clear_applied_unit_override();
             self.rebuild();
         }
     }

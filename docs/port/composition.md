@@ -83,8 +83,8 @@ unit，所以一次只刪一個符號。
 `pending_cursor` 記住區塊內位移；新符號依正規順序插在游標位置，Backspace 刪
 游標左邊的 unit。離開注音 lane 時才清掉這個位移。
 
-刪除一個 unit 後，`unit_pin` 在按鍵流未變時保留其餘 unit 的字面與 keys，重建
-不會把已顯示的 `召` 重新解碼成 `照`。`Composition` rematch 也會先依 `User`
+刪除一個 unit 後，待套用快照（`UnitOverride::Pending`）在按鍵流未變時保留
+其餘 unit 的字面與 keys，重建不會把已顯示的 `召` 重新解碼成 `照`。`Composition` rematch 也會先依 `User`
 標記切開片段，所以 `徵召` 選了第一個 unit 後，第二個 unit 再選 `兆` 仍會保留；
 數字鍵套用同一條路徑。
 
