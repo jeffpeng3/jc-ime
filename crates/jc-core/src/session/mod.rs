@@ -950,6 +950,11 @@ impl Session {
         std::mem::replace(&mut self.suppress_learn, suppress)
     }
 
+    /// 目前是否暫停學習；診斷與 replay 抑制測試用。
+    pub fn suppress_learn(&self) -> bool {
+        self.suppress_learn
+    }
+
     /// 這個 session 累積的學習事件數；診斷與重播測試用。
     pub fn learn_events(&self) -> usize {
         self.learn_events

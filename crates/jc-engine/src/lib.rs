@@ -3019,7 +3019,32 @@ mod tests {
         );
     }
 
-    /// keymap 命中的 replay 也必須走 `Apply::learn=false`，不能繞過學習抑制。
+    /// `with_learning` 本身要開啟抑制，並在離開時還原。
+    #[test]
+    fn with_learning_suppresses_and_restores() {
+        let factory = replay_session_factory();
+        let mut session = factory();
+
+        let suppressed_during =
+            with_learning(&mut session, Apply::replay(), |s| s.suppress_learn());
+        assert!(suppressed_during, "replay 執行期間要暫停學習");
+        assert!(!session.suppress_learn(), "with_learning 結束後要還原");
+
+        let suppressed_during = with_learning(&mut session, Apply::live(), |s| s.suppress_learn());
+        assert!(!suppressed_during, "live 不得暫停學習");
+
+        // 呼叫端原本已抑制時，結束後要維持原本的 true，不能改成 false。
+        session.set_suppress_learn(true);
+        with_learning(&mut session, Apply::replay(), |_| {});
+        assert!(session.suppress_learn(), "巢狀 replay 要還原成原本的 true");
+    }
+
+    /// keymap 命中的 replay 也要走 `Apply::learn=false`。
+    ///
+    /// 目前 keymap action 只有 `symbol_menu`／`emoji_palette`，兩者都不寫
+    /// personal，所以這條只驗「選單在 replay 會開」與學習統計不變；沒有
+    /// 端到端證明 keymap 分支會擋 personal。未來新增會學習的 keymap action
+    /// 時，要在這裡補 personal 斷言（或另加對應的端到端測試）。
     #[test]
     fn replaying_keymap_action_suppresses_learning() {
         let engine = engine_with_settings(None);
