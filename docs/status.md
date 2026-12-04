@@ -1,6 +1,6 @@
 # 目前狀態
 
-最後更新：2026-11-30（對應版本 `0.1.38`）
+最後更新：2026-12-04（對應版本 `0.1.43`）
 
 這一頁只放現況與可查證的事實；版本細節見 [`CHANGELOG.md`](CHANGELOG.md)，模型與
 資料見 [`models.md`](models.md) 與 [`port/data.md`](port/data.md)。
@@ -9,7 +9,7 @@
 
 | 項目 | 現況 |
 |---|---|
-| 版本 | `0.1.38`（`Cargo.toml` 的 `[workspace.package] version`） |
+| 版本 | `0.1.43`（`Cargo.toml` 的 `[workspace.package] version`） |
 | Rust | 1.100.0（`rust-toolchain.toml`） |
 | workspace | 20 個成員，含 `jc-core`、`jc-engine`、`jc-tsf`、`jc-settings-ui`、`jc-cli` |
 | 協定 | `PROTOCOL_VERSION = 3`（v3 凍結） |
@@ -31,6 +31,7 @@
 
 ## 未完成
 
+- Linux／macOS adapter：`jc-transport` 已支援 Unix domain socket；Fcitx5／IBus／macOS adapter 尚未實作，未來用 `jc-fcitx5`／`jc-ibus`／`jc-macos`。
 - 實機驗證：Windows 安裝、升級、反安裝、UWP／Office 相容性與日常使用。
 - 簽章：目前產出未簽章 `setup.exe`；SmartScreen 與企業白名單會擋。
 - 右文脈：Jinen prompt 只送左文脈，`max_context_chars.right` 目前沒有效果。

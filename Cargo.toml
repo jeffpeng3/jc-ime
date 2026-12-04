@@ -11,8 +11,6 @@ members = [
     "crates/jc-engine",
     "crates/jc-engine-launcher",
     "crates/jc-transport",
-    "crates/jc-linux",
-    "crates/jc-mac",
     "crates/jc-cli",
     "crates/jc-jadic",
     "crates/jc-englishpack",

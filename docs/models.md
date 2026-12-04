@@ -48,7 +48,10 @@ manifest 沒有對應項目時才退回寫死的候選路徑。
 ```text
 jc-core / jc-cli / jc-engine
         │
-        └── jc-model ── candle-core（CPU，Rayon）── safetensors／GGUF
+        ├── jc-ja（日文 reranker、Jinen）
+        ├── jc-zh（注音選字）
+        └── jc-infer（共用 GGUF／量化 primitive）
+                 └── candle-core（CPU，Rayon）── safetensors／GGUF
 ```
 
 - `models/<角色>/model.safetensors` 走 fp32。
@@ -135,7 +138,7 @@ revision 的官方重量化檔，本專案沒有自行重新量化。用途是�
 `models/zh-select`，因此舊資料根目錄也能載入隨安裝包安裝的 GGUF。
 
 `zh-punct` 與 `ja-punct` 已於 2026-11-20 從程式移除，2026-11-21 也從集合
-manifest 移除。`crates/jc-model/src/role.rs` 把兩者列為已知舊角色，
+manifest 移除。`crates/jc-core/src/model_set.rs` 把兩者列為已知舊角色，
 `ModelSet::load` 遇到時直接跳過且不印警告；其他不認得角色仍照舊警告。
 舊資料目錄可用 `scripts/clean-model-set-manifest.sh` 清除兩鍵，
 `scripts/prepare-zh-select.sh` 重新產生集合 manifest 時也會一併移除。

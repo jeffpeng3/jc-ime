@@ -25,8 +25,8 @@ TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式
 | 引擎行程 | stdio、Unix domain socket、Windows named pipe；`--supervise` 提供單一實例與崩潰重啟 |
 | Windows TSF | x64 `setup.exe` 安裝「jc 注音」：組字、候選窗、滑鼠點選、虛線底線、`Win+Space` |
 | 設定程式 | `jc-settings-ui`（GPUI Kit）讀寫 `settings.json`，引擎每秒 stat 熱重載 |
-| client crate | `jc-transport` 可連 named pipe；`jc-linux`／`jc-mac` 是佔位，回 `Unsupported` |
-| 平台 wrapper | Windows TSF 完成（x64）；Fcitx5、macOS 尚未實作 |
+| client crate | `jc-transport` 已支援 Windows named pipe 與 Unix domain socket |
+| 平台 wrapper | Windows TSF 完成（x64）；Linux／macOS adapter 尚未實作，未來用 `jc-fcitx5`／`jc-ibus`／`jc-macos` |
 
 
 ## Crate
@@ -35,10 +35,13 @@ TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式
 |---|---|
 | `jc-core` | 鍵序列、注音音節與鍵盤、候選詞格與解碼、注音解碼、日文輸入與解碼、Mixed 路由、session、神經 runtime、輸出 |
 | `jc-data` | 日文 `0CJADIC` pack v1／v2 與注音 `lexicon.bin`／`lm.bin` 的零拷貝讀取、manifest 驗證 |
-| `jc-model` | 推論接線：manifest、tokenizer、candle reranker、注音選字（Q8_0）與 Jinen |
+| `jc-infer` | 共用推論 primitive：錯誤型別、量化矩陣乘法、GGUF／safetensors 載入與張量 helper |
+| `jc-ja` | 日文模型：reranker、Jinen、SentencePiece tokenizer 與模型 manifest |
+| `jc-zh` | 中文注音選字模型（Q8_0）的 forward 與權重載入 |
 | `jc-proto` | 引擎與 wrapper 的 v3 訊框、請求／回應、版本握手、候選明細 |
 | `jc-platform` | 平台抽象：`InputHost`、`HostEvent`、`Clock`、`Scheduler` |
 | `jc-engine` | 引擎行程，載入資料、模型與 `settings.json`，處理協定並把按鍵交給 `jc-core::Session`；`--supervise` 常駐 |
+| `jc-engine-launcher` | 登入自動啟動的無視窗啟動器，轉交命令列給 `jc-engine.exe` |
 | `jc-eval` | 題庫讀取、top-1／top-5／邊界／延遲指標、`Report` 與 gate |
 | `jc-testdata` | 測試資料定位（`JC_TESTDATA`、`require_data!`） |
 | `jc-cli` | 開發工具：`eval`、`convert`、`bench`、`tokenize ja`、`data`，另有 `ja-eval` |
@@ -48,9 +51,8 @@ TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式
 | `jc-settings-ui` | GPUI Kit 設定程式，讀寫 `settings.json` |
 | `jc-transport` | wrapper 端 client：named pipe 傳輸、握手、逾時與重連、pipe 名稱解析 |
 | `jc-tsf` | Windows TSF 文字服務（x64 cdylib）：組字、候選窗、顯示屬性與按鍵 |
+| `jc-tsf-register` | 共用的 COM／TSF 註冊常式 |
 | `jc-tsf-smoke` | 免管理員的 TSF 註冊與載入冒煙測試 |
-| `jc-linux` | 佔位，之後接 Unix socket client；目前回 `Unsupported` |
-| `jc-mac` | 佔位，之後接 Unix socket／launchd；目前回 `Unsupported` |
 
 ## 建置
 

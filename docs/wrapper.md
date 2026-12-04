@@ -26,7 +26,7 @@
 | `Ready.max_frame` | **未實作**，握手沒有通告上限 | `crates/jc-proto/src/lib.rs` 的 `Response::Ready` |
 | `Ready.features` | **部分**：`health` 的 `capabilities` 有旗標，`Ready` 沒有 | `crates/jc-engine/src/lib.rs` 的 `HealthInfo` |
 | `undo_learning`／`forget_word` | 核心有方法，協定沒有請求，**未實作** | `crates/jc-core/src/session/mod.rs`；`jc-proto` 無對應 `Request` |
-| client crate | `jc-transport` 已實作；`jc-linux`／`jc-mac` 是佔位 | `crates/jc-transport`、`crates/jc-linux`、`crates/jc-mac` |
+| client crate | `jc-transport` 已實作；Linux／macOS adapter 尚未實作 | `crates/jc-transport` |
 | 神經模型（注音選字） | 已接線，資料與模型存在時啟動即安裝 | `crates/jc-core/src/zh/select.rs` |
 | 神經模型（日文轉換） | 已接線，Jinen small 預設開啟，逾時回退統計 | `crates/jc-core/src/session/neural.rs` |
 | 神經模型（日文重排） | 程式在，但預設關閉，不建議使用 | `loader.rs` 的 `ja_rerank` |
@@ -839,8 +839,8 @@ stdout。
 ## 10. client crate
 
 `jc-transport` 是跨平台的 local socket client：Windows 走 named pipe，Unix 走
-unix domain socket。`jc-linux` 與 `jc-mac` 是佔位。三個 crate 都只依賴
-`jc-proto`，訊框與版本常數沿用同一份實作。
+unix domain socket。它只依賴 `jc-proto`，訊框與版本常數沿用同一份實作。
+Linux／macOS adapter 尚未實作，未來分別用 `jc-fcitx5`、`jc-ibus`、`jc-macos`。
 
 ### 10.1 介面
 
@@ -895,12 +895,10 @@ if let Response::State(state) = response {
 | crate | 狀態 | 傳輸 |
 |---|---|---|
 | `jc-transport` | 實作完成 | Windows named pipe、Unix domain socket（`LocalSocket`） |
-| `jc-linux` | 佔位 | `connect`／`connect_with_retry`／`handshake` 回 `Unsupported` |
-| `jc-mac` | 佔位 | 同上 |
 
 `jc-transport` 的 `LocalSocket` 用 `interprocess`：Windows 是 named pipe，Unix 是
-unix domain socket。`jc-linux`／`jc-mac` 的佔位 crate 沒有 `todo!()`，所有入口
-都回明確的 `Unsupported`。
+unix domain socket。Linux／macOS adapter 尚未實作；未來用 `jc-fcitx5`／
+`jc-ibus`／`jc-macos`，不建 `jc-linux`／`jc-mac` 空殼。
 
 ## 11. 已知限制
 
@@ -1008,7 +1006,7 @@ unix domain socket。`jc-linux`／`jc-mac` 的佔位 crate 沒有 `todo!()`，�
 | 快照欄位 | `crates/jc-core/src/output/mod.rs` |
 | 注音選字模型與逾時 | `crates/jc-core/src/zh/select.rs` |
 | Jinen 神經轉換與驗證 | `crates/jc-core/src/session/neural.rs` |
-| wrapper client（Windows） | `crates/jc-transport/src/lib.rs`、`pipe.rs`、`worker.rs` |
+| wrapper client（跨平台） | `crates/jc-transport/src/lib.rs`、`pipe_name.rs`、`transport.rs`、`worker.rs` |
 | stdio 整合測試 | `crates/jc-engine/tests/stdio.rs` |
 | socket 整合測試 | `crates/jc-engine/tests/socket.rs` |
 | 未來的行程內契約 | `crates/jc-platform/src/host.rs`，引擎尚未依賴它 |

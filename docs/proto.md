@@ -318,8 +318,8 @@ UTF-16 位移的外殼請自己從 `cursor_rune` 換算，不要假設 `cursor` 
    `caps_lock` 回 `unsupported`。
 7. 一條連線內的請求序列處理；多條連線已可並行，但組字狀態按 session 隔離，
    跨應用程式共用時仍要由 wrapper 決定焦點切換的行為。
-8. 沒有 client crate 給 Linux／macOS：`jc-transport` 可用，`jc-linux`／`jc-mac`
-   仍是佔位。
+8. 沒有 Linux／macOS adapter crate：`jc-transport` 已支援 Unix domain socket；
+   adapter 尚未實作，未來用 `jc-fcitx5`／`jc-ibus`／`jc-macos`。
 
 ### 尚未提供
 

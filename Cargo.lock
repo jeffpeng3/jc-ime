@@ -4417,22 +4417,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jc-linux"
-version = "0.1.43"
-dependencies = [
- "jc-proto",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jc-mac"
-version = "0.1.43"
-dependencies = [
- "jc-proto",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "jc-platform"
 version = "0.1.43"
 dependencies = [
