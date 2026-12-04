@@ -245,8 +245,9 @@ fn composing_in_a() -> Option<ComposingInA> {
         let mut st = service.state.borrow_mut();
         st.session = super::support::session();
         assert_eq!(st.session.key("s").text(), "ㄋ");
-        st.composing = true;
+        st.set_composing_for_test(true);
         st.composition = Some(composition);
+        st.composition_applied = true;
         st.callback = window;
     }
     Some((service, doc_a, edits_a, doc_b, edits_b))
@@ -263,7 +264,7 @@ fn focus_to_null_then_another_document_commits_to_the_composing_document() {
     let sink: ITfThreadMgrEventSink = service.to_interface();
     unsafe { sink.OnSetFocus(None::<&ITfDocumentMgr>, &doc_a) }.unwrap();
     assert_eq!(edits_a.get(), 0, "焦點移到 NULL 先不送出（Excel 的交接）");
-    assert!(service.state.borrow().composing);
+    assert!(service.state.borrow().composing());
     unsafe { sink.OnSetFocus(&doc_b, None::<&ITfDocumentMgr>) }.unwrap();
     assert!(edits_a.get() > 0, "組字要送到 A"); // 同步編輯被拒時另以非同步再要求一次，次數不一定是 1
     assert_eq!(edits_b.get(), 0, "不送到 B");
@@ -281,7 +282,7 @@ fn focus_handed_to_the_composing_document_keeps_composing() {
     unsafe { sink.OnSetFocus(None::<&ITfDocumentMgr>, &doc_a) }.unwrap();
     unsafe { sink.OnSetFocus(&doc_a, None::<&ITfDocumentMgr>) }.unwrap();
     assert_eq!(edits_a.get(), 0);
-    assert!(service.state.borrow().composing);
+    assert!(service.state.borrow().composing());
     service.state.borrow_mut().callback = None;
 }
 
@@ -306,7 +307,9 @@ fn switching_documents_directly_commits_to_the_previous() {
 fn move_composition(service: &ComObject<TextService>, ctx: ITfContext) {
     let range: ITfRange = ComObject::new(Range { ctx }).into_interface();
     let composition: ITfComposition = ComObject::new(Comp { range }).into_interface();
-    service.state.borrow_mut().composition = Some(composition);
+    let mut st = service.state.borrow_mut();
+    st.composition = Some(composition);
+    st.composition_applied = true;
 }
 
 #[test]
@@ -363,7 +366,9 @@ impl ITfComposition_Impl for DeadComp_Impl {
 
 fn break_composition(service: &ComObject<TextService>) {
     let composition: ITfComposition = ComObject::new(DeadComp).into_interface();
-    service.state.borrow_mut().composition = Some(composition);
+    let mut st = service.state.borrow_mut();
+    st.composition = Some(composition);
+    st.composition_applied = true;
 }
 
 #[test]
@@ -416,8 +421,7 @@ fn focus_loss_commits_and_clears_eaten_candidates_and_menu() {
     };
     {
         let mut st = service.state.borrow_mut();
-        st.navigating = true;
-        st.menu_open = true;
+        st.set_navigation_for_test(true, true);
         st.eaten.insert(0x41);
         st.selection = None;
         st.focused_doc = Some(doc_b.clone());
@@ -426,10 +430,10 @@ fn focus_loss_commits_and_clears_eaten_candidates_and_menu() {
     assert_eq!(committed.as_deref(), Some("ㄋ"), "失焦要送出組字內容");
     assert!(edits_a.get() > 0, "組字要送到組字所在的 context");
     let st = service.state.borrow();
-    assert!(!st.composing, "送出後不再組字");
+    assert!(!st.composing(), "送出後不再組字");
     assert!(st.eaten.is_empty(), "eaten 要清空");
-    assert!(!st.navigating, "navigating 要清掉");
-    assert!(!st.menu_open, "選單狀態要清掉");
+    assert!(!st.navigating(), "navigating 要清掉");
+    assert!(!st.menu_open(), "選單狀態要清掉");
     assert!(st.focused_doc.is_none(), "focus 快取要清掉");
     assert!(st.shown.is_none(), "候選窗狀態要清掉");
     assert!(st.left_from.is_none());
@@ -455,6 +459,6 @@ fn focus_handed_back_forgets_the_original() {
     assert!(service.state.borrow().left_from.is_some());
     unsafe { sink.OnSetFocus(&doc_a, None::<&ITfDocumentMgr>) }.unwrap();
     assert!(service.state.borrow().left_from.is_none());
-    assert!(service.state.borrow().composing);
+    assert!(service.state.borrow().composing());
     service.state.borrow_mut().callback = None;
 }

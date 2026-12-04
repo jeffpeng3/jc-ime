@@ -13,6 +13,10 @@ pub mod session;
 /// 按鍵路由決策（Linux 也編、也測）。
 pub mod route;
 
+/// 焦點重設的清除集合（Linux 也編、也測）。
+#[cfg(any(windows, test))]
+pub(crate) mod focus_clear;
+
 /// 快捷鍵 chord 的正規化（Linux 也編、也測）。
 pub mod chord;
 

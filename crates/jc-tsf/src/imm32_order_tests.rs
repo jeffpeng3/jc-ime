@@ -238,7 +238,8 @@ impl Cuas for FakeCuas {
             }
             let mut st = service.state.borrow_mut();
             st.composition = None;
-            st.composing = false;
+            st.composition_applied = false;
+            st.set_composing_for_test(false);
         } else if result == Complete::Notified && self.terminates.get() {
             let composition = service.state.borrow().composition.clone();
             self.doc.end_composition();
@@ -473,7 +474,7 @@ impl Host {
         self.press(0x25, 0x14b, Act::Left)
     }
     fn composing(&self) -> bool {
-        self.service.state.borrow().composing
+        self.service.state.borrow().composing()
     }
     /// 注音：依序按這些鍵（字母、數字聲調），都要被輸入法吃下。
     fn zhuyin(&mut self, s: &str) {

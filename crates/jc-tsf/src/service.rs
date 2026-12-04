@@ -55,6 +55,7 @@ use crate::caret;
 use crate::cuas::{Cuas, Win32Cuas};
 use crate::displayattr::{AttributeEnum, InputAttribute, KINDS};
 use crate::edit;
+use crate::focus_clear::{cleared_fields, FocusClear};
 use crate::hotkey_focus;
 use crate::keys;
 use crate::langbar;
@@ -304,6 +305,8 @@ struct State {
     client_id: u32,
     thread_mgr_cookie: u32,
     composition: Option<ITfComposition>,
+    /// 文件端是否真的建立了組字；由 `edit::apply` 的回傳決定，與引擎的 `composing` 分開。
+    composition_applied: bool,
     ending_composition: Rc<Cell<bool>>,
     /// IPC session 與它與 client 的連線：Deactivate 不清掉，跨重新啟用存活。
     session: Session,
@@ -314,12 +317,9 @@ struct State {
     completing: Option<CompletingState>,
     /// 攔下重排的快捷鍵，等它從訊息佇列回來（#66）。
     pending_repost: Option<PendingRepost>,
-    composing: bool,
-    /// 目前顯示的快照是否開著符號／表情選單；按鍵路由用。
-    menu_open: bool,
-    /// 候選窗或選單開著（`Snapshot::navigating` 或 `menu`）。英文 printable
-    /// 在這個狀態要走 Key，數字選字、字母選項才進得了 engine。
-    navigating: bool,
+    /// 最近一次套用到文件的快照。`composing`／`menu_open`／`navigating`
+    /// 都從這裡推導，不再各存一份布林。
+    presented: Snapshot,
     attr_atoms: [u32; KINDS.len()],
     eaten: HashSet<u32>,
     right_shift: keys::ShiftTap,
@@ -357,6 +357,110 @@ struct State {
 /// 按鍵判斷的 helper 都放在 `State` 上（與 0c 相同）：呼叫端持有單一 `borrow_mut()`
 /// 就能連續問 convert_key／styled_key／vocab_keys，不會對同一個 RefCell 重入借用。
 impl State {
+    /// 最近一次套用的快照是否在組字。
+    fn composing(&self) -> bool {
+        self.presented.composing()
+    }
+
+    /// 最近一次套用的快照是否開著符號／表情選單。
+    fn menu_open(&self) -> bool {
+        self.presented.menu.is_some()
+    }
+
+    /// 候選窗或選單開著（`navigating` 或 `menu`）。英文 printable 在這個
+    /// 狀態要走 Key，數字選字、字母選項才進得了 engine。
+    fn navigating(&self) -> bool {
+        self.presented.navigating || self.presented.menu.is_some()
+    }
+
+    /// 測試：模擬最近一次套用的快照在組字／不在組字。
+    #[cfg(test)]
+    fn set_composing_for_test(&mut self, composing: bool) {
+        self.presented.preedit = if composing {
+            vec![crate::session::Segment {
+                text: "ㄋ".into(),
+                style: "normal".into(),
+            }]
+        } else {
+            Vec::new()
+        };
+        self.presented.cursor_rune = usize::from(composing);
+        self.presented.cursor_utf16 = usize::from(composing);
+    }
+
+    /// 測試：模擬最近一次套用的快照開著候選窗或選單。
+    #[cfg(test)]
+    fn set_navigation_for_test(&mut self, menu_open: bool, navigating: bool) {
+        self.presented.navigating = navigating;
+        self.presented.menu = menu_open.then(crate::session::MenuState::default);
+    }
+
+    /// 清掉與目前焦點綁定的狀態；清除集合由 `focus_clear::cleared_fields` 決定。
+    fn clear_focus_scope(&mut self, reason: FocusClear) {
+        let cleared = cleared_fields(reason);
+        if cleared.eaten {
+            self.eaten.clear();
+        }
+        if cleared.selection {
+            self.selection = None;
+        }
+        if cleared.left_from {
+            self.left_from = None;
+        }
+        if cleared.right_shift {
+            self.right_shift = keys::ShiftTap::default();
+        }
+        if cleared.left_shift {
+            self.left_shift = keys::ShiftTap::default();
+        }
+        if cleared.focused_doc {
+            self.focused_doc = None;
+        }
+        if cleared.revision {
+            // 讓還在飛的非同步重查作廢。
+            self.revision = self.revision.wrapping_add(1).max(1);
+        }
+        if cleared.composition {
+            self.composition = None;
+        }
+        if cleared.composition_applied {
+            self.composition_applied = false;
+        }
+        if cleared.presented {
+            self.presented = Snapshot::default();
+        }
+        if cleared.presented_navigation {
+            // 只清候選窗／選單；組字本身由 finish 收尾。
+            self.presented.navigating = false;
+            self.presented.menu = None;
+        }
+        if cleared.shown {
+            self.shown = None;
+        }
+        if cleared.callback {
+            self.callback = None;
+        }
+        if cleared.completing {
+            self.completing = None;
+        }
+        if cleared.pending_repost {
+            self.pending_repost = None;
+        }
+        if cleared.session_reset {
+            // pending commit 與引擎端組字狀態：關掉 session，保留 IPC client。
+            self.session.reset();
+        }
+        if cleared.ui_hide {
+            // UI-less 宿主的候選清單。
+            self.ui.hide();
+        }
+        if cleared.callback_cancel_settle {
+            if let Some(window) = self.callback.as_ref() {
+                window.cancel_settle_focus();
+            }
+        }
+    }
+
     /// 保留風格需要的 Shift＋Space 語意；預判和送鍵共用。
     fn styled_key(&mut self, vk: u32, lparam: isize, vocab: bool, english: bool) -> Option<String> {
         let key = keys::to_key(vk, lparam, vocab, english)?;
@@ -380,7 +484,7 @@ impl State {
     ///
     /// 空白不在此列；中文的 Shift+Space 仍保留原本的全形切換語意。
     fn shift_literal_key(&self, vk: u32, lparam: isize) -> Option<String> {
-        if !self.composing
+        if !self.composing()
             || self.session.english()
             || !keys::shift_down()
             || keys::modifier_down()
@@ -447,14 +551,13 @@ impl TextService {
                 client_id: 0,
                 thread_mgr_cookie: TF_INVALID_COOKIE,
                 composition: None,
+                composition_applied: false,
                 ending_composition: Rc::new(Cell::new(false)),
                 session: new_session(),
                 cuas: Rc::new(Win32Cuas),
                 completing: None,
                 pending_repost: None,
-                composing: false,
-                menu_open: false,
-                navigating: false,
+                presented: Snapshot::default(),
                 attr_atoms: [0; KINDS.len()],
                 eaten: HashSet::new(),
                 right_shift: keys::ShiftTap::default(),
@@ -567,23 +670,7 @@ impl TextService_Impl {
             self.needs_reset.set(true);
             return;
         };
-        st.composition = None;
-        st.composing = false;
-        st.menu_open = false;
-        st.navigating = false;
-        st.left_from = None;
-        st.selection = None;
-        st.eaten.clear();
-        st.focused_doc = None;
-        // 讓還在飛的非同步重查作廢。
-        st.revision = st.revision.wrapping_add(1).max(1);
-        // pending commit 與引擎端組字狀態：關掉 session，保留 IPC client。
-        st.session.reset();
-        // UI-less 宿主的候選清單。
-        st.ui.hide();
-        if let Some(window) = st.callback.as_ref() {
-            window.cancel_settle_focus();
-        }
+        st.clear_focus_scope(FocusClear::Panic);
         log::log("panic 後已重設組字狀態");
     }
 
@@ -945,17 +1032,17 @@ impl TextService_Impl {
             revision,
         };
         let document = ctx.and_then(|c| unsafe { c.GetDocumentMgr() }.ok());
+        // 文件端是否真的建立了組字，只看 `edit::apply` 的回傳；引擎的 composing
+        // 可能因同步 edit session 失敗而與文件不同步。
+        let composition_applied = applied.composition.is_some();
         {
             let mut st = self.state.borrow_mut();
             // 核心已經是快照的狀態；文件端沒套用成功時保留原組字物件，下一鍵再同步。
-            st.composing = snapshot.composing();
-            st.menu_open = snapshot.menu.is_some();
-            // 候選窗（navigating）與選單都要讓英文 printable 走 Key；兩者
-            // 都可能在 composing 之外被打開，不能只看 menu_open。
-            st.navigating = snapshot.navigating || snapshot.menu.is_some();
+            st.presented = snapshot.clone();
             st.composition = applied.composition;
+            st.composition_applied = composition_applied;
             st.ui.present(&message, document.clone());
-            if !st.composing {
+            if !st.composing() {
                 st.anchor = None;
                 st.left_from = None;
             }
@@ -1172,7 +1259,7 @@ impl TextService_Impl {
         shown.message.h = rect.bottom - rect.top;
         let (message, owner, document) =
             (shown.message.clone(), shown.owner, shown.document.clone());
-        if st.composing {
+        if st.composing() {
             st.anchor = Some(rect);
         }
         if let Some(handle) = owner.filter(|handle| !handle.is_invalid()) {
@@ -1236,7 +1323,7 @@ impl TextService_Impl {
     fn handle_key(&self, ctx: Option<&ITfContext>, key: &str) -> bool {
         let (english, composing) = {
             let st = self.state.borrow();
-            (st.session.english(), st.composing)
+            (st.session.english(), st.composing())
         };
         // 英文模式且沒有組字才是純 raw；組字中的具名鍵（Enter、Backspace、
         // 方向鍵）仍走原本的 Key 路徑，列印字元由 handle_literal 走 Literal。
@@ -1537,7 +1624,7 @@ impl TextService_Impl {
     fn handle_literal(&self, ctx: Option<&ITfContext>, text: &str) -> bool {
         let (english, composing) = {
             let st = self.state.borrow();
-            (st.session.english(), st.composing)
+            (st.session.english(), st.composing())
         };
         if english && !composing {
             zlog!(
@@ -1627,7 +1714,7 @@ impl TextService_Impl {
     pub(crate) fn ja_live_idle(&self) {
         let (composing, shown, english) = {
             let st = self.state.borrow();
-            (st.composing, st.shown.is_some(), st.session.english())
+            (st.composing(), st.shown.is_some(), st.session.english())
         };
         if !composing || shown || english {
             zdebug!(
@@ -1742,7 +1829,7 @@ impl TextService_Impl {
         self.cancel_ja_live_idle();
         let (composing, completing) = {
             let st = self.state.borrow();
-            (st.composing, st.completing.is_some())
+            (st.composing(), st.completing.is_some())
         };
         if !composing {
             return None;
@@ -1775,7 +1862,7 @@ impl TextService_Impl {
         log_engine_reply("commit", &snapshot);
         if !snapshot.ok || snapshot.commit.is_empty() {
             // 引擎沒回應，或沒有東西可送：引擎已經收過 commit，不再重送一次，只照快照收尾組字區。
-            if self.state.borrow().composing {
+            if self.state.borrow().composing() {
                 self.present(ctx, &snapshot);
             }
             return Completed::BySelf;
@@ -1808,7 +1895,7 @@ impl TextService_Impl {
             result
         );
         if !terminated {
-            if self.state.borrow().composing {
+            if self.state.borrow().composing() {
                 self.present(ctx, &snapshot);
             }
             return Completed::BySelf;
@@ -1934,16 +2021,9 @@ impl TextService_Impl {
             );
         }
         self.forget_candidates();
-        let mut st = self.state.borrow_mut();
-        st.right_shift = keys::ShiftTap::default();
-        st.left_shift = keys::ShiftTap::default();
-        st.selection = None;
-        st.eaten.clear();
-        st.composing = false;
-        st.menu_open = false;
-        st.navigating = false;
-        st.composition = None;
-        st.left_from = None;
+        self.state
+            .borrow_mut()
+            .clear_focus_scope(FocusClear::AllowedBlock);
         false
     }
 
@@ -1974,7 +2054,7 @@ impl TextService_Impl {
             }
             // 組字中的英文由 OnKeyDown 走 engine Literal，不交給宿主，也不走
             // IMM32 的直接字面路徑。
-            if self.state.borrow().composing {
+            if self.state.borrow().composing() {
                 return None;
             }
             // Ctrl／Alt／Win 組合鍵直接放行給宿主。
@@ -2015,7 +2095,7 @@ impl TextService_Impl {
         may_repost: bool,
     ) -> bool {
         let page = keys::is_page_key(vk);
-        if !self.state.borrow().composing {
+        if !self.state.borrow().composing() {
             return false;
         }
         if self.state.borrow().session.english() && !page {
@@ -2152,7 +2232,7 @@ impl TextService_Impl {
             // 有組字時 printable 要走 Literal，不能在這裡一起擋掉。
             {
                 let st = self.state.borrow();
-                if english_route(st.session.english(), st.composing, false, st.navigating)
+                if english_route(st.session.english(), st.composing(), false, st.navigating())
                     == EnglishRoute::Host
                 {
                     return false;
@@ -2175,7 +2255,7 @@ impl TextService_Impl {
                 vk_label(vk),
                 available,
                 english,
-                st.composing
+                st.composing()
             );
             if !available {
                 return false;
@@ -2187,13 +2267,13 @@ impl TextService_Impl {
                 // `" "`，keypad 的 ToUnicode 結果也在同一段 ASCII。不能再額外
                 // 排除 keypad，否則 OnTestKeyDown 放行、OnKeyDown 卻送 Literal。
                 let printable = keys::literal(vk, lparam, false).is_some();
-                match english_route(english, st.composing, printable, st.navigating) {
+                match english_route(english, st.composing(), printable, st.navigating()) {
                     EnglishRoute::Literal => return true,
                     EnglishRoute::Host => return false,
                     EnglishRoute::Key => {}
                 }
             }
-            if st.composing && st.convert_key(vk).is_some() {
+            if st.composing() && st.convert_key(vk).is_some() {
                 return true;
             }
             let style_key = st.styled_key(vk, lparam, false, english);
@@ -2208,10 +2288,10 @@ impl TextService_Impl {
             }
             // 選單開著時由選單吃鍵：Tab／Shift+Tab 換分頁、方向鍵移動、
             // 數字選字、Enter 插入、Esc 關閉。
-            if st.menu_open {
+            if st.menu_open() {
                 return keys::composing_wants(style_key.as_deref());
             }
-            if st.composing {
+            if st.composing() {
                 let vocab = st.vocab_keys();
                 return keys::composing_wants(st.styled_key(vk, lparam, vocab, english).as_deref());
             }
@@ -2230,7 +2310,7 @@ impl TextService_Impl {
         })();
         let (english, composing) = {
             let st = self.state.borrow();
-            (st.session.english(), st.composing)
+            (st.session.english(), st.composing())
         };
         zlog!(
             "wants_key 最終 vk={}({}) available={:?} english={} composing={} -> wants={}",
@@ -2250,7 +2330,8 @@ impl TextService_Impl {
 
     fn composition_context(&self) -> Option<ITfContext> {
         let st = self.state.borrow();
-        if !st.composing {
+        // 文件端沒有組字或引擎已經不在組字，都不能再對舊組字範圍操作。
+        if !st.composition_applied || !st.composing() {
             return None;
         }
         let composition = st.composition.as_ref()?;
@@ -2321,9 +2402,9 @@ impl TextService_Impl {
         let (open, menu, navigating, completing) = {
             let st = self.state.borrow();
             (
-                st.navigating || st.menu_open || st.session.candidates_open(),
-                st.session.english_state.menu.is_some() || st.menu_open,
-                st.navigating,
+                st.navigating() || st.menu_open() || st.session.candidates_open(),
+                st.session.english_state.menu.is_some() || st.menu_open(),
+                st.navigating(),
                 st.completing.is_some(),
             )
         };
@@ -2342,16 +2423,7 @@ impl TextService_Impl {
         let eaten = {
             let mut st = self.state.borrow_mut();
             let eaten = st.eaten.len();
-            st.eaten.clear();
-            st.focused_doc = None;
-            st.right_shift = keys::ShiftTap::default();
-            st.left_shift = keys::ShiftTap::default();
-            st.selection = None;
-            st.navigating = false;
-            st.menu_open = false;
-            st.left_from = None;
-            // 讓還在飛的非同步重查作廢。
-            st.revision = st.revision.wrapping_add(1).max(1);
+            st.clear_focus_scope(FocusClear::LeaveFocus);
             eaten
         };
         // 清掉 thread focus：熱鍵與下一次按鍵都拿不到舊文件，
@@ -2619,7 +2691,6 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
             // 這樣第二次 Activate 不會從零重建 worker，也不會踩到 TF_E_NOLOCK 後把 worker 拆掉。
             let (tm, tid, cookie) = {
                 let mut st = self.state.borrow_mut();
-                st.callback = None;
                 // 先停熱鍵執行緒（送 WM_QUIT 並 join），再銷毀轉送視窗；
                 // Drop 也會做一次，這裡讓卸載前的狀態明確。
                 st.hotkey = None;
@@ -2627,19 +2698,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 st.ui.set_elements(None);
                 // Deactivate 要真的銷毀候選窗與 D2D／D3D／DComp 資源，DllCanUnloadNow 才能回 0。
                 st.ui.shutdown();
-                st.completing = None;
-                st.pending_repost = None;
-                st.focused_doc = None;
-                st.composition = None;
-                st.composing = false;
-                st.menu_open = false;
-                st.navigating = false;
-                st.left_from = None;
-                st.eaten.clear();
-                st.right_shift = keys::ShiftTap::default();
-                st.left_shift = keys::ShiftTap::default();
-                st.selection = None;
-                st.shown = None;
+                st.clear_focus_scope(FocusClear::Deactivate);
                 (st.thread_mgr.take(), st.client_id, st.thread_mgr_cookie)
             };
             let openclose = self.state.borrow_mut().openclose.take();
@@ -2918,7 +2977,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             // 具名鍵（Enter、Backspace、方向鍵）仍走下面的原本 Key 路徑。
             let (english, composing, navigating) = {
                 let st = self.state.borrow();
-                (st.session.english(), st.composing, st.navigating)
+                (st.session.english(), st.composing(), st.navigating())
             };
             if english && composing {
                 let text = if keys::modifier_down() || keys::is_modifier(vk) {
@@ -2991,7 +3050,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             self.learn_mode(vk);
             let literal_fallback = key_tested == Some(true) && {
                 let st = self.state.borrow();
-                !st.composing && !st.session.english()
+                !st.composing() && !st.session.english()
             };
             let wants = match self.english_key_policy(pic.as_ref(), vk, lparam.0) {
                 Some(EnglishKey::Literal(text)) => {
@@ -3005,7 +3064,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
                 Some(EnglishKey::Pass) | None => self.wants_key(vk, lparam.0),
             };
-            let composing = self.state.borrow().composing;
+            let composing = self.state.borrow().composing();
             zlog!(
                 "OnKeyDown vk={}({}) wants={} composing={} literal_fallback={}",
                 vk,
@@ -3058,7 +3117,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             };
             zlog!("OnKeyDown vk={}({}) 送引擎 key={}", vk, vk_label(vk), key);
             let mut eaten = self.handle_key(pic.as_ref(), &key);
-            if !eaten && literal_fallback && !self.state.borrow().composing {
+            if !eaten && literal_fallback && !self.state.borrow().composing() {
                 eaten = self.type_literal(pic.as_ref(), vk, lparam.0);
             }
             if eaten {
@@ -3139,9 +3198,8 @@ impl ITfCompositionSink_Impl for TextService_Impl {
             {
                 let mut st = self.state.borrow_mut();
                 st.composition = None;
-                st.composing = false;
-                st.menu_open = false;
-                st.navigating = false;
+                st.composition_applied = false;
+                st.presented = Snapshot::default();
                 st.left_from = None;
                 if by_cuas {
                     if let Some(state) = st.completing.as_mut() {
@@ -3443,7 +3501,7 @@ mod english_key_policy_tests {
             assert!(!eaten, "{label} 不得被吃掉");
             assert_eq!(request_count(&service), 0, "{label} 不得送引擎");
         }
-        assert!(!service.state.borrow().composing, "英文模式不建組字");
+        assert!(!service.state.borrow().composing(), "英文模式不建組字");
     }
 
     /// 組字中切到英文：leftover 組字留著，之後的 printable 走引擎 Literal。
@@ -3455,7 +3513,7 @@ mod english_key_policy_tests {
         let service = english_service();
         {
             let mut st = service.state.borrow_mut();
-            st.composing = true;
+            st.set_composing_for_test(true);
             st.session.english_state = Snapshot {
                 ok: true,
                 handled: true,
@@ -3480,7 +3538,7 @@ mod english_key_policy_tests {
             "組字中的英文要送 Literal，不是 Key"
         );
         let st = service.state.borrow();
-        assert!(st.composing, "切英文不得終止組字");
+        assert!(st.composing(), "切英文不得終止組字");
         assert_eq!(st.session.english_state.text(), "a", "引擎收到字面 a");
     }
 
@@ -3653,9 +3711,10 @@ mod english_route_tests {
 
         /// 模擬引擎回報選單／候選窗開著；下一次 present 會再依快照覆寫。
         fn set_navigation(&self, menu_open: bool, navigating: bool) {
-            let mut st = self.service.state.borrow_mut();
-            st.menu_open = menu_open;
-            st.navigating = navigating;
+            self.service
+                .state
+                .borrow_mut()
+                .set_navigation_for_test(menu_open, navigating);
         }
 
         fn sent(&self) -> Vec<String> {
@@ -3667,7 +3726,7 @@ mod english_route_tests {
         }
 
         fn composing(&self) -> bool {
-            self.service.state.borrow().composing
+            self.service.state.borrow().composing()
         }
 
         /// 一鍵：TestKeyDown 說吃才送 OnKeyDown；不吃就當成宿主收到 `host_char`。
@@ -3925,7 +3984,7 @@ mod english_route_tests {
         let st = rig.service.state.borrow();
         assert_eq!(st.session.english_state.text(), text, "組字內容不動");
         assert_eq!(st.session.english_state.cursor_utf16, cursor, "游標不動");
-        assert!(st.composing, "組字仍在");
+        assert!(st.composing(), "組字仍在");
     }
 
     /// 9. 承 8，Enter → 走原本 Key 路徑 commit。
@@ -4111,7 +4170,7 @@ mod panic_guard_tests {
         let service = ComObject::new(TextService::new());
         {
             let mut st = service.state.borrow_mut();
-            st.composing = true;
+            st.set_composing_for_test(true);
             st.eaten.insert(0x41);
             st.pending_repost = Some(PendingRepost {
                 vk: 0x41,
@@ -4122,20 +4181,37 @@ mod panic_guard_tests {
         let r = service.guarded_key("OnKeyDown", None, || panic!("裝的"));
         assert!(!r.unwrap().as_bool(), "panic 要回 Ok(FALSE)");
         let st = service.state.borrow();
-        assert!(!st.composing, "重設後不能再組字");
+        assert!(!st.composing(), "重設後不能再組字");
         assert!(st.composition.is_none(), "組字物件要清掉");
+        assert!(!st.composition_applied, "文件端組字旗標要清掉");
         assert!(st.pending_repost.is_none(), "重排等待要清掉");
         assert!(st.eaten.is_empty(), "吃掉記錄要清掉");
+    }
+
+    /// panic 重設後同一個鍵不能再被當成「這一輪已吃」。
+    #[test]
+    fn panic_reset_does_not_leave_the_same_key_eaten() {
+        let service = ComObject::new(TextService::new());
+        {
+            let mut st = service.state.borrow_mut();
+            st.set_composing_for_test(true);
+            st.eaten.insert(0x41);
+        }
+        let _ = service.guarded_key("OnKeyDown", None, || panic!("裝的"));
+        assert!(
+            !service.state.borrow().eaten.contains(&0x41),
+            "panic 重設後同一鍵不能再被誤判已吃"
+        );
     }
 
     /// 沒 panic 時按鍵邊界原樣回傳，不會誤觸重設。
     #[test]
     fn key_without_panic_passes_value_through() {
         let service = ComObject::new(TextService::new());
-        service.state.borrow_mut().composing = true;
+        service.state.borrow_mut().set_composing_for_test(true);
         let r = service.guarded_key("OnKeyDown", None, || Ok(true.into()));
         assert!(r.unwrap().as_bool());
-        assert!(service.state.borrow().composing, "沒 panic 不能清掉組字");
+        assert!(service.state.borrow().composing(), "沒 panic 不能清掉組字");
     }
 
     /// `state` 被借用時重設只能留下旗標，由下一次按鍵消費。
@@ -4148,6 +4224,317 @@ mod panic_guard_tests {
         drop(held);
         service.consume_needs_reset(None);
         assert!(!service.needs_reset.get(), "下一次按鍵要消費掉旗標");
+    }
+}
+
+/// T-01：組字狀態收斂後的行為測試。每個 reason 的清單、文件端組字旗標與
+/// 按鍵路由都在這裡固定，避免重構把四個重設點又拆散。
+#[cfg(all(test, windows))]
+mod composition_state_tests {
+    use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyboardState, SetKeyboardState, VK_CONTROL, VK_LMENU, VK_LWIN, VK_RMENU, VK_RSHIFT,
+        VK_RWIN, VK_SHIFT,
+    };
+    use windows::Win32::UI::TextServices::ITfKeyEventSink;
+
+    const A_SCAN: isize = 0x1e;
+    const J_SCAN: isize = 0x24;
+    const RETURN_SCAN: isize = 0x1c;
+    const BRACKET_SCAN: isize = 0x1a;
+    const VK_A: u32 = 0x41;
+    const VK_J: u32 = 0x4a;
+    const VK_RETURN: u32 = 0x0d;
+    const VK_OEM_4: u32 = 0xdb;
+
+    fn plain_keyboard() {
+        let mut state = [0u8; 256];
+        unsafe { GetKeyboardState(&mut state).unwrap() };
+        for vk in [
+            VK_CONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN, VK_SHIFT, VK_RSHIFT,
+        ] {
+            state[vk.0 as usize] = 0;
+        }
+        unsafe { SetKeyboardState(&state).unwrap() };
+    }
+
+    fn hold_shift(on: bool) {
+        let mut state = [0u8; 256];
+        unsafe { GetKeyboardState(&mut state).unwrap() };
+        state[VK_SHIFT.0 as usize] = if on { 0x80 } else { 0 };
+        unsafe { SetKeyboardState(&state).unwrap() };
+    }
+
+    /// 只給「候選窗開著按 Enter」用：Enter 回一個已選字的 commit，讓
+    /// `handled=true` 能走完 OnKeyDown。其餘請求照最小契約回應。
+    struct EnterCommitTransport;
+
+    impl crate::session::Transport for EnterCommitTransport {
+        fn request(&mut self, request: &serde_json::Value) -> Option<serde_json::Value> {
+            match request["op"].as_str().unwrap_or("") {
+                "hello" => Some(serde_json::json!({"ok": true, "session": 1, "info": {}})),
+                "key" => Some(serde_json::json!({
+                    "ok": true,
+                    "snapshot": {
+                        "handled": true,
+                        "preedit": [],
+                        "commit": "你",
+                        "cursor": {"rune": 0, "utf16": 0},
+                    }
+                })),
+                _ => Some(serde_json::json!({"ok": true})),
+            }
+        }
+        fn connected(&self) -> bool {
+            true
+        }
+        fn connect(&mut self) -> bool {
+            true
+        }
+        fn close(&mut self) {}
+        fn alive(&mut self) -> bool {
+            true
+        }
+    }
+
+    fn service_with_session() -> ComObject<TextService> {
+        let service = ComObject::new(TextService::new());
+        service.state.borrow_mut().session = super::support::session();
+        service
+    }
+
+    fn key(vk: u32, scan: isize) -> (WPARAM, LPARAM) {
+        (WPARAM(vk as usize), LPARAM(1 | scan << 16))
+    }
+
+    fn press(sink: &ITfKeyEventSink, ctx: &ITfContext, vk: u32, scan: isize) -> bool {
+        let (w, l) = key(vk, scan);
+        let tested = unsafe { sink.OnTestKeyDown(ctx, w, l) }.unwrap().as_bool();
+        if tested {
+            assert!(
+                unsafe { sink.OnKeyDown(ctx, w, l) }.unwrap().as_bool(),
+                "TestKeyDown 說吃，OnKeyDown 也要吃 vk={vk:#x}"
+            );
+        }
+        tested
+    }
+
+    /// `allowed` 阻擋只丟文件端組字，不清 `focused_doc`／`revision`；解除後
+    /// 下一次按鍵要正常進引擎。
+    #[test]
+    fn allowed_block_clears_document_composition_then_next_key_enters_engine() {
+        plain_keyboard();
+        let (_doc, ctx) = super::support::host(super::support::Sync::Run);
+        let service = service_with_session();
+        {
+            let mut st = service.state.borrow_mut();
+            st.secure = true;
+            st.set_composing_for_test(true);
+            st.composition_applied = true;
+            st.eaten.insert(VK_A);
+            st.revision = 7;
+        }
+        let sink: ITfKeyEventSink = service.to_interface();
+        assert!(!press(&sink, &ctx, VK_A, A_SCAN), "阻擋時交還宿主");
+        {
+            let st = service.state.borrow();
+            assert!(!st.composing(), "阻擋後不再組字");
+            assert!(!st.composition_applied, "文件端組字要清掉");
+            assert!(st.composition.is_none());
+            assert!(st.eaten.is_empty(), "eaten 要清掉");
+            assert_eq!(st.revision, 7, "AllowedBlock 不清 revision");
+        }
+        service.state.borrow_mut().secure = false;
+        assert!(press(&sink, &ctx, VK_A, A_SCAN), "解除後要進引擎");
+        assert_eq!(
+            service
+                .state
+                .borrow()
+                .session
+                .sent
+                .last()
+                .map(String::as_str),
+            Some("key")
+        );
+    }
+
+    /// 失焦送出組字、清掉文件端旗標；重新聚焦後打鍵要建立新的組字。
+    #[test]
+    fn leave_focus_then_refocus_starts_a_new_composition() {
+        plain_keyboard();
+        let (_doc, ctx) = super::support::host(super::support::Sync::Run);
+        let service = service_with_session();
+        {
+            let mut st = service.state.borrow_mut();
+            st.set_composing_for_test(true);
+            st.composition_applied = true;
+            st.eaten.insert(VK_A);
+        }
+        let _ = service.leave_focus("test");
+        {
+            let st = service.state.borrow();
+            assert!(!st.composing(), "失焦後不再組字");
+            assert!(!st.composition_applied, "文件端組字要清掉");
+            assert!(st.composition.is_none());
+            assert!(st.eaten.is_empty(), "eaten 要清掉");
+        }
+        let sink: ITfKeyEventSink = service.to_interface();
+        assert!(press(&sink, &ctx, VK_J, J_SCAN), "重新聚焦後要進引擎");
+        let st = service.state.borrow();
+        assert!(st.composing(), "重新聚焦後要建立新組字");
+        assert!(st.composition_applied, "文件端組字要重新建立");
+        assert!(st.composition.is_some());
+    }
+
+    /// Deactivate 要多清 `shown` 與文件端組字；重新啟用從空快照開始，不帶回舊組字。
+    #[test]
+    fn deactivate_clears_shown_and_reactivate_starts_empty() {
+        let (_doc, ctx) = super::support::host(super::support::Sync::Run);
+        let service = service_with_session();
+        service.activated.set(true);
+        {
+            let mut st = service.state.borrow_mut();
+            st.set_composing_for_test(true);
+            st.composition_applied = true;
+            st.eaten.insert(VK_A);
+            st.shown = Some(Shown {
+                ctx: ctx.clone(),
+                cursor: 0,
+                owner: None,
+                document: None,
+                exact: false,
+                requeries: 0,
+                message: UiMessage::default(),
+            });
+        }
+        service.Deactivate().unwrap();
+        {
+            let st = service.state.borrow();
+            assert!(!st.composing(), "Deactivate 後不再組字");
+            assert!(!st.composition_applied, "文件端組字要清掉");
+            assert!(st.composition.is_none());
+            assert!(st.shown.is_none(), "Deactivate 要多清 shown");
+            assert!(st.eaten.is_empty(), "eaten 要清掉");
+        }
+        // 重新 Activate 後由空快照開始：空 present 不會帶回舊組字。
+        service.activated.set(true);
+        service.present(
+            Some(&ctx),
+            &Snapshot {
+                ok: true,
+                ..Default::default()
+            },
+        );
+        let st = service.state.borrow();
+        assert!(!st.composing(), "重新啟用不殘留舊組字");
+        assert!(!st.composition_applied);
+    }
+
+    /// 同步 edit session 被拒時，引擎快照仍在組字，但文件端沒有組字。
+    #[test]
+    fn edit_apply_failure_keeps_composing_but_not_composition_applied() {
+        let (_doc, ctx) = super::support::host(super::support::Sync::Refuse);
+        let service = service_with_session();
+        let snapshot = Snapshot {
+            ok: true,
+            handled: true,
+            preedit: vec![crate::session::Segment {
+                text: "ㄋ".into(),
+                style: "normal".into(),
+            }],
+            cursor_rune: 1,
+            cursor_utf16: 1,
+            ..Default::default()
+        };
+        service.present(Some(&ctx), &snapshot);
+        let st = service.state.borrow();
+        assert!(st.composing(), "引擎快照仍在組字");
+        assert!(
+            !st.composition_applied,
+            "同步 edit session 被拒，文件端沒有組字"
+        );
+        assert!(st.composition.is_none());
+    }
+
+    /// 候選窗開著時 Enter 要由輸入法吃掉並送 Key，不能讓宿主換行。
+    #[test]
+    fn enter_with_candidate_window_commits_without_newline() {
+        plain_keyboard();
+        let (doc, ctx) = super::support::host(super::support::Sync::Run);
+        let service = ComObject::new(TextService::new());
+        service.state.borrow_mut().session = Session::with_client(
+            crate::session::Client::with_transport(Box::new(EnterCommitTransport)),
+        );
+        {
+            let mut st = service.state.borrow_mut();
+            st.set_composing_for_test(true);
+            st.set_navigation_for_test(false, true);
+            st.presented.candidates = vec![(1, "你".into())];
+        }
+        let sink: ITfKeyEventSink = service.to_interface();
+        assert!(press(&sink, &ctx, VK_RETURN, RETURN_SCAN), "Enter 要進引擎");
+        assert_eq!(doc.committed(), "前你", "候選窗開著時不能多換行");
+        assert_eq!(
+            service
+                .state
+                .borrow()
+                .session
+                .sent
+                .last()
+                .map(String::as_str),
+            Some("key")
+        );
+        assert!(!service.state.borrow().composing(), "Enter 要結束組字");
+    }
+
+    /// Shift+`[` 的既有 panic 不回歸：組字中按 Shift+`[` 走字面，不重入借用。
+    #[test]
+    fn shift_bracket_while_composing_does_not_panic() {
+        plain_keyboard();
+        let (_doc, ctx) = super::support::host(super::support::Sync::Run);
+        let service = service_with_session();
+        let sink: ITfKeyEventSink = service.to_interface();
+        assert!(press(&sink, &ctx, VK_J, J_SCAN), "先建立注音組字");
+        hold_shift(true);
+        assert!(
+            press(&sink, &ctx, VK_OEM_4, BRACKET_SCAN),
+            "Shift+[ 要由輸入法吃掉，不能 panic"
+        );
+        hold_shift(false);
+        assert_eq!(
+            service
+                .state
+                .borrow()
+                .session
+                .sent
+                .last()
+                .map(String::as_str),
+            Some("literal")
+        );
+    }
+
+    /// 英文 printable 在候選窗／選單開著時走 Key；只有一般組字時才走 Literal。
+    #[test]
+    fn english_printable_while_navigating_or_menu_uses_key() {
+        plain_keyboard();
+        let (_doc, ctx) = super::support::host(super::support::Sync::Run);
+        let service = service_with_session();
+        assert!(service.state.borrow_mut().session.toggle().english);
+        let sink: ITfKeyEventSink = service.to_interface();
+        for (menu, navigating, label) in [(false, true, "候選窗"), (true, false, "選單")] {
+            {
+                let mut st = service.state.borrow_mut();
+                st.set_composing_for_test(true);
+                st.set_navigation_for_test(menu, navigating);
+            }
+            let before = service.state.borrow().session.sent.len();
+            assert!(press(&sink, &ctx, VK_A, A_SCAN), "{label} 開著時要吃鍵");
+            assert_eq!(
+                service.state.borrow().session.sent[before],
+                "key",
+                "{label} 開著時英文 printable 要走 Key"
+            );
+        }
     }
 }
 
