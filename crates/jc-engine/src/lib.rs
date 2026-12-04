@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use jc_core::personal::{PersonalError, PersonalStore};
 use jc_core::session::{Session, SessionConfig};
-use jc_core::{KeyCode, Mode, Snapshot};
+use jc_core::{Key, KeyCode, Mode, Snapshot};
 use jc_settings::keybinds::Chord;
 
 pub mod config;
@@ -601,79 +601,22 @@ impl Engine {
                 .unwrap_or_default()
         };
         let keymap = lock(&self.shared).settings_keymap.clone();
-        // 重播是重建畫面，不是新的使用者輸入：log 裡的 Enter／選字不能再寫
-        // personal 或改統計。先暫停學習，結束後恢復原值。
-        let previous = self
-            .local
-            .sessions
-            .get_mut(&to)
-            .map(|session| session.set_suppress_learn(true));
-        let replies = log
-            .into_iter()
+        log.into_iter()
             .map(|request| {
                 let logged = request.clone();
-                self.apply_to_session(to, Some(request), |session| match logged {
-                    Request::Key { key } => {
-                        if let Some(action) = config_watch::chord_of_key(&key)
-                            .and_then(|chord| keymap.get(&chord).copied())
-                        {
-                            let _ = session.command(action);
-                            state(session.snapshot())
-                        } else {
-                            state(session.press(key))
-                        }
-                    }
-                    Request::Literal { text, .. } => {
-                        if let Some(response) = check_len("literal", text.len(), MAX_LITERAL_BYTES)
-                        {
-                            response
-                        } else {
-                            state(session.literal(&text))
-                        }
-                    }
-                    Request::Restore {
-                        preedit,
-                        lane,
-                        japanese,
-                    } => {
-                        if let Some(response) =
-                            check_len("restore", preedit.len(), MAX_RESTORE_BYTES)
-                        {
-                            response
-                        } else {
-                            let lane = effective_restore_lane(&lane, japanese);
-                            state(session.restore(&preedit, lane))
-                        }
-                    }
-                    Request::Idle { .. } => state(session.ja_live_idle()),
-                    Request::Commit => Response::Committed {
-                        text: session.commit(),
-                    },
-                    Request::Snapshot => state(session.snapshot()),
-                    Request::Select { index } => match session.choose_candidate(index) {
-                        // 選單與一次插入的候選已排進待提交區；Select 本身
-                        // 就要把字送出去，不能留給下一個按鍵。
-                        Some(_) if session.has_pending_commit() => Response::Committed {
-                            text: session.commit(),
-                        },
-                        Some(snapshot) => state(snapshot),
-                        None => Response::Acknowledged { session: 0 },
-                    },
-                    Request::OutputSimplified { on } => {
-                        session.set_output_simplified(on);
-                        state(session.snapshot())
-                    }
-                    other => {
-                        log::debug!("replay 略過非組字請求：{other:?}");
-                        Response::Acknowledged { session: 0 }
-                    }
+                // 快捷鍵先查 keymap：命中就由引擎執行 action，與 live 共用
+                // 同一個入口；沒命中才交給 `apply` 處理按鍵。
+                let action = match &logged {
+                    Request::Key { key } => config_watch::chord_of_key(key)
+                        .and_then(|chord| keymap.get(&chord).copied()),
+                    _ => None,
+                };
+                self.apply_to_session(to, Some(request), |session| match action {
+                    Some(action) => apply_keymap(session, action, Apply::replay()),
+                    None => apply(session, logged, Apply::replay()),
                 })
             })
-            .collect();
-        if let (Some(previous), Some(session)) = (previous, self.local.sessions.get_mut(&to)) {
-            session.set_suppress_learn(previous);
-        }
-        replies
+            .collect()
     }
 
     /// 這一條連線是否該收掉（版本不符、`Shutdown`、drain 完成）。
@@ -751,9 +694,9 @@ impl Engine {
         // 未握手只能做 hello／ping／health／unknown。其他 op（含會清學習資料
         // 與關引擎的破壞性操作）一律在同一個地方擋掉；哪些 op 例外由
         // `Request::requires_hello` 單獨維護，不要在各分支重複一套規則。
-        let op = request_op(&request);
         if !self.hello && request.requires_hello() {
-            return not_handshaked(op);
+            let op = request_op(&request);
+            return not_handshaked(&op);
         }
         match request {
             Request::Hello { protocol, client } => {
@@ -788,18 +731,12 @@ impl Engine {
                     let action = config_watch::chord_of_key(&key)
                         .and_then(|chord| lock(&self.shared).settings_keymap.get(&chord).copied());
                     if let Some(action) = action {
-                        return self.with_current(
-                            Record::Request(Request::Key { key }),
-                            |session| {
-                                session.clear_ja_lane_grace();
-                                let _ = session.command(action);
-                                Response::state_with_handled(session.snapshot(), Some(true))
-                            },
-                        );
+                        return self
+                            .with_current(Record::Request(Request::Key { key }), |session| {
+                                apply_keymap(session, action, Apply::live())
+                            });
                     }
                 }
-                let enters = key.code == KeyCode::Enter;
-                let tab = key.code == KeyCode::Tab;
                 // Alt 組合鍵是新的快捷鍵空間；沒命中就明確說沒處理，讓外殼放行。
                 // 不要先 press：Ctrl+Alt+, 之類的組合若還有 Ctrl 標點副作用，
                 // 會變成「引擎沒處理」但字元已插入，與放行語意矛盾。
@@ -808,60 +745,11 @@ impl Engine {
                         // Alt 是外殼的快捷鍵空間；即使沒命中也不進 `press()`，
                         // 日文 lane grace 不能跨過這個非羅馬字事件。
                         session.clear_ja_lane_grace();
-                        Response::state_with_handled(session.snapshot(), Some(false))
+                        applied_state_with_handled(session.snapshot(), false, Apply::live())
                     });
                 }
                 self.with_current(Record::Request(Request::Key { key }), |session| {
-                    // 這一鍵進來前是否在組字。刪除鍵把組字刪光時 preedit 會變空，
-                    // 外殼不能再靠「preedit 非空」推斷這一鍵有沒有被吃掉。候選窗／
-                    // 選單開著時 preedit 也是空，所以要和 TSF 的 `composing()` 一樣
-                    // 把 candidates 算進來。
-                    let before = session.snapshot();
-                    let composing = before.composing();
-                    let deleting = matches!(key.code, KeyCode::Backspace | KeyCode::Delete);
-                    let snapshot = session.press(key);
-                    // 實機診斷：候選窗開著時記錄 target 的顯示字元範圍與 keys，
-                    // 才看得出 ↓ 是鎖在單一 unit 還是整段。只在 debug log 出現。
-                    if let Some((start, len, target_keys)) = session.candidate_target() {
-                        log::debug!(
-                            "候選 target rune={start} len={len} keys={target_keys} cursor_rune={}",
-                            snapshot.cursor_rune
-                        );
-                    }
-                    if tab && !session.last_key_consumed() {
-                        return Response::state_with_handled(snapshot, Some(false));
-                    }
-                    if enters {
-                        // 候選窗開著時的 Enter 只套用高亮候選、關窗，組字還留著；
-                        // 這時 commit 會把整段組字直接送出去，等組字真的結束
-                        // （第二次 Enter 或沒有候選窗）才走原本的送出。
-                        if snapshot.composing() {
-                            return Response::state_with_handled(snapshot, Some(true));
-                        }
-                        let text = session.commit();
-                        if !text.is_empty() {
-                            return Response::Committed { text };
-                        }
-                        // 第二道防線：進來時明明在組字，這一鍵卻沒有組字也沒有
-                        // 可送出文字（例如上游剛被清空）。不能回 handled=false，
-                        // 否則外殼會把 Enter 交給應用程式而多出一個換行。
-                        if composing {
-                            return Response::state_with_handled(snapshot, Some(true));
-                        }
-                    }
-                    if composing && deleting {
-                        return Response::state_with_handled(snapshot, Some(true));
-                    }
-                    // 直接送出的按鍵（Shift＋符號、選單候選）在核心已排進
-                    // 待提交區；引擎要回 Committed，外殼才會把字元送進文件，
-                    // 不會把它當成另一段組字。Enter 已由上面的分支處理。
-                    if !enters && session.has_pending_commit() && !snapshot.composing() {
-                        let text = session.commit();
-                        if !text.is_empty() {
-                            return Response::Committed { text };
-                        }
-                    }
-                    state(snapshot)
+                    apply(session, Request::Key { key }, Apply::live())
                 })
             }
             Request::Literal { text, session: _ } => {
@@ -873,9 +761,12 @@ impl Engine {
                         text: text.clone(),
                         session: 0,
                     }),
-                    |s| {
-                        s.clear_ja_lane_grace();
-                        state(s.literal(&text))
+                    |session| {
+                        apply(
+                            session,
+                            Request::Literal { text, session: 0 },
+                            Apply::live(),
+                        )
                     },
                 )
             }
@@ -887,58 +778,42 @@ impl Engine {
                 if let Some(response) = check_len("restore", preedit.len(), MAX_RESTORE_BYTES) {
                     return response;
                 }
-                let lane = effective_restore_lane(&lane, japanese).to_string();
                 self.with_current(
                     Record::Request(Request::Restore {
                         preedit: preedit.clone(),
                         lane: lane.clone(),
                         japanese,
                     }),
-                    |s| state(s.restore(&preedit, &lane)),
+                    |session| {
+                        apply(
+                            session,
+                            Request::Restore {
+                                preedit,
+                                lane,
+                                japanese,
+                            },
+                            Apply::live(),
+                        )
+                    },
                 )
             }
-            Request::Idle { session } => {
-                // 外殼的停頓計時器：沒有日文組字時 ja_live_idle 只回目前快照。
-                self.with_current(Record::Request(Request::Idle { session }), |session| {
-                    let before = session.snapshot();
-                    let after = session.ja_live_idle();
-                    // 重繪失敗（模型失敗、逾時、沒有結果）不得清空非空組字。
-                    // 空字串只能是「本來就沒有組字」；有組字時回報目前的畫面。
-                    if before.composing() && !after.composing() && after.preedit.is_empty() {
-                        return Response::state_with_handled(before, Some(false));
-                    }
-                    state(after)
-                })
-            }
-            Request::Snapshot => {
-                self.with_current(Record::Nothing, |session| state(session.snapshot()))
-            }
-            Request::Commit => self.with_current(Record::Request(Request::Commit), |session| {
-                Response::Committed {
-                    text: session.commit(),
-                }
+            Request::Idle { session: id } => self
+                .with_current(Record::Request(Request::Idle { session: id }), |session| {
+                    apply(session, Request::Idle { session: id }, Apply::live())
+                }),
+            Request::Snapshot => self.with_current(Record::Nothing, |session| {
+                apply(session, Request::Snapshot, Apply::live())
             }),
-            Request::Select { index } => {
-                self.with_current(Record::Request(Request::Select { index }), |session| {
-                    match session.choose_candidate(index) {
-                        // 一次插入的候選在 Select 就送出，pending 不跨到下一個
-                        // 按鍵；replay 走同一條路徑，重播結果才會一致。
-                        Some(_) if session.has_pending_commit() => Response::Committed {
-                            text: session.commit(),
-                        },
-                        Some(snapshot) => state(snapshot),
-                        // 越界是合法的「點到已消失的候選」：保留目前組字，
-                        // 但明確標成沒處理，外殼才不會清掉畫面。
-                        None => Response::state_with_handled(session.snapshot(), Some(false)),
-                    }
-                })
-            }
+            Request::Commit => self.with_current(Record::Request(Request::Commit), |session| {
+                apply(session, Request::Commit, Apply::live())
+            }),
+            Request::Select { index } => self
+                .with_current(Record::Request(Request::Select { index }), |session| {
+                    apply(session, Request::Select { index }, Apply::live())
+                }),
             Request::OutputSimplified { on } => self.with_current(
                 Record::Request(Request::OutputSimplified { on }),
-                |session| {
-                    session.set_output_simplified(on);
-                    state(session.snapshot())
-                },
+                |session| apply(session, Request::OutputSimplified { on }, Apply::live()),
             ),
             Request::Close { session } => self.close_session(session),
             Request::Ping => Response::Acknowledged { session: 0 },
@@ -1426,6 +1301,200 @@ impl Engine {
     }
 }
 
+/// live 與 replay 共用的分派政策。
+///
+/// 兩條路徑對 session 的內部影響必須相同；差異只能由這裡表達：
+/// `replay` 表示沒有外殼，不回 `State`（重播只需要重建組字狀態）；
+/// `learn` 表示是否允許寫入個人學習資料。
+#[derive(Debug, Clone, Copy)]
+struct Apply {
+    replay: bool,
+    learn: bool,
+}
+
+impl Apply {
+    /// 正常使用者輸入。
+    const fn live() -> Self {
+        Self {
+            replay: false,
+            learn: true,
+        }
+    }
+
+    /// 升級重播：重建畫面，不學習、也不回外殼用的 State。
+    const fn replay() -> Self {
+        Self {
+            replay: true,
+            learn: false,
+        }
+    }
+}
+
+/// 對 session 套用一個請求。`handle` 與 `replay_into` 都走這一條路徑，
+/// 各 op 的語意只這裡維護一份。
+fn apply(session: &mut Session, request: Request, policy: Apply) -> Response {
+    // replay 的學習抑制只包住這一個請求；先存回原值，避免 replay 巢狀或
+    // 呼叫端原本就抑制學習時被永久改寫。
+    let previous = if policy.learn {
+        None
+    } else {
+        Some(session.set_suppress_learn(true))
+    };
+    let response = apply_request(session, request, policy);
+    if let Some(previous) = previous {
+        session.set_suppress_learn(previous);
+    }
+    response
+}
+
+fn apply_request(session: &mut Session, request: Request, policy: Apply) -> Response {
+    match request {
+        Request::Key { key } => apply_key(session, key, policy),
+        Request::Literal { text, .. } => {
+            if let Some(response) = check_len("literal", text.len(), MAX_LITERAL_BYTES) {
+                return response;
+            }
+            session.clear_ja_lane_grace();
+            applied_state(session.literal(&text), policy)
+        }
+        Request::Restore {
+            preedit,
+            lane,
+            japanese,
+        } => {
+            if let Some(response) = check_len("restore", preedit.len(), MAX_RESTORE_BYTES) {
+                return response;
+            }
+            // lane 正規化只留在 `effective_restore_lane` 一份；舊 `japanese`
+            // 別名與新 lane 走同一個入口。
+            let lane = effective_restore_lane(&lane, japanese);
+            applied_state(session.restore(&preedit, lane), policy)
+        }
+        Request::Idle { .. } => {
+            let before = session.snapshot();
+            let after = session.ja_live_idle();
+            // 重繪失敗（模型失敗、逾時、沒有結果）不得清空非空組字。
+            // 空字串只能是「本來就沒有組字」；有組字時回報目前的畫面。
+            if before.composing() && !after.composing() && after.preedit.is_empty() {
+                return applied_state_with_handled(before, false, policy);
+            }
+            applied_state(after, policy)
+        }
+        Request::Snapshot => applied_state(session.snapshot(), policy),
+        Request::Commit => Response::Committed {
+            text: session.commit(),
+        },
+        Request::Select { index } => match session.choose_candidate(index) {
+            // 選單與一次插入的候選已排進待提交區；Select 本身就要把字送出去，
+            // 不能留給下一個按鍵。
+            Some(_) if session.has_pending_commit() => Response::Committed {
+                text: session.commit(),
+            },
+            Some(snapshot) => applied_state(snapshot, policy),
+            // 越界是合法的「點到已消失的候選」：保留目前組字。live 明確標成
+            // 沒處理，外殼才不會清掉畫面；replay 沒有外殼，只回 Ack。
+            None => applied_state_with_handled(session.snapshot(), false, policy),
+        },
+        Request::OutputSimplified { on } => {
+            session.set_output_simplified(on);
+            applied_state(session.snapshot(), policy)
+        }
+        other => {
+            if policy.replay {
+                log::debug!("replay 略過非組字請求：{other:?}");
+                Response::Acknowledged { session: 0 }
+            } else {
+                Response::error(ErrorCode::Unsupported, format!("jc 尚未支援 {other:?}"))
+            }
+        }
+    }
+}
+
+fn apply_key(session: &mut Session, key: Key, policy: Apply) -> Response {
+    let enters = key.code == KeyCode::Enter;
+    let tab = key.code == KeyCode::Tab;
+    if key.alt {
+        // Alt 是外殼的快捷鍵空間；即使沒命中也不進 `press()`，日文 lane
+        // grace 不能跨過這個非羅馬字事件。
+        session.clear_ja_lane_grace();
+        return applied_state_with_handled(session.snapshot(), false, policy);
+    }
+    // 這一鍵進來前是否在組字。刪除鍵把組字刪光時 preedit 會變空，外殼不能
+    // 再靠「preedit 非空」推斷這一鍵有沒有被吃掉。候選窗／選單開著時
+    // preedit 也是空，所以要和 TSF 的 `composing()` 一樣把 candidates 算進來。
+    let before = session.snapshot();
+    let composing = before.composing();
+    let deleting = matches!(key.code, KeyCode::Backspace | KeyCode::Delete);
+    let snapshot = session.press(key);
+    // 實機診斷：候選窗開著時記錄 target 的顯示字元範圍與 keys，才看得出 ↓
+    // 是鎖在單一 unit 還是整段。只在 debug log 出現。
+    if let Some((start, len, target_keys)) = session.candidate_target() {
+        log::debug!(
+            "候選 target rune={start} len={len} keys={target_keys} cursor_rune={}",
+            snapshot.cursor_rune
+        );
+    }
+    if tab && !session.last_key_consumed() {
+        return applied_state_with_handled(snapshot, false, policy);
+    }
+    if enters {
+        // 候選窗開著時的 Enter 只套用高亮候選、關窗，組字還留著；這時
+        // commit 會把整段組字直接送出去，等組字真的結束（第二次 Enter 或
+        // 沒有候選窗）才走原本的送出。
+        if snapshot.composing() {
+            return applied_state_with_handled(snapshot, true, policy);
+        }
+        let text = session.commit();
+        if !text.is_empty() {
+            return Response::Committed { text };
+        }
+        // 第二道防線：進來時明明在組字，這一鍵卻沒有組字也沒有可送出文字
+        // （例如上游剛被清空）。不能回 handled=false，否則外殼會把 Enter
+        // 交給應用程式而多出一個換行。
+        if composing {
+            return applied_state_with_handled(snapshot, true, policy);
+        }
+    }
+    if composing && deleting {
+        return applied_state_with_handled(snapshot, true, policy);
+    }
+    // 直接送出的按鍵（Shift＋符號、選單候選）在核心已排進待提交區；引擎
+    // 要回 Committed，外殼才會把字元送進文件，不會把它當成另一段組字。
+    // Enter 已由上面的分支處理。
+    if !enters && session.has_pending_commit() && !snapshot.composing() {
+        let text = session.commit();
+        if !text.is_empty() {
+            return Response::Committed { text };
+        }
+    }
+    applied_state(snapshot, policy)
+}
+
+/// 快捷鍵命中：live 與 replay 都執行同一個 action，再依 policy 決定回應。
+fn apply_keymap(session: &mut Session, action: &'static str, policy: Apply) -> Response {
+    session.clear_ja_lane_grace();
+    let _ = session.command(action);
+    applied_state_with_handled(session.snapshot(), true, policy)
+}
+
+/// 成功套用後的 State；replay 沒有外殼，改回 Ack。
+fn applied_state(snapshot: Snapshot, policy: Apply) -> Response {
+    if policy.replay {
+        Response::Acknowledged { session: 0 }
+    } else {
+        Response::state(snapshot)
+    }
+}
+
+/// 成功套用後的 State + handled；replay 沒有外殼，改回 Ack。
+fn applied_state_with_handled(snapshot: Snapshot, handled: bool, policy: Apply) -> Response {
+    if policy.replay {
+        Response::Acknowledged { session: 0 }
+    } else {
+        Response::state_with_handled(snapshot, Some(handled))
+    }
+}
+
 /// 未握手請求的統一錯誤；`op` 只寫進 log，回應格式與其他錯誤相同。
 fn not_handshaked(op: &str) -> Response {
     log::warn!("拒絕未握手請求 op={op}：尚未完成握手");
@@ -1460,28 +1529,23 @@ fn state(snapshot: Snapshot) -> Response {
     Response::state(snapshot)
 }
 
-/// 請求的 op 名稱，慢請求 log 用。
-fn request_op(request: &Request) -> &'static str {
-    match request {
-        Request::Hello { .. } => "hello",
-        Request::Key { .. } => "key",
-        Request::Literal { .. } => "literal",
-        Request::Restore { .. } => "restore",
-        Request::Idle { .. } => "idle",
-        Request::Snapshot => "snapshot",
-        Request::Commit => "commit",
-        Request::Select { .. } => "select",
-        Request::Shutdown => "shutdown",
-        Request::Ping => "ping",
-        Request::Health => "health",
-        Request::ApplySettings { .. } => "apply_settings",
-        Request::Drain => "drain",
-        Request::Vocab { .. } => "vocab",
-        Request::ResetPersonal => "reset_personal",
-        Request::Close { .. } => "close",
-        Request::OutputSimplified { .. } => "output_simplified",
-        Request::Unknown => "unknown",
-    }
+/// 請求的 op 名稱，慢請求與未握手 log 用。
+///
+/// 直接讀 serde 產生的 `op` tag，不再手寫第三份 `Request` → 名稱清單；
+/// 新增變體只要 serde 的 `rename_all` 生效就會自動跟上。
+fn request_op(request: &Request) -> String {
+    let value = match serde_json::to_value(request) {
+        Ok(value) => value,
+        Err(err) => {
+            log::warn!("序列化請求失敗，op 以 unknown 記錄：{err}");
+            return "unknown".to_string();
+        }
+    };
+    value
+        .get("op")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("unknown")
+        .to_string()
 }
 
 /// 請求的線路長度（JSON 位元組），慢請求 log 用。只計數，不配置緩衝。
@@ -1520,7 +1584,7 @@ pub fn serve<R: Read, W: Write>(
                 let response = engine.handle(request);
                 let elapsed = started.elapsed();
                 if elapsed > SLOW_REQUEST {
-                    engine.note_slow_request(op, elapsed, input_len);
+                    engine.note_slow_request(&op, elapsed, input_len);
                 }
                 write_message(output, &response, max_frame)?;
                 if engine.is_closing() {
@@ -2655,23 +2719,369 @@ mod tests {
         assert_eq!(engine.session_log(id).len(), SESSION_LOG_CAPACITY);
     }
 
-    /// 建一個 replay 測試用的引擎；所有連線共用同一份注音詞典。
-    fn engine_for_replay() -> Engine {
+    /// 建一個 replay 測試用的 session 工廠；所有 session 共用同一份注音詞典。
+    fn replay_session_factory() -> SessionFactory {
         use jc_core::lattice::{InMemoryLexicon, LexEntry};
 
         let mut lexicon = InMemoryLexicon::new();
         lexicon.push(LexEntry::new("我", "ㄨㄛˇ", 0, 0));
         let lexicon = Arc::new(lexicon);
-        Engine::with_factory(
-            Arc::new(move || {
-                let config = SessionConfig {
-                    zh_lexicon: Some(Arc::clone(&lexicon)),
-                    ..Default::default()
-                };
-                Session::new(config)
+        Arc::new(move || {
+            let config = SessionConfig {
+                zh_lexicon: Some(Arc::clone(&lexicon)),
+                ..Default::default()
+            };
+            Session::new(config)
+        })
+    }
+
+    /// 建一個 replay 測試用的引擎；所有連線共用同一份注音詞典。
+    fn engine_for_replay() -> Engine {
+        Engine::with_factory(replay_session_factory(), None)
+    }
+
+    /// 只比較組字／提交狀態，不比較學習資料：replay 依設計抑制學習。
+    #[derive(Debug, PartialEq)]
+    struct SessionView {
+        snapshot: Snapshot,
+        preedit: String,
+        committed: String,
+        pending_commit: bool,
+        output_simplified: bool,
+        mode: Mode,
+    }
+
+    fn session_view(session: &Session) -> SessionView {
+        SessionView {
+            snapshot: session.snapshot(),
+            preedit: session.preedit(),
+            committed: session.committed().to_string(),
+            pending_commit: session.has_pending_commit(),
+            output_simplified: session.output_simplified(),
+            mode: session.mode(),
+        }
+    }
+
+    /// 對兩個全新 session 套同一串請求（一個 live、一個 replay），比較最後
+    /// 的 session 狀態；回傳兩邊的狀態與逐筆回應，讓個別測試再驗證回應形狀。
+    fn run_live_and_replay(
+        case: &str,
+        requests: &[Request],
+    ) -> (SessionView, SessionView, Vec<Response>, Vec<Response>) {
+        let factory = replay_session_factory();
+        let mut live = factory();
+        let mut replay = factory();
+        let mut live_replies = Vec::with_capacity(requests.len());
+        let mut replay_replies = Vec::with_capacity(requests.len());
+        for request in requests {
+            live_replies.push(apply(&mut live, request.clone(), Apply::live()));
+            replay_replies.push(apply(&mut replay, request.clone(), Apply::replay()));
+        }
+        let live_view = session_view(&live);
+        let replay_view = session_view(&replay);
+        assert_eq!(
+            replay_view, live_view,
+            "{case}: live 與 replay 之後的 session 狀態要相同"
+        );
+        (live_view, replay_view, live_replies, replay_replies)
+    }
+
+    /// 把注音讀音轉成標準鍵盤會送出的按鍵請求。
+    fn syllable_requests(reading: &str) -> Vec<Request> {
+        let keyboard = jc_core::zh::keyboard::Keyboard::standard();
+        let mut requests = Vec::new();
+        for syllable in jc_core::zh::syllable::parse_reading(reading) {
+            let keys = keyboard.keys(&syllable).expect("音節應該有對應按鍵");
+            for ch in keys.chars() {
+                requests.push(Request::Key {
+                    key: Key::char(ch, false),
+                });
+            }
+        }
+        requests
+    }
+
+    fn key_request(code: KeyCode) -> Request {
+        Request::Key {
+            key: Key::new(code, None, false),
+        }
+    }
+
+    #[test]
+    fn apply_select_out_of_range_matches_live_and_replay() {
+        let mut requests = syllable_requests("ㄨㄛˇ");
+        requests.push(Request::Select { index: 999 });
+        let (live, _, live_replies, replay_replies) = run_live_and_replay("select 越界", &requests);
+
+        assert!(!live.snapshot.candidates.is_empty(), "越界前要有候選可點");
+        assert!(live.snapshot.composing(), "越界不得清掉組字");
+        assert_eq!(live.committed, "", "越界不得送出文字");
+        assert!(
+            matches!(
+                live_replies.last(),
+                Some(Response::State {
+                    handled: Some(false),
+                    ..
+                })
+            ),
+            "live 要明確回 handled=false：{:?}",
+            live_replies.last()
+        );
+        assert!(
+            matches!(replay_replies.last(), Some(Response::Acknowledged { .. })),
+            "replay 沒有外殼，不回 State：{:?}",
+            replay_replies.last()
+        );
+    }
+
+    #[test]
+    fn apply_select_commits_the_same_text_in_live_and_replay() {
+        let mut requests = syllable_requests("ㄨㄛˇ");
+        requests.push(Request::Select { index: 0 });
+        let (live, _, live_replies, replay_replies) = run_live_and_replay("select 正常", &requests);
+
+        assert_eq!(live.committed, "我");
+        assert!(!live.pending_commit, "Select 送出後不得留下 pending");
+        assert!(live.snapshot.is_empty(), "送出後組字要清空");
+        assert_eq!(
+            live_replies.last(),
+            Some(&Response::Committed { text: "我".into() }),
+            "live Select 要直接送出"
+        );
+        assert_eq!(
+            replay_replies.last(),
+            Some(&Response::Committed { text: "我".into() }),
+            "replay 也要送出同一段文字"
+        );
+    }
+
+    #[test]
+    fn apply_enter_with_pending_commit_matches_live_and_replay() {
+        let mut requests = syllable_requests("ㄨㄛˇ");
+        requests.push(key_request(KeyCode::Enter));
+        let (live, _, live_replies, replay_replies) =
+            run_live_and_replay("Enter 有 pending commit", &requests);
+
+        assert_eq!(live.committed, "我");
+        assert!(!live.pending_commit, "Enter 取走 pending 後不得殘留");
+        assert_eq!(
+            live_replies.last(),
+            Some(&Response::Committed { text: "我".into() }),
+            "Enter 要把 stage 出來的 pending 送出"
+        );
+        assert_eq!(
+            replay_replies.last(),
+            Some(&Response::Committed { text: "我".into() }),
+            "replay 的 Enter 也要送出同一段文字"
+        );
+    }
+
+    #[test]
+    fn apply_enter_without_pending_commit_matches_live_and_replay() {
+        let requests = [key_request(KeyCode::Enter)];
+        let (live, _, live_replies, replay_replies) =
+            run_live_and_replay("Enter 無 pending commit", &requests);
+
+        assert_eq!(live.committed, "");
+        assert!(!live.pending_commit);
+        assert!(live.snapshot.is_empty());
+        assert!(
+            matches!(live_replies.last(), Some(Response::State { .. })),
+            "live 的空 Enter 只回目前畫面：{:?}",
+            live_replies.last()
+        );
+        assert!(
+            matches!(replay_replies.last(), Some(Response::Acknowledged { .. })),
+            "replay 沒有外殼，不回 State：{:?}",
+            replay_replies.last()
+        );
+    }
+
+    #[test]
+    fn apply_oversized_literal_is_rejected_in_live_and_replay() {
+        let requests = [Request::Literal {
+            text: "a".repeat(MAX_LITERAL_BYTES + 1),
+            session: 0,
+        }];
+        let (live, _, live_replies, replay_replies) =
+            run_live_and_replay("literal 超長", &requests);
+
+        assert!(live.snapshot.is_empty());
+        assert_eq!(live.committed, "");
+        let live_error = match live_replies.last() {
+            Some(Response::Error { code, message }) => (*code, message.clone()),
+            other => panic!("live 超長 literal 要回 BadFrame，得到 {other:?}"),
+        };
+        assert_eq!(live_error.0, ErrorCode::BadFrame);
+        assert!(
+            live_error.1.contains(&(MAX_LITERAL_BYTES + 1).to_string()),
+            "錯誤訊息要帶實際長度：{}",
+            live_error.1
+        );
+        assert_eq!(
+            replay_replies.last(),
+            Some(&Response::Error {
+                code: live_error.0,
+                message: live_error.1,
             }),
-            None,
-        )
+            "replay 的長度檢查要回同一個錯誤"
+        );
+    }
+
+    #[test]
+    fn apply_restore_legacy_japanese_alias_matches_new_lane() {
+        let preedit = "にほん";
+        for (lane, japanese, label) in [
+            ("", Some(true), "舊 japanese=true"),
+            ("ja", None, "新 lane=ja"),
+            ("", Some(false), "舊 japanese=false"),
+            ("zh", None, "新 lane=zh"),
+        ] {
+            let request = Request::Restore {
+                preedit: preedit.into(),
+                lane: lane.into(),
+                japanese,
+            };
+            let (live, _, _, _) =
+                run_live_and_replay(&format!("restore {label}"), std::slice::from_ref(&request));
+            assert_eq!(live.preedit, preedit, "{label} restore 要保留組字");
+            assert_eq!(live.committed, "", "{label} restore 不得送出");
+        }
+
+        let legacy = Request::Restore {
+            preedit: preedit.into(),
+            lane: String::new(),
+            japanese: Some(true),
+        };
+        let lane = Request::Restore {
+            preedit: preedit.into(),
+            lane: "ja".into(),
+            japanese: None,
+        };
+        let (legacy_view, _, _, _) =
+            run_live_and_replay("舊 japanese", std::slice::from_ref(&legacy));
+        let (lane_view, _, _, _) = run_live_and_replay("新 lane", std::slice::from_ref(&lane));
+        assert_eq!(
+            legacy_view, lane_view,
+            "japanese=true 與 lane=ja 必須得到同一個 session 狀態"
+        );
+    }
+
+    /// end-to-end：真正的 `replay_into` 也要和 live 走同一個 `apply`。
+    #[test]
+    fn replay_into_enter_matches_live_session_state() {
+        let engine = engine_for_replay();
+        let mut source = engine.accept().into_engine();
+        hello(&mut source);
+        type_syllable(&mut source, "ㄨㄛˇ");
+        let reply = source.handle(key_request(KeyCode::Enter));
+        assert_eq!(reply, Response::Committed { text: "我".into() });
+        let from = source.session_ids()[0];
+        let live = session_view(&source.local.sessions[&from]);
+
+        let mut target = engine.accept().into_engine();
+        hello(&mut target);
+        let to = target.session_ids()[0];
+        let replies = target.replay_into(from, to);
+        let replayed = session_view(&target.local.sessions[&to]);
+        assert_eq!(replayed, live, "replay_into 的 Enter 要與 live 狀態相同");
+        assert_eq!(
+            replies.last(),
+            Some(&Response::Committed { text: "我".into() })
+        );
+    }
+
+    #[test]
+    fn request_op_is_derived_from_serde_tag() {
+        // 編譯期守門：Request 新增變體時，這個 match 沒補就會編譯失敗。
+        fn every_variant(request: &Request) {
+            match request {
+                Request::Hello { .. }
+                | Request::Key { .. }
+                | Request::Literal { .. }
+                | Request::Restore { .. }
+                | Request::Idle { .. }
+                | Request::Snapshot
+                | Request::Commit
+                | Request::Select { .. }
+                | Request::Shutdown
+                | Request::Ping
+                | Request::Health
+                | Request::ApplySettings { .. }
+                | Request::Drain
+                | Request::Vocab { .. }
+                | Request::ResetPersonal
+                | Request::Close { .. }
+                | Request::OutputSimplified { .. }
+                | Request::Unknown => {}
+            }
+        }
+
+        let requests = [
+            (
+                Request::Hello {
+                    protocol: PROTOCOL_VERSION,
+                    client: "test".into(),
+                },
+                "hello",
+            ),
+            (
+                Request::Key {
+                    key: Key::char('a', false),
+                },
+                "key",
+            ),
+            (
+                Request::Literal {
+                    text: "a".into(),
+                    session: 0,
+                },
+                "literal",
+            ),
+            (
+                Request::Restore {
+                    preedit: "a".into(),
+                    lane: "en".into(),
+                    japanese: None,
+                },
+                "restore",
+            ),
+            (Request::Idle { session: 0 }, "idle"),
+            (Request::Snapshot, "snapshot"),
+            (Request::Commit, "commit"),
+            (Request::Select { index: 0 }, "select"),
+            (Request::Shutdown, "shutdown"),
+            (Request::Ping, "ping"),
+            (Request::Health, "health"),
+            (
+                Request::ApplySettings {
+                    settings: BTreeMap::new(),
+                },
+                "apply_settings",
+            ),
+            (Request::Drain, "drain"),
+            (
+                Request::Vocab {
+                    directive: "status".into(),
+                    vocab: None,
+                },
+                "vocab",
+            ),
+            (Request::ResetPersonal, "reset_personal"),
+            (Request::Close { session: 0 }, "close"),
+            (Request::OutputSimplified { on: true }, "output_simplified"),
+            (Request::Unknown, "unknown"),
+        ];
+        for (request, expected) in requests {
+            every_variant(&request);
+            let value = serde_json::to_value(&request).expect("請求要能序列化");
+            assert_eq!(
+                value.get("op").and_then(serde_json::Value::as_str),
+                Some(expected),
+                "wire tag 不得改變：{request:?}"
+            );
+            assert_eq!(request_op(&request), expected, "{request:?}");
+        }
     }
 
     /// 把來源 log 重播一次與兩次，兩邊都不該寫 personal，且結果相同。
