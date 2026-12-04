@@ -2024,6 +2024,26 @@ mod tests {
         assert_eq!(engine.composition(), "");
     }
 
+    /// `Close` 之後這條連線已經沒有 current session；下一個按鍵走
+    /// `with_current` 的「沒有 current」分支。T-16 之前它與未握手共用
+    /// `Internal`，外殼只能靠訊息文字猜原因。
+    #[test]
+    fn key_after_close_reports_the_same_code_as_missing_handshake() {
+        let mut engine = Engine::new();
+        hello(&mut engine);
+        let id = engine.session_ids()[0];
+        assert_eq!(
+            engine.handle(Request::Close { session: id }),
+            Response::Acknowledged { session: id }
+        );
+        assert_eq!(
+            engine.handle(Request::Key {
+                key: Key::char('a', false),
+            }),
+            Response::error(ErrorCode::Internal, "尚未完成握手")
+        );
+    }
+
     /// 握手前的 allowlist 只有 hello／ping／health／unknown；其餘 op 一律回
     /// 同一個錯誤。這份清單現在由 `Request::requires_hello` 單獨維護。
     #[test]

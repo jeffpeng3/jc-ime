@@ -3176,6 +3176,8 @@ mod tests {
         restore_fail_left: usize,
         /// restore 回舊引擎的 unknown，模擬沒有這個 op。
         restore_unknown: bool,
+        /// 下一個請求原樣回這則 reply（模擬引擎錯誤碼）。
+        error_reply: Option<Value>,
     }
 
     impl MockState {
@@ -3209,6 +3211,7 @@ mod tests {
                 restore_lane: String::new(),
                 restore_fail_left: 0,
                 restore_unknown: false,
+                error_reply: None,
             }
         }
     }
@@ -3308,6 +3311,9 @@ mod tests {
         }
         if let Some(error) = st.info["error"].as_str() {
             return Some(json!({"ok": false, "error": error}));
+        }
+        if let Some(reply) = st.error_reply.take() {
+            return Some(reply);
         }
         if st.reject_left > 0 {
             st.reject_left -= 1;
@@ -4289,6 +4295,40 @@ mod tests {
             vec!["a".to_string()],
             "新引擎收到這個鍵一次"
         );
+    }
+
+    /// T-16 之前：`apply_reply` 只看 `ok`，引擎回什麼 `code` 都走同一條致命
+    /// 路徑（id=0、down=true），不會針對 ownership 重新握手。
+    #[test]
+    fn engine_error_codes_are_currently_all_fatal() {
+        for code in ["ownership", "not_handshaked", "internal"] {
+            let (mut s, st) = toy_session();
+            assert!(s.key("j").ok);
+            assert_eq!(s.id, 1, "{code}: 先開好 session");
+            let requests_before = st.lock().unwrap().requests.len();
+            st.lock().unwrap().error_reply =
+                Some(json!({"ok": false, "code": code, "error": "測試錯誤"}));
+            let _ = s.key("k");
+            assert_eq!(s.id, 0, "{code}: 舊行為一律丟掉 session");
+            assert!(s.down, "{code}: 舊行為一律標成 down");
+            assert!(
+                !s.client.restart_pending(),
+                "{code}: 錯誤回覆本身不設 restart"
+            );
+            assert_eq!(
+                st.lock().unwrap().requests.len(),
+                requests_before + 1,
+                "{code}: 舊行為不會重新握手"
+            );
+        }
+    }
+
+    /// T-16 之前 `response_to_reply` 把錯誤碼丟掉，外殼只看得到 message。
+    #[test]
+    fn error_reply_currently_drops_the_code() {
+        let reply = response_to_reply(&Response::error(jc_proto::ErrorCode::Internal, "測試錯誤"));
+        assert!(reply.get("code").is_none(), "舊行為沒有 code：{reply}");
+        assert_eq!(reply["error"], "測試錯誤");
     }
 
     #[test]
