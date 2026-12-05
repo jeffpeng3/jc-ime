@@ -43,7 +43,7 @@ inherits = "release"
 panic = "unwind"
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 license = "AGPL-3.0-only"
 rust-version = "1.90"
