@@ -4,6 +4,14 @@
 `[workspace.package] version`；release workflow 會抓 `## <version>` 段落放進
 GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.md` 可回溯。
 
+## 0.2.3 - 2026-12-06
+
+### 修正
+
+- 長串全形字或注音後面接英數時，引擎不再當掉。
+- 日文以「ん」結尾的詞可以正常送出：`nihon` 會是「日本」，不是「2歩n」。
+- 日文逐字変換停頓後會重新選擇較好的詞：`keisanki` 會是「計算機」，不是「慶3期」。
+
 ## 0.2.2 - 2026-12-05
 
 0.2.0／0.2.1 未公開發佈，以下包含全部內容。
