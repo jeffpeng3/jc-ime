@@ -4512,7 +4512,12 @@ mod composition_state_tests {
         assert!(!service.state.borrow().composing(), "Enter 要結束組字");
     }
 
-    /// Shift+`[` 的既有 panic 不回歸：組字中按 Shift+`[` 走字面，不重入借用。
+    /// Shift+`[` 的既有 panic 不回歸：組字中按 Shift+`[` 由輸入法吃掉，不重入借用。
+    ///
+    /// 這條只驗「組字中 Shift+`[` 不 panic、按鍵由輸入法吃掉」，不驗插入的字面。
+    /// `Shift+[` 產生符號 `{`，不是字母數字：`keys::shift_literal` 對符號回
+    /// `None`，所以走 `Key` 讓引擎的前導／標點表看到這一鍵（`` ` `` 後按
+    /// `Shift+[` 是 `｛`）。走 `Literal` 會直接插入字面，前導表看不到。
     #[test]
     fn shift_bracket_while_composing_does_not_panic() {
         plain_keyboard();
@@ -4526,6 +4531,7 @@ mod composition_state_tests {
             "Shift+[ 要由輸入法吃掉，不能 panic"
         );
         hold_shift(false);
+        // 符號走 Key，讓前導表看到這一鍵；Literal 會直接插入字面。
         assert_eq!(
             service
                 .state
@@ -4534,7 +4540,7 @@ mod composition_state_tests {
                 .sent
                 .last()
                 .map(String::as_str),
-            Some("literal")
+            Some("key")
         );
     }
 
