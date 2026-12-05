@@ -4874,6 +4874,120 @@ mod tests {
         assert!(s.client.last_failure.is_none(), "成功回覆才清掉失敗狀態");
     }
 
+    /// T-04 的可用性判斷在搬移前先鎖住：五個入口分支都要維持原行為。
+    #[test]
+    fn usable_keeps_the_t04_branches() {
+        let (mut s, st) = toy_session();
+        assert!(s.key("j").ok);
+        assert!(s.client.last_failure.is_none());
+        st.lock().unwrap().connects = 0;
+
+        // 1. 有連線且對端活著：直接可用，不重連。
+        assert!(s.client.usable(true));
+        assert_eq!(st.lock().unwrap().connects, 0);
+
+        // 2. 有 handle 但對端已死：記 PeerClosed、設重啟期限，may_start 時重連一次。
+        st.lock().unwrap().peer_dead = true;
+        assert!(s.client.usable(true));
+        assert_eq!(st.lock().unwrap().connects, 1, "死 handle 只重連一次");
+        assert!(s.client.last_failure.is_some(), "死 handle 記 PeerClosed");
+
+        // 3. 重啟期限內、may_start=false：不開連線。
+        s.client.last_failure = None;
+        s.client
+            .set_restart_until_for_test(Instant::now() + Duration::from_secs(1));
+        {
+            let mut state = st.lock().unwrap();
+            state.connected = false;
+            state.connects = 0;
+        }
+        assert!(!s.client.usable(false));
+        assert_eq!(st.lock().unwrap().connects, 0);
+
+        // 4. 重啟期限內、尚未失敗：留給按鍵路徑，先回 true 不開線。
+        assert!(s.client.usable(true));
+        assert_eq!(st.lock().unwrap().connects, 0);
+
+        // 5. 重啟期限內、上次已失敗：入口先試一次連線。
+        s.client.last_failure = Some(LastFailure::Unresponsive);
+        assert!(s.client.usable(true));
+        assert_eq!(st.lock().unwrap().connects, 1);
+
+        // 6. 沒有重啟期限、尚未失敗：可用但不先開線。
+        s.client.abandon_restart();
+        s.client.last_failure = None;
+        st.lock().unwrap().connected = false;
+        st.lock().unwrap().connects = 0;
+        assert!(s.client.usable(true));
+        assert_eq!(st.lock().unwrap().connects, 0);
+
+        // 7. 沒有重啟期限、上次失敗：先重連。
+        s.client.last_failure = Some(LastFailure::Unresponsive);
+        assert!(s.client.usable(true));
+        assert_eq!(st.lock().unwrap().connects, 1);
+
+        // 8. 沒有重啟期限、may_start=false：只連已在執行的引擎。
+        s.client.last_failure = None;
+        st.lock().unwrap().connected = false;
+        st.lock().unwrap().connects = 0;
+        assert!(s.client.usable(false));
+        assert_eq!(st.lock().unwrap().connects, 1);
+    }
+
+    /// 舊 writer 拒絕時，上層要留著重播紀錄，下層只關自己的 pending；
+    /// 新 session 接手後每個按鍵只能重播一次。
+    #[test]
+    fn handoff_rejection_keeps_the_replay_log_for_the_new_session() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).ok, "{k}");
+        }
+        assert_eq!(s.log.len(), 3);
+        st.lock().unwrap().reject_left = 1;
+        let rejected = s.key("c");
+        assert!(
+            rejected.ok && rejected.composing(),
+            "舊 writer 拒絕時保留畫面：{rejected:?}"
+        );
+        assert_eq!(s.log.len(), 3, "上層保留重播紀錄");
+        assert!(s.client.restart_pending(), "記下重啟期限");
+        {
+            let mut state = st.lock().unwrap();
+            state.connected = false;
+            state.keys.clear();
+            state.connects = 0;
+        }
+        let snap = s.key("l");
+        assert!(snap.ok, "新引擎接上後要能送出：{snap:?}");
+        assert_eq!(
+            st.lock().unwrap().keys,
+            vec!["s", "u", "3", "l"],
+            "重播一次且不重複"
+        );
+    }
+
+    /// 切換期間的計時器不推動重啟、不開新連線，也不丟掉畫面。
+    #[test]
+    fn idle_during_handoff_does_not_open_a_connection_or_drop_composition() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).ok, "{k}");
+        }
+        {
+            let mut state = st.lock().unwrap();
+            state.connected = false;
+            state.down = true;
+            state.connects = 0;
+        }
+        let failed = s.key("c");
+        assert!(failed.ok && failed.composing(), "失敗要保留畫面：{failed:?}");
+        assert!(s.client.restart_pending());
+        st.lock().unwrap().connects = 0;
+        assert!(s.idle_start().is_none(), "重啟中計時器不送 idle");
+        assert_eq!(st.lock().unwrap().connects, 0, "計時器不推動重啟");
+        assert!(s.english_state.composing(), "組字保留");
+    }
+
     /// 上一次失敗留下失敗狀態，但 transport 仍持有 handle：計時器要照常
     /// 再送一次，不能因為失敗狀態被永久卡住。
     #[test]
