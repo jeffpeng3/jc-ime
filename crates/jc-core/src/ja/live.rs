@@ -1304,7 +1304,7 @@ impl Controller {
         let mut updated = false;
         if self.cfg.deferred_sentence {
             self.idle_due = None;
-            let plan = self.convert_sentence();
+            let plan = self.reconvert_sentence();
             let converted = plan.convert;
             return (plan, converted);
         }
@@ -1895,6 +1895,139 @@ impl Controller {
         self.tail_neural = false;
     }
 
+    /// 停頓後解開自動鎖定的前綴，整句重轉一次。
+    ///
+    /// 逐鍵預覽為了不閃爍會把已完成的文節鎖進 `locked`，但統計模型在
+    /// 停頓後看到整段讀音時可能選出更好的切法：`けいさんき` 逐鍵鎖成
+    /// `慶3期`，整句是 `計算機`。這裡把自動鎖定的前綴解開重轉；使用者
+    /// 手動固定的片段由 [`Controller::convert_suffix`] 原樣插入，最近一個
+    /// User 片段之後的畫面保持原樣。結果與目前顯示相同時不更新，避免閃爍。
+    fn reconvert_sentence(&mut self) -> Plan {
+        if self.seq.is_empty() {
+            return self.preview_plan();
+        }
+        // 沒有任何自動鎖定的前綴時，整句重轉與原本的停頓補完完全相同；
+        // 直接走舊路徑，避免多算一次（神經模型也才不會被呼叫兩次）。
+        if self.cut == 0 {
+            return self.convert_sentence();
+        }
+        let total = self.seq.len();
+        // 只重轉到最近一個 User 片段之前；沒有 User 片段就整句。
+        let end = self
+            .user_segments
+            .iter()
+            .map(|segment| segment.start)
+            .max()
+            .unwrap_or(total);
+        if end == 0 {
+            return self.preview_plan();
+        }
+        let reading: String = self.seq[..end].iter().map(Unit::as_str).collect();
+        if !self.conv.has_word_at_start(&reading) {
+            return self.preview_plan();
+        }
+        let previous: String = self
+            .draft
+            .as_ref()
+            .map(|result| result.surface())
+            .unwrap_or_else(|| {
+                self.all_clauses()
+                    .iter()
+                    .map(|clause| clause.surface.as_str())
+                    .collect()
+            });
+
+        // 重轉時不能把舊的 locked 當左文；先搬走，結果相同或失敗時再還原。
+        let old_cut = self.cut;
+        let old_prefix = clause_prefix_surface(&self.locked, old_cut.min(end)).unwrap_or_default();
+        let old_locked = std::mem::take(&mut self.locked);
+        let old_locked_seq = std::mem::take(&mut self.locked_seq);
+        let old_tail = std::mem::take(&mut self.tail);
+        self.cut = 0;
+        let started = self.now();
+        let converted = self.convert_suffix(0, end, true);
+        let elapsed = self.now().saturating_duration_since(started);
+        self.locked = old_locked;
+        self.locked_seq = old_locked_seq;
+        self.tail = old_tail;
+        self.cut = old_cut;
+        // 自動鎖定的前綴沒有變時，不要把已穩定的尾巴重切成別的詞
+        // （`私し` 不該因為整句解碼變成 `私師`）；整句解碼想把已顯示的
+        // 漢字降級成かな時也保留舊結果（`良い` 不該在停頓後變回 `いい`）。
+        let prefix_kept = match &converted {
+            None => true,
+            Some((clauses, _, _)) => {
+                let next: String = clauses
+                    .iter()
+                    .map(|clause| clause.surface.as_str())
+                    .collect();
+                next.starts_with(&old_prefix) || would_demote_kanji(&old_prefix, &next)
+            }
+        };
+        if prefix_kept {
+            return self.convert_sentence();
+        }
+        self.stats.conversions += 1;
+        self.stats.last_duration = elapsed;
+        if self.cfg.budget > Duration::ZERO && elapsed > self.cfg.budget {
+            self.stats.timeouts += 1;
+            return self.preview_plan();
+        }
+        let Some((mut clauses, mut cost, mut score)) = converted else {
+            return self.preview_plan();
+        };
+        if end < total {
+            let Some(suffix) = self.clauses_from(end) else {
+                return self.preview_plan();
+            };
+            for clause in &suffix {
+                cost += clause.cost as f64;
+            }
+            // 保留片段的分數沒有重算；沿用上一次的總分即可，顯示不受影響。
+            score = self.last_score;
+            clauses.extend(suffix);
+        }
+        let next: String = clauses
+            .iter()
+            .map(|clause| clause.surface.as_str())
+            .collect();
+        if next == previous || clauses_units(&clauses) != total {
+            return self.preview_plan();
+        }
+
+        self.locked.clear();
+        self.locked_seq.clear();
+        self.tail = clauses;
+        self.cut = 0;
+        self.tail_neural = false;
+        self.pending_neural = None;
+        self.held = 0;
+        self.last_cost = cost;
+        self.last_score = score;
+        self.lock_completed();
+        self.converted_upto = total;
+        self.publish(0, cost, score)
+    }
+
+    /// 目前結果中從讀音單位 `start` 開始的文節；不在邊界上時回傳 `None`。
+    fn clauses_from(&self, start: usize) -> Option<Vec<JaClause>> {
+        let mut at = 0usize;
+        let mut out = Vec::new();
+        for clause in self.all_clauses() {
+            let units = clause_units(&clause);
+            if at < start {
+                if at + units > start {
+                    return None;
+                }
+                at += units;
+                continue;
+            }
+            out.push(clause);
+            at += units;
+        }
+        (at >= start).then_some(out)
+    }
+
     /// 停頓後補完最後一個文節；已鎖定的前綴不重算。
     fn convert_sentence(&mut self) -> Plan {
         if self.seq.is_empty() {
@@ -2477,6 +2610,56 @@ fn boundaries(clauses: &[JaClause], limit: usize) -> HashSet<usize> {
 /// 文節序列的讀音單位總數。
 fn clauses_units(clauses: &[JaClause]) -> usize {
     clauses.iter().map(clause_units).sum()
+}
+
+/// 舊前綴與整句結果的第一個差異是否為「漢字→かな」。
+///
+/// 停頓重轉可以換掉錯的漢字前綴，但不該把使用者已經看到的漢字退回かな。
+fn would_demote_kanji(old: &str, next: &str) -> bool {
+    let common = old
+        .chars()
+        .zip(next.chars())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let old_next = old.chars().nth(common);
+    let new_next = next.chars().nth(common);
+    matches!(
+        (old_next, new_next),
+        (Some(before), Some(after)) if !is_kana_char(before) && is_kana_char(after)
+    )
+}
+
+/// 是否為平假名、片假名或半角片假名。
+fn is_kana_char(ch: char) -> bool {
+    ('ぁ'..='ゖ').contains(&ch)
+        || ('ァ'..='ヺ').contains(&ch)
+        || ch == 'ー'
+        || ch == 'ゝ'
+        || ch == 'ゞ'
+        || ch == 'ヽ'
+        || ch == 'ヾ'
+        || ('｡'..='ﾟ').contains(&ch)
+}
+
+/// 前 `units` 個讀音單位的顯示詞面；文節沒有剛好停在邊界時回傳 `None`。
+fn clause_prefix_surface(clauses: &[JaClause], units: usize) -> Option<String> {
+    if units == 0 {
+        return Some(String::new());
+    }
+    let mut at = 0usize;
+    let mut out = String::new();
+    for clause in clauses {
+        let size = clause_units(clause);
+        if at + size > units {
+            return None;
+        }
+        out.push_str(&clause.surface);
+        at += size;
+        if at == units {
+            return Some(out);
+        }
+    }
+    None
 }
 
 /// 單一文節的讀音單位數。
