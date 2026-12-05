@@ -164,7 +164,7 @@ fn assert_live_matches_sentence(data: &Path, primary: &str, steps: &[&str]) -> S
 }
 
 #[test]
-fn live_matches_sentence_for_hashi_after_hashiwo_and_at_sentence_start() {
+fn live_matches_sentence_for_hashi_after_committed_japanese_and_at_sentence_start() {
     let Some(root) = jc_testdata::root() else {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
@@ -174,7 +174,9 @@ fn live_matches_sentence_for_hashi_after_hashiwo_and_at_sentence_start() {
     let start = assert_live_matches_sentence(&root, "ja", &["hashi", "<idle>"]);
     assert!(!start.is_empty(), "句首はし 不該是空字串");
 
-    // 「箸を」之後：live 與 sentence 都要看到已送出的左文。
+    // `hashiwo` 的出貨統計首選是「橋を」，不是「箸を」；這組只驗 live 與
+    // sentence 在已送出日文後停頓畫面一致。真正的「箸を」左文證明在 jc-core
+    // 的 `test_ja_live_sees_committed_left_context`（自訂 reranker）。
     let after =
         assert_live_matches_sentence(&root, "ja", &["hashiwo", "<enter>", "hashi", "<idle>"]);
     assert_eq!(after, start, "はし 的統計首選在兩種文脈下應相同");
