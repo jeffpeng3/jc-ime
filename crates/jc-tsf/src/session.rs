@@ -4307,7 +4307,13 @@ mod tests {
         });
         assert!(s.client.connect());
         let _ = s.refresh_bindings();
-        s.client.disconnect_for_test(); // 世代變了：快取過期
+        // 真的讓快取過期，不是只斷線：at 超過 HEALTH_FRESH。
+        s.health.at = Some(Instant::now() - HEALTH_FRESH - Duration::from_millis(1));
+        assert!(
+            !s.health.is_fresh(s.client.generation(), HEALTH_FRESH),
+            "測試前提：快取必須已過期"
+        );
+        s.client.disconnect_for_test();
         st.lock().unwrap().requests.clear();
         st.lock().unwrap().reject_left = 1;
 
