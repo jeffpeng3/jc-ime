@@ -723,6 +723,18 @@ impl Transport for NullTransport {
     }
 }
 
+/// 上一條連線的失敗性質。成功回覆或新連線成功後才清掉；單純 `connect()`
+/// 回 true 不算恢復。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LastFailure {
+    /// 對端關線，或持有中的 handle 已死。
+    PeerClosed,
+    /// 請求在預算內沒有完成，對端可能還活著。
+    Unresponsive,
+    /// 引擎回了 `ok=false`，session 需要重新握手。
+    Rejected,
+}
+
 /// 0c `Client` 的連線、generation 與重啟期限語意，IPC 部分交給 [`Transport`]。
 pub struct Client {
     transport: Box<dyn Transport>,
@@ -733,6 +745,8 @@ pub struct Client {
     transport_failure: bool,
     /// 上一次失敗發生在送出請求之前，可以安全重送。
     request_not_sent: bool,
+    /// 最近一次失敗；只由真正成功的回覆清掉，避免把「還握著 handle」誤當成恢復。
+    last_failure: Option<LastFailure>,
 }
 
 impl Default for Client {
@@ -756,6 +770,7 @@ impl Client {
             closing_writer: false,
             transport_failure: false,
             request_not_sent: false,
+            last_failure: None,
         }
     }
 
@@ -820,14 +835,58 @@ impl Client {
         self.transport.connected()
     }
 
-    /// 連線是否還在：不送請求，只看對端。
-    pub fn alive(&mut self) -> bool {
-        if !self.transport.alive() {
+    /// 這條 client 現在能不能把請求送到引擎。
+    ///
+    /// 這是 available()、按鍵路徑與計時器路徑共用的唯一判斷：
+    /// - 有 handle 先探測對端；持有 handle 不等於還能用，死掉的 handle 會讓
+    ///   下一個請求白等一次逾時。
+    /// - 等新引擎期間：尚未失敗時不在 available() 先開連線，留給按鍵路徑
+    ///   各試一次；上次已失敗就在這裡先試一次，失敗就不再宣告可用。
+    /// - 計時器只連已在執行的引擎，不推動重啟。
+    pub fn usable(&mut self, may_start: bool) -> bool {
+        if self.connected() {
+            if self.transport.alive() {
+                return true;
+            }
+            self.last_failure = Some(LastFailure::PeerClosed);
             self.expect_restart();
             self.close();
-            return false;
         }
-        true
+        if self.restart_pending() {
+            if !may_start {
+                // 計時器不推動重啟，也不在期限內開新連線。
+                return false;
+            }
+            if self.last_failure.is_none() {
+                // 還沒失敗：讓按鍵路徑自己連一次，available() 不先開。
+                return true;
+            }
+            // 上次已失敗：下一個入口先試一次；失敗就不宣告可用，避免
+            // available() 與 handle 對同一個按鍵各開一條連線。
+            return self.connect();
+        }
+        if may_start {
+            // 還沒失敗就不在 available() 先開連線；按鍵路徑的 ensure_open 會
+            // 在第一個 hello 前連上。上次失敗過才在這裡先重連，和舊的 down
+            // 語意一致。
+            if self.last_failure.is_some() {
+                self.connect()
+            } else {
+                true
+            }
+        } else {
+            self.connect_existing()
+        }
+    }
+
+    /// 記下上一次失敗；下一次真正成功的回覆才會清掉。
+    fn note_failure(&mut self, failure: LastFailure) {
+        self.last_failure = Some(failure);
+    }
+
+    /// 最近一次失敗已由成功回覆或 ownership 解決。
+    fn clear_failure(&mut self) {
+        self.last_failure = None;
     }
 
     /// 只連已經在執行的引擎，不啟動、不等待。
@@ -835,7 +894,16 @@ impl Client {
         if self.closing_writer && self.restart_pending() {
             return false;
         }
-        self.transport.connect_existing()
+        if self.transport.connected() {
+            return true;
+        }
+        if self.transport.connect_existing() {
+            // 真正開了一條新連線：session 屬於新的一代。
+            self.generation = self.generation.wrapping_add(1);
+            true
+        } else {
+            false
+        }
     }
 
     /// 確保已連上。
@@ -945,6 +1013,7 @@ impl Client {
         };
         self.transport_failure = false;
         self.request_not_sent = false;
+        self.last_failure = None;
         let reply = self.decode_reply(raw);
         // health 帶回慢請求時留一行診斷；沒有慢請求的 health 不寫，避免洗版。
         if envelope["op"].as_str() == Some("health") {
@@ -1187,7 +1256,6 @@ pub struct Session {
     generation: u32,
     english: bool,
     pub english_state: Snapshot,
-    down: bool,
     log: Vec<Value>,
     /// 傳輸失敗後，下一次連上先送 display 對齊引擎目前的組字，不重播按鍵。
     align_pending: bool,
@@ -1260,7 +1328,6 @@ impl Session {
             generation: 0,
             english: false,
             english_state: Snapshot::default(),
-            down: false,
             log: Vec::new(),
             align_pending: false,
             restore_base: None,
@@ -1592,7 +1659,8 @@ impl Session {
         let fresh = self.idle_info.is_some()
             && self.client.connected()
             && self.idle_generation == self.client.generation()
-            && self.client.alive();
+            && self.client.usable(false)
+            && self.idle_generation == self.client.generation();
         if !fresh {
             match self
                 .client
@@ -1618,17 +1686,24 @@ impl Session {
         self.mode_known
     }
 
-    /// server 是否可用。
+    /// server 是否可用。按鍵、計時器與 available() 共用 [`Client::usable`]。
     pub fn available(&mut self) -> bool {
-        if self.down && self.client.connect() {
-            self.down = false;
-        }
-        !self.down
+        self.client.usable(true)
+    }
+
+    /// 記下請求失敗；對端關線與單純逾時要分開，才能決定重播策略。
+    fn note_request_failure(&mut self) {
+        let failure = if self.client.failed_peer_closed() {
+            LastFailure::PeerClosed
+        } else {
+            LastFailure::Unresponsive
+        };
+        self.client.note_failure(failure);
     }
 
     /// 開 session 並在必要時重播。
     fn ensure_open(&mut self) -> bool {
-        if self.id != 0 && self.generation == self.client.generation() {
+        if self.id != 0 && self.generation == self.client.generation() && self.client.connected() {
             return true;
         }
         let reply = self.client.call_key(open_request());
@@ -1929,18 +2004,13 @@ impl Session {
         // 模式得自己記住，成功後補回快照。
         #[cfg(test)]
         self.sent.push(kind.clone());
-        let connected = if retry {
-            self.client.connect()
-        } else {
-            // 計時器不主動啟動引擎，也不等重啟。
-            self.client.connect_existing()
-        };
+        let connected = self.client.usable(retry);
         if !connected || !self.ensure_open() {
             // idle 只是這次沒重繪：保留畫面。對方真的關線也留著，下一次按鍵
             // 再重連；計時器不該把使用者的組字清掉。
             if idle {
                 zlog_always!("handle op={kind} 暫時沒有回應：保留組字");
-                self.down = self.client.failed_peer_closed();
+                self.note_request_failure();
                 return self.keep_or_default(keep_idle);
             }
             // 引擎還活著只是這次沒回：不要在同一個按鍵上重試到整體期限，
@@ -1950,7 +2020,7 @@ impl Session {
                 self.note_transport_failure();
             }
             zlog_always!("handle op={kind} 引擎忙碌或不可用：保留組字，下一鍵再試");
-            self.down = true;
+            self.note_request_failure();
             return self.keep_or_default(keep_composition);
         }
         // 重開 session 可能剛學到新的能力，按鍵請求要用重連後的模式，
@@ -1979,7 +2049,7 @@ impl Session {
         }) {
             zlog_always!("handle op={kind} 引擎回 not_handshaked：重新握手後重送一次");
             self.id = 0;
-            self.down = false;
+            self.client.clear_failure();
             reply = if self.ensure_open() {
                 let envelope = json!({"op": "handle", "session": self.id, "req": request.clone()});
                 if idle {
@@ -1994,14 +2064,14 @@ impl Session {
         let Some(reply) = reply else {
             if idle {
                 zlog_always!("handle op={kind} 逾時：保留組字與連線");
-                self.down = self.client.failed_peer_closed();
+                self.note_request_failure();
                 return self.keep_or_default(keep_idle);
             }
             if !self.client.request_not_sent() {
                 self.note_transport_failure();
             }
             zlog_always!("handle op={kind} 引擎沒有回應（忙碌或重啟中）：保留組字，下一鍵再試");
-            self.down = true;
+            self.note_request_failure();
             return self.keep_or_default(keep_composition);
         };
         self.apply_reply(
@@ -2044,16 +2114,16 @@ impl Session {
             );
             match failure {
                 // session 已不屬於這條連線：下一次按鍵重新握手即可。不要標成
-                // down／restart，否則會多一次失敗往返與 backoff。
+                // 失敗／restart，否則會多一次失敗往返與 backoff。
                 ReplyError::Ownership => {
                     self.id = 0;
-                    self.down = false;
+                    self.client.clear_failure();
                 }
                 // not_handshaked 已在 handle_once 重試過一次；走到這裡代表重試
                 // 也失敗，維持原本的致命路徑。
                 ReplyError::NotHandshaked | ReplyError::Other => {
                     self.id = 0;
-                    self.down = true;
+                    self.client.note_failure(LastFailure::Rejected);
                 }
             }
             return self.keep_or_default(if idle { keep_idle } else { keep_composition });
@@ -2073,7 +2143,7 @@ impl Session {
         if keep_enter {
             if s.commit.is_empty() && !s.composing() {
                 zlog_always!("Enter 沒有結果，保留目前組字並吃掉這一鍵");
-                self.down = false;
+                self.client.clear_failure();
                 return self.kept_snapshot(true);
             }
             s.handled = true;
@@ -2104,7 +2174,7 @@ impl Session {
         }
         self.mode_known = true;
         self.english_state = s.clone();
-        self.down = false;
+        self.client.clear_failure();
         zlog!(
             "handle 引擎回 op={} ok={} handled={} composing={} cursor_rune={} preedit={} commit={}",
             kind,
@@ -2193,7 +2263,7 @@ impl Session {
                     if started.elapsed() >= Duration::from_millis(IDLE_TIMEOUT_MS as u64) {
                         self.idle_abandon(&ticket);
                         zlog_always!("idle 逾時：保留組字與連線");
-                        self.down = self.client.failed_peer_closed();
+                        self.note_request_failure();
                         return self.keep_or_default(composing);
                     }
                     std::thread::sleep(Duration::from_millis(1));
@@ -2207,13 +2277,13 @@ impl Session {
 
     /// 非同步停頓重繪：送出後立刻返回，UI 執行緒不必等引擎算完。
     pub fn idle_start(&mut self) -> Option<IdleTicket> {
-        if !self.client.connected() {
-            zlog!("idle 略過：沒有連線");
+        if !self.client.usable(false) {
+            zlog!("idle 略過：沒有可用連線");
             return None;
         }
-        if !self.client.connect_existing() || !self.ensure_open() {
+        if !self.ensure_open() {
             zlog_always!("idle 暫時沒有回應：保留組字");
-            self.down = self.client.failed_peer_closed();
+            self.note_request_failure();
             return None;
         }
         let mut request = json!({"type": "idle"});
@@ -2233,7 +2303,7 @@ impl Session {
             IdleSend::Ready(reply) => self.idle_ready = Some(reply),
             IdleSend::Failed => {
                 zlog_always!("idle 沒有送出：保留組字");
-                self.down = self.client.failed_peer_closed();
+                self.note_request_failure();
                 return None;
             }
         }
@@ -2267,7 +2337,7 @@ impl Session {
                 IdlePoll::Gone => {
                     self.idle_token = self.idle_token.wrapping_add(1);
                     self.idle_request = None;
-                    self.down = self.client.failed_peer_closed();
+                    self.note_request_failure();
                     zlog_always!("idle 連線沒了：保留組字");
                     return IdleOutcome::Lost;
                 }
@@ -3217,6 +3287,10 @@ mod tests {
     struct MockState {
         connected: bool,
         down: bool,
+        /// 持有中的 handle 已死：`connected` 仍為 true，但 `alive` 為 false。
+        peer_dead: bool,
+        /// 實際建立連線的次數；驗證重啟期間不重複開連線。
+        connects: usize,
         hang: bool,
         /// 下一次請求失敗時模擬「對端還活著、只是慢」的逾時，不是關線。
         timeout: bool,
@@ -3269,6 +3343,8 @@ mod tests {
             Self {
                 connected: false,
                 down: false,
+                peer_dead: false,
+                connects: 0,
                 hang: false,
                 timeout: false,
                 fail_left: 0,
@@ -3352,10 +3428,12 @@ mod tests {
             if st.connected {
                 return true;
             }
+            st.connects += 1;
             if st.down {
                 return false;
             }
             st.connected = true;
+            st.peer_dead = false;
             true
         }
         fn close(&mut self) {
@@ -3363,7 +3441,7 @@ mod tests {
         }
         fn alive(&mut self) -> bool {
             let st = self.state.lock().unwrap();
-            st.connected && !st.down
+            st.connected && !st.down && !st.peer_dead
         }
         fn failed_peer_closed(&self) -> bool {
             let st = self.state.lock().unwrap();
@@ -3387,7 +3465,7 @@ mod tests {
 
     /// 小型假引擎：注音按鍵序列對到具體組字字串，其餘照 0c 的 reply 形狀回。
     fn toy_response(request: &Value, st: &mut MockState) -> Option<Value> {
-        if st.hang {
+        if st.peer_dead || st.hang {
             return None;
         }
         if st.fail_left > 0 {
@@ -4518,7 +4596,7 @@ mod tests {
         assert_eq!(reply["error"], "測試錯誤");
     }
 
-    /// ownership：session 已不屬於這條連線。丟掉 id、不標 down、不設 restart；
+    /// ownership：session 已不屬於這條連線。丟掉 id、不記失敗、不設 restart；
     /// 下一次按鍵重新握手就恢復。
     #[test]
     fn ownership_error_reopens_on_the_next_key_without_restart() {
@@ -4541,7 +4619,10 @@ mod tests {
         let snap = s.key("k");
         assert!(snap.ok, "保留目前畫面");
         assert_eq!(s.id, 0, "ownership 要丟掉 session id");
-        assert!(!s.down, "ownership 不是引擎故障，不標 down");
+        assert!(
+            s.client.last_failure.is_none(),
+            "ownership 不是引擎故障，不記失敗"
+        );
         assert!(!s.client.restart_pending(), "ownership 不設 restart");
         assert_eq!(hellos(&st), hello_count, "這一鍵不重新握手");
 
@@ -4570,7 +4651,7 @@ mod tests {
         let snap = s.key("k");
         assert!(snap.ok, "重試後成功");
         assert_eq!(s.id, 1);
-        assert!(!s.down);
+        assert!(s.client.last_failure.is_none(), "重試成功後不留下失敗狀態");
         let requests = st.lock().unwrap().requests.clone();
         let tail = &requests[before..];
         assert_eq!(
@@ -4603,7 +4684,7 @@ mod tests {
         st.lock().unwrap().error_replies = vec![error.clone(), error];
         let _ = s.key("k");
         assert_eq!(s.id, 0);
-        assert!(s.down, "重試一次仍失敗才標 down");
+        assert!(s.client.last_failure.is_some(), "重試一次仍失敗才記下失敗");
     }
 
     /// 其他錯誤碼（含沒有 code）維持原本的致命路徑。
@@ -4618,7 +4699,7 @@ mod tests {
             st.lock().unwrap().error_replies = vec![reply.clone()];
             let _ = s.key("k");
             assert_eq!(s.id, 0, "{reply}: 丟掉 session");
-            assert!(s.down, "{reply}: 維持 down");
+            assert!(s.client.last_failure.is_some(), "{reply}: 記下失敗");
             assert!(!s.client.restart_pending(), "{reply}: 不自行設 restart");
         }
     }
@@ -4759,6 +4840,146 @@ mod tests {
             start.elapsed()
         );
         assert_eq!(st.lock().unwrap().keys, vec!["a".to_string()]);
+    }
+
+    /// 引擎已死但上一次沒有留下失敗：下一個鍵要先探測 handle 再重連，
+    /// 不能把還握著的舊 handle 當成可用，白付一次請求逾時。
+    #[test]
+    fn dead_handle_without_a_failure_is_reconnected_before_the_next_key() {
+        let (mut s, st) = toy_session();
+        assert!(s.key("j").ok);
+        assert!(s.client.last_failure.is_none(), "上一次成功不記失敗");
+        {
+            let mut state = st.lock().unwrap();
+            state.peer_dead = true;
+            state.requests.clear();
+            state.connects = 0;
+        }
+        let start = Instant::now();
+        let snap = s.key("a");
+        assert!(snap.ok && snap.handled, "死掉的 handle 要先重連：{snap:?}");
+        assert!(
+            start.elapsed() < Duration::from_millis(100),
+            "不要等舊 handle 的請求逾時：{:?}",
+            start.elapsed()
+        );
+        assert_eq!(st.lock().unwrap().connects, 1, "只重連一次");
+        let requests = st.lock().unwrap().requests.clone();
+        let ops: Vec<&str> = requests
+            .iter()
+            .filter_map(|request| request["op"].as_str())
+            .collect();
+        assert_eq!(ops.first(), Some(&"hello"), "重連後先開新 session：{ops:?}");
+        assert!(ops.contains(&"key"), "同一個按鍵要送到新連線：{ops:?}");
+        assert!(s.client.last_failure.is_none(), "成功回覆才清掉失敗狀態");
+    }
+
+    /// 上一次失敗留下失敗狀態，但 transport 仍持有 handle：計時器要照常
+    /// 再送一次，不能因為失敗狀態被永久卡住。
+    #[test]
+    fn idle_timer_retries_after_a_failure_while_the_handle_is_held() {
+        let (mut s, st) = toy_session();
+        assert!(s.key("j").handled);
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 1;
+            state.timeout = false;
+            state.requests.clear();
+        }
+        let first = s.idle();
+        assert!(first.ok && first.composing(), "失敗仍保留組字：{first:?}");
+        assert!(s.client.last_failure.is_some(), "記下失敗");
+        assert!(s.client.connected(), "idle 失敗不關線");
+
+        st.lock().unwrap().idle_replace = Some("変換".to_string());
+        let snap = s.idle();
+        assert!(snap.ok, "下一個計時器要能重試：{snap:?}");
+        assert!(s.client.last_failure.is_none(), "成功後清掉失敗");
+        let idles = st
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .filter(|request| request["op"] == "idle")
+            .count();
+        assert_eq!(idles, 2, "兩次計時器都要送出");
+    }
+
+    /// 等新引擎時 available() 先開一次連線，按鍵沿用同一條，不再開第二條。
+    #[test]
+    fn restart_pending_does_not_open_a_second_connection_for_a_key() {
+        let (mut s, st) = toy_session();
+        assert!(s.key("j").ok);
+        s.client
+            .set_restart_until_for_test(Instant::now() + Duration::from_secs(1));
+
+        // 還持有可用連線：available 與按鍵都不能重開。
+        {
+            let mut state = st.lock().unwrap();
+            state.connects = 0;
+        }
+        assert!(s.available());
+        assert!(s.key("k").ok);
+        assert_eq!(st.lock().unwrap().connects, 0, "已持有的連線不重開");
+
+        // 連線收掉了、引擎已回來：available 先不開，按鍵只開一條。
+        s.client
+            .set_restart_until_for_test(Instant::now() + Duration::from_secs(1));
+        {
+            let mut state = st.lock().unwrap();
+            state.connected = false;
+            state.down = false;
+            state.connects = 0;
+            state.requests.clear();
+        }
+        assert!(s.client.last_failure.is_none());
+        assert!(s.available(), "尚未失敗：留給按鍵路徑各試一次");
+        assert_eq!(
+            st.lock().unwrap().connects,
+            0,
+            "available 不在重啟期間先開連線"
+        );
+        assert!(s.key("l").ok);
+        assert_eq!(st.lock().unwrap().connects, 1, "一次按鍵只開一條連線");
+    }
+
+    /// 按鍵失敗把連線收掉後，idle 計時器要能自己恢復並重新握手。
+    #[test]
+    fn idle_timer_recovers_after_a_failed_key() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).handled, "{k}");
+        }
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 1;
+            state.timeout = true;
+            state.requests.clear();
+            state.connects = 0;
+        }
+        let failed = s.key("c");
+        assert!(failed.ok && failed.composing(), "先保留畫面：{failed:?}");
+        assert!(!s.client.connected(), "逾時後連線已收掉");
+        assert!(s.client.last_failure.is_some());
+
+        let snap = s.idle();
+        assert!(snap.ok, "計時器要恢復：{snap:?}");
+        assert_eq!(st.lock().unwrap().connects, 1, "只重連一次");
+        let ops: Vec<String> = st
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .filter_map(|request| request["op"].as_str().map(str::to_string))
+            .collect();
+        assert!(
+            ops.iter().any(|op| op == "hello"),
+            "恢復後要重新握手：{ops:?}"
+        );
+        assert!(
+            ops.iter().any(|op| op == "idle"),
+            "恢復後要送 idle：{ops:?}"
+        );
     }
 
     #[test]
