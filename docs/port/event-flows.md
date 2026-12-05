@@ -129,10 +129,8 @@ sequenceDiagram
 
     Host->>TSF: OnTestKeyDown
     TSF->>TSF: bound_chord
-    TSF->>TSession: maybe_refresh_bindings
-    TSession->>Pipe: Health 取得 bindings
-    Pipe->>Engine: Request::Health
-    Engine-->>TSession: bindings 與 settings_revision
+    TSF->>TSession: binding_for（只讀 health 快取）
+    TSession-->>TSF: bindings 與 settings_revision
     TSF->>TSF: wants_key
     TSF-->>Host: 要不要吃這一鍵
 
@@ -560,7 +558,7 @@ sequenceDiagram
 
     Host->>TSF: OnKeyDown Ctrl Alt 逗號
     TSF->>TSF: bound_chord
-    TSF->>TSession: maybe_refresh_bindings
+    TSF->>TSession: binding_for（只讀 health 快取）
     TSession-->>TSF: symbol_menu
     TSF->>TSession: key_chord
     TSession->>Engine: Request::Key ctrl alt 逗號

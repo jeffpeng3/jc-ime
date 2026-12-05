@@ -1193,6 +1193,53 @@ struct RestoreState {
 /// 重連重建失敗幾次後放棄，避免每一鍵都卡在同一個 restore。
 const RESTORE_MAX_FAILURES: u8 = 2;
 
+/// bindings／設定值的快取時效；焦點或 Activate 在這段時間內不重問。
+const HEALTH_FRESH: Duration = Duration::from_secs(5);
+
+/// 一份 health 快取：目前設定、取得時的連線世代與時間。
+///
+/// 所有 health 欄位（bindings、簡體、idle、模式與能力）都從這裡讀；按鍵路徑
+/// 只准讀取，刷新只發生在 `ensure_health`。
+#[derive(Clone, Debug)]
+struct HealthCache {
+    info: Value,
+    generation: u32,
+    at: Option<Instant>,
+    /// 已向引擎確認新 session 的開始模式。
+    mode_known: bool,
+}
+
+impl HealthCache {
+    fn new() -> HealthCache {
+        HealthCache {
+            info: Value::Null,
+            generation: 0,
+            at: None,
+            mode_known: false,
+        }
+    }
+
+    /// 有內容的 info；空物件視同沒有快取。
+    fn info(&self) -> Option<&Value> {
+        self.info
+            .as_object()
+            .filter(|info| !info.is_empty())
+            .map(|_| &self.info)
+    }
+
+    /// 同一世代且時效內才算新鮮。
+    fn is_fresh(&self, generation: u32, fresh: Duration) -> bool {
+        self.info().is_some()
+            && self.generation == generation
+            && self.at.is_some_and(|at| at.elapsed() < fresh)
+    }
+
+    /// 讀取用：沒有快取時回 `null`，讓 `idle_key_from` 走舊引擎的預設。
+    fn info_or_null(&self) -> &Value {
+        self.info().unwrap_or(&Value::Null)
+    }
+}
+
 /// 一個輸入欄位在 server 上的 session：請求、重連後的重播、快照的解讀。
 pub struct Session {
     client: Client,
@@ -1215,15 +1262,15 @@ pub struct Session {
     restore_unsupported: bool,
     private: bool,
     vocab_keys: bool,
-    mode_known: bool,
     japanese_cap: bool,
     convert_keys_cap: bool,
     clause_display_cap: bool,
     /// 引擎目前的「輸出簡體字」：`None` 表示沒有回報能力，`Some` 是權威值。
     simplified: Option<bool>,
-    simplified_at: Option<Instant>,
-    idle_info: Option<Value>,
-    idle_generation: u32,
+    /// health 的唯一快取；按鍵路徑只讀這裡。
+    health: HealthCache,
+    /// 下一次 `ensure_health` 是否用啟動預算（Activate 的舊行為）。
+    health_startup: bool,
     /// 本地狀態版次：每套用一則回應就加一，用來丟棄遲到的非同步 idle。
     epoch: u64,
     /// 正在等回應的非同步 idle；token 不符就代表已作廢。
@@ -1236,8 +1283,6 @@ pub struct Session {
     bindings: BTreeMap<String, String>,
     /// 上次學到的 `settings_revision`。
     bindings_revision: u64,
-    /// 上次向引擎更新 bindings 的時間；最多 5 秒一次。
-    bindings_at: Option<Instant>,
     /// health／open 回報的中英切換鍵設定。Shift 放開時只讀快取，不產生 IPC。
     shift_config: keys::ShiftConfig,
 }
@@ -1282,14 +1327,12 @@ impl Session {
             restore_unsupported: false,
             private: false,
             vocab_keys: false,
-            mode_known: false,
             japanese_cap: false,
             convert_keys_cap: false,
             clause_display_cap: false,
             simplified: None,
-            simplified_at: None,
-            idle_info: None,
-            idle_generation: 0,
+            health: HealthCache::new(),
+            health_startup: false,
             epoch: 0,
             idle_token: 0,
             idle_request: None,
@@ -1298,7 +1341,6 @@ impl Session {
             idle_epoch: 0,
             bindings: BTreeMap::new(),
             bindings_revision: 0,
-            bindings_at: None,
             shift_config: keys::ShiftConfig::default(),
         }
     }
@@ -1311,7 +1353,6 @@ impl Session {
         let before = self.simplified;
         self.simplified =
             (info["output_simplified_live"] == "true").then(|| info["output_simplified"] == "true");
-        self.simplified_at = Some(Instant::now());
         before != self.simplified
     }
 
@@ -1337,10 +1378,6 @@ impl Session {
             return;
         }
         self.shift_config = keys::ShiftConfig::from_info(Some(info));
-        // 同一份 health／open 也帶輸入風格；先快取起來，後續 idle_key
-        // 不必為了一個設定再送 IPC。
-        self.idle_info = Some(info.clone());
-        self.idle_generation = self.client.generation();
     }
 
     /// 從 Ready／Health 的回應學到 bindings 與設定版次。
@@ -1373,52 +1410,59 @@ impl Session {
             .map(|(action, _)| action.as_str())
     }
 
-    /// 主動向引擎更新 bindings；連不上時保留上一次的表。
+    /// 把一份 health／hello 的 info 放進唯一快取，並套用能力與簡體狀態。
     ///
-    /// `settings_revision` 沒變就不換表，避免每次焦點或輪詢都重建。
-    pub fn refresh_bindings(&mut self) -> bool {
+    /// 空物件是舊引擎的 `Ready`：不覆蓋已學到的值，也不更新快取時間。
+    fn learn_info(&mut self, info: &Value) {
+        if info.as_object().is_none_or(|info| info.is_empty()) {
+            return;
+        }
+        self.health.info = info.clone();
+        self.health.generation = self.client.generation();
+        self.health.at = Some(Instant::now());
+        self.learn_capabilities(info);
+        self.learn_simplified(info);
+    }
+
+    /// health 的唯一刷新入口；快取在同一世代且時效內就直接使用。
+    ///
+    /// 按鍵路徑不准呼叫這個方法；只有 Activate、OnSetFocus、換欄位與重連會用。
+    /// 失敗時保留舊快取，讓按鍵路徑仍能讀到最後一次成功的值。
+    fn ensure_health(&mut self, fresh: Duration) -> bool {
+        if self.health.is_fresh(self.client.generation(), fresh) {
+            return true;
+        }
         if !self.client.connected() {
             return false;
         }
-        let Some(reply) = self.client.call_key(json!({"op": "health"})) else {
+        let request = json!({"op": "health"});
+        // Activate 的舊行為可以等引擎載入久一點；其他刷新仍走按鍵／探測預算。
+        let reply = if self.health_startup {
+            self.client.call(&request)
+        } else {
+            self.client.call_key(request)
+        };
+        let Some(reply) = reply else {
             return false;
         };
         if reply["ok"] != true {
             return false;
         }
-        self.learn_shift_config(&reply["info"]);
-        self.bindings_at = Some(Instant::now());
-        let revision = reply["settings_revision"]
-            .as_u64()
-            .or_else(|| {
-                reply["info"]["settings_revision"]
-                    .as_str()
-                    .and_then(|value| value.parse().ok())
-            })
-            .unwrap_or(0);
-        if revision == self.bindings_revision && !self.bindings.is_empty() {
-            return false;
-        }
-        let before = self.bindings.clone();
         self.learn_bindings(&reply);
-        before != self.bindings
+        self.learn_info(&reply["info"]);
+        true
     }
 
-    /// 每 5 秒最多更新一次 bindings；按鍵路徑用。
-    pub fn maybe_refresh_bindings(&mut self) {
-        // 英文模式是純 raw：按鍵路徑不得為了更新 bindings 產生 IPC。
-        // Activate／OnSetFocus 仍會主動更新一次。
-        if self.english {
-            return;
+    /// 主動向引擎更新 bindings；連不上時保留上一次的表。
+    ///
+    /// `settings_revision` 沒變就不換表，避免每次焦點更新都重建。
+    pub fn refresh_bindings(&mut self) -> bool {
+        let before = self.bindings.clone();
+        let revision = self.bindings_revision;
+        if !self.ensure_health(HEALTH_FRESH) {
+            return false;
         }
-        if self
-            .bindings_at
-            .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
-        {
-            return;
-        }
-        self.bindings_at = Some(Instant::now());
-        let _ = self.refresh_bindings();
+        before != self.bindings || revision != self.bindings_revision
     }
 
     /// 「輸出簡體字」目前的值；`None` 表示引擎沒有回報這個能力。
@@ -1428,26 +1472,21 @@ impl Session {
 
     /// 換欄位時重新確認「輸出簡體字」。
     pub fn refresh_simplified(&mut self) -> bool {
+        let before = self.simplified;
         let probe = !self.client.connected();
         if probe && !self.client.connect_existing() {
             return false;
         }
-        let reply = self.client.call_key(json!({"op": "health"}));
+        let refreshed = self.ensure_health(Duration::ZERO);
         if probe && self.id == 0 {
             self.client.release();
         }
-        match reply.filter(|r| r["ok"] == true) {
-            Some(reply) => {
-                self.learn_shift_config(&reply["info"]);
-                self.learn_simplified(&reply["info"])
-            }
-            None => false,
-        }
+        refreshed && before != self.simplified
     }
 
     /// 換欄位用的 refresh_simplified：時效內不再問。
     pub fn refresh_simplified_after(&mut self, fresh: Duration) -> bool {
-        if self.simplified_at.is_some_and(|at| at.elapsed() < fresh) {
+        if self.health.is_fresh(self.client.generation(), fresh) {
             return false;
         }
         self.refresh_simplified()
@@ -1461,53 +1500,53 @@ impl Session {
         self.handle(json!({"type": "output_simplified", "on": on}))
     }
 
-    /// 不知道中英模式時，向引擎查新 session 開始時的模式。
-    pub fn learn_mode(&mut self, spawn: bool) -> bool {
+    /// 不知道中英模式時，從快取學新 session 開始時的模式。
+    ///
+    /// `from_key` 為真代表在按鍵路徑：只讀快取，絕不送 health。只有 Activate
+    /// 會傳 `false`，在那裡刷新一次並可以建立連線。
+    pub fn learn_mode(&mut self, from_key: bool) -> bool {
         zlog!(
-            "learn_mode 進入 spawn={} mode_known={}",
-            spawn,
-            self.mode_known
+            "learn_mode 進入 from_key={} mode_known={}",
+            from_key,
+            self.health.mode_known
         );
-        if self.mode_known {
+        if self.health.mode_known {
             return false;
         }
-        let probe = !spawn && !self.client.connected();
-        if probe && !self.client.connect_existing() {
-            zlog!("learn_mode 放棄：connect_existing 失敗");
-            return false;
-        }
-        // `spawn` 為真代表從按鍵路徑查模式；`false` 是 Activate 的啟動探測，
-        // 可以等引擎載入久一點。
-        let reply = if spawn {
-            self.client.call_key(json!({"op": "health"}))
+        let before_english = self.english;
+        let before_simplified = self.simplified;
+        if from_key {
+            if self.health.info().is_none() {
+                zlog!("learn_mode 跳過：按鍵路徑沒有 health 快取");
+                return false;
+            }
         } else {
-            self.client.call(&json!({"op": "health"}))
-        };
-        zlog!(
-            "health op 回應 ok={} connected={} probe={}",
-            reply.as_ref().is_some_and(|r| r["ok"] == true),
-            self.client.connected(),
-            probe
-        );
-        if probe && self.id == 0 {
-            self.client.release();
+            let probe = !self.client.connected();
+            if probe && !self.client.connect_existing() {
+                zlog!("learn_mode 放棄：connect_existing 失敗");
+                return false;
+            }
+            // Activate 不在按鍵回呼上：沿用舊的啟動預算等引擎載入。
+            self.health_startup = true;
+            let refreshed = self.ensure_health(Duration::ZERO);
+            self.health_startup = false;
+            if probe && self.id == 0 {
+                self.client.release();
+            }
+            if !refreshed {
+                zlog!("learn_mode 放棄：health 沒有 ok");
+                return false;
+            }
         }
-        let Some(reply) = reply.filter(|r| r["ok"] == true) else {
-            zlog!("learn_mode 放棄：health 沒有 ok");
-            return false;
-        };
-        self.mode_known = true;
-        self.learn_capabilities(&reply["info"]);
-        let simplified = self.learn_simplified(&reply["info"]);
-        let before = self.english;
-        if let Some(mode) = initial_mode(&reply["info"]) {
+        self.health.mode_known = true;
+        if let Some(mode) = self.health.info().and_then(initial_mode) {
             self.english = mode == Mode::English;
         }
-        let changed = before != self.english || simplified;
+        let changed = before_english != self.english || before_simplified != self.simplified;
         zlog!(
             "learn_mode 結束 changed={} mode_known={} english={}",
             changed,
-            self.mode_known,
+            self.health.mode_known,
             self.english
         );
         changed
@@ -1552,33 +1591,17 @@ impl Session {
         self.english
     }
 
-    /// 用快捷鍵切換簡體字是否可用。
-    pub fn simplified_hotkey(&mut self) -> bool {
-        let Some(reply) = self
-            .client
-            .call_key(json!({"op": "health"}))
-            .filter(|r| r["ok"] == true)
-        else {
-            return false;
-        };
-        self.learn_simplified(&reply["info"]);
-        self.simplified.is_some() && reply["info"]["simplified_hotkey"] == "true"
+    /// 用快捷鍵切換簡體字是否可用；只讀 health 快取。
+    pub fn simplified_hotkey(&self) -> bool {
+        let info = self.health.info_or_null();
+        self.simplified.is_some() && info["simplified_hotkey"] == "true"
     }
 
-    /// 引擎是否認得 Ctrl＋標點的鍵名而且設定開著。
-    pub fn ctrl_punctuation(&mut self, key: &str) -> bool {
-        self.client
-            .call_key(json!({"op": "health"}))
-            .is_some_and(|reply| {
-                reply["ok"] == true
-                    && reply["info"]["ctrl_punctuation"] == "true"
-                    && keys::ctrl_punct_known(
-                        key,
-                        reply["info"]["ctrl_punctuation_keys"]
-                            .as_str()
-                            .unwrap_or(""),
-                    )
-            })
+    /// 引擎是否認得 Ctrl＋標點的鍵名而且設定開著；只讀 health 快取。
+    pub fn ctrl_punctuation(&self, key: &str) -> bool {
+        let info = self.health.info_or_null();
+        info["ctrl_punctuation"] == "true"
+            && keys::ctrl_punct_known(key, info["ctrl_punctuation_keys"].as_str().unwrap_or(""))
     }
 
     /// 引擎目前載入的中英切換鍵設定。
@@ -1590,47 +1613,25 @@ impl Session {
         self.shift_config
     }
 
-    /// 沒在組字時這個鍵要不要交給引擎。
-    pub fn style_shift_space(&mut self) -> bool {
-        let _ = self.idle_key("");
+    /// 沒在組字時這個鍵要不要交給引擎；只讀 health 快取。
+    pub fn style_shift_space(&self) -> bool {
         matches!(
-            self.idle_info
-                .as_ref()
-                .and_then(|v| v["input_style_shift_space"].as_str()),
+            self.health.info_or_null()["input_style_shift_space"].as_str(),
             Some("fullwidth" | "space" | "single")
         )
     }
 
-    /// 沒在組字時這個鍵要不要交給引擎。
-    pub fn idle_key(&mut self, key: &str) -> bool {
-        let fresh = self.idle_info.is_some()
-            && self.client.connected()
-            && self.idle_generation == self.client.generation()
-            && self.client.usable(false)
-            && self.idle_generation == self.client.generation();
-        if !fresh {
-            match self
-                .client
-                .call_key(json!({"op": "health"}))
-                .filter(|r| r["ok"] == true)
-            {
-                Some(reply) => {
-                    self.learn_shift_config(&reply["info"]);
-                    self.idle_info = Some(reply["info"].clone());
-                    self.idle_generation = self.client.generation();
-                }
-                None => return idle_key_from(self.idle_info.as_ref().unwrap_or(&Value::Null), key),
-            }
-        }
-        self.idle_info
-            .as_ref()
-            .is_some_and(|info| idle_key_from(info, key))
+    /// 沒在組字時這個鍵要不要交給引擎；只讀 health 快取。
+    ///
+    /// 快取過期或換代仍用最後一次成功的值；按鍵路徑不送 health 等新值。
+    pub fn idle_key(&self, key: &str) -> bool {
+        idle_key_from(self.health.info_or_null(), key)
     }
 
     /// 是否已從引擎學到中英模式（debug log 用，只有 Windows 的 service 會讀）。
     #[cfg(windows)]
     pub(crate) fn mode_known(&self) -> bool {
-        self.mode_known
+        self.health.mode_known
     }
 
     /// server 是否可用。按鍵、計時器與 available() 共用 [`Client::usable`]。
@@ -1672,31 +1673,20 @@ impl Session {
         self.learn_bindings(&reply);
         if has_ready_info {
             self.vocab_keys = ready_info["vocab_keys"] == "true";
-            self.learn_capabilities(ready_info);
-            let _ = self.learn_simplified(ready_info);
-            let start_english = ready_info["start_mode"] == "english";
+            self.learn_info(ready_info);
             // 開機直接英文只套用在還沒學過模式的第一次開 session；重連後保留
             // 使用者自己切換的狀態。
-            if start_english && !self.mode_known {
+            if ready_info["start_mode"] == "english" && !self.health.mode_known {
                 self.english = true;
             }
-        } else {
+        } else if self.ensure_health(Duration::ZERO) {
             // 真實引擎的 `Response::Ready` 沒有 info；重連後不能因此把能力
             // 清成 false，補一次 health 把 japanese／convert_keys／簡體等
             // 旗標與 start_mode 拿回來。失敗時保留上一次學到的值。
-            if let Some(health) = self
-                .client
-                .call_key(json!({"op": "health"}))
-                .filter(|reply| reply["ok"] == true)
-            {
-                let info = &health["info"];
-                self.vocab_keys = info["vocab_keys"] == "true";
-                self.learn_capabilities(info);
-                self.learn_bindings(&health);
-                let _ = self.learn_simplified(info);
-                if info["start_mode"] == "english" && !self.mode_known {
-                    self.english = true;
-                }
+            let info = self.health.info_or_null();
+            self.vocab_keys = info["vocab_keys"] == "true";
+            if info["start_mode"] == "english" && !self.health.mode_known {
+                self.english = true;
             }
         }
         if let Some(info) = reply["info"].as_object() {
@@ -2111,10 +2101,9 @@ impl Session {
         if let Some(on) = s.output_simplified {
             if self.simplified.is_some() || on {
                 self.simplified = Some(on);
-                self.simplified_at = Some(Instant::now());
             }
         }
-        self.mode_known = true;
+        self.health.mode_known = true;
         self.english_state = s.clone();
         self.client.clear_failure();
         zlog!(
@@ -2327,7 +2316,7 @@ impl Session {
     /// 連不上時把整個 session 判成掛掉，也不該讓進行中的組字消失。
     pub fn toggle(&mut self) -> Snapshot {
         self.english = !self.english;
-        self.mode_known = true;
+        self.health.mode_known = true;
         let mut snapshot = self.english_state.clone();
         snapshot.ok = true;
         snapshot.handled = true;
@@ -3197,12 +3186,12 @@ mod tests {
 
     /// 英文模式的 bindings 更新不得產生 IPC；快取留給 Activate／OnSetFocus。
     #[test]
-    fn english_mode_never_refreshes_bindings_over_ipc() {
+    fn english_mode_binding_lookup_never_sends_health() {
         let (mut s, st) = toy_session();
         s.english = true;
-        s.bindings_at = None;
+        s.bindings.insert("symbol_menu".into(), "ctrl+alt+,".into());
         let before = st.lock().unwrap().requests.len();
-        s.maybe_refresh_bindings();
+        assert_eq!(s.binding_for("ctrl+alt+,"), Some("symbol_menu"));
         assert_eq!(
             st.lock().unwrap().requests.len(),
             before,
@@ -3898,6 +3887,7 @@ mod tests {
     fn emoji_opens_without_preedit_and_double_equals_commits_once() {
         let (mut s, st) = toy_session();
         st.lock().unwrap().info = json!({"emoji_shortcut": "equals"});
+        assert!(!s.refresh_simplified(), "換欄位先刷新唯一快取");
         assert!(s.idle_key("="));
         assert_eq!(s.id, 0, "查設定不能建立或改動組字");
         let palette = s.key("=");
@@ -4099,6 +4089,7 @@ mod tests {
         assert!(!s.simplified_hotkey(), "設定關閉時不攔");
         st.lock().unwrap().info = json!({"simplified_hotkey": "true", "output_simplified_live": "true",
             "output_simplified": "false"});
+        assert!(s.refresh_simplified(), "換欄位時刷新唯一快取");
         assert!(s.simplified_hotkey(), "設定開著");
         assert_eq!(s.simplified(), Some(false));
         let snap = s.output_simplified(true);
@@ -4706,10 +4697,12 @@ mod tests {
         // 第一次 preflight 才會同時驗證「回落舊推算」與「記下交接期限」。
         let hsu = json!({"idle_keys": "!\"&'(),.:;<=>?[\\]^_`abcdefghijklmnoprstuvwxyz{}~"});
         st.lock().unwrap().info = hsu.clone();
-        st.lock().unwrap().reject_left = 1;
         assert!(s.idle_key("a"), "從沒問到過：字母交給引擎（同 0.2.4）");
-        assert!(s.client.restart_pending(), "引擎回了「引擎正在切換」");
-        s.idle_info = Some(hsu);
+        assert!(
+            !s.client.restart_pending(),
+            "按鍵路徑不得為 idle 設定送 health"
+        );
+        s.health.info = hsu; // 模擬 Activate／OnSetFocus 已刷新
         assert!(s.idle_key("a") && s.idle_key("j"));
         assert!(!s.idle_key("1") && !s.idle_key("q"));
         st.lock().unwrap().keys.clear();
@@ -4900,7 +4893,10 @@ mod tests {
             "TestKeyDown 不等：{:?}",
             start.elapsed()
         );
-        assert!(s.client.restart_pending(), "舊引擎關掉連線：等新引擎");
+        assert!(
+            !s.client.restart_pending(),
+            "按鍵查詢只讀快取，不為此送 health 或等新引擎"
+        );
         {
             let mut state = st.lock().unwrap();
             state.down = false;
@@ -5850,6 +5846,7 @@ mod tests {
             }
             s.client
                 .set_restart_until_for_test(Instant::now() + Duration::from_millis(20));
+            assert!(!s.refresh_simplified(), "重連後由焦點／換欄位刷新能力");
             assert_eq!(s.style_shift_space(), enabled, "first space after handoff");
             assert_eq!(
                 s.shift_config().toggles(keys::Side::Left),

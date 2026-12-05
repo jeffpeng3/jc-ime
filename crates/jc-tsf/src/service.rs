@@ -2178,7 +2178,7 @@ impl TextService_Impl {
     /// settings 的本地 chord 表在 key sink 命中。
     fn bound_chord(&self, vk: u32, lparam: isize) -> Option<String> {
         // 修飾鍵本身沒有 chord。先擋掉再問 bindings：Shift／Ctrl 的按下與放開
-        // 不能觸發每 5 秒一次的 health，否則引擎慢一次就把整個 session 判成掛掉。
+        // 不能送 health；health 只在 Activate／OnSetFocus 刷新。
         if keys::is_modifier(vk) {
             return None;
         }
@@ -2211,8 +2211,8 @@ impl TextService_Impl {
             return Some(chord);
         }
         // 舊路徑：引擎 health 回報的 bindings。本地表讀不到或設定版本還沒
-        // 同步時仍可命中；已註冊 global 的組合已在上方放行。
-        self.state.borrow_mut().session.maybe_refresh_bindings();
+        // 同步時仍可命中；已註冊 global 的組合已在上方放行。按鍵路徑只讀
+        // 快取，刷新留給 Activate／OnSetFocus。
         let binding = self
             .state
             .borrow()
