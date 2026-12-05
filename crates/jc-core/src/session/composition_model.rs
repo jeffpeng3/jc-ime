@@ -1304,12 +1304,7 @@ mod tests {
             Case {
                 label: "shinbun",
                 keys: "shinbun",
-                units: vec![
-                    unit("shinbu", "深部", Some("しんぶ"), UnitMeta::Han),
-                    unit("n", "n", Some("n"), UnitMeta::Zh),
-                ],
-                // 引擎目前只回報已轉換的 深部；尾巴的 n 是未完成單位，
-                // 不在 segments 裡（見下方已知落差）。
+                units: vec![unit("shinbun", "新聞", Some("しんぶん"), UnitMeta::Han)],
                 groups: &[1],
             },
         ];
@@ -1319,24 +1314,6 @@ mod tests {
             };
             assert_matches_engine(&mut session, case, true);
         }
-
-        // 已知落差：`shinbun` 的引擎 preedit 是 `深部n`，但 segments 只到
-        // `深部`（byte 6）。新模型的 spans 仍涵蓋尾巴的 n。
-        let Some(mut session) = ja_session() else {
-            return;
-        };
-        press(&mut session, "shinbun");
-        session.ja_live_idle();
-        let snapshot = session.snapshot();
-        assert_eq!(snapshot.preedit, "深部n");
-        assert_eq!(
-            spans(&[
-                unit("shinbu", "深部", Some("しんぶ"), UnitMeta::Han),
-                unit("n", "n", Some("n"), UnitMeta::Zh),
-            ]),
-            [(0, 6), (6, 7)]
-        );
-        assert_eq!(snapshot.segments.last().map(|segment| segment.end), Some(6));
     }
 
     #[test]

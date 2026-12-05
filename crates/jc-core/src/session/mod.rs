@@ -1390,7 +1390,11 @@ impl Session {
             if !private {
                 self.remember_selection();
             }
-            if !self.in_zh_lane() && !self.in_ja_lane() {
+            if self.in_ja_lane() {
+                // 直接 commit（沒有走 Enter）也是邊界，單獨的 `n` 要在這裡
+                // 變成「ん」。
+                self.flush_ja_pending();
+            } else if !self.in_zh_lane() {
                 self.ascii.flush();
             }
             self.finalize(self.commit_text())
@@ -1730,6 +1734,8 @@ impl Session {
     pub fn ja_live_idle(&mut self) -> Snapshot {
         // 停頓代表使用者離開剛才的輸入節奏；grace 不跨 Idle。
         self.ja_lane_grace = false;
+        // 停頓是邊界：先把 pending 的單獨 `n` 變成「ん」，再讓 live 轉換。
+        self.flush_ja_pending();
         let plan = match &mut self.live {
             Some(live) => {
                 let (plan, changed) = live.idle();
@@ -1750,6 +1756,8 @@ impl Session {
     /// 只對非延遲整句的逐字変換有效；延遲整句模式請用
     /// [`Session::ja_live_idle`]。回傳轉換後的快照。
     pub fn ja_live_flush(&mut self) -> Snapshot {
+        // 輸入結束也是邊界：先 flush pending 的單獨 `n`。
+        self.flush_ja_pending();
         let plan = match self.live.as_mut() {
             Some(live) => {
                 let (plan, converted) = live.flush();
@@ -4942,6 +4950,167 @@ mod tests {
             ..live::Config::default()
         };
         Some(Session::new(config))
+    }
+
+    /// 日文邊界測試用 session：`primary_ja` 對應 `primary_language=ja`，
+    /// `live` 對應 `ja_conversion=live`／`sentence`。
+    fn ja_boundary_session(live: bool, primary_ja: bool) -> Option<Session> {
+        let decoder = crate::test_support::ja_decoder_copy()?.with_particle_rewrite(true);
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.ja = Some(std::sync::Arc::new(decoder));
+        config.ja_only = primary_ja;
+        config.ja_live = live::Config {
+            enabled: live,
+            idle_delay: std::time::Duration::ZERO,
+            ..live::Config::default()
+        };
+        Some(Session::new(config))
+    }
+
+    /// 邊界測試用的日文 lane。`primary_ja=false` 代表 mixed；直接設
+    /// `ja_run` 跳過英數推斷，只驗日文 lane 的 flush，不重測推斷規則。
+    fn ja_boundary_ready(live: bool, primary_ja: bool) -> Option<Session> {
+        let mut s = ja_boundary_session(live, primary_ja)?;
+        if !primary_ja {
+            s.ja_run = true;
+        }
+        Some(s)
+    }
+
+    /// Enter 是邊界：單獨的 `n` 要先 flush 成「ん」，再交給 live／sentence。
+    #[test]
+    fn test_ja_boundary_flushes_lone_n_on_enter() {
+        let exact = [
+            ("nihon", "日本"),
+            ("shinbun", "新聞"),
+            ("hon", "本"),
+            ("sen", "線"),
+            ("nn", "ん"),
+        ];
+        for live in [true, false] {
+            for primary_ja in [true, false] {
+                for (keys, want) in exact {
+                    let Some(mut s) = ja_boundary_ready(live, primary_ja) else {
+                        jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+                        return;
+                    };
+                    type_ja(&mut s, keys);
+                    s.press(Key::new(KeyCode::Enter, None, false));
+                    let got = s.commit();
+                    assert_eq!(
+                        got, want,
+                        "live={live} primary_ja={primary_ja} {keys}：Enter 沒有 flush 成正確結果"
+                    );
+                    assert!(!got.contains('n'), "{keys}：commit 仍有拉丁 n：{got:?}");
+                    assert!(
+                        !got.contains("んん"),
+                        "{keys}：`nn` 只能是一個 ん，得到 {got:?}"
+                    );
+                }
+
+                // live 的鎖定前綴會讓 `sumimasen` 少一個「み」；這裡只要求
+                // 不再出現拉丁 n，且 flush 後的「ん」真的有接進結果。
+                let Some(mut s) = ja_boundary_ready(live, primary_ja) else {
+                    return;
+                };
+                type_ja(&mut s, "sumimasen");
+                s.press(Key::new(KeyCode::Enter, None, false));
+                let got = s.commit();
+                assert!(
+                    !got.contains('n'),
+                    "live={live} primary_ja={primary_ja} sumimasen：commit 仍有拉丁 n：{got:?}"
+                );
+                assert!(
+                    got.contains('ん'),
+                    "live={live} primary_ja={primary_ja} sumimasen：沒有接進 ん：{got:?}"
+                );
+                if !live {
+                    assert_eq!(got, "すみません", "sentence 的 sumimasen 應完整轉換");
+                }
+            }
+        }
+    }
+
+    /// Space 與 Enter 共用同一個 flush：空白前的單獨 `n` 也要變成「ん」。
+    #[test]
+    fn test_ja_boundary_flushes_lone_n_on_space() {
+        for live in [true, false] {
+            for primary_ja in [true, false] {
+                for (keys, want) in [("nihon", "日本"), ("shinbun", "新聞")] {
+                    let Some(mut s) = ja_boundary_ready(live, primary_ja) else {
+                        jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+                        return;
+                    };
+                    type_ja(&mut s, keys);
+                    let snap = s.press(Key::new(KeyCode::Space, None, false));
+                    assert_eq!(
+                        snap.preedit,
+                        format!("{want} "),
+                        "live={live} primary_ja={primary_ja} {keys}：Space 沒有 flush"
+                    );
+                    assert!(
+                        !snap.preedit.contains('n'),
+                        "{keys}：Space 後仍有拉丁 n：{:?}",
+                        snap.preedit
+                    );
+                }
+
+                for keys in ["sumimasen", "hon", "sen", "nn"] {
+                    let Some(mut s) = ja_boundary_ready(live, primary_ja) else {
+                        return;
+                    };
+                    type_ja(&mut s, keys);
+                    let snap = s.press(Key::new(KeyCode::Space, None, false));
+                    assert!(
+                        !snap.preedit.contains('n'),
+                        "live={live} primary_ja={primary_ja} {keys}：Space 後仍有拉丁 n：{:?}",
+                        snap.preedit
+                    );
+                    assert!(
+                        snap.preedit.ends_with(' '),
+                        "{keys}：Space 應保留字面空白：{:?}",
+                        snap.preedit
+                    );
+                    if matches!(keys, "sumimasen" | "nn") {
+                        assert!(
+                            snap.preedit.contains('ん'),
+                            "live={live} primary_ja={primary_ja} {keys}：Space 沒有接進 ん：{:?}",
+                            snap.preedit
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// 停頓與直接送出也是邊界：單獨的 `n` 同樣要 flush 成「ん」。
+    #[test]
+    fn test_ja_boundary_flushes_lone_n_on_idle_and_commit() {
+        for live in [true, false] {
+            for primary_ja in [true, false] {
+                for (keys, want) in [("nihon", "日本"), ("shinbun", "新聞")] {
+                    let Some(mut s) = ja_boundary_ready(live, primary_ja) else {
+                        return;
+                    };
+                    type_ja(&mut s, keys);
+                    let snap = s.ja_live_idle();
+                    assert_eq!(
+                        snap.preedit, want,
+                        "live={live} primary_ja={primary_ja} {keys}：停頓沒有 flush"
+                    );
+
+                    let Some(mut s) = ja_boundary_ready(live, primary_ja) else {
+                        return;
+                    };
+                    type_ja(&mut s, keys);
+                    let got = s.commit();
+                    assert_eq!(
+                        got, want,
+                        "live={live} primary_ja={primary_ja} {keys}：直接送出沒有 flush"
+                    );
+                }
+            }
+        }
     }
 
     /// C（`ja_live_conversion: false`）：`わたし` + `kana` 後 Backspace×2

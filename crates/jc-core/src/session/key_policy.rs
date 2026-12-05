@@ -270,6 +270,8 @@ impl Session {
         self.close_candidate_window();
         // 日文空白只收合四欄，不撤銷 keep 與高亮。
         self.candidate_expanded = false;
+        // 空白是邊界：單獨的 `n` 要在這裡變成「ん」，不能留成拉丁字母。
+        self.flush_ja_pending();
         self.literal_tail.push(' ');
     }
 

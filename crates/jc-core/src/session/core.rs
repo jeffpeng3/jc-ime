@@ -1792,6 +1792,25 @@ impl Session {
         self.candidate_action(self.highlighted)
     }
 
+    /// 日文邊界：把 pending 的單獨 `n` 變成「ん」再交給 live／sentence。
+    ///
+    /// `RomajiInput::flush()` 只處理停在 pending 的單獨 `n`；其他未完成前綴
+    /// 保持原狀。flush 後必須重新送進 live，或重建 sentence 的轉換，否則
+    /// 新的 unit 只留在 romaji 裡，畫面與 commit 還是舊結果。
+    pub(super) fn flush_ja_pending(&mut self) -> bool {
+        if !self.in_ja_lane() {
+            return false;
+        }
+        if self.romaji.flush().is_empty() {
+            return false;
+        }
+        self.pending = self.romaji.pending().to_string();
+        // 走一般重建路徑，釘住的片段與候選所有權才會保留；直接呼叫
+        // `rebuild_ja()` 會把釘住的字面重解成原始按鍵。
+        self.rebuild();
+        true
+    }
+
     /// 延遲整句模式：還在假名就同步轉換一次再提交，不默默送出假名。
     fn prepare_ja_conversion(&mut self) {
         if !self.in_ja_lane() {
@@ -1802,12 +1821,13 @@ impl Session {
         if self.candidate_window && self.navigating {
             return;
         }
+        let flushed = self.flush_ja_pending();
         let pending = self
             .live_plan
             .as_ref()
             .is_none_or(|plan| plan.result.is_none());
         let has_units = !self.romaji.units().is_empty();
-        if pending && has_units {
+        if (flushed || pending) && has_units {
             if let Some(live) = self.live.as_mut() {
                 if live.sentence_mode() {
                     let plan = live.convert_now();

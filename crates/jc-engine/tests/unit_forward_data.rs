@@ -955,7 +955,7 @@ fn apply_surface_via_down(
     panic!("↓ 找不到候選 {surface}");
 }
 
-/// 15：選完 `わたし` 後打 `n`，送出必須包含 `n`。
+/// 15：選完 `わたし` 後打 `n`，送出邊界要把 `n` flush 成「ん」。
 #[test]
 fn pinned_watashi_then_n_commits_n() {
     let Some(root) = data() else {
@@ -970,11 +970,11 @@ fn pinned_watashi_then_n_commits_n() {
     assert_eq!(preedit(&mut child, &mut out), "わたし");
     let seen = type_text(&mut child, &mut out, "n");
     assert_eq!(seen.last().map(|(_, text)| text.as_str()), Some("わたしn"));
-    assert_eq!(commit(&mut child, &mut out), "わたしn");
+    assert_eq!(commit(&mut child, &mut out), "わたしん");
     shutdown(child, out);
 }
 
-/// 16：用 ↓ 套用 `わたし` 後打 `n`，送出同樣要是 `わたしn`。
+/// 16：用 ↓ 套用 `わたし` 後打 `n`，送出同樣要 flush 成 `わたしん`。
 #[test]
 fn pinned_watashi_applied_with_down_then_n_commits_n() {
     let Some(root) = data() else {
@@ -988,7 +988,7 @@ fn pinned_watashi_applied_with_down_then_n_commits_n() {
     assert_eq!(preedit(&mut child, &mut out), "わたし");
     let seen = type_text(&mut child, &mut out, "n");
     assert_eq!(seen.last().map(|(_, text)| text.as_str()), Some("わたしn"));
-    assert_eq!(commit(&mut child, &mut out), "わたしn");
+    assert_eq!(commit(&mut child, &mut out), "わたしん");
     shutdown(child, out);
 }
 
@@ -1015,11 +1015,11 @@ fn pinned_raw_ta_then_n_commits_n() {
     press(&mut child, &mut out, KeyCode::ArrowRight);
     let seen = type_text(&mut child, &mut out, "n");
     assert_eq!(seen.last().map(|(_, text)| text.as_str()), Some("わtaしn"));
-    assert_eq!(commit(&mut child, &mut out), "わtaしn");
+    assert_eq!(commit(&mut child, &mut out), "わtaしん");
     shutdown(child, out);
 }
 
-/// 18：`橘` 釘住後打 `n`，送出必須是 `橘n`。
+/// 18：`橘` 釘住後打 `n`，送出邊界要 flush 成 `橘ん`。
 #[test]
 fn pinned_tachibana_kanji_then_n_commits_n() {
     let Some(root) = data() else {
@@ -1041,11 +1041,11 @@ fn pinned_tachibana_kanji_then_n_commits_n() {
     assert_eq!(preedit(&mut child, &mut out), "橘");
     let seen = type_text(&mut child, &mut out, "n");
     assert_eq!(seen.last().map(|(_, text)| text.as_str()), Some("橘n"));
-    assert_eq!(commit(&mut child, &mut out), "橘n");
+    assert_eq!(commit(&mut child, &mut out), "橘ん");
     shutdown(child, out);
 }
 
-/// 19：釘住 `た` 後打 `n`，釘住的字不能被還原成 raw `ta`，`n` 也不能掉。
+/// 19：釘住 `た` 後打 `n`，釘住的字不能被還原成 raw `ta`，`n` 要 flush 成「ん」。
 #[test]
 fn pinned_ta_then_n_commits_n() {
     let Some(root) = data() else {
@@ -1074,7 +1074,7 @@ fn pinned_ta_then_n_commits_n() {
     press(&mut child, &mut out, KeyCode::ArrowRight);
     let seen = type_text(&mut child, &mut out, "n");
     assert_eq!(seen.last().map(|(_, text)| text.as_str()), Some("わたしn"));
-    assert_eq!(commit(&mut child, &mut out), "わたしn");
+    assert_eq!(commit(&mut child, &mut out), "わたしん");
     shutdown(child, out);
 }
 
