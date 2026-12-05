@@ -4158,7 +4158,7 @@ mod tests {
             "right_shift": "false",
             "shift_tap_ms": "450",
         });
-        let _ = s.learn_mode(true);
+        let _ = s.learn_mode(false);
         let before = st.lock().unwrap().requests.len();
         let config = s.shift_config();
         assert!(config.toggles(keys::Side::Left), "先從 health 學到設定");
@@ -4171,6 +4171,201 @@ mod tests {
             st.lock().unwrap().requests.len(),
             before,
             "Shift 切換不得送任何 IPC"
+        );
+    }
+
+    /// 按鍵路徑（Shift、標點、idle_key、learn_mode、簡體熱鍵）只讀快取。
+    #[test]
+    fn key_paths_read_health_from_the_cache_only() {
+        let (mut s, st) = toy_session();
+        st.lock().unwrap().info = json!({
+            "left_shift": "true",
+            "right_shift": "true",
+            "shift_tap_ms": "450",
+            "output_simplified_live": "true",
+            "output_simplified": "false",
+            "simplified_hotkey": "true",
+            "ctrl_punctuation": "true",
+            "ctrl_punctuation_keys": ",.",
+            "idle_keys": "abc",
+            "input_style_shift_space": "fullwidth",
+        });
+        assert!(s.client.connect());
+        let _ = s.refresh_bindings(); // 焦點路徑先補滿唯一快取
+        st.lock().unwrap().requests.clear();
+
+        assert!(s.shift_config().toggles(keys::Side::Left));
+        assert!(s.simplified_hotkey());
+        assert!(s.ctrl_punctuation("Ctrl+,"));
+        assert!(s.idle_key("a"));
+        assert!(s.style_shift_space());
+        assert!(!s.learn_mode(true), "按鍵路徑只套用快取裡的模式");
+
+        let requests = st.lock().unwrap().requests.clone();
+        assert!(
+            requests
+                .iter()
+                .all(|request| request["op"].as_str() != Some("health")),
+            "按鍵路徑不得送 health：{requests:?}"
+        );
+    }
+
+    /// Activate（learn_mode）與 OnSetFocus（refresh_bindings）共用同一份快取。
+    #[test]
+    fn activate_and_focus_refresh_one_shared_health_cache() {
+        let (mut s, st) = toy_session();
+        st.lock().unwrap().info = json!({"initial_mode": "english", "left_shift": "true"});
+        assert!(s.client.connect());
+        let count = |st: &Arc<Mutex<MockState>>| {
+            st.lock()
+                .unwrap()
+                .requests
+                .iter()
+                .filter(|request| request["op"].as_str() == Some("health"))
+                .count()
+        };
+
+        let before = count(&st);
+        let _ = s.refresh_bindings(); // OnSetFocus 要刷新
+        assert_eq!(count(&st), before + 1);
+        assert!(s.shift_config().toggles(keys::Side::Left));
+
+        let before_activate = count(&st);
+        assert!(s.learn_mode(false), "Activate 要刷新並學到開始模式");
+        assert_eq!(count(&st), before_activate + 1);
+        assert!(s.english());
+
+        let fresh = count(&st);
+        assert!(!s.refresh_bindings(), "快取內沒有新設定");
+        assert_eq!(count(&st), fresh, "同一份快取仍在時效內，不再送 health");
+    }
+
+    /// 重連補 health 後，能力旗標與標點查詢都讀同一份快取。
+    #[test]
+    fn reconnect_refreshes_the_health_cache_for_key_paths() {
+        let (mut s, st) = toy_session();
+        {
+            let mut state = st.lock().unwrap();
+            state.ready_wire = true;
+            state.info = json!({
+                "japanese": "true",
+                "convert_keys": "true",
+                "clause_display": "true",
+                "output_simplified_live": "true",
+                "output_simplified": "true",
+                "ctrl_punctuation": "true",
+                "ctrl_punctuation_keys": ",",
+            });
+        }
+        assert!(s.key("j").ok);
+        assert!(s.japanese_cap && s.convert_keys_cap && s.clause_display_cap);
+        assert_eq!(s.simplified(), Some(true));
+
+        s.client.disconnect_for_test();
+        st.lock().unwrap().requests.clear();
+        assert!(s.key("i").ok, "重連要成功");
+        assert!(s.japanese_cap, "重連後 japanese 能力不能清掉");
+        assert!(s.convert_keys_cap && s.clause_display_cap);
+        assert_eq!(s.simplified(), Some(true));
+
+        st.lock().unwrap().requests.clear();
+        assert!(s.ctrl_punctuation("Ctrl+,"), "重連補的能力要留在快取");
+        let requests = st.lock().unwrap().requests.clone();
+        assert!(
+            requests
+                .iter()
+                .all(|request| request["op"].as_str() != Some("health")),
+            "重連後的按鍵查詢不得再送 health：{requests:?}"
+        );
+    }
+
+    /// 引擎忙碌（health 被拒絕）時，按鍵路徑不送 health，也不進重啟等待。
+    #[test]
+    fn busy_health_does_not_put_key_paths_into_restart_wait() {
+        let (mut s, st) = toy_session();
+        st.lock().unwrap().info = json!({
+            "ctrl_punctuation": "true",
+            "ctrl_punctuation_keys": ",",
+            "idle_keys": "abc",
+        });
+        assert!(s.client.connect());
+        let _ = s.refresh_bindings();
+        st.lock().unwrap().requests.clear();
+        st.lock().unwrap().reject_left = 1; // 下一次 health 會回「引擎正在切換」
+
+        assert!(s.ctrl_punctuation("Ctrl+,"), "標點改用快取");
+        assert!(s.idle_key("a"), "idle_key 改用快取");
+        assert!(!s.client.restart_pending(), "按鍵不得進入重啟等待");
+        let requests = st.lock().unwrap().requests.clone();
+        assert!(
+            requests
+                .iter()
+                .all(|request| request["op"].as_str() != Some("health")),
+            "忙碌的 health 不該被按鍵觸發：{requests:?}"
+        );
+    }
+
+    /// 快取過期（換代）時按鍵仍用舊值，不送 health 等新值。
+    #[test]
+    fn stale_health_cache_keeps_old_values_on_key_paths() {
+        let (mut s, st) = toy_session();
+        st.lock().unwrap().info = json!({
+            "ctrl_punctuation": "true",
+            "ctrl_punctuation_keys": ",",
+            "idle_keys": "abc",
+        });
+        assert!(s.client.connect());
+        let _ = s.refresh_bindings();
+        s.client.disconnect_for_test(); // 世代變了：快取過期
+        st.lock().unwrap().requests.clear();
+        st.lock().unwrap().reject_left = 1;
+
+        assert!(s.ctrl_punctuation("Ctrl+,"), "過期快取仍要用舊值");
+        assert!(s.idle_key("a"), "過期快取仍要用舊值");
+        assert!(!s.client.restart_pending(), "不得為此進重啟等待");
+        let requests = st.lock().unwrap().requests.clone();
+        assert!(
+            requests
+                .iter()
+                .all(|request| request["op"].as_str() != Some("health")),
+            "按鍵路徑不得刷新：{requests:?}"
+        );
+    }
+
+    /// T-03 的簡體值、T-04 的可用性與 T-16 的錯誤分類不因快取而改變。
+    #[test]
+    fn health_cache_keeps_t03_t04_t16_contracts() {
+        let (mut s, st) = toy_session();
+        st.lock().unwrap().info = json!({
+            "output_simplified_live": "true",
+            "output_simplified": "false",
+            "simplified_hotkey": "true",
+            "ctrl_punctuation": "true",
+            "ctrl_punctuation_keys": ",",
+        });
+        assert!(s.refresh_simplified());
+        assert_eq!(s.simplified(), Some(false));
+        assert!(s.output_simplified(true).handled);
+        assert_eq!(s.simplified(), Some(true), "T-03 以回覆為權威值");
+
+        // health 快取裡還是舊的 false；按鍵路徑不得拿它蓋掉剛切換的值。
+        st.lock().unwrap().info["output_simplified"] = Value::from("false");
+        assert!(s.simplified_hotkey(), "熱鍵設定仍從快取讀");
+        assert_eq!(s.simplified(), Some(true), "T-03 不得被舊快取蓋回");
+
+        assert!(s.available(), "T-04 仍走 Client 的可用性判斷");
+        assert_eq!(
+            classify_reply_error(&json!({"ok": false, "code": "ownership"})),
+            ReplyError::Ownership,
+            "T-16 錯誤分類不變"
+        );
+        assert_eq!(
+            classify_reply_error(&json!({"ok": false, "code": "not_handshaked"})),
+            ReplyError::NotHandshaked
+        );
+        assert_eq!(
+            classify_reply_error(&json!({"ok": false, "error": "沒有 code"})),
+            ReplyError::Other
         );
     }
 
