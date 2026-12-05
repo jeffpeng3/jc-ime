@@ -4939,6 +4939,20 @@ mod tests {
         Some(Session::new(config))
     }
 
+    /// 真實 ja pack 的混打 session：注音與日文共用同一個組字。
+    fn real_ja_live_mixed_session() -> Option<Session> {
+        let decoder = crate::test_support::ja_decoder_copy()?.with_particle_rewrite(true);
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.ja = Some(Arc::new(decoder));
+        config.zh_lexicon = Some(Arc::new(lexicon()));
+        config.ja_live = live::Config {
+            enabled: true,
+            idle_delay: std::time::Duration::ZERO,
+            ..live::Config::default()
+        };
+        Some(Session::new(config))
+    }
+
     /// 真實 ja pack、逐字変換關閉（使用者的 `ja_live_conversion: false`）。
     fn real_ja_static_session() -> Option<Session> {
         let decoder = crate::test_support::ja_decoder_copy()?.with_particle_rewrite(true);
@@ -5307,6 +5321,151 @@ mod tests {
         let done = s.ja_live_idle().preedit;
         assert!(done.starts_with("私"), "第二次停頓退回かな：{done:?}");
         assert!(!done.contains("わたし"), "已顯示的漢字被退回：{done:?}");
+    }
+
+    /// `keisanki` 逐鍵預覽鎖成「慶3期」；停頓後要解鎖重轉成統計整句結果。
+    #[test]
+    fn test_ja_live_idle_reconverts_locked_keisanki() {
+        let Some(mut s) = real_ja_live_session() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            return;
+        };
+        type_ja(&mut s, "keisanki");
+        let keyboard = s.snapshot().preedit;
+        assert_ne!(
+            keyboard, "計算機",
+            "逐鍵預覽不應先跳到停頓後的整句結果：{keyboard:?}"
+        );
+        let idled = s.ja_live_idle();
+        assert_eq!(
+            idled.preedit, "計算機",
+            "停頓後仍鎖住錯誤前綴：{keyboard:?} → {:?}",
+            idled.preedit
+        );
+        assert_eq!(s.commit(), "計算機", "停頓修正後送出的字面要一致");
+    }
+
+    /// `tokkyuuryokou` 逐鍵鎖成「取っ旧旅行」；停頓後要變成「特急旅行」。
+    #[test]
+    fn test_ja_live_idle_reconverts_locked_tokkyuuryokou() {
+        let Some(mut s) = real_ja_live_session() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            return;
+        };
+        type_ja(&mut s, "tokkyuuryokou");
+        let keyboard = s.snapshot().preedit;
+        assert_ne!(
+            keyboard, "特急旅行",
+            "逐鍵預覽不應先跳到停頓後的整句結果：{keyboard:?}"
+        );
+        let idled = s.ja_live_idle();
+        assert_eq!(
+            idled.preedit, "特急旅行",
+            "停頓後仍鎖住錯誤前綴：{keyboard:?} → {:?}",
+            idled.preedit
+        );
+        assert_eq!(s.commit(), "特急旅行", "停頓修正後送出的字面要一致");
+    }
+
+    /// 停頓重轉只改 idle 路徑；打字中的逐鍵預覽必須與改動前相同。
+    #[test]
+    fn test_ja_live_per_key_preview_unchanged_while_typing() {
+        let Some(mut s) = real_ja_live_session() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            return;
+        };
+        let mut seen = Vec::new();
+        for ch in "keisanki".chars() {
+            seen.push(s.press(Key::char(ch, false)).preedit);
+        }
+        // 這串是改動前就有的逐鍵畫面；停頓重轉只能改 idle 的結果。
+        assert_eq!(
+            seen,
+            [
+                "k",
+                "け",
+                "けい",
+                "けいs",
+                "慶さ",
+                "慶さn",
+                "慶さんk",
+                "慶3期"
+            ],
+            "逐鍵預覽的鎖定結果改變了"
+        );
+    }
+
+    /// 手動選字（切成平假名）後停頓，重轉不得蓋掉使用者固定片段。
+    #[test]
+    fn test_ja_live_idle_keeps_manual_selection() {
+        let Some(mut s) = real_ja_live_session() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            return;
+        };
+        type_ja(&mut s, "toukyou");
+        assert_eq!(s.ja_live_idle().preedit, "東京");
+        s.ja_toggle_script();
+        assert_eq!(s.snapshot().preedit, "とうきょう", "手動切成平假名");
+        let again = s.ja_live_idle();
+        assert_eq!(again.preedit, "とうきょう", "停頓重轉把手選片段改回漢字");
+    }
+
+    /// 停頓修正後再打字，新的読み要接在修正結果後面。
+    #[test]
+    fn test_ja_live_idle_reconvert_then_continue_typing() {
+        let Some(mut s) = real_ja_live_session() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            return;
+        };
+        type_ja(&mut s, "keisanki");
+        assert_eq!(s.ja_live_idle().preedit, "計算機");
+        type_ja(&mut s, "desu");
+        let done = s.ja_live_idle();
+        assert_eq!(done.preedit, "計算機です", "停頓後接續打字結果錯誤");
+    }
+
+    /// 混打模式：注音送出後再接日文，停頓重轉要正常且保留注音結果。
+    #[test]
+    fn test_ja_live_idle_after_mixed_zh_ja() {
+        let Some(mut s) = real_ja_live_mixed_session() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            return;
+        };
+        type_ja(&mut s, "ji3");
+        assert_eq!(s.commit(), "我", "注音要先解出 我");
+        assert_eq!(s.committed(), "我");
+
+        type_ja(&mut s, "keisanki");
+        let idled = s.ja_live_idle();
+        assert_eq!(
+            idled.preedit, "計算機",
+            "混打模式停頓沒有重轉日文：{:?}",
+            idled.preedit
+        );
+        assert_eq!(s.commit(), "計算機");
+        assert_eq!(s.committed(), "我計算機", "已送出的注音不能被改掉");
+    }
+
+    /// 同一鍵序停頓後，live 要與 sentence 的結果一致。
+    #[test]
+    fn test_ja_live_idle_matches_sentence() {
+        for keys in ["keisanki", "tokkyuuryokou"] {
+            let Some(mut live) = real_ja_live_session() else {
+                jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+                return;
+            };
+            let Some(mut sentence) = real_ja_static_session() else {
+                return;
+            };
+            type_ja(&mut live, keys);
+            type_ja(&mut sentence, keys);
+            let live_out = live.ja_live_idle().preedit;
+            let sentence_out = sentence.ja_live_idle().preedit;
+            assert_eq!(
+                live_out, sentence_out,
+                "{keys}：live 停頓與 sentence 不一致"
+            );
+        }
     }
 
     /// 逐鍵轉換成本：10／20／40 音節都要落在互動預算內。
