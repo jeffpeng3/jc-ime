@@ -40,6 +40,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
+use crate::conn_state::ConnState;
 use crate::ipc_budget::{self, request_budget_ms, KEY_TIMEOUT_MS};
 use crate::ipc_retry::{self, Step};
 use crate::log::{zlog, zlog_always};
@@ -57,9 +58,6 @@ pub use crate::ipc_budget::{STARTUP_TIMEOUT_MS, TEARDOWN_TIMEOUT_MS};
 pub const SPAWN_WAIT_MS: u32 = 5000;
 /// 兩次啟動之間至少隔這麼久：server 反覆死掉時不會每鍵都啟動一次、也不會每鍵都等 5 秒。
 pub const RESPAWN_INTERVAL: Duration = Duration::from_secs(10);
-/// 引擎重啟時等新引擎可以服務的期限（#216），從發現舊引擎關掉連線、或舊引擎回「引擎正在切換」起算，
-/// 只設定一次。期限內 `OnKeyDown` 等新引擎，不在 server 根本沒在跑時每鍵都等。
-pub const RESTART_WAIT: Duration = Duration::from_secs(5);
 
 /// 單一訊框上限：與 `jc_proto::frame::DEFAULT_MAX_FRAME` 相同（1 MiB）。
 pub const MAX_FRAME: u32 = jc_proto::frame::DEFAULT_MAX_FRAME as u32;
@@ -149,23 +147,15 @@ pub struct Client {
     pipe: Vec<u16>,           // 以 NUL 結尾
     legacy: Option<Vec<u16>>, // 舊版管道；只在找不到新管道時嘗試
     handle: Option<HANDLE>,
-    generation: u32,
+    /// 世代、重啟期限與失敗分類；這是正式路徑唯一的一份。
+    state: ConnState,
     last_spawn: Option<Instant>,
-    /// 預期引擎正在重啟、等它到這個時間（RESTART_WAIT）；成功回覆或呼叫端放棄時清掉。
-    restart_until: Option<Instant>,
-    /// 舊 writer 明確拒絕過（「引擎正在切換」）：等期間不自己啟動引擎。
-    closing_writer: bool,
     /// 連不上時可以啟動安裝的引擎；只有日常的管道（`Client::new`）可以，測試用管道不啟動。
     may_start: bool,
     /// spawn 用的執行檔與 argv；`None` 代表只連已在執行的引擎。
     engine: Option<EngineCommand>,
-    /// 上一次請求失敗是不是對方已關閉（引擎重啟），而不是單次逾時。
-    /// session 依這個值決定保留或丟棄重播紀錄。
-    failure_peer_closed: bool,
     /// idle 逾時但對方還活著：連線留著，下一請求先讀掉這則遲到的回應。
     pending_idle: PendingIdle,
-    /// 上一次失敗發生在送出請求之前（drain 遲到回應失敗），可以安全重送。
-    request_not_sent: bool,
 }
 
 impl Drop for Client {
@@ -210,15 +200,11 @@ impl Client {
             pipe: wide(name),
             legacy: None,
             handle: None,
-            generation: 0,
+            state: ConnState::default(),
             last_spawn: None,
-            restart_until: None,
-            closing_writer: false,
             may_start: false,
             engine: None,
-            failure_peer_closed: false,
             pending_idle: PendingIdle::default(),
-            request_not_sent: false,
         }
     }
 
@@ -239,33 +225,13 @@ impl Client {
         self.engine = Some(command);
     }
 
-    /// 每次重新連線後遞增；session 屬於某一代連線，代數變了就要重開並重播。
-    pub fn generation(&self) -> u32 {
-        self.generation
+    /// 連線狀態；`Transport` 只透過它讀寫世代與失敗分類。
+    pub(crate) fn state(&self) -> &ConnState {
+        &self.state
     }
 
-    /// 引擎正在重啟，還在等新引擎的期限內（#216）。
-    pub fn restart_pending(&self) -> bool {
-        self.restart_until
-            .is_some_and(|until| Instant::now() < until)
-    }
-
-    /// 等新引擎的期限（過了也照樣回報，直到成功或放棄）；呼叫端以第一次看到的期限為準。
-    pub fn restart_deadline(&self) -> Option<Instant> {
-        self.restart_until
-    }
-
-    /// 呼叫端不再等：下一次按鍵照一般情況連線。
-    pub fn abandon_restart(&mut self) {
-        self.restart_until = None;
-        self.closing_writer = false;
-    }
-
-    /// 舊引擎關掉了這條連線：從現在起 RESTART_WAIT 內等它。已經在等就不延長。
-    fn expect_restart(&mut self) {
-        if self.restart_until.is_none() {
-            self.restart_until = Some(Instant::now() + RESTART_WAIT);
-        }
+    pub(crate) fn state_mut(&mut self) -> &mut ConnState {
+        &mut self.state
     }
 
     /// 剛失敗的把手是不是被另一端關掉（不是逾時）：引擎還在、只是慢，不當成重啟。
@@ -273,26 +239,16 @@ impl Client {
         self.handle.is_some_and(peer_closed)
     }
 
-    /// 上一次請求失敗是不是對方已關閉（引擎重啟）。只有這種失敗要保留重播。
-    pub fn failed_peer_closed(&self) -> bool {
-        self.failure_peer_closed
-    }
-
-    /// 上一次失敗是否發生在送出請求之前，呼叫端可在重連後安全重送。
-    pub fn request_not_sent(&self) -> bool {
-        self.request_not_sent
-    }
-
     /// 逾時或 I/O 失敗後放手：對方關掉才記成重啟，還活著就只是這次請求失敗。
     fn give_up(&mut self, op: &str, started: Instant, what: &str) {
         let closed = self.peer_closed();
-        self.failure_peer_closed = closed;
+        self.state.set_peer_closed_failure(closed);
         zlog_always!(
             "call: {what}失敗 op={op} 已等待={}ms peer_closed={closed}，當引擎忙放行",
             started.elapsed().as_millis()
         );
         if closed {
-            self.expect_restart();
+            self.state.expect_restart();
         }
         self.close();
     }
@@ -311,7 +267,7 @@ impl Client {
         let mut available = 0u32;
         let ok = unsafe { PeekNamedPipe(h, None, 0, None, Some(&mut available), None) }.is_ok();
         if !ok {
-            self.expect_restart(); // 引擎關掉了連線：多半正在重啟（#216）
+            self.state.expect_restart(); // 引擎關掉了連線：多半正在重啟（#216）
             self.close();
             return false;
         }
@@ -330,13 +286,13 @@ impl Client {
             "connect_existing: pipe={} handle={} closing_writer={} restart_pending={}",
             pipe_name(&self.pipe),
             self.handle.is_some(),
-            self.closing_writer,
-            self.restart_pending()
+            self.state.closing_writer(),
+            self.state.restart_pending()
         );
         if self.handle.is_some() {
             return true;
         }
-        if self.closing_writer && self.restart_pending() {
+        if self.state.closing_writer() && self.state.restart_pending() {
             zlog!("connect_existing: 前置檢查回 false：closing_writer && restart_pending");
             return false;
         }
@@ -389,7 +345,7 @@ impl Client {
                 Ok(h) => {
                     zlog!("connect_to: 成功 pipe={name}");
                     self.handle = Some(h);
-                    self.generation = self.generation.wrapping_add(1);
+                    self.state.bump_generation();
                     Ok(())
                 }
                 Err(_) => {
@@ -445,7 +401,7 @@ impl Client {
         if self.handle.is_some() {
             return true;
         }
-        if self.restart_pending() {
+        if self.state.restart_pending() {
             // 引擎正在重啟（#216）：只試一次、不在這裡等，由 Session::handle 在期限內反覆試。
             // 舊 writer 拒絕過時接管者由更新器啟動：不要連回仍在關閉的 writer，也不自己啟動。
             return match self.connect_once() {
@@ -454,7 +410,7 @@ impl Client {
                     if self.connect_legacy() {
                         return true;
                     }
-                    if !self.closing_writer && self.spawn_server() {
+                    if !self.state.closing_writer() && self.spawn_server() {
                         zlog_always!("connect: 引擎重啟中，管道還不在，已啟動引擎");
                     }
                     false
@@ -462,8 +418,8 @@ impl Client {
                 Err(_) => self.connect_legacy(),
             };
         }
-        if self.restart_until.is_some() {
-            self.abandon_restart(); // 期限已過：這一次 server 不在就不等
+        if self.state.has_restart_deadline() {
+            self.state.abandon_restart(); // 期限已過：這一次 server 不在就不等
         }
         for attempt in 0..2 {
             match self.connect_once() {
@@ -489,7 +445,7 @@ impl Client {
                     // 卡住宿主程式的 UI。改成記下重啟期限，之後的按鍵在同一個
                     // 窗口內各試一次，引擎載入完成就先連上，連上前的按鍵照常放行。
                     let deadline = Instant::now() + Duration::from_millis(SPAWN_WAIT_MS as u64);
-                    self.restart_until = Some(deadline);
+                    self.state.set_restart_until(deadline);
                     zlog_always!(
                         "connect: 已啟動引擎，等它在 {} ms 內建好管道",
                         SPAWN_WAIT_MS
@@ -524,7 +480,7 @@ impl Client {
     /// UI 執行緒不必等引擎算完，按鍵手感不受停頓重繪影響。管線裡已經到齊的
     /// 舊回應先讀掉；還沒到的直接排在自己的回應前面，之後讀按鍵答案時跳過。
     pub fn send_idle(&mut self, envelope: &Value) -> bool {
-        self.request_not_sent = false;
+        self.state.set_request_not_sent(false);
         if !self.connect() {
             return false;
         }
@@ -534,14 +490,14 @@ impl Client {
         if self.pending_idle.active() {
             let mut io = PipeIo(h);
             if !drain_pending(&mut io, &mut self.pending_idle) {
-                self.failure_peer_closed = false;
+                self.state.set_peer_closed_failure(false);
                 self.close();
                 return false;
             }
         }
         let payload = ipc_budget::strip_hints(envelope);
         let Some(bytes) = frame(&payload) else {
-            self.failure_peer_closed = false;
+            self.state.set_peer_closed_failure(false);
             return false;
         };
         let op = envelope["op"].as_str().unwrap_or("?");
@@ -570,26 +526,17 @@ impl Client {
         match poll_response(&mut io, &mut self.pending_idle) {
             Polled::Pending => IdlePoll::Pending,
             Polled::Closed => {
-                self.failure_peer_closed = self.peer_closed();
+                self.state.set_peer_closed_failure(self.peer_closed());
                 self.close();
                 IdlePoll::Gone
             }
             Polled::Frame(buf) => match serde_json::from_slice::<Value>(&buf) {
                 Ok(v) => {
-                    self.failure_peer_closed = false;
-                    if v["ok"].as_bool() == Some(false)
-                        && v["error"].as_str() == Some("引擎正在切換")
-                    {
-                        self.expect_restart();
-                        self.closing_writer = true;
-                        self.close();
-                    } else if v["ok"].as_bool() == Some(true) {
-                        self.abandon_restart();
-                    }
+                    self.state.set_peer_closed_failure(false);
                     IdlePoll::Ready(v)
                 }
                 Err(_) => {
-                    self.failure_peer_closed = false;
+                    self.state.set_peer_closed_failure(false);
                     self.close();
                     IdlePoll::Gone
                 }
@@ -598,8 +545,13 @@ impl Client {
     }
 
     fn call_with(&mut self, envelope: &Value, keep_on_timeout: bool) -> Option<Value> {
-        self.request_not_sent = false;
+        self.state.set_request_not_sent(false);
         if !self.connect() {
+            // 對端已經關掉連線（引擎退出／重啟）時，連不上的這一次就要記下重啟期限；
+            // 和 alive() 與 give_up() 的判斷一致，讓 Preflight 立刻知道要等。
+            if !self.alive() {
+                self.state.expect_restart();
+            }
             return None;
         }
         // 按鍵／互動請求最多等 150 ms，收尾用 1 秒，idle 用 2 秒，未帶按鍵
@@ -608,7 +560,11 @@ impl Client {
         let payload = ipc_budget::strip_hints(envelope);
         let Some(bytes) = frame(&payload) else {
             // 本機編碼失敗，不是對方關線；讓 session 走「傳輸失敗」而不是重啟。
-            self.failure_peer_closed = false;
+            self.state.set_peer_closed_failure(false);
+            if !keep_on_timeout {
+                self.state.after_call_failure(false, false);
+            }
+            self.close();
             return None;
         };
         let h = self.handle?;
@@ -620,9 +576,13 @@ impl Client {
         // 上一個 idle 的回應若已經到了，先讀掉；還沒到的話不等待，直接送
         // 這個請求，讓按鍵預算用在按鍵自己的答案上。
         if self.pending_idle.active() && !drain_pending(&mut io, &mut self.pending_idle) {
-            self.failure_peer_closed = false;
             // 連新請求都還沒寫出去：呼叫端可以安全地在重連後重送同一個按鍵。
-            self.request_not_sent = true;
+            self.state.set_peer_closed_failure(false);
+            if !keep_on_timeout {
+                self.state.after_call_failure(false, true);
+            } else {
+                self.state.set_request_not_sent(false);
+            }
             self.close();
             return None;
         }
@@ -636,28 +596,21 @@ impl Client {
         ) {
             Exchange::Frame(buf) => match serde_json::from_slice::<Value>(&buf) {
                 Ok(v) => {
-                    self.failure_peer_closed = false;
-                    if v["ok"].as_bool() == Some(false)
-                        && v["error"].as_str() == Some("引擎正在切換")
-                    {
-                        // 此回覆表示請求完全未執行，重試不會重複提交。只設定一次期限。
-                        self.expect_restart();
-                        self.closing_writer = true;
-                        self.close();
-                    } else if v["ok"].as_bool() == Some(true) {
-                        self.abandon_restart(); // 新引擎接上了
-                    }
+                    self.state.on_reply();
                     Some(v)
                 }
                 Err(_) => {
-                    self.failure_peer_closed = false;
+                    self.state.set_peer_closed_failure(false);
+                    if !keep_on_timeout {
+                        self.state.after_call_failure(false, false);
+                    }
                     self.close();
                     None
                 }
             },
             Exchange::Kept => {
                 // 引擎還在算 idle：連線與 session 都留著，下一請求前再收遲到的回應。
-                self.failure_peer_closed = false;
+                self.state.set_peer_closed_failure(false);
                 zlog_always!(
                     "call: idle 讀取逾時 op={op} 已等待={}ms，保留連線",
                     started.elapsed().as_millis()
@@ -665,13 +618,22 @@ impl Client {
                 None
             }
             Exchange::NotSent => {
-                self.failure_peer_closed = false;
-                self.request_not_sent = true;
+                self.state.set_peer_closed_failure(false);
+                if !keep_on_timeout {
+                    self.state.after_call_failure(false, true);
+                } else {
+                    self.state.set_request_not_sent(false);
+                }
                 self.close();
                 None
             }
             Exchange::Failed => {
                 self.give_up(&op, started, "讀取");
+                if !keep_on_timeout {
+                    let peer_closed = self.state.peer_closed_failure();
+                    self.state.after_call_failure(peer_closed, false);
+                }
+                self.close();
                 None
             }
         }

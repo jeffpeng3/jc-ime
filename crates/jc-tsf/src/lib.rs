@@ -10,6 +10,13 @@
 
 pub mod session;
 
+/// 連線世代、重啟期限與失敗分類；正式路徑由 `ipc::Client` 持有。
+///
+/// `Transport` 的簽名會用到 [`conn_state::ConnState`]，但欄位不對外開放；
+/// 這裡只藏文件，不把它當成穩定的公開 API。
+#[doc(hidden)]
+pub mod conn_state;
+
 /// 按鍵路由決策（Linux 也編、也測）。
 pub mod route;
 

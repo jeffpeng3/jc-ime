@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 use jc_proto::{Response, PROTOCOL_VERSION as JC_PROTOCOL_VERSION};
 use serde_json::{json, Value};
 
+use crate::conn_state::{ConnState, Failure, UsableStep};
+
 #[cfg(not(windows))]
 use self::keys::from_protocol as protocol_key;
 #[cfg(windows)]
@@ -50,8 +52,8 @@ pub(crate) const TEARDOWN_HINT: &str = "_jc_teardown";
 /// 啟動／診斷的長預算。送訊框前會拿掉，不進協定。
 pub(crate) const KEY_HINT: &str = "_jc_key";
 
-/// 引擎重啟時等待新引擎的期限（0c `ipc::RESTART_WAIT`）。
-pub const RESTART_WAIT: Duration = Duration::from_secs(5);
+/// 引擎重啟時等待新引擎的期限（0c `ipc::RESTART_WAIT`）；定義在 `conn_state`。
+pub use crate::conn_state::RESTART_WAIT;
 
 /// 從 0c `keys.rs` 搬過來的最小集合；session 移植只需要這幾個判斷。
 pub mod keys {
@@ -650,6 +652,9 @@ pub enum IdleOutcome {
 }
 
 /// IPC transport。T2 在這裡接 windows-rs 0.62 的 overlapped I/O。
+///
+/// 世代、重啟期限與失敗分類由 transport 持有；正式路徑是
+/// [`crate::ipc::Client`]。上層只透過 [`Transport::state`] 查詢與轉移狀態。
 pub trait Transport {
     /// 送出 jc 請求，回傳 jc `Response` 的 JSON；擴充 op 可回 0c 形狀的 reply。
     fn request(&mut self, request: &Value) -> Option<Value>;
@@ -671,32 +676,77 @@ pub trait Transport {
     fn poll_idle(&mut self) -> IdlePoll {
         IdlePoll::Gone
     }
-    /// 上一次失敗是否發生在送出請求之前，可以安全重送。
-    fn request_not_sent(&self) -> bool {
-        false
-    }
     /// 目前是否持有連線。
     fn connected(&self) -> bool;
-    /// 建立連線；成功後 [`Client`] 會遞增 generation。
+    /// 建立連線；成功後 transport 會遞增 generation。
     fn connect(&mut self) -> bool;
     /// 只連已在執行的對端，**不啟動、不等待**（Activate 的探測用）。
     ///
     /// 預設等於 [`Transport::connect`]；正式管道會覆寫成不啟動引擎的版本，
-    /// 否则每個載入 TIP 的程式（連 explorer 也是）都會在 Activate 時叫起引擎。
+    /// 否則每個載入 TIP 的程式（連 explorer 也是）都會在 Activate 時叫起引擎。
     fn connect_existing(&mut self) -> bool {
+        if self.state().closing_writer() && self.state().restart_pending() {
+            return false;
+        }
+        if self.connected() {
+            return true;
+        }
         self.connect()
     }
     /// 關閉連線。
     fn close(&mut self);
     /// 不送請求，只看對端是否還活著。
     fn alive(&mut self) -> bool;
-    /// 上一次 `request` 失敗是不是對端關閉（引擎重啟），而不是單次逾時／I/O 失敗。
-    ///
-    /// 逾時只丟棄重播紀錄，重連後用 snapshot 對齊；對端關閉才保留重播。
-    /// 沒有連線資訊的 transport 沿用舊行為，當成重啟。
-    fn failed_peer_closed(&self) -> bool {
-        true
+    /// 連線狀態：正式路徑由 `ipc::Client` 持有。
+    fn state(&self) -> &ConnState;
+    fn state_mut(&mut self) -> &mut ConnState;
+
+    /// 每次重新連線後遞增；session 屬於某一代連線。
+    fn generation(&self) -> u32 {
+        self.state().generation()
     }
+
+    /// 這條 client 現在能不能把請求送到引擎（T-04 的唯一判斷）。
+    fn usable(&mut self, may_start: bool) -> bool {
+        if self.connected() {
+            if self.alive() {
+                return true;
+            }
+            {
+                let state = self.state_mut();
+                state.note_failure(Failure::PeerClosed);
+                state.expect_restart();
+            }
+            self.close();
+        }
+        let step = {
+            let state = self.state();
+            state.usable_step(false, may_start)
+        };
+        match step {
+            UsableStep::WaitNoStart => false,
+            UsableStep::WaitProbeKey => true,
+            UsableStep::Connect | UsableStep::ConnectAfterFailure => self.connect(),
+            UsableStep::ConnectExisting => self.connect_existing(),
+            UsableStep::Ready => true,
+            UsableStep::ProbeAlive => unreachable!("connected 已在上方處理"),
+        }
+    }
+
+    /// 建立連線失敗：對端不在就記下重啟期限。
+    fn note_connect_failure(&mut self) {
+        if !self.alive() {
+            self.state_mut().expect_restart();
+        }
+    }
+
+    /// 收到 reply 後更新重啟期限；需要時關掉連線。
+    fn note_reply(&mut self, reply: &Value) {
+        if self.state_mut().note_reply(reply) {
+            self.close();
+        }
+    }
+
     /// 測試用：模擬對端關掉連線。
     fn disconnect_for_test(&mut self) {
         self.close();
@@ -705,10 +755,13 @@ pub trait Transport {
 
 /// 沒有引擎時的 transport：所有請求都失敗。
 #[derive(Default)]
-pub struct NullTransport;
+pub struct NullTransport {
+    state: ConnState,
+}
 
 impl Transport for NullTransport {
     fn request(&mut self, _request: &Value) -> Option<Value> {
+        self.state.after_call_failure(true, false);
         None
     }
     fn connected(&self) -> bool {
@@ -721,32 +774,17 @@ impl Transport for NullTransport {
     fn alive(&mut self) -> bool {
         false
     }
+    fn state(&self) -> &ConnState {
+        &self.state
+    }
+    fn state_mut(&mut self) -> &mut ConnState {
+        &mut self.state
+    }
 }
 
-/// 上一條連線的失敗性質。成功回覆或新連線成功後才清掉；單純 `connect()`
-/// 回 true 不算恢復。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LastFailure {
-    /// 對端關線，或持有中的 handle 已死。
-    PeerClosed,
-    /// 請求在預算內沒有完成，對端可能還活著。
-    Unresponsive,
-    /// 引擎回了 `ok=false`，session 需要重新握手。
-    Rejected,
-}
-
-/// 0c `Client` 的連線、generation 與重啟期限語意，IPC 部分交給 [`Transport`]。
+/// 0c `Client` 的測試 seam：所有連線狀態都委派給 [`Transport`]。
 pub struct Client {
     transport: Box<dyn Transport>,
-    generation: u32,
-    restart_until: Option<Instant>,
-    closing_writer: bool,
-    /// 上一次請求是逾時／I/O 失敗（對端還活著），不是引擎重啟。
-    transport_failure: bool,
-    /// 上一次失敗發生在送出請求之前，可以安全重送。
-    request_not_sent: bool,
-    /// 最近一次失敗；只由真正成功的回覆清掉，避免把「還握著 handle」誤當成恢復。
-    last_failure: Option<LastFailure>,
 }
 
 impl Default for Client {
@@ -758,20 +796,12 @@ impl Default for Client {
 impl Client {
     /// 沒有引擎的 client；測試用 [`Client::with_transport`] 換掉 transport。
     pub fn new() -> Client {
-        Self::with_transport(Box::new(NullTransport))
+        Self::with_transport(Box::new(NullTransport::default()))
     }
 
     /// 換入 transport。
     pub fn with_transport(transport: Box<dyn Transport>) -> Client {
-        Client {
-            transport,
-            generation: 0,
-            restart_until: None,
-            closing_writer: false,
-            transport_failure: false,
-            request_not_sent: false,
-            last_failure: None,
-        }
+        Client { transport }
     }
 
     /// 測試：模擬對端關掉連線。
@@ -783,51 +813,51 @@ impl Client {
     /// 測試：縮短重啟期限，避免測試真的等 5 秒。
     #[cfg(test)]
     pub(crate) fn set_restart_until_for_test(&mut self, until: Instant) {
-        self.restart_until = Some(until);
+        self.transport.state_mut().set_restart_until(until);
+    }
+
+    /// 測試：讀取目前的失敗分類。
+    #[cfg(test)]
+    pub(crate) fn last_failure(&self) -> Option<Failure> {
+        self.transport.state().last_failure()
+    }
+
+    /// 測試：直接設定失敗分類。
+    #[cfg(test)]
+    pub(crate) fn set_last_failure_for_test(&mut self, failure: Failure) {
+        self.transport.state_mut().note_failure(failure);
+    }
+
+    /// 測試：清掉重啟期限。
+    #[cfg(test)]
+    pub(crate) fn abandon_restart_for_test(&mut self) {
+        self.transport.state_mut().abandon_restart();
+    }
+
+    /// 測試：是否還在等新引擎。
+    #[cfg(test)]
+    pub(crate) fn restart_pending(&self) -> bool {
+        self.transport.state().restart_pending()
     }
 
     /// 每次重新連線後遞增；session 屬於某一代連線。
     pub fn generation(&self) -> u32 {
-        self.generation
-    }
-
-    /// 引擎正在重啟，還在等新引擎的期限內。
-    pub fn restart_pending(&self) -> bool {
-        self.restart_until
-            .is_some_and(|until| std::time::Instant::now() < until)
-    }
-
-    /// 等新引擎的期限。
-    pub fn restart_deadline(&self) -> Option<Instant> {
-        self.restart_until
-    }
-
-    /// 呼叫端不再等。
-    pub fn abandon_restart(&mut self) {
-        self.restart_until = None;
-        self.closing_writer = false;
-    }
-
-    /// 從現在起 RESTART_WAIT 內等它，已經在等就不延長。
-    fn expect_restart(&mut self) {
-        if self.restart_until.is_none() {
-            self.restart_until = Some(std::time::Instant::now() + RESTART_WAIT);
-        }
+        self.transport.generation()
     }
 
     /// 上一次請求失敗是逾時／I/O 失敗（對端還活著），不是重啟。
     pub fn take_transport_failure(&mut self) -> bool {
-        std::mem::take(&mut self.transport_failure)
+        self.transport.state_mut().take_transport_failure()
     }
 
     /// 上一次失敗是否發生在送出請求之前。
     pub fn request_not_sent(&self) -> bool {
-        self.request_not_sent
+        self.transport.state().request_not_sent()
     }
 
     /// 取走「請求還沒送出」的標記；用來決定重連後是否重送。
     pub fn take_request_not_sent(&mut self) -> bool {
-        std::mem::take(&mut self.request_not_sent)
+        self.transport.state_mut().take_request_not_sent()
     }
 
     /// 目前是否持有連線。
@@ -837,73 +867,29 @@ impl Client {
 
     /// 這條 client 現在能不能把請求送到引擎。
     ///
-    /// 這是 available()、按鍵路徑與計時器路徑共用的唯一判斷：
-    /// - 有 handle 先探測對端；持有 handle 不等於還能用，死掉的 handle 會讓
-    ///   下一個請求白等一次逾時。
-    /// - 等新引擎期間：尚未失敗時不在 available() 先開連線，留給按鍵路徑
-    ///   各試一次；上次已失敗就在這裡先試一次，失敗就不再宣告可用。
-    /// - 計時器只連已在執行的引擎，不推動重啟。
+    /// 實作在 [`Transport::usable`]：正式路徑由 `ipc::Client` 的狀態決定。
     pub fn usable(&mut self, may_start: bool) -> bool {
-        if self.connected() {
-            if self.transport.alive() {
-                return true;
-            }
-            self.last_failure = Some(LastFailure::PeerClosed);
-            self.expect_restart();
-            self.close();
-        }
-        if self.restart_pending() {
-            if !may_start {
-                // 計時器不推動重啟，也不在期限內開新連線。
-                return false;
-            }
-            if self.last_failure.is_none() {
-                // 還沒失敗：讓按鍵路徑自己連一次，available() 不先開。
-                return true;
-            }
-            // 上次已失敗：下一個入口先試一次；失敗就不宣告可用，避免
-            // available() 與 handle 對同一個按鍵各開一條連線。
-            return self.connect();
-        }
-        if may_start {
-            // 還沒失敗就不在 available() 先開連線；按鍵路徑的 ensure_open 會
-            // 在第一個 hello 前連上。上次失敗過才在這裡先重連，和舊的 down
-            // 語意一致。
-            if self.last_failure.is_some() {
-                self.connect()
-            } else {
-                true
-            }
-        } else {
-            self.connect_existing()
-        }
+        self.transport.usable(may_start)
     }
 
-    /// 記下上一次失敗；下一次真正成功的回覆才會清掉。
-    fn note_failure(&mut self, failure: LastFailure) {
-        self.last_failure = Some(failure);
+    /// 記下請求失敗；對端關線與單純逾時由 transport 分類。
+    pub fn note_request_failure(&mut self) {
+        self.transport.state_mut().note_request_failure();
+    }
+
+    /// 引擎回了 `ok=false`，下一次要重新握手。
+    pub fn note_rejected(&mut self) {
+        self.transport.state_mut().note_failure(Failure::Rejected);
     }
 
     /// 最近一次失敗已由成功回覆或 ownership 解決。
-    fn clear_failure(&mut self) {
-        self.last_failure = None;
+    pub fn clear_failure(&mut self) {
+        self.transport.state_mut().clear_failure();
     }
 
     /// 只連已經在執行的引擎，不啟動、不等待。
     pub fn connect_existing(&mut self) -> bool {
-        if self.closing_writer && self.restart_pending() {
-            return false;
-        }
-        if self.transport.connected() {
-            return true;
-        }
-        if self.transport.connect_existing() {
-            // 真正開了一條新連線：session 屬於新的一代。
-            self.generation = self.generation.wrapping_add(1);
-            true
-        } else {
-            false
-        }
+        self.transport.connect_existing()
     }
 
     /// 確保已連上。
@@ -911,20 +897,11 @@ impl Client {
         if self.transport.connected() {
             return true;
         }
-        if self.transport.connect() {
-            self.generation = self.generation.wrapping_add(1);
-            true
-        } else {
-            false
-        }
+        self.transport.connect()
     }
 
     /// 放掉連線；下一次呼叫照常重連。
     pub fn release(&mut self) {
-        self.close();
-    }
-
-    fn close(&mut self) {
         self.transport.close();
     }
 
@@ -963,19 +940,12 @@ impl Client {
         }
     }
 
-    /// 上一次失敗是不是對方關線（而不是只是慢）。
-    pub fn failed_peer_closed(&self) -> bool {
-        self.transport.failed_peer_closed()
-    }
-
     fn call_with(&mut self, envelope: &Value, keep_on_failure: bool) -> Option<Value> {
-        self.request_not_sent = false;
+        self.transport.state_mut().set_request_not_sent(false);
         if !self.connect() {
             // 對端已經關掉連線（引擎退出／重啟）時，連不上的這一次就要記下重啟期限；
-            // 和 alive() 與 close_after_failure() 的判斷一致，讓 Preflight 立刻知道要等。
-            if !self.transport.alive() {
-                self.expect_restart();
-            }
+            // 和 alive() 與 give_up() 的判斷一致，讓 Preflight 立刻知道要等。
+            self.transport.note_connect_failure();
             return None;
         }
         let mut request = to_jc_request(envelope);
@@ -995,25 +965,9 @@ impl Client {
         } else {
             self.transport.request(&request)
         };
-        let Some(raw) = raw else {
-            if keep_on_failure {
-                // idle 逾時只保留畫面；連線由 transport 自己留著，下一次請求
-                // 前再讀掉遲到的回應。對方真的關線時由呼叫端處理重連。
-                return None;
-            }
-            self.request_not_sent = self.transport.request_not_sent();
-            if self.transport.failed_peer_closed() {
-                self.expect_restart();
-            } else {
-                // 引擎還活著、只是這次沒在預算內回：不要把重播紀錄帶到下一個 session。
-                self.transport_failure = true;
-            }
-            self.close();
-            return None;
-        };
-        self.transport_failure = false;
-        self.request_not_sent = false;
-        self.last_failure = None;
+        // 失敗狀態（是否關線、要不要重播）由 transport 自己記；idle 逾時
+        // 只保留畫面，不把這次失敗帶到下一個 session。
+        let raw = raw?;
         let reply = self.decode_reply(raw);
         // health 帶回慢請求時留一行診斷；沒有慢請求的 health 不寫，避免洗版。
         if envelope["op"].as_str() == Some("health") {
@@ -1043,14 +997,7 @@ impl Client {
             Ok(response) => response_to_reply(&response),
             Err(_) => raw, // T3 之前的 health／close 等擴充 op
         };
-        if reply["ok"].as_bool() == Some(false) && reply["error"].as_str() == Some("引擎正在切換")
-        {
-            self.expect_restart();
-            self.closing_writer = true;
-            self.close();
-        } else if reply["ok"].as_bool() == Some(true) {
-            self.abandon_restart();
-        }
+        self.transport.note_reply(&reply);
         reply
     }
 }
@@ -1693,12 +1640,7 @@ impl Session {
 
     /// 記下請求失敗；對端關線與單純逾時要分開，才能決定重播策略。
     fn note_request_failure(&mut self) {
-        let failure = if self.client.failed_peer_closed() {
-            LastFailure::PeerClosed
-        } else {
-            LastFailure::Unresponsive
-        };
-        self.client.note_failure(failure);
+        self.client.note_request_failure();
     }
 
     /// 開 session 並在必要時重播。
@@ -2123,7 +2065,7 @@ impl Session {
                 // 也失敗，維持原本的致命路徑。
                 ReplyError::NotHandshaked | ReplyError::Other => {
                     self.id = 0;
-                    self.client.note_failure(LastFailure::Rejected);
+                    self.client.note_rejected();
                 }
             }
             return self.keep_or_default(if idle { keep_idle } else { keep_composition });
@@ -3319,8 +3261,6 @@ mod tests {
         not_sent_once: bool,
         /// idle 已送出但回應還沒到（模擬非同步 pipe）。
         idle_pending: bool,
-        /// 上一次失敗發生在送出之前；session 讀過就清掉。
-        not_sent_pending: bool,
         /// 下一次 Enter 回空的 State（模擬上游組字已被清掉）。
         enter_drops_composition: bool,
         /// toggle 清掉的注音，restore 時放回。
@@ -3364,7 +3304,6 @@ mod tests {
                 idle_replace: None,
                 not_sent_once: false,
                 idle_pending: false,
-                not_sent_pending: false,
                 enter_drops_composition: false,
                 cleared_keys: Vec::new(),
                 restore_text: String::new(),
@@ -3382,24 +3321,38 @@ mod tests {
 
     struct MockTransport {
         state: Arc<Mutex<MockState>>,
+        conn: ConnState,
         respond: Respond,
     }
 
     impl Transport for MockTransport {
         fn request(&mut self, request: &Value) -> Option<Value> {
+            self.conn.set_request_not_sent(false);
             let mut st = self.state.lock().unwrap();
             if st.not_sent_once {
                 st.not_sent_once = false;
-                st.not_sent_pending = true;
                 st.connected = false;
+                let peer_closed = !(st.hang || st.timeout);
+                drop(st);
+                self.conn.after_call_failure(peer_closed, true);
                 return None;
             }
             st.requests.push(request.clone());
-            (self.respond)(request, &mut st)
-        }
-        fn request_not_sent(&self) -> bool {
-            let mut st = self.state.lock().unwrap();
-            std::mem::take(&mut st.not_sent_pending)
+            let reply = (self.respond)(request, &mut st);
+            // hang／timeout 模擬對方還活著只是慢；其餘失敗照舊當成關線。
+            let peer_closed = !(st.hang || st.timeout);
+            drop(st);
+            match reply {
+                Some(reply) => {
+                    self.conn.on_reply();
+                    Some(reply)
+                }
+                None => {
+                    self.conn.after_call_failure(peer_closed, false);
+                    self.close();
+                    None
+                }
+            }
         }
         fn send_idle(&mut self, request: &Value) -> IdleSend {
             let mut st = self.state.lock().unwrap();
@@ -3408,15 +3361,23 @@ mod tests {
                 return IdleSend::Pending;
             }
             st.requests.push(request.clone());
-            (self.respond)(request, &mut st)
-                .map(IdleSend::Ready)
-                .unwrap_or(IdleSend::Failed)
+            let reply = (self.respond)(request, &mut st);
+            let peer_closed = !(st.hang || st.timeout);
+            drop(st);
+            match reply {
+                Some(reply) => IdleSend::Ready(reply),
+                None => {
+                    self.conn.set_peer_closed_failure(peer_closed);
+                    IdleSend::Failed
+                }
+            }
         }
         fn poll_idle(&mut self) -> IdlePoll {
             let st = self.state.lock().unwrap();
             if st.idle_pending {
                 IdlePoll::Pending
             } else {
+                self.conn.set_peer_closed_failure(!(st.hang || st.timeout));
                 IdlePoll::Gone
             }
         }
@@ -3434,6 +3395,8 @@ mod tests {
             }
             st.connected = true;
             st.peer_dead = false;
+            drop(st);
+            self.conn.bump_generation();
             true
         }
         fn close(&mut self) {
@@ -3443,10 +3406,11 @@ mod tests {
             let st = self.state.lock().unwrap();
             st.connected && !st.down && !st.peer_dead
         }
-        fn failed_peer_closed(&self) -> bool {
-            let st = self.state.lock().unwrap();
-            // hang／timeout 模擬對方還活著只是慢；其餘失敗照舊當成關線。
-            !(st.hang || st.timeout)
+        fn state(&self) -> &ConnState {
+            &self.conn
+        }
+        fn state_mut(&mut self) -> &mut ConnState {
+            &mut self.conn
         }
     }
 
@@ -3798,6 +3762,7 @@ mod tests {
         let shared = state.clone();
         let transport = MockTransport {
             state,
+            conn: ConnState::default(),
             respond: Box::new(respond),
         };
         (Client::with_transport(Box::new(transport)), shared)
@@ -4620,7 +4585,7 @@ mod tests {
         assert!(snap.ok, "保留目前畫面");
         assert_eq!(s.id, 0, "ownership 要丟掉 session id");
         assert!(
-            s.client.last_failure.is_none(),
+            s.client.last_failure().is_none(),
             "ownership 不是引擎故障，不記失敗"
         );
         assert!(!s.client.restart_pending(), "ownership 不設 restart");
@@ -4651,7 +4616,10 @@ mod tests {
         let snap = s.key("k");
         assert!(snap.ok, "重試後成功");
         assert_eq!(s.id, 1);
-        assert!(s.client.last_failure.is_none(), "重試成功後不留下失敗狀態");
+        assert!(
+            s.client.last_failure().is_none(),
+            "重試成功後不留下失敗狀態"
+        );
         let requests = st.lock().unwrap().requests.clone();
         let tail = &requests[before..];
         assert_eq!(
@@ -4684,7 +4652,10 @@ mod tests {
         st.lock().unwrap().error_replies = vec![error.clone(), error];
         let _ = s.key("k");
         assert_eq!(s.id, 0);
-        assert!(s.client.last_failure.is_some(), "重試一次仍失敗才記下失敗");
+        assert!(
+            s.client.last_failure().is_some(),
+            "重試一次仍失敗才記下失敗"
+        );
     }
 
     /// 其他錯誤碼（含沒有 code）維持原本的致命路徑。
@@ -4699,7 +4670,7 @@ mod tests {
             st.lock().unwrap().error_replies = vec![reply.clone()];
             let _ = s.key("k");
             assert_eq!(s.id, 0, "{reply}: 丟掉 session");
-            assert!(s.client.last_failure.is_some(), "{reply}: 記下失敗");
+            assert!(s.client.last_failure().is_some(), "{reply}: 記下失敗");
             assert!(!s.client.restart_pending(), "{reply}: 不自行設 restart");
         }
     }
@@ -4848,7 +4819,7 @@ mod tests {
     fn dead_handle_without_a_failure_is_reconnected_before_the_next_key() {
         let (mut s, st) = toy_session();
         assert!(s.key("j").ok);
-        assert!(s.client.last_failure.is_none(), "上一次成功不記失敗");
+        assert!(s.client.last_failure().is_none(), "上一次成功不記失敗");
         {
             let mut state = st.lock().unwrap();
             state.peer_dead = true;
@@ -4871,7 +4842,7 @@ mod tests {
             .collect();
         assert_eq!(ops.first(), Some(&"hello"), "重連後先開新 session：{ops:?}");
         assert!(ops.contains(&"key"), "同一個按鍵要送到新連線：{ops:?}");
-        assert!(s.client.last_failure.is_none(), "成功回覆才清掉失敗狀態");
+        assert!(s.client.last_failure().is_none(), "成功回覆才清掉失敗狀態");
     }
 
     /// T-04 的可用性判斷在搬移前先鎖住：五個入口分支都要維持原行為。
@@ -4879,7 +4850,7 @@ mod tests {
     fn usable_keeps_the_t04_branches() {
         let (mut s, st) = toy_session();
         assert!(s.key("j").ok);
-        assert!(s.client.last_failure.is_none());
+        assert!(s.client.last_failure().is_none());
         st.lock().unwrap().connects = 0;
 
         // 1. 有連線且對端活著：直接可用，不重連。
@@ -4890,10 +4861,10 @@ mod tests {
         st.lock().unwrap().peer_dead = true;
         assert!(s.client.usable(true));
         assert_eq!(st.lock().unwrap().connects, 1, "死 handle 只重連一次");
-        assert!(s.client.last_failure.is_some(), "死 handle 記 PeerClosed");
+        assert!(s.client.last_failure().is_some(), "死 handle 記 PeerClosed");
 
         // 3. 重啟期限內、may_start=false：不開連線。
-        s.client.last_failure = None;
+        s.client.clear_failure();
         s.client
             .set_restart_until_for_test(Instant::now() + Duration::from_secs(1));
         {
@@ -4909,25 +4880,25 @@ mod tests {
         assert_eq!(st.lock().unwrap().connects, 0);
 
         // 5. 重啟期限內、上次已失敗：入口先試一次連線。
-        s.client.last_failure = Some(LastFailure::Unresponsive);
+        s.client.set_last_failure_for_test(Failure::Unresponsive);
         assert!(s.client.usable(true));
         assert_eq!(st.lock().unwrap().connects, 1);
 
         // 6. 沒有重啟期限、尚未失敗：可用但不先開線。
-        s.client.abandon_restart();
-        s.client.last_failure = None;
+        s.client.abandon_restart_for_test();
+        s.client.clear_failure();
         st.lock().unwrap().connected = false;
         st.lock().unwrap().connects = 0;
         assert!(s.client.usable(true));
         assert_eq!(st.lock().unwrap().connects, 0);
 
         // 7. 沒有重啟期限、上次失敗：先重連。
-        s.client.last_failure = Some(LastFailure::Unresponsive);
+        s.client.set_last_failure_for_test(Failure::Unresponsive);
         assert!(s.client.usable(true));
         assert_eq!(st.lock().unwrap().connects, 1);
 
         // 8. 沒有重啟期限、may_start=false：只連已在執行的引擎。
-        s.client.last_failure = None;
+        s.client.clear_failure();
         st.lock().unwrap().connected = false;
         st.lock().unwrap().connects = 0;
         assert!(s.client.usable(false));
@@ -4980,7 +4951,10 @@ mod tests {
             state.connects = 0;
         }
         let failed = s.key("c");
-        assert!(failed.ok && failed.composing(), "失敗要保留畫面：{failed:?}");
+        assert!(
+            failed.ok && failed.composing(),
+            "失敗要保留畫面：{failed:?}"
+        );
         assert!(s.client.restart_pending());
         st.lock().unwrap().connects = 0;
         assert!(s.idle_start().is_none(), "重啟中計時器不送 idle");
@@ -5002,13 +4976,13 @@ mod tests {
         }
         let first = s.idle();
         assert!(first.ok && first.composing(), "失敗仍保留組字：{first:?}");
-        assert!(s.client.last_failure.is_some(), "記下失敗");
+        assert!(s.client.last_failure().is_some(), "記下失敗");
         assert!(s.client.connected(), "idle 失敗不關線");
 
         st.lock().unwrap().idle_replace = Some("変換".to_string());
         let snap = s.idle();
         assert!(snap.ok, "下一個計時器要能重試：{snap:?}");
-        assert!(s.client.last_failure.is_none(), "成功後清掉失敗");
+        assert!(s.client.last_failure().is_none(), "成功後清掉失敗");
         let idles = st
             .lock()
             .unwrap()
@@ -5046,7 +5020,7 @@ mod tests {
             state.connects = 0;
             state.requests.clear();
         }
-        assert!(s.client.last_failure.is_none());
+        assert!(s.client.last_failure().is_none());
         assert!(s.available(), "尚未失敗：留給按鍵路徑各試一次");
         assert_eq!(
             st.lock().unwrap().connects,
@@ -5074,7 +5048,7 @@ mod tests {
         let failed = s.key("c");
         assert!(failed.ok && failed.composing(), "先保留畫面：{failed:?}");
         assert!(!s.client.connected(), "逾時後連線已收掉");
-        assert!(s.client.last_failure.is_some());
+        assert!(s.client.last_failure().is_some());
 
         let snap = s.idle();
         assert!(snap.ok, "計時器要恢復：{snap:?}");

@@ -10,6 +10,7 @@
 
 use serde_json::Value;
 
+use crate::conn_state::ConnState;
 use crate::ipc::{Client, EngineCommand};
 use crate::session::{IdlePoll, IdleSend, Transport};
 
@@ -85,10 +86,6 @@ impl Transport for PipeTransport {
         self.client.poll_idle()
     }
 
-    fn request_not_sent(&self) -> bool {
-        self.client.request_not_sent()
-    }
-
     fn connected(&self) -> bool {
         self.client.connected()
     }
@@ -110,8 +107,11 @@ impl Transport for PipeTransport {
         self.client.alive()
     }
 
-    /// 逾時（對方還活著）與關線（引擎重啟）要分開：session 只在前者丟棄重播。
-    fn failed_peer_closed(&self) -> bool {
-        self.client.failed_peer_closed()
+    fn state(&self) -> &ConnState {
+        self.client.state()
+    }
+
+    fn state_mut(&mut self) -> &mut ConnState {
+        self.client.state_mut()
     }
 }

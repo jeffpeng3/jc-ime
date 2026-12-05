@@ -4278,11 +4278,13 @@ mod composition_state_tests {
 
     /// 只給「候選窗開著按 Enter」用：Enter 回一個已選字的 commit，讓
     /// `handled=true` 能走完 OnKeyDown。其餘請求照最小契約回應。
-    struct EnterCommitTransport;
+    struct EnterCommitTransport {
+        conn: crate::conn_state::ConnState,
+    }
 
     impl crate::session::Transport for EnterCommitTransport {
         fn request(&mut self, request: &serde_json::Value) -> Option<serde_json::Value> {
-            match request["op"].as_str().unwrap_or("") {
+            let reply = match request["op"].as_str().unwrap_or("") {
                 "hello" => Some(serde_json::json!({"ok": true, "session": 1, "info": {}})),
                 "key" => Some(serde_json::json!({
                     "ok": true,
@@ -4294,7 +4296,11 @@ mod composition_state_tests {
                     }
                 })),
                 _ => Some(serde_json::json!({"ok": true})),
+            };
+            if reply.is_some() {
+                self.conn.on_reply();
             }
+            reply
         }
         fn connected(&self) -> bool {
             true
@@ -4305,6 +4311,12 @@ mod composition_state_tests {
         fn close(&mut self) {}
         fn alive(&mut self) -> bool {
             true
+        }
+        fn state(&self) -> &crate::conn_state::ConnState {
+            &self.conn
+        }
+        fn state_mut(&mut self) -> &mut crate::conn_state::ConnState {
+            &mut self.conn
         }
     }
 
@@ -4474,7 +4486,9 @@ mod composition_state_tests {
         let (doc, ctx) = super::support::host(super::support::Sync::Run);
         let service = ComObject::new(TextService::new());
         service.state.borrow_mut().session = Session::with_client(
-            crate::session::Client::with_transport(Box::new(EnterCommitTransport)),
+            crate::session::Client::with_transport(Box::new(EnterCommitTransport {
+                conn: crate::conn_state::ConnState::default(),
+            })),
         );
         {
             let mut st = service.state.borrow_mut();

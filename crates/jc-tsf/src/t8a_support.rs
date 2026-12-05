@@ -581,11 +581,13 @@ fn text(doc: &Doc) -> String {
 
 use serde_json::{json, Value};
 
-use crate::session::{Client, Transport};
+use crate::conn_state::ConnState;
+use crate::session::{Client, IdleSend, Transport};
 
 /// 測試引擎目前累積的按鍵與模式。
 pub(crate) struct Scripted {
     connected: bool,
+    conn: ConnState,
     keys: Vec<String>,
     /// `literal` op 接在組字後面的字面尾巴。
     literal: String,
@@ -604,6 +606,7 @@ impl Scripted {
     fn with_literal_handled(literal_handled: bool) -> Self {
         Scripted {
             connected: false,
+            conn: ConnState::default(),
             keys: Vec::new(),
             literal: String::new(),
             english: false,
@@ -660,8 +663,8 @@ impl Scripted {
     }
 }
 
-impl Transport for Scripted {
-    fn request(&mut self, request: &Value) -> Option<Value> {
+impl Scripted {
+    fn respond(&mut self, request: &Value) -> Option<Value> {
         match request["op"].as_str().unwrap_or("") {
             "hello" => Some(json!({"ok": true, "session": 1, "info": {}})),
             "health" => Some(json!({"ok": true, "info": {
@@ -748,13 +751,34 @@ impl Transport for Scripted {
             _ => Some(json!({"ok": true})),
         }
     }
+}
+
+impl Transport for Scripted {
+    fn request(&mut self, request: &Value) -> Option<Value> {
+        let reply = self.respond(request);
+        if reply.is_some() {
+            self.conn.on_reply();
+        }
+        reply
+    }
+
+    fn send_idle(&mut self, request: &Value) -> IdleSend {
+        match self.respond(request) {
+            Some(reply) => IdleSend::Ready(reply),
+            None => IdleSend::Failed,
+        }
+    }
 
     fn connected(&self) -> bool {
         self.connected
     }
 
     fn connect(&mut self) -> bool {
+        if self.connected {
+            return true;
+        }
         self.connected = true;
+        self.conn.bump_generation();
         true
     }
 
@@ -764,6 +788,14 @@ impl Transport for Scripted {
 
     fn alive(&mut self) -> bool {
         self.connected
+    }
+
+    fn state(&self) -> &ConnState {
+        &self.conn
+    }
+
+    fn state_mut(&mut self) -> &mut ConnState {
+        &mut self.conn
     }
 }
 
