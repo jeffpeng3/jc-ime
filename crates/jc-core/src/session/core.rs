@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use super::candidate_set::{AssemblyOptions, CandidateSet, SurfaceMatch};
 use super::*;
 use crate::engine::LanguageEngine;
-use crate::ja::decode::mean_candidates;
+use crate::ja::decode::decode_with_gate;
 use crate::lattice::Lattice;
 use crate::score::BigramLm;
 
@@ -3782,14 +3782,9 @@ impl Session {
             right: String::new(),
         };
         let chars: Vec<char> = reading.chars().collect();
-        let (mut results, gap) = decoder.results_with_gap(&chars, &ctx, self.max_candidates());
-        // 門檻的 top-1 取學習排序前的統計結果，與 gating 實驗一致。
-        let gate = results.first().map(|first| {
-            (
-                first.conversion().cost,
-                mean_candidates(first, decoder.source().as_ref()),
-            )
-        });
+        // 門檻訊號取學習排序前的統計結果，與 gating 實驗一致；學習排序在
+        // 下面才套用，不影響這裡的成本與平均候選數。
+        let (mut results, gate) = decode_with_gate(&decoder, &chars, &ctx, self.max_candidates());
         self.rank_ja_learning(&mut results, &ctx.left);
         let Some(best) = results.first() else {
             self.base = reading;
@@ -3799,11 +3794,13 @@ impl Session {
         let baseline = best.surface();
         // 門檻沿用 gating 實驗的訊號：只看最前面兩條原始路徑，詞面相同就
         // 視為沒有備案、一定觸發。這與候選清單的 N-best 分開算。
-        // `mean_candidates` 從 top-1 統計結果算，不在等候模型的路徑上補算。
         let needs_neural = self.config.ja_neural.enabled && self.config.ja_neural.runtime.is_some();
         let (statistical_cost, runner_up_cost, mean_candidates) = if needs_neural {
-            let (cost, mean) = gate.unwrap_or((best.conversion().cost, 1.0));
-            (cost, gap.map(|gap| cost.saturating_add(gap)), mean)
+            (
+                gate.statistical_cost,
+                gate.runner_up_cost,
+                gate.mean_candidates,
+            )
         } else {
             (
                 best.conversion().cost,

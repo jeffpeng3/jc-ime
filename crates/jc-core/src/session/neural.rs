@@ -22,6 +22,8 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use crate::ja::decode::GateDecision;
+
 /// 預設的成本差門檻；低呼叫版，由 `gating-lowcall` 的 dev 掃描結果決定。
 pub const DEFAULT_GAP_THRESHOLD: f32 = 472.5;
 
@@ -616,14 +618,12 @@ pub fn maybe_convert(config: &NeuralConfig, input: &NeuralInput<'_>) -> NeuralDe
     let Some(runtime) = &config.runtime else {
         return NeuralDecision::Unavailable;
     };
-    if let Some(runner_up) = input.runner_up_cost {
-        let gap = runner_up.saturating_sub(input.statistical_cost);
-        if gap as f32 >= config.gap_threshold {
-            runtime.record(&NeuralDecision::Skipped);
-            return NeuralDecision::Skipped;
-        }
-    }
-    if input.mean_candidates <= config.min_mean_candidates {
+    let gate = GateDecision {
+        statistical_cost: input.statistical_cost,
+        runner_up_cost: input.runner_up_cost,
+        mean_candidates: input.mean_candidates,
+    };
+    if !gate.passes_gate(config.gap_threshold, config.min_mean_candidates) {
         runtime.record(&NeuralDecision::Skipped);
         return NeuralDecision::Skipped;
     }

@@ -26,10 +26,12 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::ja::decode::{
-    mean_candidates, JaCandidate, JaCandidateSource, JaClause, JaContext, JaDecoder, JaResult,
+    decode_with_gate, JaCandidate, JaCandidateSource, JaClause, JaContext, JaDecoder, JaResult,
     JaSpan,
 };
 use crate::reading::{Sequence, Unit};
+use crate::segment::{Script, Segment};
+use crate::Lang;
 
 /// 一個片段在目前結果中的位置。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,17 +219,14 @@ impl Converter for JaDecoder {
 
     fn statistical(&self, reading: &str, ctx: &JaContext) -> Result<Statistical, ConvertError> {
         let units: Vec<char> = reading.chars().collect();
-        let (results, gap) = self.results_with_gap(&units, ctx, 2);
+        let (results, gate) = decode_with_gate(self, &units, ctx, 2);
         let Some(best) = results.first() else {
             return Err(ConvertError::new("沒有轉換結果"));
         };
-        let cost = best.conversion().cost;
-        let mean = mean_candidates(best, self.source().as_ref());
-        let result = best.clone();
         Ok(Statistical {
-            result,
-            runner_up_cost: gap.map(|gap| cost.saturating_add(gap)),
-            mean_candidates: mean,
+            result: best.clone(),
+            runner_up_cost: gate.runner_up_cost,
+            mean_candidates: gate.mean_candidates,
         })
     }
 
@@ -2481,8 +2480,45 @@ fn clauses_units(clauses: &[JaClause]) -> usize {
 }
 
 /// 單一文節的讀音單位數。
-fn clause_units(clause: &JaClause) -> usize {
+pub fn clause_units(clause: &JaClause) -> usize {
     clause_reading(clause).chars().count()
+}
+
+/// 逐字変換的顯示字串與片段。
+///
+/// 控制器只轉換到最後一次定案的範圍，後面還沒轉換的かな直接接上，
+/// 畫面不會先退回かな。與 session 的套用邏輯相同，CLI 評測共用這一份。
+pub fn live_display(plan: &Plan, reading: &str, units: &[Unit]) -> (String, Vec<Segment>) {
+    let Some(result) = &plan.result else {
+        return (reading.to_string(), Vec::new());
+    };
+    let mut surface = String::new();
+    let mut segments = Vec::new();
+    for clause in &result.clauses {
+        let start = surface.len();
+        surface.push_str(&clause.surface);
+        segments.push(kana_segment(start, surface.len()));
+    }
+    let covered: usize = result.clauses.iter().map(clause_units).sum();
+    if covered < units.len() {
+        let start = surface.len();
+        surface.extend(units[covered..].iter().map(Unit::as_str));
+        segments.push(kana_segment(start, surface.len()));
+    }
+    (surface, segments)
+}
+
+/// 逐字変換的輸出都是かな模式。
+fn kana_segment(start: usize, end: usize) -> Segment {
+    Segment::new(start, end, Lang::Ja, Script::Kana)
+}
+
+/// 這個かな是否為句讀或標點；CLI 評測用它模擬使用者停頓。
+pub fn is_punctuation(unit: &str) -> bool {
+    matches!(
+        unit.chars().next(),
+        Some('、' | '。' | '，' | '．' | '！' | '？' | '!' | '?' | ',' | '.' | '…')
+    )
 }
 
 /// 詞面是否仍與讀音相同，也就是還沒轉換成漢字的かな文節。

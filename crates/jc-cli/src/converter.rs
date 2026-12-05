@@ -10,8 +10,10 @@ use std::time::Instant;
 
 use jc_core::candidate::Candidate;
 use jc_core::decode::{Decoder, Locks};
-use jc_core::ja::decode::{mean_candidates, JaContext, JaDecoder};
-use jc_core::ja::live::{self, Controller as LiveController, Plan as LivePlan};
+use jc_core::ja::decode::{decode_with_gate, JaContext, JaDecoder};
+use jc_core::ja::live::{
+    self, is_punctuation, live_display, Controller as LiveController, Plan as LivePlan,
+};
 use jc_core::ja::personal::{
     learn_unified, UnifiedLearning, UNIFIED_MANUAL_WEIGHT, UNIFIED_PASSIVE_WEIGHT,
 };
@@ -409,7 +411,7 @@ impl JaConverter {
         let ctx = self.context();
         let chars: Vec<char> = reading.chars().collect();
         // 一次解到至少兩條：候選清單與 gating 的 top-2 共用同一次搜尋。
-        let (results, gap) = self.decoder.results_with_gap(&chars, &ctx, n.max(2));
+        let (results, gate) = decode_with_gate(&self.decoder, &chars, &ctx, n.max(2));
         let Some(best) = results.first() else {
             return Vec::new();
         };
@@ -419,15 +421,12 @@ impl JaConverter {
             .map(|result| result.conversion())
             .collect();
         let baseline = best.surface();
-        // 門檻只用統計轉換已經有的資訊；平均候選數在這裡一次算好，
+        // 門檻只用統計轉換已經有的資訊；平均候選數在共用入口一次算好，
         // 不在等候模型的路徑上重新解碼或查詞典。
         let needs_neural = allow_neural && self.neural.enabled && self.neural.runtime.is_some();
-        let statistical_cost = best.conversion().cost;
+        let statistical_cost = gate.statistical_cost;
         let (runner_up_cost, mean) = if needs_neural {
-            (
-                gap.map(|gap| statistical_cost.saturating_add(gap)),
-                mean_candidates(best, self.decoder.source().as_ref()),
-            )
+            (gate.runner_up_cost, gate.mean_candidates)
         } else {
             (results.get(1).map(|second| second.conversion().cost), 1.0)
         };
@@ -452,64 +451,6 @@ impl JaConverter {
         }
         conversions
     }
-}
-
-/// 逐字変換的顯示字串與片段。
-///
-/// 與 `jc_core::session` 的套用邏輯相同：控制器只轉換到最後一次定案的
-/// 範圍，後面還沒轉換的かな直接接上，畫面不會先退回かな。
-fn live_display(
-    plan: &LivePlan,
-    reading: &str,
-    units: &[Unit],
-) -> (String, Vec<jc_core::segment::Segment>) {
-    let Some(result) = &plan.result else {
-        return (reading.to_string(), Vec::new());
-    };
-    let mut surface = String::new();
-    let mut segments = Vec::new();
-    for clause in &result.clauses {
-        let start = surface.len();
-        surface.push_str(&clause.surface);
-        segments.push(segment(start, surface.len()));
-    }
-    let covered: usize = result.clauses.iter().map(clause_units).sum();
-    if covered < units.len() {
-        let start = surface.len();
-        surface.extend(units[covered..].iter().map(Unit::as_str));
-        segments.push(segment(start, surface.len()));
-    }
-    (surface, segments)
-}
-
-/// 日文片段；逐字変換的所有輸出都是かな模式。
-fn segment(start: usize, end: usize) -> jc_core::segment::Segment {
-    jc_core::segment::Segment::new(
-        start,
-        end,
-        jc_core::Lang::Ja,
-        jc_core::segment::Script::Kana,
-    )
-}
-
-/// 這個かな是否為句讀或標點；評測用它模擬使用者停頓。
-fn is_punctuation(unit: &str) -> bool {
-    matches!(
-        unit.chars().next(),
-        Some('、' | '。' | '，' | '．' | '！' | '？' | '!' | '?' | ',' | '.' | '…')
-    )
-}
-
-/// 文節讀音長度；`reading` 為空時由詞段串接。
-fn clause_units(clause: &jc_core::ja::decode::JaClause) -> usize {
-    if !clause.reading.is_empty() {
-        return clause.reading.chars().count();
-    }
-    clause
-        .segments
-        .iter()
-        .map(|seg| seg.reading.chars().count())
-        .sum()
 }
 
 impl Converter for JaConverter {

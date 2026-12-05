@@ -261,6 +261,71 @@ pub fn mean_candidates(result: &JaResult, source: &dyn JaWordSource) -> f32 {
     counts.iter().sum::<usize>() as f32 / counts.len() as f32
 }
 
+/// 統計解碼與神經門檻所需的訊號。
+///
+/// 成本與平均候選數都取學習排序前的 top-1，與 gating 實驗一致；
+/// 學習排序由呼叫端決定，不影響這裡的數值。三個入口（session、逐字変換、
+/// CLI 評測）共用 [`decode_with_gate`]，不再各自準備。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GateDecision {
+    /// top-1 統計路徑的原始成本。
+    pub statistical_cost: i32,
+    /// 次佳路徑的原始成本；`None` 表示沒有備案，門檻一定觸發。
+    pub runner_up_cost: Option<i32>,
+    /// top-1 路徑上每個詞段的平均候選詞面數。
+    pub mean_candidates: f32,
+}
+
+impl GateDecision {
+    /// 沒有轉換結果時的門檻訊號。
+    const fn empty() -> Self {
+        Self {
+            statistical_cost: 0,
+            runner_up_cost: None,
+            mean_candidates: 1.0,
+        }
+    }
+
+    /// 成本差與平均候選數是否通過門檻。
+    ///
+    /// 與 [`crate::session::neural::maybe_convert`] 的判定共用同一份規則；
+    /// 啟用與否、模型是否載入仍由呼叫端先判斷。
+    pub fn passes_gate(&self, gap_threshold: f32, min_mean_candidates: f32) -> bool {
+        if let Some(runner_up) = self.runner_up_cost {
+            let gap = runner_up.saturating_sub(self.statistical_cost);
+            if gap as f32 >= gap_threshold {
+                return false;
+            }
+        }
+        self.mean_candidates > min_mean_candidates
+    }
+}
+
+/// 統計解碼，並在同一次搜尋準備好神經門檻訊號。
+///
+/// `n` 同時決定回傳的候選數；門檻的成本差一律取最前面兩條原始路徑，
+/// 與 `n` 無關。回傳的結果維持統計順序，學習排序留給呼叫端。
+pub fn decode_with_gate(
+    decoder: &JaDecoder,
+    reading: &[char],
+    ctx: &JaContext,
+    n: usize,
+) -> (Vec<JaResult>, GateDecision) {
+    let (results, gap) = decoder.results_with_gap(reading, ctx, n);
+    let decision = match results.first() {
+        Some(best) => {
+            let cost = best.conversion().cost;
+            GateDecision {
+                statistical_cost: cost,
+                runner_up_cost: gap.map(|gap| cost.saturating_add(gap)),
+                mean_candidates: mean_candidates(best, decoder.source().as_ref()),
+            }
+        }
+        None => GateDecision::empty(),
+    };
+    (results, decision)
+}
+
 /// 日文候選的來源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum JaCandidateSource {
