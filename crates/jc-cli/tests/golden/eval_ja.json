@@ -1,0 +1,2379 @@
+{
+ "hard-cases": {
+  "live": [
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-001",
+    "output": "橋をわたる",
+    "reading": "はしをわたる",
+    "reference": "橋を渡る",
+    "top1": false,
+    "top5": [
+     "橋をわたる",
+     "橋を渡る",
+     "箸をわたる",
+     "箸を渡る",
+     "はしをわたる"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-002",
+    "output": "橋でご飯を食べる",
+    "reading": "はしでごはんをたべる",
+    "reference": "箸でご飯を食べる",
+    "top1": false,
+    "top5": [
+     "橋でご飯を食べる",
+     "橋でごはんを食べる",
+     "箸でご飯を食べる",
+     "はしでご飯を食べる",
+     "端でご飯を食べる"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-003",
+    "output": "雨がフル",
+    "reading": "あめがふる",
+    "reference": "雨が降る",
+    "top1": false,
+    "top5": [
+     "雨がフル",
+     "雨が降る",
+     "雨が振る",
+     "雨がふる",
+     "天がフル"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-004",
+    "output": "雨を食べる",
+    "reading": "あめをたべる",
+    "reference": "飴を食べる",
+    "top1": false,
+    "top5": [
+     "雨を食べる",
+     "天を食べる",
+     "アメを食べる",
+     "飴を食べる",
+     "あめを食べる"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-005",
+    "output": "神を切る",
+    "reading": "かみをきる",
+    "reference": "髪を切る",
+    "top1": false,
+    "top5": [
+     "神を切る",
+     "髪を切る",
+     "神を着る",
+     "上を切る",
+     "髪を着る"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-006",
+    "output": "神を捨てる",
+    "reading": "かみをすてる",
+    "reference": "紙を捨てる",
+    "top1": false,
+    "top5": [
+     "神を捨てる",
+     "髪を捨てる",
+     "上を捨てる",
+     "紙を捨てる",
+     "加味を捨てる"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-007",
+    "output": "花を家具",
+    "reading": "はなをかぐ",
+    "reference": "花を嗅ぐ",
+    "top1": false,
+    "top5": [
+     "花を家具",
+     "花を嗅ぐ",
+     "花をかぐ",
+     "鼻を家具",
+     "鼻を嗅ぐ"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-008",
+    "output": "花を噛む",
+    "reading": "はなをかむ",
+    "reference": "鼻をかむ",
+    "top1": false,
+    "top5": [
+     "花を噛む",
+     "花をかむ",
+     "鼻を噛む",
+     "華を噛む",
+     "花を咬む"
+    ],
+    "top5_hit": false
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-009",
+    "output": "雲が浮かぶ",
+    "reading": "くもがうかぶ",
+    "reference": "雲が浮かぶ",
+    "top1": true,
+    "top5": [
+     "雲が浮かぶ",
+     "蜘蛛が浮かぶ",
+     "クモが浮かぶ",
+     "くもが浮かぶ",
+     "雲がうかぶ"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 1,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 0,
+    "id": "hard-010",
+    "output": "雲が這う",
+    "reading": "くもがはう",
+    "reference": "蜘蛛が這う",
+    "top1": false,
+    "top5": [
+     "雲が這う",
+     "雲がはう",
+     "蜘蛛が這う",
+     "クモが這う",
+     "蜘蛛がはう"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 1,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 0,
+    "id": "hard-011",
+    "output": "書きを食べる",
+    "reading": "かきをたべる",
+    "reference": "柿を食べる",
+    "top1": false,
+    "top5": [
+     "書きを食べる",
+     "下記を食べる",
+     "夏季を食べる",
+     "柿を食べる",
+     "牡蠣を食べる"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-012",
+    "output": "写真を取る",
+    "reading": "しゃしんをとる",
+    "reference": "写真を撮る",
+    "top1": false,
+    "top5": [
+     "写真を取る",
+     "写真をとる",
+     "写真を撮る",
+     "写真を摂る",
+     "写真を採る"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-013",
+    "output": "家に変える",
+    "reading": "いえにかえる",
+    "reference": "家に帰る",
+    "top1": false,
+    "top5": [
+     "家に変える",
+     "家に帰る",
+     "家に買える",
+     "家にかえる",
+     "言えに変える"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-014",
+    "output": "話を聞く",
+    "reading": "はなしをきく",
+    "reference": "話を聞く",
+    "top1": true,
+    "top5": [
+     "話を聞く",
+     "話を聴く",
+     "話を効く",
+     "話をきく",
+     "話を利く"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-015",
+    "output": "映画を見る",
+    "reading": "えいがをみる",
+    "reference": "映画を見る",
+    "top1": true,
+    "top5": [
+     "映画を見る",
+     "映画をみる",
+     "映画を観る",
+     "映画を診る",
+     "栄華を見る"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 1,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 0,
+    "id": "hard-016",
+    "output": "友達似合う",
+    "reading": "ともだちにあう",
+    "reference": "友達に会う",
+    "top1": false,
+    "top5": [
+     "友達似合う",
+     "友達に合う",
+     "友達に会う",
+     "友だちに合う"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 0,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-017",
+    "output": "駅まで走る",
+    "reading": "えきまではしる",
+    "reference": "駅まで走る",
+    "top1": true,
+    "top5": [
+     "駅まで走る",
+     "駅までは知る",
+     "液まで走る"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-018",
+    "output": "手紙を各",
+    "reading": "てがみをかく",
+    "reference": "手紙を書く",
+    "top1": false,
+    "top5": [
+     "手紙を各",
+     "手紙を書く",
+     "手紙を描く",
+     "手紙をかく",
+     "手紙を欠く"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-019",
+    "output": "絵を各",
+    "reading": "えをかく",
+    "reference": "絵を描く",
+    "top1": false,
+    "top5": [
+     "絵を各",
+     "絵を書く",
+     "絵を描く",
+     "柄を書く"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-020",
+    "output": "車を直す",
+    "reading": "くるまをなおす",
+    "reference": "車を直す",
+    "top1": true,
+    "top5": [
+     "車を直す",
+     "車を治す",
+     "クルマを直す"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-021",
+    "output": "傘をかす",
+    "reading": "かさをかす",
+    "reference": "傘を貸す",
+    "top1": false,
+    "top5": [
+     "傘をかす",
+     "傘を課す",
+     "傘を貸す",
+     "傘を化す",
+     "かさを課す"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-022",
+    "output": "本を借りる",
+    "reading": "ほんをかりる",
+    "reference": "本を借りる",
+    "top1": true,
+    "top5": [
+     "本を借りる",
+     "本をかりる",
+     "ホンを借りる",
+     "ほんを借りる"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-023",
+    "output": "今日は良い天気ですね",
+    "reading": "きょうはいいてんきですね",
+    "reference": "今日はいい天気ですね",
+    "top1": false,
+    "top5": [
+     "今日は良い天気ですね",
+     "今日はいい天気ですね",
+     "きょうはいい天気ですね"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-024",
+    "output": "私は学生です",
+    "reading": "わたしはがくせいです",
+    "reference": "私は学生です",
+    "top1": true,
+    "top5": [
+     "私は学生です",
+     "わたしは学生です",
+     "私は学制です",
+     "果たしは学生です",
+     "渡しは学生です"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-025",
+    "output": "東京にいく",
+    "reading": "とうきょうにいく",
+    "reference": "東京に行く",
+    "top1": false,
+    "top5": [
+     "東京にいく",
+     "東京に行く",
+     "TOKYOに行く",
+     "TOKYOにいく",
+     "東京に逝く"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 0,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-026",
+    "output": "日本語を勉強する",
+    "reading": "にほんごをべんきょうする",
+    "reference": "日本語を勉強する",
+    "top1": true,
+    "top5": [
+     "日本語を勉強する",
+     "ニホンゴを勉強する",
+     "日本5を勉強する",
+     "日本語ヲ勉強する"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 0,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-027",
+    "output": "明日は雨がフルらしい",
+    "reading": "あしたはあめがふるらしい",
+    "reference": "明日は雨が降るらしい",
+    "top1": false,
+    "top5": [
+     "明日は雨がフルらしい",
+     "明日は雨が降るらしい",
+     "明日は雨が振るらしい",
+     "明日は雨がふるらしい",
+     "明日は天がフルらしい"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 0,
+    "boundary_fp": 3,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-028",
+    "output": "電車が遅れているので遅刻します",
+    "reading": "でんしゃがおくれているのでちこくします",
+    "reference": "電車が遅れているので遅刻します",
+    "top1": true,
+    "top5": [
+     "電車が遅れているので遅刻します",
+     "電車が送れているので遅刻します",
+     "電車がおくれているので遅刻します",
+     "電車が後れているので遅刻します"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 0,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 3,
+    "id": "hard-029",
+    "output": "この本を読んだことがありますか",
+    "reading": "このほんをよんだことがありますか",
+    "reference": "この本を読んだことがありますか",
+    "top1": true,
+    "top5": [
+     "この本を読んだことがありますか",
+     "この本を呼んだことがありますか",
+     "この本を読んだ事がありますか",
+     "この本を詠んだことがありますか",
+     "この本をよんだことがありますか"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-030",
+    "output": "ゆっくり話してください",
+    "reading": "ゆっくりはなしてください",
+    "reference": "ゆっくり話してください",
+    "top1": true,
+    "top5": [
+     "ゆっくり話してください",
+     "ゆっくり離してください",
+     "ゆっくり話して下さい",
+     "ゆっくり放してください"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 1,
+    "boundary_fp": 3,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-031",
+    "output": "もう一度をし得てください",
+    "reading": "もういちどおしえてください",
+    "reference": "もう一度教えてください",
+    "top1": false,
+    "top5": [
+     "もう一度をし得てください",
+     "もう一度教えてください",
+     "もう一度教えて下さい",
+     "もう一度おしえてください"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 0,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-032",
+    "output": "仕事が終わったら電話します",
+    "reading": "しごとがおわったらでんわします",
+    "reference": "仕事が終わったら電話します",
+    "top1": true,
+    "top5": [
+     "仕事が終わったら電話します",
+     "仕事が終ったら電話します",
+     "仕事がおわったら電話します",
+     "仕事が終わったらでんわします"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 0,
+    "boundary_fp": 2,
+    "boundary_scored": true,
+    "boundary_tp": 3,
+    "id": "hard-033",
+    "output": "練習が足りないのでもう一度やります",
+    "reading": "れんしゅうがたりないのでもういちどやります",
+    "reference": "練習が足りないのでもう一度やります",
+    "top1": true,
+    "top5": [
+     "練習が足りないのでもう一度やります",
+     "練習がたりないのでもう一度やります",
+     "練習が足りないのでもう一度遣ります",
+     "練習が足りないのでもう一度ヤります"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 0,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-034",
+    "output": "電話をかけ直してください",
+    "reading": "でんわをかけなおしてください",
+    "reference": "電話をかけ直してください",
+    "top1": true,
+    "top5": [
+     "電話をかけ直してください",
+     "電話をかけなおしてください",
+     "電話を掛け直してください",
+     "電話を掛けなおしてください",
+     "電話を欠け直してください"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-035",
+    "output": "次のことを考える",
+    "reading": "つぎのことをかんがえる",
+    "reference": "次のことを考える",
+    "top1": true,
+    "top5": [
+     "次のことを考える",
+     "次の事を考える",
+     "つぎのことを考える"
+    ],
+    "top5_hit": true
+   }
+  ],
+  "no-live": [
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-001",
+    "output": "橋をわたる",
+    "reading": "はしをわたる",
+    "reference": "橋を渡る",
+    "top1": false,
+    "top5": [
+     "橋をわたる",
+     "橋を渡る",
+     "箸をわたる",
+     "箸を渡る",
+     "はしをわたる"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-002",
+    "output": "橋でご飯を食べる",
+    "reading": "はしでごはんをたべる",
+    "reference": "箸でご飯を食べる",
+    "top1": false,
+    "top5": [
+     "橋でご飯を食べる",
+     "橋でごはんを食べる",
+     "箸でご飯を食べる",
+     "はしでご飯を食べる",
+     "端でご飯を食べる"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-003",
+    "output": "雨がフル",
+    "reading": "あめがふる",
+    "reference": "雨が降る",
+    "top1": false,
+    "top5": [
+     "雨がフル",
+     "雨が降る",
+     "雨が振る",
+     "雨がふる",
+     "天がフル"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-004",
+    "output": "雨を食べる",
+    "reading": "あめをたべる",
+    "reference": "飴を食べる",
+    "top1": false,
+    "top5": [
+     "雨を食べる",
+     "天を食べる",
+     "アメを食べる",
+     "飴を食べる",
+     "あめを食べる"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-005",
+    "output": "神を切る",
+    "reading": "かみをきる",
+    "reference": "髪を切る",
+    "top1": false,
+    "top5": [
+     "神を切る",
+     "髪を切る",
+     "神を着る",
+     "上を切る",
+     "髪を着る"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-006",
+    "output": "神を捨てる",
+    "reading": "かみをすてる",
+    "reference": "紙を捨てる",
+    "top1": false,
+    "top5": [
+     "神を捨てる",
+     "髪を捨てる",
+     "上を捨てる",
+     "紙を捨てる",
+     "加味を捨てる"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-007",
+    "output": "花を家具",
+    "reading": "はなをかぐ",
+    "reference": "花を嗅ぐ",
+    "top1": false,
+    "top5": [
+     "花を家具",
+     "花を嗅ぐ",
+     "花をかぐ",
+     "鼻を家具",
+     "鼻を嗅ぐ"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-008",
+    "output": "花を噛む",
+    "reading": "はなをかむ",
+    "reference": "鼻をかむ",
+    "top1": false,
+    "top5": [
+     "花を噛む",
+     "花をかむ",
+     "鼻を噛む",
+     "華を噛む",
+     "花を咬む"
+    ],
+    "top5_hit": false
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-009",
+    "output": "雲が浮かぶ",
+    "reading": "くもがうかぶ",
+    "reference": "雲が浮かぶ",
+    "top1": true,
+    "top5": [
+     "雲が浮かぶ",
+     "蜘蛛が浮かぶ",
+     "クモが浮かぶ",
+     "くもが浮かぶ",
+     "雲がうかぶ"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 1,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 0,
+    "id": "hard-010",
+    "output": "雲が這う",
+    "reading": "くもがはう",
+    "reference": "蜘蛛が這う",
+    "top1": false,
+    "top5": [
+     "雲が這う",
+     "雲がはう",
+     "蜘蛛が這う",
+     "クモが這う",
+     "蜘蛛がはう"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 1,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 0,
+    "id": "hard-011",
+    "output": "書きを食べる",
+    "reading": "かきをたべる",
+    "reference": "柿を食べる",
+    "top1": false,
+    "top5": [
+     "書きを食べる",
+     "下記を食べる",
+     "夏季を食べる",
+     "柿を食べる",
+     "牡蠣を食べる"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-012",
+    "output": "写真を取る",
+    "reading": "しゃしんをとる",
+    "reference": "写真を撮る",
+    "top1": false,
+    "top5": [
+     "写真を取る",
+     "写真をとる",
+     "写真を撮る",
+     "写真を摂る",
+     "写真を採る"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-013",
+    "output": "家に変える",
+    "reading": "いえにかえる",
+    "reference": "家に帰る",
+    "top1": false,
+    "top5": [
+     "家に変える",
+     "家に帰る",
+     "家に買える",
+     "家にかえる",
+     "言えに変える"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-014",
+    "output": "話を聞く",
+    "reading": "はなしをきく",
+    "reference": "話を聞く",
+    "top1": true,
+    "top5": [
+     "話を聞く",
+     "話を聴く",
+     "話を効く",
+     "話をきく",
+     "話を利く"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-015",
+    "output": "映画を見る",
+    "reading": "えいがをみる",
+    "reference": "映画を見る",
+    "top1": true,
+    "top5": [
+     "映画を見る",
+     "映画をみる",
+     "映画を観る",
+     "映画を診る",
+     "栄華を見る"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-016",
+    "output": "友達に合う",
+    "reading": "ともだちにあう",
+    "reference": "友達に会う",
+    "top1": false,
+    "top5": [
+     "友達に合う",
+     "友達に会う",
+     "友だちに合う",
+     "友達似合う"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-017",
+    "output": "駅まで走る",
+    "reading": "えきまではしる",
+    "reference": "駅まで走る",
+    "top1": true,
+    "top5": [
+     "駅まで走る",
+     "駅までは知る",
+     "液まで走る"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-018",
+    "output": "手紙を書く",
+    "reading": "てがみをかく",
+    "reference": "手紙を書く",
+    "top1": true,
+    "top5": [
+     "手紙を書く",
+     "手紙を描く",
+     "手紙を各",
+     "手紙をかく",
+     "手紙を欠く"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-019",
+    "output": "絵を書く",
+    "reading": "えをかく",
+    "reference": "絵を描く",
+    "top1": false,
+    "top5": [
+     "絵を書く",
+     "絵を描く",
+     "絵を各",
+     "柄を書く"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-020",
+    "output": "車を直す",
+    "reading": "くるまをなおす",
+    "reference": "車を直す",
+    "top1": true,
+    "top5": [
+     "車を直す",
+     "車を治す",
+     "クルマを直す"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-021",
+    "output": "傘を課す",
+    "reading": "かさをかす",
+    "reference": "傘を貸す",
+    "top1": false,
+    "top5": [
+     "傘を課す",
+     "傘を貸す",
+     "傘を化す",
+     "かさを課す",
+     "かさを貸す"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-022",
+    "output": "本を借りる",
+    "reading": "ほんをかりる",
+    "reference": "本を借りる",
+    "top1": true,
+    "top5": [
+     "本を借りる",
+     "本をかりる",
+     "ホンを借りる",
+     "ほんを借りる"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 1,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-023",
+    "output": "今日はいい天気ですね",
+    "reading": "きょうはいいてんきですね",
+    "reference": "今日はいい天気ですね",
+    "top1": true,
+    "top5": [
+     "今日はいい天気ですね",
+     "今日は良い天気ですね",
+     "きょうはいい天気ですね"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-024",
+    "output": "私は学生です",
+    "reading": "わたしはがくせいです",
+    "reference": "私は学生です",
+    "top1": true,
+    "top5": [
+     "私は学生です",
+     "わたしは学生です",
+     "私は学制です",
+     "果たしは学生です",
+     "渡しは学生です"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-025",
+    "output": "東京に行く",
+    "reading": "とうきょうにいく",
+    "reference": "東京に行く",
+    "top1": true,
+    "top5": [
+     "東京に行く",
+     "東京にいく",
+     "TOKYOに行く",
+     "TOKYOにいく",
+     "東京に逝く"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 0,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-026",
+    "output": "日本語を勉強する",
+    "reading": "にほんごをべんきょうする",
+    "reference": "日本語を勉強する",
+    "top1": true,
+    "top5": [
+     "日本語を勉強する",
+     "ニホンゴを勉強する",
+     "日本5を勉強する",
+     "日本語ヲ勉強する"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-027",
+    "output": "明日は雨がフルらしい",
+    "reading": "あしたはあめがふるらしい",
+    "reference": "明日は雨が降るらしい",
+    "top1": false,
+    "top5": [
+     "明日は雨がフルらしい",
+     "明日は雨が降るらしい",
+     "明日は雨が振るらしい",
+     "明日は雨がふるらしい",
+     "明日は天がフルらしい"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 0,
+    "boundary_fp": 2,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-028",
+    "output": "電車が遅れているので遅刻します",
+    "reading": "でんしゃがおくれているのでちこくします",
+    "reference": "電車が遅れているので遅刻します",
+    "top1": true,
+    "top5": [
+     "電車が遅れているので遅刻します",
+     "電車が送れているので遅刻します",
+     "電車がおくれているので遅刻します",
+     "電車が後れているので遅刻します"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 0,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 3,
+    "id": "hard-029",
+    "output": "この本を読んだことがありますか",
+    "reading": "このほんをよんだことがありますか",
+    "reference": "この本を読んだことがありますか",
+    "top1": true,
+    "top5": [
+     "この本を読んだことがありますか",
+     "この本を呼んだことがありますか",
+     "この本を読んだ事がありますか",
+     "この本を詠んだことがありますか",
+     "この本をよんだことがありますか"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-030",
+    "output": "ゆっくり話してください",
+    "reading": "ゆっくりはなしてください",
+    "reference": "ゆっくり話してください",
+    "top1": true,
+    "top5": [
+     "ゆっくり話してください",
+     "ゆっくり離してください",
+     "ゆっくり話して下さい",
+     "ゆっくり放してください"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 1,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-031",
+    "output": "もう一度教えてください",
+    "reading": "もういちどおしえてください",
+    "reference": "もう一度教えてください",
+    "top1": true,
+    "top5": [
+     "もう一度教えてください",
+     "もう一度教えて下さい",
+     "もう一度おしえてください"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 0,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-032",
+    "output": "仕事が終わったら電話します",
+    "reading": "しごとがおわったらでんわします",
+    "reference": "仕事が終わったら電話します",
+    "top1": true,
+    "top5": [
+     "仕事が終わったら電話します",
+     "仕事が終ったら電話します",
+     "仕事がおわったら電話します",
+     "仕事が終わったらでんわします"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 3,
+    "id": "hard-033",
+    "output": "練習が足りないのでもう一度やります",
+    "reading": "れんしゅうがたりないのでもういちどやります",
+    "reference": "練習が足りないのでもう一度やります",
+    "top1": true,
+    "top5": [
+     "練習が足りないのでもう一度やります",
+     "練習がたりないのでもう一度やります",
+     "練習が足りないのでもう一度遣ります",
+     "練習が足りないのでもう一度ヤります"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 0,
+    "boundary_fp": 1,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "hard-034",
+    "output": "電話をかけ直してください",
+    "reading": "でんわをかけなおしてください",
+    "reference": "電話をかけ直してください",
+    "top1": true,
+    "top5": [
+     "電話をかけ直してください",
+     "電話をかけなおしてください",
+     "電話を掛け直してください",
+     "電話を掛けなおしてください",
+     "電話を欠け直してください"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": false,
+    "boundary_fn": 1,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 1,
+    "id": "hard-035",
+    "output": "次のことを考える",
+    "reading": "つぎのことをかんがえる",
+    "reference": "次のことを考える",
+    "top1": true,
+    "top5": [
+     "次のことを考える",
+     "次の事を考える",
+     "つぎのことを考える"
+    ],
+    "top5_hit": true
+   }
+  ]
+ },
+ "modern-500": {
+  "live": [
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-001",
+    "output": "私は本を読む。",
+    "reading": "わたしはほんをよむ。",
+    "reference": "私は本を読む。",
+    "top1": true,
+    "top5": [
+     "私は本を読む。",
+     "わたしは本を読む。",
+     "私はホンを読む。",
+     "私は本をよむ。",
+     "私は本を詠む。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-002",
+    "output": "私は写真を見る。",
+    "reading": "わたしはしゃしんをみる。",
+    "reference": "私は写真を見る。",
+    "top1": true,
+    "top5": [
+     "私は写真を見る。",
+     "わたしは写真を見る。",
+     "私は写真をみる。",
+     "私は写真を観る。",
+     "わたしは写真をみる。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-003",
+    "output": "私は音楽を聞く。",
+    "reading": "わたしはおんがくをきく。",
+    "reference": "私は音楽を聞く。",
+    "top1": true,
+    "top5": [
+     "私は音楽を聞く。",
+     "私は音楽を聴く。",
+     "私は音楽を効く。",
+     "わたしは音楽を聞く。",
+     "私は音楽をきく。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-004",
+    "output": "私は映画を見る。",
+    "reading": "わたしはえいがをみる。",
+    "reference": "私は映画を見る。",
+    "top1": true,
+    "top5": [
+     "私は映画を見る。",
+     "わたしは映画を見る。",
+     "私は映画をみる。",
+     "私は映画を観る。",
+     "わたしは映画をみる。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-005",
+    "output": "私は手紙を各。",
+    "reading": "わたしはてがみをかく。",
+    "reference": "私は手紙を書く。",
+    "top1": false,
+    "top5": [
+     "私は手紙を各。",
+     "私は手紙を書く。",
+     "私は手紙を描く。",
+     "わたしは手紙を書く。",
+     "私は手紙をかく。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-006",
+    "output": "私はご飯を食べる。",
+    "reading": "わたしはごはんをたべる。",
+    "reference": "私はご飯を食べる。",
+    "top1": true,
+    "top5": [
+     "私はご飯を食べる。",
+     "私はごはんを食べる。",
+     "わたしはご飯を食べる。",
+     "私は御飯を食べる。",
+     "わたしはごはんを食べる。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-007",
+    "output": "私はお茶を飲む。",
+    "reading": "わたしはおちゃをのむ。",
+    "reference": "私はお茶を飲む。",
+    "top1": true,
+    "top5": [
+     "私はお茶を飲む。",
+     "わたしはお茶を飲む。",
+     "私はお茶をのむ。",
+     "私はお茶を呑む。",
+     "わたしはお茶をのむ。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-008",
+    "output": "私は花を買う。",
+    "reading": "わたしははなをかう。",
+    "reference": "私は花を買う。",
+    "top1": true,
+    "top5": [
+     "私は花を買う。",
+     "私は鼻を買う。",
+     "わたしは花を買う。",
+     "私は華を買う。",
+     "私は花を飼う。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-009",
+    "output": "私は車を洗う。",
+    "reading": "わたしはくるまをあらう。",
+    "reference": "私は車を洗う。",
+    "top1": true,
+    "top5": [
+     "私は車を洗う。",
+     "私はクルマを洗う。",
+     "わたしは車を洗う。",
+     "私は車をあらう。",
+     "わたしはクルマを洗う。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-010",
+    "output": "私は傘を持つ。",
+    "reading": "わたしはかさをもつ。",
+    "reference": "私は傘を持つ。",
+    "top1": true,
+    "top5": [
+     "私は傘を持つ。",
+     "私はかさを持つ。",
+     "私はカサを持つ。",
+     "私は笠を持つ。",
+     "私は傘をもつ。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-011",
+    "output": "あなたは本を読む。",
+    "reading": "あなたはほんをよむ。",
+    "reference": "あなたは本を読む。",
+    "top1": true,
+    "top5": [
+     "あなたは本を読む。",
+     "貴方は本を読む。",
+     "あなたはホンを読む。",
+     "アナタは本を読む。",
+     "あなたは本をよむ。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-012",
+    "output": "あなたは写真を見る。",
+    "reading": "あなたはしゃしんをみる。",
+    "reference": "あなたは写真を見る。",
+    "top1": true,
+    "top5": [
+     "あなたは写真を見る。",
+     "あなたは写真をみる。",
+     "あなたは写真を観る。",
+     "貴方は写真を見る。",
+     "アナタは写真を見る。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-013",
+    "output": "あなたは音楽を聞く。",
+    "reading": "あなたはおんがくをきく。",
+    "reference": "あなたは音楽を聞く。",
+    "top1": true,
+    "top5": [
+     "あなたは音楽を聞く。",
+     "あなたは音楽を聴く。",
+     "あなたは音楽を効く。",
+     "あなたは音楽をきく。",
+     "あなたは音楽を利く。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-014",
+    "output": "あなたは映画を見る。",
+    "reading": "あなたはえいがをみる。",
+    "reference": "あなたは映画を見る。",
+    "top1": true,
+    "top5": [
+     "あなたは映画を見る。",
+     "あなたは映画をみる。",
+     "あなたは映画を観る。",
+     "貴方は映画を見る。",
+     "アナタは映画を見る。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-015",
+    "output": "あなたは手紙を各。",
+    "reading": "あなたはてがみをかく。",
+    "reference": "あなたは手紙を書く。",
+    "top1": false,
+    "top5": [
+     "あなたは手紙を各。",
+     "あなたは手紙を書く。",
+     "あなたは手紙を描く。",
+     "あなたは手紙をかく。",
+     "貴方は手紙を書く。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-016",
+    "output": "あなたはご飯を食べる。",
+    "reading": "あなたはごはんをたべる。",
+    "reference": "あなたはご飯を食べる。",
+    "top1": true,
+    "top5": [
+     "あなたはご飯を食べる。",
+     "あなたはごはんを食べる。",
+     "あなたは御飯を食べる。",
+     "貴方はご飯を食べる。",
+     "貴方はごはんを食べる。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-017",
+    "output": "あなたはお茶を飲む。",
+    "reading": "あなたはおちゃをのむ。",
+    "reference": "あなたはお茶を飲む。",
+    "top1": true,
+    "top5": [
+     "あなたはお茶を飲む。",
+     "あなたはお茶をのむ。",
+     "あなたはお茶を呑む。",
+     "貴方はお茶を飲む。",
+     "アナタはお茶を飲む。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-018",
+    "output": "あなたは花を買う。",
+    "reading": "あなたははなをかう。",
+    "reference": "あなたは花を買う。",
+    "top1": true,
+    "top5": [
+     "あなたは花を買う。",
+     "あなたは鼻を買う。",
+     "あなたは華を買う。",
+     "あなたは花を飼う。",
+     "貴方は花を買う。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-019",
+    "output": "あなたは車を洗う。",
+    "reading": "あなたはくるまをあらう。",
+    "reference": "あなたは車を洗う。",
+    "top1": true,
+    "top5": [
+     "あなたは車を洗う。",
+     "あなたはクルマを洗う。",
+     "あなたは車をあらう。",
+     "貴方は車を洗う。",
+     "アナタは車を洗う。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-020",
+    "output": "あなたは傘を持つ。",
+    "reading": "あなたはかさをもつ。",
+    "reference": "あなたは傘を持つ。",
+    "top1": true,
+    "top5": [
+     "あなたは傘を持つ。",
+     "あなたはかさを持つ。",
+     "あなたはカサを持つ。",
+     "あなたは笠を持つ。",
+     "あなたは傘をもつ。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-021",
+    "output": "彼は本を読む。",
+    "reading": "かれはほんをよむ。",
+    "reference": "彼は本を読む。",
+    "top1": true,
+    "top5": [
+     "彼は本を読む。",
+     "彼はホンを読む。",
+     "彼は本をよむ。",
+     "枯れ葉本を読む。",
+     "枯葉本を読む。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-022",
+    "output": "彼は写真を見る。",
+    "reading": "かれはしゃしんをみる。",
+    "reference": "彼は写真を見る。",
+    "top1": true,
+    "top5": [
+     "彼は写真を見る。",
+     "彼は写真をみる。",
+     "彼は写真を観る。",
+     "枯れ葉写真を見る。",
+     "枯葉写真を見る。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-023",
+    "output": "彼は音楽を聞く。",
+    "reading": "かれはおんがくをきく。",
+    "reference": "彼は音楽を聞く。",
+    "top1": true,
+    "top5": [
+     "彼は音楽を聞く。",
+     "彼は音楽を聴く。",
+     "彼は音楽を効く。",
+     "彼は音楽をきく。",
+     "彼は音楽を利く。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-024",
+    "output": "彼は映画を見る。",
+    "reading": "かれはえいがをみる。",
+    "reference": "彼は映画を見る。",
+    "top1": true,
+    "top5": [
+     "彼は映画を見る。",
+     "彼は映画をみる。",
+     "彼は映画を観る。",
+     "枯れ葉映画を見る。",
+     "枯葉映画を見る。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-025",
+    "output": "彼は手紙を各。",
+    "reading": "かれはてがみをかく。",
+    "reference": "彼は手紙を書く。",
+    "top1": false,
+    "top5": [
+     "彼は手紙を各。",
+     "彼は手紙を書く。",
+     "彼は手紙を描く。",
+     "彼は手紙をかく。",
+     "彼は手紙を欠く。"
+    ],
+    "top5_hit": true
+   }
+  ],
+  "no-live": [
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-001",
+    "output": "私は本を読む。",
+    "reading": "わたしはほんをよむ。",
+    "reference": "私は本を読む。",
+    "top1": true,
+    "top5": [
+     "私は本を読む。",
+     "わたしは本を読む。",
+     "私はホンを読む。",
+     "私は本をよむ。",
+     "私は本を詠む。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-002",
+    "output": "私は写真を見る。",
+    "reading": "わたしはしゃしんをみる。",
+    "reference": "私は写真を見る。",
+    "top1": true,
+    "top5": [
+     "私は写真を見る。",
+     "わたしは写真を見る。",
+     "私は写真をみる。",
+     "私は写真を観る。",
+     "わたしは写真をみる。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-003",
+    "output": "私は音楽を聞く。",
+    "reading": "わたしはおんがくをきく。",
+    "reference": "私は音楽を聞く。",
+    "top1": true,
+    "top5": [
+     "私は音楽を聞く。",
+     "私は音楽を聴く。",
+     "私は音楽を効く。",
+     "わたしは音楽を聞く。",
+     "私は音楽をきく。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-004",
+    "output": "私は映画を見る。",
+    "reading": "わたしはえいがをみる。",
+    "reference": "私は映画を見る。",
+    "top1": true,
+    "top5": [
+     "私は映画を見る。",
+     "わたしは映画を見る。",
+     "私は映画をみる。",
+     "私は映画を観る。",
+     "わたしは映画をみる。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-005",
+    "output": "私は手紙を書く。",
+    "reading": "わたしはてがみをかく。",
+    "reference": "私は手紙を書く。",
+    "top1": true,
+    "top5": [
+     "私は手紙を書く。",
+     "私は手紙を描く。",
+     "私は手紙を各。",
+     "わたしは手紙を書く。",
+     "私は手紙をかく。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-006",
+    "output": "私はご飯を食べる。",
+    "reading": "わたしはごはんをたべる。",
+    "reference": "私はご飯を食べる。",
+    "top1": true,
+    "top5": [
+     "私はご飯を食べる。",
+     "私はごはんを食べる。",
+     "わたしはご飯を食べる。",
+     "私は御飯を食べる。",
+     "わたしはごはんを食べる。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-007",
+    "output": "私はお茶を飲む。",
+    "reading": "わたしはおちゃをのむ。",
+    "reference": "私はお茶を飲む。",
+    "top1": true,
+    "top5": [
+     "私はお茶を飲む。",
+     "わたしはお茶を飲む。",
+     "私はお茶をのむ。",
+     "私はお茶を呑む。",
+     "わたしはお茶をのむ。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-008",
+    "output": "私は花を買う。",
+    "reading": "わたしははなをかう。",
+    "reference": "私は花を買う。",
+    "top1": true,
+    "top5": [
+     "私は花を買う。",
+     "私は鼻を買う。",
+     "わたしは花を買う。",
+     "私は華を買う。",
+     "私は花を飼う。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-009",
+    "output": "私は車を洗う。",
+    "reading": "わたしはくるまをあらう。",
+    "reference": "私は車を洗う。",
+    "top1": true,
+    "top5": [
+     "私は車を洗う。",
+     "私はクルマを洗う。",
+     "わたしは車を洗う。",
+     "私は車をあらう。",
+     "わたしはクルマを洗う。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-010",
+    "output": "私は傘を持つ。",
+    "reading": "わたしはかさをもつ。",
+    "reference": "私は傘を持つ。",
+    "top1": true,
+    "top5": [
+     "私は傘を持つ。",
+     "私はかさを持つ。",
+     "私はカサを持つ。",
+     "私は笠を持つ。",
+     "私は傘をもつ。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-011",
+    "output": "あなたは本を読む。",
+    "reading": "あなたはほんをよむ。",
+    "reference": "あなたは本を読む。",
+    "top1": true,
+    "top5": [
+     "あなたは本を読む。",
+     "貴方は本を読む。",
+     "あなたはホンを読む。",
+     "アナタは本を読む。",
+     "あなたは本をよむ。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-012",
+    "output": "あなたは写真を見る。",
+    "reading": "あなたはしゃしんをみる。",
+    "reference": "あなたは写真を見る。",
+    "top1": true,
+    "top5": [
+     "あなたは写真を見る。",
+     "あなたは写真をみる。",
+     "あなたは写真を観る。",
+     "貴方は写真を見る。",
+     "アナタは写真を見る。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-013",
+    "output": "あなたは音楽を聞く。",
+    "reading": "あなたはおんがくをきく。",
+    "reference": "あなたは音楽を聞く。",
+    "top1": true,
+    "top5": [
+     "あなたは音楽を聞く。",
+     "あなたは音楽を聴く。",
+     "あなたは音楽を効く。",
+     "あなたは音楽をきく。",
+     "あなたは音楽を利く。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-014",
+    "output": "あなたは映画を見る。",
+    "reading": "あなたはえいがをみる。",
+    "reference": "あなたは映画を見る。",
+    "top1": true,
+    "top5": [
+     "あなたは映画を見る。",
+     "あなたは映画をみる。",
+     "あなたは映画を観る。",
+     "貴方は映画を見る。",
+     "アナタは映画を見る。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-015",
+    "output": "あなたは手紙を書く。",
+    "reading": "あなたはてがみをかく。",
+    "reference": "あなたは手紙を書く。",
+    "top1": true,
+    "top5": [
+     "あなたは手紙を書く。",
+     "あなたは手紙を描く。",
+     "あなたは手紙を各。",
+     "あなたは手紙をかく。",
+     "貴方は手紙を書く。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-016",
+    "output": "あなたはご飯を食べる。",
+    "reading": "あなたはごはんをたべる。",
+    "reference": "あなたはご飯を食べる。",
+    "top1": true,
+    "top5": [
+     "あなたはご飯を食べる。",
+     "あなたはごはんを食べる。",
+     "あなたは御飯を食べる。",
+     "貴方はご飯を食べる。",
+     "貴方はごはんを食べる。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-017",
+    "output": "あなたはお茶を飲む。",
+    "reading": "あなたはおちゃをのむ。",
+    "reference": "あなたはお茶を飲む。",
+    "top1": true,
+    "top5": [
+     "あなたはお茶を飲む。",
+     "あなたはお茶をのむ。",
+     "あなたはお茶を呑む。",
+     "貴方はお茶を飲む。",
+     "アナタはお茶を飲む。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-018",
+    "output": "あなたは花を買う。",
+    "reading": "あなたははなをかう。",
+    "reference": "あなたは花を買う。",
+    "top1": true,
+    "top5": [
+     "あなたは花を買う。",
+     "あなたは鼻を買う。",
+     "あなたは華を買う。",
+     "あなたは花を飼う。",
+     "貴方は花を買う。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-019",
+    "output": "あなたは車を洗う。",
+    "reading": "あなたはくるまをあらう。",
+    "reference": "あなたは車を洗う。",
+    "top1": true,
+    "top5": [
+     "あなたは車を洗う。",
+     "あなたはクルマを洗う。",
+     "あなたは車をあらう。",
+     "貴方は車を洗う。",
+     "アナタは車を洗う。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-020",
+    "output": "あなたは傘を持つ。",
+    "reading": "あなたはかさをもつ。",
+    "reference": "あなたは傘を持つ。",
+    "top1": true,
+    "top5": [
+     "あなたは傘を持つ。",
+     "あなたはかさを持つ。",
+     "あなたはカサを持つ。",
+     "あなたは笠を持つ。",
+     "あなたは傘をもつ。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-021",
+    "output": "彼は本を読む。",
+    "reading": "かれはほんをよむ。",
+    "reference": "彼は本を読む。",
+    "top1": true,
+    "top5": [
+     "彼は本を読む。",
+     "彼はホンを読む。",
+     "彼は本をよむ。",
+     "枯れ葉本を読む。",
+     "枯葉本を読む。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-022",
+    "output": "彼は写真を見る。",
+    "reading": "かれはしゃしんをみる。",
+    "reference": "彼は写真を見る。",
+    "top1": true,
+    "top5": [
+     "彼は写真を見る。",
+     "彼は写真をみる。",
+     "彼は写真を観る。",
+     "枯れ葉写真を見る。",
+     "枯葉写真を見る。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-023",
+    "output": "彼は音楽を聞く。",
+    "reading": "かれはおんがくをきく。",
+    "reference": "彼は音楽を聞く。",
+    "top1": true,
+    "top5": [
+     "彼は音楽を聞く。",
+     "彼は音楽を聴く。",
+     "彼は音楽を効く。",
+     "彼は音楽をきく。",
+     "彼は音楽を利く。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-024",
+    "output": "彼は映画を見る。",
+    "reading": "かれはえいがをみる。",
+    "reference": "彼は映画を見る。",
+    "top1": true,
+    "top5": [
+     "彼は映画を見る。",
+     "彼は映画をみる。",
+     "彼は映画を観る。",
+     "枯れ葉映画を見る。",
+     "枯葉映画を見る。"
+    ],
+    "top5_hit": true
+   },
+   {
+    "boundary_exact": true,
+    "boundary_fn": 0,
+    "boundary_fp": 0,
+    "boundary_scored": true,
+    "boundary_tp": 2,
+    "id": "modern-025",
+    "output": "彼は手紙を書く。",
+    "reading": "かれはてがみをかく。",
+    "reference": "彼は手紙を書く。",
+    "top1": true,
+    "top5": [
+     "彼は手紙を書く。",
+     "彼は手紙を描く。",
+     "彼は手紙を各。",
+     "彼は手紙をかく。",
+     "彼は手紙を欠く。"
+    ],
+    "top5_hit": true
+   }
+  ]
+ }
+}
