@@ -14,6 +14,8 @@
 
 三份來源合計 **91 個編號項目**，合併後 **88 列**（3 組合併：1 組跨 review、2 組為同一份 review 內的重複）。分類結果：**必修 21、建議 52、保留 15**。
 
+21 項必修已於 2026-12-05 全部併入 main。
+
 ## 怎麼更新
 
 1. 動工前先把該項狀態改成 `進行中`，並在備註寫上分支或 PR。
@@ -52,12 +54,12 @@
 |---|---|---|---|---|---|---|---|
 | C-01 | jc-core/src/session | `mixed.rs:693/764/816/863/899/356`、`core.rs:441` | `tone_completes()` 只試 `mixed_reading` 與 `boundary`，`tone()` 另走 `long_run_zh_boundary` 與 `planned_boundary`；`space`／`tone` 共 5–6 條切點規則，舊 `boundary` 仍在 commit 路徑 | 必修 | 已修 | c8fbde4 | CORE 6.1-1、REST M1 |
 | C-02 | jc-core/src/session | `core.rs:1108/1316`、`mixed.rs:2524/2713` | `CandidateAction` 已帶 target 與 lane，`apply()` 又從 `live`／`literal_tail`／`in_ja_lane()` 重推一次 | 必修 | 已修 | 7aa8276 | CORE 6.1-2 |
-| C-03 | jc-core/src/session | `core.rs:848/894` | `materialize_zh_lane` 與 `flush_zh_lane_for_mixed` 是同一條 lane handoff 的兩份實作 | 必修 | 進行中 | core-zh | CORE 6.1-3 |
-| C-04 | jc-core/src/session | `mod.rs:1276`、`core.rs:1767/1790` | `finish_composition`／`finalize_lane`／`commit` 各自做一次 finalize、grace 與 clear | 必修 | 進行中 | core-zh | CORE 6.1-4 |
-| C-05 | jc-core/src/session | `mod.rs`、`core.rs`、`mixed.rs`、`key_policy.rs` 等 5 個檔案 | 候選 UI 收尾散落：31×`candidate_window=false`、29×`navigating=false`、26×`keep_candidates=false`、19×`candidate_expanded=false`、39×`highlighted=0` | 必修 | 待處理 | - | CORE 6.1-5 |
+| C-03 | jc-core/src/session | `core.rs:848/894` | `materialize_zh_lane` 與 `flush_zh_lane_for_mixed` 是同一條 lane handoff 的兩份實作 | 必修 | 已修 | 5c0f346 | CORE 6.1-3 |
+| C-04 | jc-core/src/session | `mod.rs:1276`、`core.rs:1767/1790` | `finish_composition`／`finalize_lane`／`commit` 各自做一次 finalize、grace 與 clear | 必修 | 已修 | e8275d9 | CORE 6.1-4 |
+| C-05 | jc-core/src/session | `mod.rs`、`core.rs`、`mixed.rs`、`key_policy.rs` 等 5 個檔案 | 候選 UI 收尾散落：31×`candidate_window=false`、29×`navigating=false`、26×`keep_candidates=false`、19×`candidate_expanded=false`、39×`highlighted=0` | 必修 | 已修 | 080203f | CORE 6.1-5 |
 | C-06 | jc-core/src/session | `mod.rs:497/502/508`、`core.rs:3344`、`composition_model.rs:415` | `unit_pin`／`unit_override`／`ja_units` 是同一畫面的三份真相 | 必修 | 已修 | 8ab5dcf | CORE 6.1-6、CORE 1.1 |
-| C-07 | jc-core/src/session | `core.rs:3057/3128`（另 6 個設定點） | `zh_window_dirty` 是手動失效旗標，漏設就用到舊候選 | 必修 | 進行中 | core-zh | CORE 6.1-7 |
-| C-08 | jc-core/src/session | `engine/prefix.rs:309`、`input_style.rs:498/513/723/820`、`mod.rs:1048-1061` | 反引號前導有三套實作共用 `symbol_prefix`，哪張標點表生效取決於 `PrefixEngine` 是否 release | 必修 | 待處理 | - | CORE 6.1-8 |
+| C-07 | jc-core/src/session | `core.rs:3057/3128`（另 6 個設定點） | `zh_window_dirty` 是手動失效旗標，漏設就用到舊候選 | 必修 | 已修 | 29feabf | CORE 6.1-7 |
+| C-08 | jc-core/src/session | `engine/prefix.rs:309`、`input_style.rs:498/513/723/820`、`mod.rs:1048-1061` | 反引號前導有三套實作共用 `symbol_prefix`，哪張標點表生效取決於 `PrefixEngine` 是否 release | 必修 | 已修 | 46e721a | CORE 6.1-8 |
 | C-09 | jc-core/src/session | `mod.rs:460-708` | 79 個欄位依生命週期收成 `CandidateUi`／`LiteralState`／`CandidateContext`／`RebuildHints`／`MenuStore`／`RuntimeFlags` | 建議 | 待處理 | - | CORE 6.2-1 |
 | C-10 | jc-core/src/session | `mod.rs` 各欄位 | `pending`、`unit_spans`、`locks`、`literal_offset`、`ja_run_keys`、`style` 改成方法或直接讀來源 | 建議 | 待處理 | - | CORE 6.2-2 |
 | C-11 | jc-core/src/session | `mixed.rs:1-4368` | 4,368 行生產碼拆成 `ascii_input`／`mixed_plan`／`mixed_candidates`／`mixed_apply`／`mixed_rebuild`／`latin_plan` | 建議 | 待處理 | - | CORE 6.2-3、CORE 2 |
@@ -85,25 +87,25 @@
 | C-33 | jc-core/src/session | `literal` 與 `literal_tail` | 插入點與所有權不同：`literal` 有音節錨點，`literal_tail` 永遠在最後；可收進同一個 struct，不應合成一個字串 | 保留 | 保留 | - | CORE 6.3-6 |
 | C-34 | jc-core/src/session | 選單 `recent`／`stats` | 是持久資料，不屬於組字狀態；可以搬出 `Session`，但不要刪 | 保留 | 保留 | - | CORE 6.3-7 |
 | C-35 | jc-core/src/session | `mod.rs:465` 的 `engines` | 若 0.2.x 確定要做 P2 就保留；不做則依 CORE 3.1 關掉（與 C-22 同一決策） | 保留 | 保留 | - | CORE 6.3-8 |
-| T-01 | jc-tsf | `session.rs:1238-1284`、`service.rs:334-339/992-998`、重設點 `service.rs:587-596/1979-1997/2400-2413/2691-2700` | 組字狀態有三份（`english_state`、`State` 三布林、文件 `composition`），重設清單四份已不同步 | 必修 | 待處理 | - | T1 A1 |
+| T-01 | jc-tsf | `session.rs:1238-1284`、`service.rs:334-339/992-998`、重設點 `service.rs:587-596/1979-1997/2400-2413/2691-2700` | 組字狀態有三份（`english_state`、`State` 三布林、文件 `composition`），重設清單四份已不同步 | 必修 | 已修 | b1a416f | T1 A1 |
 | T-02 | jc-tsf／jc-engine | `jc-tsf/session.rs:1245/2108-2111`、`jc-engine/lib.rs:547-553`、`main.rs:797-804` | 中英模式以 TSF bool 為權威，`Mode::Zh/English` 從 CLI 與設定都到不了，文件仍描述 `--mode en` | 必修 | 已修 | 14b18fe | T1 A2 |
-| T-03 | jc-tsf | `session.rs:2111/2123-2125`、`langbar.rs:273-321`、`jc-engine/lib.rs:1239-1245` | 簡體輸出三份狀態；`state_to_snapshot_value` 不輸出 `output_simplified`，`apply_reply` 的覆蓋是無作用往返 | 必修 | 待處理 | - | T1 A3 |
-| T-04 | jc-tsf | `session.rs:1684-1690/1973-2050/884-886` | `available()` 的 `down` 與 `Client.connected()` 是兩套可用性判斷 | 必修 | 待處理 | - | T1 A4 |
+| T-03 | jc-tsf | `session.rs:2111/2123-2125`、`langbar.rs:273-321`、`jc-engine/lib.rs:1239-1245` | 簡體輸出三份狀態；`state_to_snapshot_value` 不輸出 `output_simplified`，`apply_reply` 的覆蓋是無作用往返 | 必修 | 已修 | fdc6204 | T1 A3 |
+| T-04 | jc-tsf | `session.rs:1684-1690/1973-2050/884-886` | `available()` 的 `down` 與 `Client.connected()` 是兩套可用性判斷 | 必修 | 已修 | 2b77f19 | T1 A4 |
 | T-05 | jc-tsf | `pending.rs:16-245` | `PendingIdle.outstanding` 加半個 header/body 的續讀狀態，讓 async idle 與按鍵不互相污染 | 保留 | 保留 | - | T1 B1 |
 | T-06 | jc-tsf | `ipc_retry.rs:21-50` | 單次 IO 逾時（1 s）與整體 deadline 兩層重試，就是 overlapped IO 的語意 | 保留 | 保留 | - | T1 B2 |
 | T-07 | jc-tsf | `ipc_budget.rs:19-82`、`session.rs:48-51/1040-1050` | 預算做成 JSON in-band 的 `_jc_key`／`_jc_teardown`，送訊框前再剝掉 | 建議 | 待處理 | - | T1 B3 |
-| T-08 | jc-tsf | `session.rs:785-1042`、`ipc.rs:148-679` | `session::Client` 與 `ipc::Client` 各自維護 generation／restart／failure 分類 | 必修 | 待處理 | - | T1 B4 |
+| T-08 | jc-tsf | `session.rs:785-1042`、`ipc.rs:148-679` | `session::Client` 與 `ipc::Client` 各自維護 generation／restart／failure 分類 | 必修 | 已修 | a07f7a1 | T1 B4 |
 | T-09 | jc-tsf | `session.rs:708-759` | `Transport` 11 個必要方法加 5 個預設方法，`request_idle`／`send_idle`／`poll_idle` 可收成子 trait | 建議 | 待處理 | - | T1 B5 |
 | T-10 | jc-tsf | `service.rs:822-1021` | `present_in_edit` 同時做顯示決策、`edit::apply`、`UiMessage`、`State` 更新、`watch_layout` | 建議 | 待處理 | - | T1 C1 |
 | T-11 | jc-tsf | `ui_message.rs:34-39`、`service.rs:963-980`、`ui_window.rs:733-754` | `UiMessage` 同時有 `kind`/`menu_kind`、`title`/`menu_title`，`owner` 沒有讀者，實際只畫 `menu_title` | 建議 | 已修 | ecf5934 | T1 C2、T1 E3 |
 | T-12 | jc-tsf | `service.rs:2778-2883/2911-3134/2189-2303` | `OnTestKeyDown`、`OnKeyDown`、`wants_key` 三段幾乎相同的判斷序列，必須手動同步 | 建議 | 待處理 | - | T1 C3 |
-| T-13 | jc-engine | `lib.rs:710-954`（`handle`）、`578-643`（`replay_into`）、`1402-1423`（`request_op`） | 兩個 request 分派器已語意分歧：`Select` 越界、Enter commit、`Restore` lane、`Literal` 長度 | 必修 | 待處理 | - | T1 D1 |
+| T-13 | jc-engine | `lib.rs:710-954`（`handle`）、`578-643`（`replay_into`）、`1402-1423`（`request_op`） | 兩個 request 分派器已語意分歧：`Select` 越界、Enter commit、`Restore` lane、`Literal` 長度 | 必修 | 已修 | 035821d | T1 D1 |
 | T-14 | jc-engine | `lib.rs:840-845/863-868` | `literal` 與 `restore` 的長度檢查是同一段複製，replay 漏掉 | 建議 | 已修 | acfb366 | T1 D2 |
 | T-15 | jc-engine | `lib.rs:720-727/728-953` | 握手 allowlist 與分派 `match` 是兩份清單，新 op 只改一邊就會被擋 | 建議 | 已修 | acfb366 | T1 D3 |
-| T-16 | jc-engine／jc-tsf | `lib.rs:1387-1394/1479`、`jc-tsf/session.rs:2077-2085` | 三種不同的失敗都回 `ErrorCode::Internal`，外殼無法區分「session 過期」與「引擎壞了」 | 必修 | 待處理 | - | T1 D4 |
+| T-16 | jc-engine／jc-tsf | `lib.rs:1387-1394/1479`、`jc-tsf/session.rs:2077-2085` | 三種不同的失敗都回 `ErrorCode::Internal`，外殼無法區分「session 過期」與「引擎壞了」 | 必修 | 已修 | cfc8659 | T1 D4 |
 | T-17 | jc-engine | `main.rs:283-295`、`lib.rs:984-990/1113-1125/1213-1216` | 建 session 有四條路徑，各套不同子集（personal seed、`output_simplified`、`session_config`） | 建議 | 待處理 | - | T1 D5 |
 | T-18 | jc-engine | `lib.rs:761/776/784/846/870` | `last_key` 在五個分支手動更新，漏寫就讓 health 的 `idle_seconds` 不準 | 建議 | 已修 | acfb366 | T1 D6 |
-| T-19 | jc-tsf | `session.rs:1424/1476/1523/1525/1600/1612/1655/1730` | health 有八條路徑、五份快取；按鍵路徑誤送 health 會讓整個 session 進重啟等待（已發生過） | 必修 | 待處理 | - | T1 E1 |
+| T-19 | jc-tsf | `session.rs:1424/1476/1523/1525/1600/1612/1655/1730` | health 有八條路徑、五份快取；按鍵路徑誤送 health 會讓整個 session 進重啟等待（已發生過） | 必修 | 已修 | 3d6f93e | T1 E1 |
 | T-20 | jc-tsf | `session.rs:1269-1277`、`service.rs:371`、`candidate.rs:37-41` | 「idle 正在飛」的紀錄有三份，漏 kill 就多送一次 idle 或永遠不輪詢 | 建議 | 待處理 | - | T1 E2 |
 | T-21 | jc-tsf | `session.rs:278-341/431-549` | 0c 快照相容層的欄位沒有生產者（`full_width`、`notices`、`reading_hint`、`candidate_title` 等） | 建議 | 已修 | ecf5934 | T1 E4 |
 | T-22 | jc-engine | `main.rs:72-99/654-794/455-494/843-886` | CLI 選項在 `Options`、`parse_args`、`child_args`、`print_usage` 各列一次 | 建議 | 已修 | 14b18fe | T1 E5 |
@@ -112,16 +114,16 @@
 | R-01 | jc-core/src/session | `mixed.rs:1004`（`pending_display_with`）、`mixed.rs:3474`（`plan_latin_text`） | 待定按鍵的顯示用 `prototype`／詞表前綴／`mixed_reachable`，實際切分用 `mixed_latin` DP，兩套判斷 | 建議 | 待處理 | - | REST M2 |
 | R-02 | jc-core/src/mixed | `mixed.rs:1842/1799/3190`、`mixed_latin.rs:193` | `mixed::Config` 的 `min_english_len`／`prefer_kana` 沒有影響，`spacing`／`max_candidates` 只有 `Router` 讀 | 建議 | 待處理 | - | REST M3 |
 | R-03 | jc-core/src/mixed* | `mixed_latin.rs:1`、`mixed.rs:2211`、`jc-cli/diff_cmd.rs:5`、`corpus_cmd.rs:10` | module doc 說「研究原型、預設關閉」，實際是唯一 Latin 分詞器；CLI 文件還留著已刪的 `mixed_latin_split` | 建議 | 待處理 | - | REST M4 |
-| R-04 | jc-core/src/session | `mixed.rs:3474/3556/3596/3622/3678/356/463` | 長 run 的凍結與注音鏈重建是一組 6 個互相依賴的中介層，各自決定一次前段／尾巴／字面 | 必修 | 待處理 | - | REST M5 |
+| R-04 | jc-core/src/session | `mixed.rs:3474/3556/3596/3622/3678/356/463` | 長 run 的凍結與注音鏈重建是一組 6 個互相依賴的中介層，各自決定一次前段／尾巴／字面 | 必修 | 已修 | bf92246 | REST M5 |
 | R-05 | jc-core/src/mixed | `mixed.rs:363/2017/2026/720/732/746`、`symbols.rs:160/172/186`、`ja/rewrite.rs:84/97` | `scan`、`Router::segments`／`detect` 沒有生產 caller；全半形寬度轉換有三份 | 建議 | 待處理 | - | REST M6 |
 | R-06 | jc-core/src/ja | `personal.rs:246/784/990/53/572/1161/1321`、`personal/ja.rs:6` | `ja::personal` 有一整套舊 `Store`／`Learner`／`Converter` 與第二個 `personal.ja.json` 路徑，生產只用 `UnifiedLearning` | 建議 | 已修 | 7cb1066 | REST J1 |
 | R-07 | jc-core/src/ja | `lm.rs:51`、`decode.rs:1175/1181/1442` | `0CJLM001` LM 整套沒有生產者，`with_lm` 只在測試呼叫 | 建議 | 已修 | 7cb1066 | REST J2 |
 | R-08 | jc-core/src/ja | `decode.rs:656/682/1085-1121` | `JaLearning`／`JaVerifier` 與 5 個 builder 沒有 caller，實際只有 reranker 會跑 | 建議 | 已修 | 7cb1066 | REST J3 |
 | R-09 | jc-core/src/ja | `live.rs:348/372/386/391`、`jc-engine/config.rs:294`、`jc-cli/cli.rs:473-525` | live 有三種控制策略與 17 個 config 欄位，產品只跑 default deferred 一條 | 建議 | 待處理 | - | REST J4 |
 | R-10 | jc-core/src/ja | `live.rs:1-20/425`、`jc-engine/loader.rs:1220` | live 文件寫「預設關閉」，`Config::default` 與設定預設都是開啟 | 建議 | 已修 | 7cb1066 | REST J5 |
-| R-11 | jc-core/src/session | `core.rs:3950/3967/4037`、`core.rs:3787` | live 路徑傳 `JaContext::default()`，非 live 傳 `self.committed`；同一句在 live 與 sentence 看到不同文脈 | 必修 | 待處理 | - | REST J6 |
+| R-11 | jc-core/src/session | `core.rs:3950/3967/4037`、`core.rs:3787` | live 路徑傳 `JaContext::default()`，非 live 傳 `self.committed`；同一句在 live 與 sentence 看到不同文脈 | 必修 | 已修 | e7cc720 | REST J6 |
 | R-12 | jc-core/src/ja | `rewrite.rs:497/526/591/840`、`jc-settings/settings.rs:318/1555` | `Rewriter` 候選產生器與 `ja-symbols` 設定沒有接上，約 300 行死碼 | 建議 | 已修 | 7cb1066 | REST J7 |
-| R-13 | jc-core/src/session／jc-core/src/ja／jc-cli | `core.rs:3780-3850`、`live.rs:2052/2484`、`converter.rs:403/461/496/504` | 日文門檻準備（`results_with_gap`、`mean_candidates`、成本差）在 session／live／CLI 三份；CLI 另重寫 `live_display`／`clause_units`／`is_punctuation` | 必修 | 待處理 | - | REST J8、REST C2 |
+| R-13 | jc-core/src/session／jc-core/src/ja／jc-cli | `core.rs:3780-3850`、`live.rs:2052/2484`、`converter.rs:403/461/496/504` | 日文門檻準備（`results_with_gap`、`mean_candidates`、成本差）在 session／live／CLI 三份；CLI 另重寫 `live_display`／`clause_units`／`is_punctuation` | 必修 | 已修 | 1b3c01a | REST J8、REST C2 |
 | R-14 | jc-settings | `settings.rs:266/1465/1542/1567/1599`、`profile_rules.rs:25`、`jc-settings-ui/options.rs` | 量化：35 個持久化欄位、48 個可 `set` 的 key、UI 只露 8 項、18 個 key 沒有 runtime 讀者 | 保留 | 保留 | - | REST S0 |
 | R-15 | jc-settings | `settings.rs:1465/1542/1567/1599`、`profile_rules.rs:25`（18 個 key 見 REST S1 表） | 18 個有 spec 但沒有 runtime 讀者的設定 key（含 7 個 `style-*`、`ja-model`、`model-*`、`preview-0-2`） | 必修 | 已修 | 9e59fc2 | REST S1 |
 | R-16 | jc-settings／jc-engine | `settings.rs:306/826/837/842`、`jc-engine/config.rs:250/299` | `shift-symbol-halfwidth=all` 在引擎層只剩 bool，第三個值只改兩個衍生旗標 | 建議 | 待處理 | - | REST S2 |
