@@ -592,16 +592,15 @@
    {
     "boundary_exact": false,
     "boundary_fn": 1,
-    "boundary_fp": 3,
+    "boundary_fp": 1,
     "boundary_scored": true,
     "boundary_tp": 1,
     "id": "hard-031",
-    "output": "もう一度をし得てください",
+    "output": "もう一度教えてください",
     "reading": "もういちどおしえてください",
     "reference": "もう一度教えてください",
-    "top1": false,
+    "top1": true,
     "top5": [
-     "もう一度をし得てください",
      "もう一度教えてください",
      "もう一度教えて下さい",
      "もう一度おしえてください"
