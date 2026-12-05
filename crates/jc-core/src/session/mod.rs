@@ -5349,6 +5349,106 @@ mod tests {
         assert_eq!(again.preedit, "とうきょうに", "拆回讀音後又被重轉成漢字");
     }
 
+    /// R-11：逐字変換與 sentence 都要看到已送出的左文。
+    ///
+    /// 自訂重排器只在左文以「箸を」結尾時偏好「箸」。修正前 live 路徑傳
+    /// `JaContext::default()`，左文永遠是空的，所以跨句會選回「橋」；修正後
+    /// 兩條路徑看到同一份 `self.committed`。
+    #[test]
+    fn test_ja_live_sees_committed_left_context() {
+        use crate::ja::decode::{JaReranker, WordGate};
+
+        struct LeftAware;
+
+        impl JaReranker for LeftAware {
+            fn score_words(
+                &self,
+                left: &str,
+                _right: &str,
+                candidates: &[&str],
+            ) -> Option<Vec<f32>> {
+                let chopsticks = left.ends_with("箸を");
+                Some(
+                    candidates
+                        .iter()
+                        .map(|surface| match (*surface, chopsticks) {
+                            ("箸", true) => 1.0,
+                            ("箸", false) => -1.0,
+                            ("橋", true) => -1.0,
+                            ("橋", false) => 1.0,
+                            _ => 0.0,
+                        })
+                        .collect(),
+                )
+            }
+        }
+
+        fn context_session(live_enabled: bool) -> Session {
+            let source = LiveTestSource(vec![
+                ja_entry("箸を", "はしを", 0),
+                ja_entry("橋", "はし", 0),
+                ja_entry("箸", "はし", 100),
+                ja_entry("端", "はし", 200),
+            ]);
+            let decoder = JaDecoder::new(Arc::new(source))
+                .with_reranker(Arc::new(LeftAware))
+                .with_rerank_gate(WordGate::Off);
+            let mut config = SessionConfig::new(Mode::Mixed);
+            config.ja = Some(Arc::new(decoder));
+            config.ja_only = true;
+            config.ja_rerank = true;
+            config.ja_live = live::Config {
+                enabled: live_enabled,
+                debounce: std::time::Duration::ZERO,
+                idle_delay: std::time::Duration::ZERO,
+                deferred_sentence: true,
+                ..live::Config::default()
+            };
+            Session::new(config)
+        }
+
+        // 句首沒有左文：兩條路徑都選統計第一的「橋」。
+        for live_enabled in [true, false] {
+            let mut s = context_session(live_enabled);
+            type_ja(&mut s, "hashi");
+            s.ja_live_idle();
+            assert_eq!(
+                s.snapshot().preedit,
+                "橋",
+                "句首不該有左文（live={live_enabled}）"
+            );
+        }
+
+        // 已送出「箸を」之後再打「はし」：live 與 sentence 都要選「箸」。
+        for live_enabled in [true, false] {
+            let mut s = context_session(live_enabled);
+            type_ja(&mut s, "hashiwo");
+            s.press(Key::new(KeyCode::Enter, None, false));
+            assert_eq!(s.commit(), "箸を", "先送出「箸を」（live={live_enabled}）");
+            type_ja(&mut s, "hashi");
+            assert_eq!(
+                s.committed(),
+                "箸を",
+                "commit 後左文要留著（live={live_enabled}）"
+            );
+            let shown = s.ja_live_idle();
+            assert_eq!(
+                shown.preedit, "箸",
+                "live 與 sentence 都要看到已送出的左文（live={live_enabled}）"
+            );
+            assert!(
+                s.candidates()
+                    .iter()
+                    .any(|candidate| candidate.surface == "箸"),
+                "候選清單也要看到左文（live={live_enabled}）：{:?}",
+                s.candidates()
+                    .iter()
+                    .map(|candidate| candidate.surface.as_str())
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
     /// `東京` 是一個詞典 unit；候選只列這個 unit 的漢字與かな變體。
     #[test]
     fn test_ja_live_candidates_include_all_kana_scripts() {

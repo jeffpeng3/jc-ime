@@ -3957,8 +3957,14 @@ impl Session {
             }
         }
         self.sync_ja_users();
+        // 逐字変換只轉換尚未鎖定的尾端，但跨句文脈仍要跟 sentence 路徑一樣
+        // 看到已送出的左文；鎖定的前綴由 `Live::convert_context()` 另外補上。
+        let ctx = JaContext {
+            left: self.committed.clone(),
+            right: String::new(),
+        };
         let plan = match &mut self.live {
-            Some(live) => live.input(units, &JaContext::default()),
+            Some(live) => live.input(units, &ctx),
             None => return,
         };
         let reading_changed = previous != reading;
@@ -4028,7 +4034,13 @@ impl Session {
         if plan.convert {
             if let Some(decoder) = self.config.ja.clone() {
                 let chars: Vec<char> = reading.chars().collect();
-                results = decoder.results(&chars, &JaContext::default(), self.max_candidates());
+                // 與 `rebuild_ja_live` 送進控制器的左文一致；鎖定前綴只由
+                // `Live::convert_context()` 補，這裡不能重複加。
+                let ctx = JaContext {
+                    left: self.committed.clone(),
+                    right: String::new(),
+                };
+                results = decoder.results(&chars, &ctx, self.max_candidates());
                 let left = self.committed.clone();
                 let before = results.first().map(|result| result.surface());
                 self.rank_ja_learning(&mut results, &left);
