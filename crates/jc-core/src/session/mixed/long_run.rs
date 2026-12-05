@@ -242,13 +242,19 @@ pub(super) fn long_run_zh_boundary(
         (text.len() - tone_key.len_utf8(), symbol)
     };
     let low = body_end.saturating_sub(ZH_SUFFIX_KEYS);
-    for start in low..body_end {
-        let prefix = &text[..start];
+    // 尾巴 8 bytes 內可能有多位元組字元；只走真正的字元邊界，不能把 byte
+    // 位移直接拿去切片。
+    for start in (low..body_end).filter(|start| text.is_char_boundary(*start)) {
+        let Some(prefix) = text.get(..start) else {
+            continue;
+        };
         if prefix.len() < LONG_LITERAL_RUN || !prefix.bytes().all(|byte| byte.is_ascii_lowercase())
         {
             continue;
         }
-        let body = &text[start..body_end];
+        let Some(body) = text.get(start..body_end) else {
+            continue;
+        };
         if body.is_empty() || !body.bytes().all(|byte| byte.is_ascii_lowercase()) {
             continue;
         }
@@ -301,8 +307,11 @@ fn zh_syllable_start(
 ) -> Option<usize> {
     let low = body_end.saturating_sub(ZH_SUFFIX_KEYS);
     let mut candidates: Vec<(usize, i32)> = Vec::new();
-    for start in low..body_end {
-        let body = &text[start..body_end];
+    // 同 [`long_run_zh_boundary`]：只走字元邊界，多位元組尾巴不能 abort。
+    for start in (low..body_end).filter(|start| text.is_char_boundary(*start)) {
+        let Some(body) = text.get(start..body_end) else {
+            continue;
+        };
         if body.is_empty() || !body.bytes().all(|byte| byte.is_ascii_lowercase()) {
             continue;
         }
@@ -806,5 +815,92 @@ impl Session {
             tail_start -= 1;
         }
         (tail_start > 0).then_some(tail_start)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lattice::{InMemoryLexicon, LexEntry};
+
+    fn zh_lexicon() -> InMemoryLexicon {
+        let mut lexicon = InMemoryLexicon::new();
+        lexicon.push(LexEntry::new("你", "ㄋㄧˇ", 0, 0));
+        lexicon.push(LexEntry::new("我", "ㄨㄛˇ", 0, 0));
+        lexicon
+    }
+
+    /// 尾巴含多位元組字元的長 run 語料：全形字、注音、かな、漢字、日文標點
+    /// 各自放在長 ASCII run 前後，再接聲調鍵或空白。
+    fn utf8_tail_corpus() -> Vec<String> {
+        let prefixes = [
+            String::new(),
+            "z".repeat(LONG_LITERAL_RUN + 6),
+            "a".repeat(LONG_LITERAL_RUN),
+            "０".to_string(),
+            "ｔ".to_string(),
+            "ˇ".to_string(),
+            "、".to_string(),
+            "かな".to_string(),
+            "漢字".to_string(),
+            format!("{}{}", "z".repeat(LONG_LITERAL_RUN + 6), "０"),
+            format!("{}{}", "z".repeat(LONG_LITERAL_RUN + 6), "、"),
+        ];
+        let bodies = [
+            "", "su", "ji", "g", "vul", "up", "xji", "a", "u", "i", "k", "o", "e", "l", "n", "m",
+            "ㄝ", "かな", "漢", "０", "ˇ",
+        ];
+        let mut corpus = Vec::new();
+        for prefix in &prefixes {
+            for body in bodies {
+                for tone in ['3', '4', '6', '7', ' '] {
+                    corpus.push(format!("{prefix}{body}{tone}"));
+                }
+            }
+        }
+        corpus
+    }
+
+    #[test]
+    fn long_run_zh_boundary_utf8_tail_never_panics() {
+        let lexicon = zh_lexicon();
+        for text in utf8_tail_corpus() {
+            // 舊碼把 low..body_end 的每個 byte 位移都拿去切片，尾巴 8 bytes
+            // 內有全形字或注音時會 panic；這裡只要求不 abort。
+            let _ = long_run_zh_boundary(&text, &[], &lexicon);
+        }
+    }
+
+    #[test]
+    fn zh_syllable_start_utf8_tail_never_panics() {
+        let lexicon = zh_lexicon();
+        let keyboard = Keyboard::standard();
+        for text in utf8_tail_corpus() {
+            let Some(last) = text.chars().next_back() else {
+                continue;
+            };
+            let (body_end, tone) = if last.is_whitespace() {
+                (text.len() - last.len_utf8(), TONE1)
+            } else {
+                let Some(symbol) = keyboard.symbol(last) else {
+                    continue;
+                };
+                if class_of(symbol) != Class::Tone {
+                    continue;
+                }
+                (text.len() - last.len_utf8(), symbol)
+            };
+            let _ = zh_syllable_start(&text, body_end, tone, &[], &lexicon);
+        }
+    }
+
+    #[test]
+    fn long_run_ascii_syllable_boundary_is_unchanged() {
+        let lexicon = zh_lexicon();
+        let text = format!("{}su3", "z".repeat(30));
+        let (start, syllable) =
+            long_run_zh_boundary(&text, &[], &lexicon).expect("長 run 尾巴的 su3 要切成音節");
+        assert_eq!(start, 30);
+        assert_eq!(syllable.as_str(), "ㄋㄧˇ");
     }
 }
