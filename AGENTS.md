@@ -1,0 +1,147 @@
+# Agent 操作注意事項（jc-ime）
+
+全域 `team` plugin 提供 orchestrator、task、checker、merger 四個 agent 與 `team.*` 工具。角色行為寫在各自的 system prompt；這份只放 jc 專屬參數與限制。
+
+## Team 設定
+
+```yaml
+team:
+  repo: /mnt/work/jc/jc-ime
+  base: main
+  worktree_root: /mnt/work/jc/wt
+  report_dir: /tmp/opencode
+  branch: "task/{name}"
+  brief: "{report_dir}/task-{name}.md"
+  result: "{report_dir}/{name}-result.md"
+  gate:
+    - flock /tmp/opencode/cargo-test.lock cargo nextest run --workspace
+    - flock /tmp/opencode/cargo-test.lock cargo test --workspace --doc
+    - installer/validate-linux.sh
+    - python3 scripts/gen-rust-notices.py --check
+  lint:
+    - cargo fmt --all -- --check
+    - scripts/check.sh --workspace --all-targets -- -D warnings
+  release:
+    - Cargo.toml 版本 +1，Cargo.lock 更新
+    - docs/CHANGELOG.md 最前面加版本段落
+    - 一個 release commit
+    - cargo check --workspace 與 gen-rust-notices.py --check
+    - annotated tag
+    - git push origin main --follow-tags
+    - gh run watch <id> --exit-status，8 個 job 全 success
+    - 回報 jc-tsf.dll、jc-engine.exe、setup.exe 的 SHA-256
+```
+
+- task 完成一律呼叫 `team.done({ path })`；沒呼叫就不算完成，`watch.py` 不要再使用。
+- 沒有 base 依賴的 task 同一輪一起派出，平行跑；依賴前一條分支的等它完成再建。
+- 查目前狀態用 `team.status`，看 agent 最新回覆用 `team.output`。
+- 要指定模型就在 `team.task`／`team.tab`／`team.spawn` 加 `model: provider/model#variant`；不給就用預設。
+- 收尾用 `team.cleanup`。
+- 路徑一律用絕對路徑。
+
+## 環境
+
+- 使用 mise 管理 js 與 go（版本由專案 `mise.toml` 或全域 `~/.config/mise/config.toml` 決定）。
+- 使用 uv 執行 python；沒有環境時用 `uv init . --bare`。
+- 非互動 shell（腳本、CI、cron）用 `mise exec -- <cmd>`，不要假設 node／go 在 PATH。
+- 目前是 128GB UMA 的 GB10。
+- `cargo`、`cargo nextest`、`mbx` 都直接在 PATH 上，不需要 `mise exec --`。rust 由 rustup 管理，`rust-toolchain.toml` 釘版本；nextest 與 mbx 是 mise 的 shim。
+
+## 給使用者的 Windows 指令一律加 `-Encoding UTF8`
+
+實機回報與 log 都是繁中，PowerShell 5.1 預設用 ANSI（cp950）讀寫，會把 UTF-8 的 log 讀成亂碼，或把輸出寫成 cp950 讓我看不到中文。
+
+- `Get-Content` 一律帶 `-Encoding UTF8`
+- `Out-File`／`Set-Content`／`Add-Content` 一律帶 `-Encoding UTF8`
+- 導出檔案用 `>` 時改成 `| Out-File -Encoding UTF8 <path>` 或 `| Set-Content -Encoding UTF8 <path>`
+- 例外：`-Tail N` 仍要一起寫（`Get-Content <path> -Tail 80 -Encoding UTF8`）
+
+```powershell
+Get-Content "$env:LOCALAPPDATA\jc-ime\tsf.log" -Tail 120 -Encoding UTF8
+& "C:\Program Files\jc-ime\jc-tsf-smoke.exe" --json | Out-File -Encoding UTF8 "$env:TEMP\doctor.json"
+```
+
+## 長任務用 background
+
+`cargo nextest run --workspace`、`cargo test --workspace --doc`、`gh run watch` 等長時間任務一律用 `background: true`，不要佔前景。通知會自動進來，不要 sleep / poll。
+
+管理 agent 時，`team.prompt` 只負責送出；完成訊號是 task 自己呼叫 `team.done`。brief 一定要寫「最後呼叫 `team.done({ path: <result> })`，只回 `done: <path>`」；沒收到完成通知就是還沒完成，不要用 sleep 輪詢。
+
+## 內圈測試只跑受影響範圍
+
+task agent 自己驗證時用 `scripts/test-plan.sh --run`：它從 `git diff main` 推出受影響的 crate 與模組，底層用 nextest，最後補 `cargo test --doc`（nextest 不跑 doctest）。預設不加 `--run` 只印建議指令。
+
+這不是 gate。checker 與 Linux CI 一律 `cargo nextest run --workspace` 加 `cargo test --workspace --doc`，不准用 test-plan 取代或縮小 gate 範圍。Windows 的兩個測試 job 仍用 `cargo test --workspace`（尚未實機驗證 nextest 能跑同一批）。詳細規則看 `docs/port/testing.md`。
+
+clippy／check 統一走 `scripts/check.sh`：
+
+```sh
+scripts/check.sh --workspace --all-targets -- -D warnings
+```
+
+有 mbx 就用共用編譯快取（多 worktree 省空間，暖命中約 1.7s），沒有就退回 cargo；`JC_NO_MBX=1` 會加上 `MBX_DISABLE=1` 強制走真正的 cargo。
+
+mbx 只在明確呼叫時生效（`mbx ...`、`scripts/check.sh`）；plain `cargo` 走真 cargo，不經過共用快取。這是刻意留的逃生口：release 打包、簽章這類不能共用 hard link 的流程本來就該走真 cargo。要讓某條 cargo 指令強制繞過 mbx 用 `MBX_DISABLE=1`（`scripts/check.sh` 的 `JC_NO_MBX=1` 等價）。`[wrappers.cargo]` 與 `[env] _.path` 只在 mise 啟動的 shell 內有效，agent 的非互動 shell 吃不到，不要依賴。細節看 `docs/port/mbx.md`。
+
+## 測試資料根目錄
+
+`JC_TESTDATA` 要指到資料根目錄（`/mnt/work/jc/jc-ime-data`），不是 `/mnt/work/jc/jc-ime-data/0c-testdata`。指到 `0c-testdata` 時 `jc-data` 的 `real_data_root_verifies` 會找不到 `packs/`，出現 `MissingRequired { role: "ja_lexicon" }`。這是環境變數問題，不要為了解決它把舊模型檔複製回資料根目錄。
+
+## 專案相容性原則（2026-11 起）
+
+使用者明確表示：現在是內部開發，可以 breaking change、不需要向前相容。
+
+- legacy 分支、舊引擎相容層、死欄位直接刪，不要為了相容留 if。
+- 但不得改變目前的使用約束：按鍵手感、候選順序、Enter 語意、游標行為。
+- 重構的驗收標準是「行為不變、覆蓋不減」，不是「相容舊版」。
+- 文件裡若寫「舊引擎沒有 X 時…」的相容敘述，可以一起刪。
+
+## Checker 的 jc 專屬檢查
+
+- 驗的是「疊在最新 main 上」的狀態，不是分支自己的 base。在 `/mnt/work/jc/wt/check-<name>` 開 scratch worktree，`git worktree add --detach` 到最新 `main`，再依序 cherry-pick 要驗的 commit；驗完 `git worktree remove --force`。
+- 分支落後 main 就回報落後，不要自己 rebase。
+- 建置產物一律留在 worktree 的 `target/`（mbx 會接管），不要設 `CARGO_TARGET_DIR` 到 `/tmp`。曾經有 31 個 checker 把 `CARGO_TARGET_DIR=/tmp/opencode/*-head-target` 留在 `/tmp`，每個 17–20 GB，累積 420 GB 把 root 塞滿（`/` 與 `/tmp` 同一顆 NVMe）。真的要另一個產物目錄，用 `/mnt/work/targets/<name>`，驗完自己 `rm -rf`。
+- 重測試前先拿鎖：`flock /tmp/opencode/cargo-test.lock cargo nextest run --workspace`。同時跑多個 nextest 會讓時間斷言偽失敗。
+- 有動 Windows 專屬程式時，`x86_64-pc-windows-msvc` 與 `i686-pc-windows-msvc` 都要 `cargo check` 與 `cargo clippy -D warnings`。Windows target 的 clippy 一律跑整個 workspace：
+
+  ```sh
+  cargo clippy --workspace --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+  ```
+
+  只挑 crate 會漏：`jc-tsf` 本身在 Linux 也編，但它的 `mod win` 是 `cfg(windows)`，Linux 的 workspace clippy 看不到。
+- 行為要用引擎實際走的路徑驗，不要只跑 `jc-cli` 的 stateless 路徑：`load_engine_data` → `EngineData::session_config(Mode::Mixed)` → 逐鍵 `Session::press`。時間量測一律用 release；debug 的 wall-clock 不可信。
+- Linux 驗不到 Windows GUI 與 named pipe runtime，回報必須明寫這點，不能把靜態檢查講成「已驗證畫面」。
+
+## Merger 的 jc 專屬前提
+
+- 發版前確認資料包（`JC_DATA_BUNDLE_*`）已包含這一版需要的檔案，否則 install-smoke 一定失敗。查法：
+
+  ```sh
+  gh variable list | grep JC_DATA
+  ```
+
+- 發版步驟以 `team.release` 為準。
+- 不要關 worktree、不要刪分支；收尾是 orchestrator 的事。
+
+## 收尾
+
+orchestrator 用 `team.cleanup({ workspace, repo, branch })` 收 worktree、分支與 task session，再確認：
+
+```sh
+git worktree list
+df -h / /mnt/work
+```
+
+- 分支一進 main（即使是「只併不發版」）就可以回收，不要累積。
+- task 失敗或被放棄也要 `team.cleanup`，不要只收成功的。
+- 合併後回收 worktree 要用 `mbx gc`（或 `scripts/mbx-gc.sh --yes`）：worktree 刪掉只會讓 hard link 消失，mbx 的 store 不會自己縮小。
+- 要回收編譯快取空間不要用 `cargo clean`：它不會釋放 mbx 的 store。先跑 `scripts/mbx-gc.sh` 看 dry-run 摘要，確定要清再加 `--yes`（等於 `mbx gc`）。mbx 的 clippy 產物在 `target/check/<triple>/debug`（host 是 `target/check/debug`），cargo 的是 `target/<triple>/debug`。
+- `herdr worktree remove` 預設會拒絕有未提交變更的 worktree；確定要丟掉才加 `--force`。
+- 關 tab 會一起殺掉裡面的 agent。收尾前確認該 agent 已經沒有工作；還要用 checker／merger 就一直留著 tab。
+- 刪分支前先確認 patch 已在 main：`git cherry main <branch>` 沒有 `+` 開頭的行。曾經併入但被改寫過的分支（cherry-pick 後 SHA 不同）要用 `-D`。
+- `/tmp/opencode` 只放小檔案與短命產物；建置產物要在 `/mnt/work`。看到 `/tmp/opencode/*-target`、`*-target-*` 這類目錄就直接 `rm -rf`。
+- 磁碟超過 70% 時清 `target/debug`（`cargo clean --profile dev`），保留 release 與 Windows target；mbx 的空間另外用 `scripts/mbx-gc.sh`（先 dry-run）回收，`cargo clean` 清不到它。
+
+小心 `herdr workspace close <id> --group`：它會關掉整個 linked-worktree group，包含其他還在跑的 task workspace。收尾一律用 `team.cleanup`，不要用 `workspace close --group`。
+
+有問題：先在 worktree 裡修，不要直接改 main；修不動就留著回報，不要硬合。
