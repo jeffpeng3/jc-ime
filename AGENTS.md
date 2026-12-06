@@ -6,9 +6,9 @@
 
 ```yaml
 team:
-  repo: /mnt/work/jc/jc-ime
+  repo: jc-ime
   base: main
-  worktree_root: /mnt/work/jc/wt
+  worktree_root: wt
   report_dir: /tmp/opencode
   branch: "task/{name}"
   brief: "{report_dir}/task-{name}.md"
@@ -32,12 +32,13 @@ team:
     - 回報 jc-tsf.dll、jc-engine.exe、setup.exe 的 SHA-256
 ```
 
+- `team:` 的相對路徑以這份 `AGENTS.md` 的上一層目錄（orchestrator 的工作目錄）為基準；checker 段以 repo 為基準。
 - task 完成一律呼叫 `team.done({ path })`；沒呼叫就不算完成，`watch.py` 不要再使用。
 - 沒有 base 依賴的 task 同一輪一起派出，平行跑；依賴前一條分支的等它完成再建。
 - 查目前狀態用 `team.status`，看 agent 最新回覆用 `team.output`。
 - 要指定模型就在 `team.task`／`team.tab`／`team.spawn` 加 `model: provider/model#variant`；不給就用預設。
 - 收尾用 `team.cleanup`。
-- 路徑一律用絕對路徑。
+- 路徑預設用絕對路徑；`team:` 的相對路徑原樣傳給 `team.*`，由工具以 orchestrator 的工作目錄解析。
 
 ## 環境
 
@@ -85,7 +86,13 @@ mbx 只在明確呼叫時生效（`mbx ...`、`scripts/check.sh`）；plain `car
 
 ## 測試資料根目錄
 
-`JC_TESTDATA` 要指到資料根目錄（`/mnt/work/jc/jc-ime-data`），不是 `/mnt/work/jc/jc-ime-data/0c-testdata`。指到 `0c-testdata` 時 `jc-data` 的 `real_data_root_verifies` 會找不到 `packs/`，出現 `MissingRequired { role: "ja_lexicon" }`。這是環境變數問題，不要為了解決它把舊模型檔複製回資料根目錄。
+`JC_TESTDATA` 要指到資料根目錄（repo 上一層的 `jc-ime-data`）：
+
+```sh
+export JC_TESTDATA="$(git rev-parse --path-format=absolute --git-common-dir)/../../jc-ime-data"
+```
+
+主 repo 與 worktree 都適用。不要指到 `0c-testdata` 子目錄：`jc-data` 的 `real_data_root_verifies` 會找不到 `packs/`，出現 `MissingRequired { role: "ja_lexicon" }`。這是環境變數問題，不要為了解決它把舊模型檔複製回資料根目錄。
 
 ## 專案相容性原則（2026-11 起）
 
@@ -98,7 +105,7 @@ mbx 只在明確呼叫時生效（`mbx ...`、`scripts/check.sh`）；plain `car
 
 ## Checker 的 jc 專屬檢查
 
-- 驗的是「疊在最新 main 上」的狀態，不是分支自己的 base。在 `/mnt/work/jc/wt/check-<name>` 開 scratch worktree，`git worktree add --detach` 到最新 `main`，再依序 cherry-pick 要驗的 commit；驗完 `git worktree remove --force`。
+- 驗的是「疊在最新 main 上」的狀態，不是分支自己的 base。在 repo 上一層的 `../wt/check-<name>` 開 scratch worktree，`git worktree add --detach` 到最新 `main`，再依序 cherry-pick 要驗的 commit；驗完 `git worktree remove --force`。
 - 分支落後 main 就回報落後，不要自己 rebase。
 - 建置產物一律留在 worktree 的 `target/`（mbx 會接管），不要設 `CARGO_TARGET_DIR` 到 `/tmp`。曾經有 31 個 checker 把 `CARGO_TARGET_DIR=/tmp/opencode/*-head-target` 留在 `/tmp`，每個 17–20 GB，累積 420 GB 把 root 塞滿（`/` 與 `/tmp` 同一顆 NVMe）。真的要另一個產物目錄，用 `/mnt/work/targets/<name>`，驗完自己 `rm -rf`。
 - 重測試前先拿鎖：`flock /tmp/opencode/cargo-test.lock cargo nextest run --workspace`。同時跑多個 nextest 會讓時間斷言偽失敗。
