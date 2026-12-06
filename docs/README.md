@@ -17,6 +17,7 @@
 | 文件 | 內容 |
 |---|---|
 | [`architecture.md`](architecture.md) | 核心、引擎與 wrapper 的邊界 |
+| [`core-invariants.md`](core-invariants.md) | core 不變式、固定 pipeline 與從現況遷移的階段 |
 | [`port/README.md`](port/README.md) | 行為、資料、設定、平台與工具參考 |
 | [`history.md`](history.md) | 為什麼重寫、已做的決策與被否決的路線 |
 | [`blaze.md`](blaze.md) | blaze 加速器與交件前的 cargo 驗證 |
