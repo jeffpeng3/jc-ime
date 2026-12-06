@@ -53,13 +53,28 @@ impl EngineProcess {
     }
 }
 
+fn committed_reply(text: &str) -> Response {
+    Response::committed(
+        text,
+        jc_core::Snapshot {
+            rows: jc_core::candidate_layout::DEFAULT_ROWS,
+            columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
+            ..jc_core::Snapshot::from_preedit("")
+        },
+    )
+    .with_output_simplified(false)
+}
+
 fn state(preedit: &str) -> Response {
-    Response::state(jc_core::Snapshot {
-        rows: jc_core::candidate_layout::DEFAULT_ROWS,
-        columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
-        segments: expected_segments(preedit),
-        ..jc_core::Snapshot::from_preedit(preedit)
-    })
+    Response::state_with_handled(
+        jc_core::Snapshot {
+            rows: jc_core::candidate_layout::DEFAULT_ROWS,
+            columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
+            segments: expected_segments(preedit),
+            ..jc_core::Snapshot::from_preedit(preedit)
+        },
+        Some(true),
+    )
     .with_output_simplified(false)
 }
 
@@ -131,10 +146,7 @@ fn stdio_round_trip_and_clean_shutdown() {
         }),
         state_handled("ㄇ", true)
     );
-    assert_eq!(
-        engine.call(&Request::Commit),
-        Response::Committed { text: "ㄇ".into() }
-    );
+    assert_eq!(engine.call(&Request::Commit), committed_reply("ㄇ"));
     assert_eq!(engine.call(&Request::Snapshot), state(""));
 
     assert_eq!(engine.call(&Request::Shutdown), state(""));
@@ -180,7 +192,7 @@ fn backspace_emptying_composition_is_still_handled() {
         engine.call(&Request::Key {
             key: Key::new(KeyCode::Backspace, None, false)
         }),
-        state(""),
+        state_handled("", false),
         "沒有組字時不搶應用程式的刪除鍵"
     );
 

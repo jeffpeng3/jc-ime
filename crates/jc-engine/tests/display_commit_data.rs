@@ -106,7 +106,7 @@ fn commit(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) 
     let reply: Response = read_message(output, DEFAULT_MAX_FRAME)
         .unwrap()
         .expect("要有提交回應");
-    let Response::Committed { text } = reply else {
+    let Response::Committed { text, .. } = reply else {
         panic!("應收到 Committed，得到 {reply:?}");
     };
     text

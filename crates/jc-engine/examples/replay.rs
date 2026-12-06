@@ -452,7 +452,7 @@ impl Engine {
                 record_from_state(event.label(), preedit, cursor_rune, &segments),
                 None,
             ),
-            Response::Committed { text } => {
+            Response::Committed { text, .. } => {
                 let record = match self.call(&Request::Snapshot)? {
                     Response::State {
                         preedit,

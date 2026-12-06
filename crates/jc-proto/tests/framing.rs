@@ -114,6 +114,7 @@ fn frame_round_trip_keeps_empty_and_non_ascii_text() {
     let mut buf = Vec::new();
     for message in [
         Response::State {
+            committed: String::new(),
             preedit: String::new(),
             cursor: 0,
             candidates: Vec::new(),
@@ -131,6 +132,7 @@ fn frame_round_trip_keeps_empty_and_non_ascii_text() {
             output_simplified: None,
         },
         Response::State {
+            committed: String::new(),
             preedit: "ㄇㄚˊ ㄆㄛˊ".into(),
             cursor: 5,
             candidates: vec!["麻婆".into(), "痲婆".into()],
@@ -254,6 +256,7 @@ fn oversized_frame_is_rejected_before_payload_arrives() {
 #[test]
 fn message_over_custom_limit_is_rejected() {
     let message = Response::State {
+        committed: String::new(),
         preedit: "x".repeat(64),
         cursor: 64,
         candidates: Vec::new(),

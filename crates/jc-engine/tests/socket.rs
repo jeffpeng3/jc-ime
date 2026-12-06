@@ -80,12 +80,15 @@ impl Client {
 }
 
 fn state(preedit: &str) -> Response {
-    Response::state(jc_core::Snapshot {
-        rows: jc_core::candidate_layout::DEFAULT_ROWS,
-        columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
-        segments: expected_segments(preedit),
-        ..jc_core::Snapshot::from_preedit(preedit)
-    })
+    Response::state_with_handled(
+        jc_core::Snapshot {
+            rows: jc_core::candidate_layout::DEFAULT_ROWS,
+            columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
+            segments: expected_segments(preedit),
+            ..jc_core::Snapshot::from_preedit(preedit)
+        },
+        Some(true),
+    )
     .with_output_simplified(false)
 }
 

@@ -9,6 +9,18 @@ use jc_core::{Key, KeyCode};
 use jc_proto::message::{read_message, write_message};
 use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
 
+fn committed_reply(text: &str) -> Response {
+    Response::committed(
+        text,
+        jc_core::Snapshot {
+            rows: jc_core::candidate_layout::DEFAULT_ROWS,
+            columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
+            ..jc_core::Snapshot::from_preedit("")
+        },
+    )
+    .with_output_simplified(false)
+}
+
 fn spawn(args: &[&std::ffi::OsStr]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_jc-engine"))
         .args(args)
@@ -144,11 +156,7 @@ fn engine_converts_zhuyin_with_data() {
     let reply: Response = read_message(&mut output, DEFAULT_MAX_FRAME)
         .unwrap()
         .expect("要有提交回應");
-    assert_eq!(
-        reply,
-        Response::Committed { text: "我".into() },
-        "注音應轉成實際漢字"
-    );
+    assert_eq!(reply, committed_reply("我"), "注音應轉成實際漢字");
     shutdown(child);
 }
 
@@ -177,12 +185,7 @@ fn caps_lock_zhuyin_runs_stay_zhuyin_with_real_engine() {
         panic!("Caps + su3cl3 應收到 State，得到 {snapshot:?}");
     };
     assert_eq!(preedit, "你好", "Caps 不能讓注音鍵失效");
-    assert_eq!(
-        commit(&mut child, &mut output),
-        Response::Committed {
-            text: "你好".into()
-        }
-    );
+    assert_eq!(commit(&mut child, &mut output), committed_reply("你好"));
 
     for ch in "w96j0".chars() {
         let reply = send_key(&mut child, &mut output, caps_key(ch));
@@ -200,12 +203,7 @@ fn caps_lock_zhuyin_runs_stay_zhuyin_with_real_engine() {
         panic!("Caps + w96j0 + 空白應回 State，得到 {reply:?}");
     };
     assert_eq!(preedit, "台灣", "Caps 不能改變注音轉換結果");
-    assert_eq!(
-        commit(&mut child, &mut output),
-        Response::Committed {
-            text: "台灣".into()
-        }
-    );
+    assert_eq!(commit(&mut child, &mut output), committed_reply("台灣"));
     shutdown(child);
 }
 
@@ -228,22 +226,14 @@ fn caps_lock_english_run_and_shift_case_with_real_engine() {
         panic!("Caps + hello 應收到 State，得到 {snapshot:?}");
     };
     assert_eq!(preedit, "HELLO", "Caps 開著時英文 run 要大寫");
-    assert_eq!(
-        commit(&mut child, &mut output),
-        Response::Committed {
-            text: "HELLO".into()
-        }
-    );
+    assert_eq!(commit(&mut child, &mut output), committed_reply("HELLO"));
 
     let reply = send_key(&mut child, &mut output, Key::char('A', true).with_caps());
     let Response::State { preedit, .. } = reply else {
         panic!("Caps + Shift + A 應回 State，得到 {reply:?}");
     };
     assert_eq!(preedit, "a", "Caps + Shift 要依系統反轉成小寫");
-    assert_eq!(
-        commit(&mut child, &mut output),
-        Response::Committed { text: "a".into() }
-    );
+    assert_eq!(commit(&mut child, &mut output), committed_reply("a"));
     shutdown(child);
 }
 
@@ -416,9 +406,7 @@ fn japanese_tab_enter_does_not_duplicate_prefix() {
     let reply = send(Key::new(KeyCode::Enter, None, false), &mut output);
     assert_eq!(
         reply,
-        Response::Committed {
-            text: "わたしあ".into()
-        },
+        committed_reply("わたしあ"),
         "Enter 應送出一次わたしあ；preedits={preedits:?}"
     );
     shutdown(child);

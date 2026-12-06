@@ -143,6 +143,7 @@ fn encoded(responses: &[Response]) -> Vec<u8> {
 /// 空的 `State` 回應。
 fn empty_state() -> Response {
     Response::State {
+        committed: String::new(),
         preedit: String::new(),
         cursor: 0,
         candidates: Vec::new(),

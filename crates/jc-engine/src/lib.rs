@@ -1395,15 +1395,17 @@ fn apply_request(session: &mut Session, request: Request, policy: Apply) -> Resp
             applied_state(after, policy)
         }
         Request::Snapshot => applied_state(session.snapshot(), policy),
-        Request::Commit => Response::Committed {
-            text: session.commit(),
-        },
+        Request::Commit => {
+            let text = session.commit();
+            committed_response(session, text)
+        }
         Request::Select { index } => match session.choose_candidate(index) {
             // 選單與一次插入的候選已排進待提交區；Select 本身就要把字送出去，
             // 不能留給下一個按鍵。
-            Some(_) if session.has_pending_commit() => Response::Committed {
-                text: session.commit(),
-            },
+            Some(_) if session.has_pending_commit() => {
+                let text = session.commit();
+                committed_response(session, text)
+            }
             Some(snapshot) => applied_state(snapshot, policy),
             // 越界是合法的「點到已消失的候選」：保留目前組字。live 明確標成
             // 沒處理，外殼才不會清掉畫面；replay 沒有外殼，只回 Ack。
@@ -1460,7 +1462,7 @@ fn apply_key(session: &mut Session, key: Key, policy: Apply) -> Response {
         }
         let text = session.commit();
         if !text.is_empty() {
-            return Response::Committed { text };
+            return committed_response(session, text);
         }
         // 第二道防線：進來時明明在組字，這一鍵卻沒有組字也沒有可送出文字
         // （例如上游剛被清空）。不能回 handled=false，否則外殼會把 Enter
@@ -1478,8 +1480,14 @@ fn apply_key(session: &mut Session, key: Key, policy: Apply) -> Response {
     if !enters && session.has_pending_commit() && !snapshot.composing() {
         let text = session.commit();
         if !text.is_empty() {
-            return Response::Committed { text };
+            return committed_response(session, text);
         }
+    }
+    // 沒有組字、這一鍵也沒讓畫面進入組字或改變任何可見狀態（方向鍵、
+    // Home／End、沒有組字時的 Backspace／Delete 等）就交還外殼。舊版外殼
+    // 靠 preedit 推斷時也是這個結果；現在由引擎明確回 handled=false。
+    if !composing && !snapshot.composing() && snapshot == before {
+        return applied_state_with_handled(snapshot, false, policy);
     }
     applied_state(snapshot, policy)
 }
@@ -1496,12 +1504,23 @@ fn apply_keymap(session: &mut Session, action: &'static str, policy: Apply) -> R
     })
 }
 
+/// 一次 commit 的回應：文字加上 commit 後的完整 State。
+///
+/// `session` 必須已經呼叫過 `commit()`；`post_state` 直接取目前的快照，
+/// 外殼不需要自己把 preedit 清空或猜候選窗是否關閉。
+fn committed_response(session: &Session, text: String) -> Response {
+    Response::committed(text, session.snapshot())
+}
+
 /// 成功套用後的 State；replay 沒有外殼，改回 Ack。
+///
+/// 新引擎的每個 State 都要明確說這一鍵被吃掉了；不能留 `None` 讓外殼用
+/// preedit 推斷（刪到空組字、候選窗開著時 preedit 也可能是空）。
 fn applied_state(snapshot: Snapshot, policy: Apply) -> Response {
     if policy.replay {
         Response::Acknowledged { session: 0 }
     } else {
-        Response::state(snapshot)
+        Response::state_with_handled(snapshot, Some(true))
     }
 }
 
@@ -1543,9 +1562,9 @@ fn ownership_error() -> Response {
     Response::error(ErrorCode::Ownership, "session 不存在或不屬於這個連線")
 }
 
-/// 把核心快照轉成協定回應。
+/// 把核心快照轉成協定回應；這個 helper 只用在成功的 State。
 fn state(snapshot: Snapshot) -> Response {
-    Response::state(snapshot)
+    Response::state_with_handled(snapshot, Some(true))
 }
 
 /// 請求的 op 名稱，慢請求與未握手 log 用。
@@ -1694,13 +1713,45 @@ mod tests {
                 segment
             })
             .collect();
-        Response::state(Snapshot {
-            rows: jc_core::candidate_layout::DEFAULT_ROWS,
-            columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
-            segments,
-            ..Snapshot::from_preedit(preedit)
-        })
+        Response::state_with_handled(
+            Snapshot {
+                rows: jc_core::candidate_layout::DEFAULT_ROWS,
+                columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
+                segments,
+                ..Snapshot::from_preedit(preedit)
+            },
+            Some(true),
+        )
         .with_output_simplified(false)
+    }
+
+    /// commit 後的預期回應：post_state 是清空組字、帶目前字形開關的 State。
+    fn committed(text: &str) -> Response {
+        committed_with_simplified(text, false)
+    }
+
+    /// `apply()` 直接產生的回應不經過 engine 的 output_simplified 補值。
+    fn committed_raw(text: &str) -> Response {
+        Response::committed(
+            text,
+            Snapshot {
+                rows: jc_core::candidate_layout::DEFAULT_ROWS,
+                columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
+                ..Snapshot::from_preedit("")
+            },
+        )
+    }
+
+    fn committed_with_simplified(text: &str, on: bool) -> Response {
+        Response::committed(
+            text,
+            Snapshot {
+                rows: jc_core::candidate_layout::DEFAULT_ROWS,
+                columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
+                ..Snapshot::from_preedit("")
+            },
+        )
+        .with_output_simplified(on)
     }
 
     #[test]
@@ -1726,25 +1777,31 @@ mod tests {
     }
 
     #[test]
-    fn hello_rejects_protocol_three_and_accepts_four() {
+    fn hello_rejects_old_protocol_and_accepts_current() {
         let mut old = Engine::new();
         assert_eq!(
             old.handle(Request::Hello {
                 protocol: 3,
                 client: "old".into(),
             }),
-            Response::error(ErrorCode::VersionMismatch, "協定版本不符：客戶端 3，引擎 4")
+            Response::error(ErrorCode::VersionMismatch, "協定版本不符：客戶端 3，引擎 5")
         );
         assert!(old.is_closing(), "舊版握手要收線");
 
         let mut current = Engine::new();
         let response = current.handle(Request::Hello {
-            protocol: 4,
+            protocol: PROTOCOL_VERSION,
             client: "current".into(),
         });
         assert!(
-            matches!(response, Response::Ready { protocol: 4, .. }),
-            "v4 握手應回 Ready：{response:?}"
+            matches!(
+                response,
+                Response::Ready {
+                    protocol: PROTOCOL_VERSION,
+                    ..
+                }
+            ),
+            "v{PROTOCOL_VERSION} 握手應回 Ready：{response:?}"
         );
     }
 
@@ -1759,14 +1816,55 @@ mod tests {
             key: Key::char('ㄚ', false),
         });
         assert_eq!(engine.handle(Request::Snapshot), state_of("ㄇㄚ"));
-        assert_eq!(
-            engine.handle(Request::Commit),
-            Response::Committed {
-                text: "ㄇㄚ".into()
-            }
-        );
+        assert_eq!(engine.handle(Request::Commit), committed("ㄇㄚ"));
         assert_eq!(engine.composition(), "");
         assert_eq!(engine.handle(Request::Snapshot), state_of(""));
+    }
+
+    #[test]
+    fn state_and_committed_fill_handled_and_post_state() {
+        let mut engine = Engine::new();
+        hello(&mut engine);
+
+        let Response::State {
+            committed, handled, ..
+        } = engine.handle(Request::Key {
+            key: Key::char('ㄇ', false),
+        })
+        else {
+            panic!("按鍵應回 State");
+        };
+        assert_eq!(committed, "", "一般按鍵沒有送出文字");
+        assert_eq!(handled, Some(true), "一般按鍵要明確標成 handled");
+
+        let Response::Committed { text, post_state } = engine.handle(Request::Commit) else {
+            panic!("Commit 應回 Committed");
+        };
+        assert_eq!(text, "ㄇ");
+        let Some(post_state) = post_state else {
+            panic!("v5 的 Committed 一定要帶 post_state");
+        };
+        let Response::State {
+            committed,
+            preedit,
+            handled,
+            ..
+        } = *post_state
+        else {
+            panic!("post_state 應是 State");
+        };
+        assert_eq!(committed, "ㄇ", "post_state 要帶這次送出的文字");
+        assert_eq!(preedit, "", "commit 後組字要清空");
+        assert_eq!(handled, Some(true));
+
+        let Response::State {
+            committed, handled, ..
+        } = engine.handle(Request::Snapshot)
+        else {
+            panic!("Snapshot 應回 State");
+        };
+        assert_eq!(committed, "");
+        assert_eq!(handled, Some(true));
     }
 
     /// 停頓觸發在沒有日文組字時只回目前快照，不改狀態。
@@ -2284,10 +2382,7 @@ mod tests {
         assert_eq!(cursor, 1);
         assert_eq!(cursor_rune, 1);
         assert_eq!(candidates.first().map(String::as_str), Some("我"));
-        assert_eq!(
-            engine.handle(Request::Commit),
-            Response::Committed { text: "我".into() }
-        );
+        assert_eq!(engine.handle(Request::Commit), committed("我"));
     }
 
     /// 建一個只認得「我」的引擎，讓 `ji3` 打出單一候選。
@@ -2366,7 +2461,7 @@ mod tests {
         assert_eq!(applied, "我", "第一次 Enter 要套用高亮候選");
 
         let response = press_enter(&mut engine);
-        let Response::Committed { text } = response else {
+        let Response::Committed { text, .. } = response else {
             panic!("候選套用後再按 Enter 應送出，得到 {response:?}");
         };
         assert_eq!(text, applied, "第二次 Enter 要送出套用後的字");
@@ -2381,7 +2476,7 @@ mod tests {
         assert_eq!(engine.composition(), "我");
 
         let response = press_enter(&mut engine);
-        let Response::Committed { text } = response else {
+        let Response::Committed { text, .. } = response else {
             panic!("沒有候選窗時 Enter 應直接送出，得到 {response:?}");
         };
         assert_eq!(text, "我");
@@ -2400,7 +2495,7 @@ mod tests {
         assert_eq!(engine.composition(), "；［");
 
         let response = press_enter(&mut engine);
-        let Response::Committed { text } = response else {
+        let Response::Committed { text, .. } = response else {
             panic!("字面組字的 Enter 應直接送出，得到 {response:?}");
         };
         assert_eq!(text, "；［", "前導符號不能吃掉第一次 Enter");
@@ -2482,9 +2577,7 @@ mod tests {
         }
         assert_eq!(
             engine.handle(Request::Commit),
-            Response::Committed {
-                text: "台湾".into()
-            }
+            committed_with_simplified("台湾", true)
         );
 
         let Response::State {
@@ -2497,12 +2590,7 @@ mod tests {
         for reading in ["ㄊㄞˊ", "ㄨㄢ"] {
             type_syllable(&mut engine, reading);
         }
-        assert_eq!(
-            engine.handle(Request::Commit),
-            Response::Committed {
-                text: "台灣".into()
-            }
-        );
+        assert_eq!(engine.handle(Request::Commit), committed("台灣"));
     }
 
     #[test]
@@ -2528,12 +2616,7 @@ mod tests {
             Response::State { .. }
         ));
         assert_eq!(engine.mode(), jc_core::Mode::Mixed, "切英文由外殼處理");
-        assert_eq!(
-            engine.handle(Request::Commit),
-            Response::Committed {
-                text: "ㄨㄛˇ".into()
-            }
-        );
+        assert_eq!(engine.handle(Request::Commit), committed("ㄨㄛˇ"));
     }
 
     #[test]
@@ -2581,14 +2664,12 @@ mod tests {
         // 一次插入的候選在 Select 就送出：pending 不能跨到下一個按鍵。
         assert_eq!(
             engine.handle(Request::Select { index }),
-            Response::Committed { text: "窩".into() },
+            committed("窩"),
             "select 要真的換字，不能只移動高亮"
         );
         assert_eq!(
             engine.handle(Request::Commit),
-            Response::Committed {
-                text: String::new()
-            },
+            committed(""),
             "Select 已取走 pending，再 commit 不得重送"
         );
         assert!(!engine.is_closing());
@@ -2611,6 +2692,7 @@ mod tests {
         let before = engine.handle(Request::Snapshot);
         let response = engine.handle(Request::Select { index: 99 });
         let Response::State {
+            committed,
             preedit,
             candidates,
             handled,
@@ -2620,6 +2702,7 @@ mod tests {
             panic!("越界應回 State，得到 {response:?}");
         };
         assert_eq!(handled, Some(false), "越界要明確回 handled=false");
+        assert_eq!(committed, "", "越界沒有送出文字");
         assert_eq!(preedit, "我", "越界不得清掉組字");
         assert!(!candidates.is_empty(), "越界不得清掉候選");
         assert_eq!(
@@ -2961,12 +3044,12 @@ mod tests {
         assert!(live.snapshot.is_empty(), "送出後組字要清空");
         assert_eq!(
             live_replies.last(),
-            Some(&Response::Committed { text: "我".into() }),
+            Some(&committed_raw("我")),
             "live Select 要直接送出"
         );
         assert_eq!(
             replay_replies.last(),
-            Some(&Response::Committed { text: "我".into() }),
+            Some(&committed_raw("我")),
             "replay 也要送出同一段文字"
         );
     }
@@ -2982,12 +3065,12 @@ mod tests {
         assert!(!live.pending_commit, "Enter 取走 pending 後不得殘留");
         assert_eq!(
             live_replies.last(),
-            Some(&Response::Committed { text: "我".into() }),
+            Some(&committed_raw("我")),
             "Enter 要把 stage 出來的 pending 送出"
         );
         assert_eq!(
             replay_replies.last(),
-            Some(&Response::Committed { text: "我".into() }),
+            Some(&committed_raw("我")),
             "replay 的 Enter 也要送出同一段文字"
         );
     }
@@ -3092,7 +3175,7 @@ mod tests {
         hello(&mut source);
         type_syllable(&mut source, "ㄨㄛˇ");
         let reply = source.handle(key_request(KeyCode::Enter));
-        assert_eq!(reply, Response::Committed { text: "我".into() });
+        assert_eq!(reply, committed("我"));
         let from = source.session_ids()[0];
         let live = session_view(&source.local.sessions[&from]);
 
@@ -3102,10 +3185,7 @@ mod tests {
         let replies = target.replay_into(from, to);
         let replayed = session_view(&target.local.sessions[&to]);
         assert_eq!(replayed, live, "replay_into 的 Enter 要與 live 狀態相同");
-        assert_eq!(
-            replies.last(),
-            Some(&Response::Committed { text: "我".into() })
-        );
+        assert_eq!(replies.last(), Some(&committed("我")));
     }
 
     /// `with_learning` 本身要開啟抑制，並在離開時還原。
@@ -3770,7 +3850,11 @@ mod tests {
         let bad = engine.handle(Request::Key {
             key: Key::char('a', false),
         });
-        assert_ne!(handled(&bad), Some(true), "壞 chord 不能被啟用");
+        assert_eq!(handled(&bad), Some(true), "一般按鍵仍由引擎吃掉");
+        let Response::State { menu, .. } = &bad else {
+            panic!("按鍵應回 State，得到 {bad:?}");
+        };
+        assert!(menu.is_none(), "壞 chord 不能被啟用成符號選單");
     }
 
     #[test]

@@ -157,6 +157,7 @@ fn response_state_minimal_accepts_version_one_shape() {
     assert_eq!(
         response,
         Response::State {
+            committed: String::new(),
             preedit: "我".into(),
             cursor: 1,
             candidates: vec!["我".into()],
@@ -183,6 +184,7 @@ fn response_state_v2_round_trips_all_new_fields() {
     assert_eq!(
         response,
         Response::State {
+            committed: String::new(),
             preedit: "ㄨㄛˇ".into(),
             cursor: 3,
             candidates: vec!["我".into(), "窩".into()],
@@ -271,7 +273,55 @@ fn response_state_v3_pos_round_trips() {
 #[test]
 fn response_committed_round_trips() {
     let response: Response = round_trip("response_committed.json");
-    assert_eq!(response, Response::Committed { text: "我".into() });
+    assert_eq!(
+        response,
+        Response::Committed {
+            text: "我".into(),
+            post_state: None,
+        }
+    );
+}
+
+#[test]
+fn response_state_v5_round_trips_committed_and_handled() {
+    let response: Response = round_trip("response_state_v5.json");
+    match response {
+        Response::State {
+            committed,
+            preedit,
+            handled,
+            ..
+        } => {
+            assert_eq!(committed, "我");
+            assert_eq!(preedit, "");
+            assert_eq!(handled, Some(true));
+        }
+        other => panic!("應是 State，得到 {other:?}"),
+    }
+}
+
+#[test]
+fn response_committed_v5_round_trips_post_state() {
+    let response: Response = round_trip("response_committed_v5.json");
+    let Response::Committed { text, post_state } = response else {
+        panic!("應是 Committed");
+    };
+    assert_eq!(text, "我");
+    let Some(post_state) = post_state else {
+        panic!("v5 的 Committed 一定要帶 post_state");
+    };
+    let Response::State {
+        committed,
+        preedit,
+        handled,
+        ..
+    } = *post_state
+    else {
+        panic!("post_state 應是 State");
+    };
+    assert_eq!(committed, "我");
+    assert_eq!(preedit, "");
+    assert_eq!(handled, Some(true));
 }
 
 #[test]

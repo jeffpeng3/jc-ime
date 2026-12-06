@@ -10,6 +10,18 @@ use jc_core::{Key, KeyCode};
 use jc_proto::message::{read_message, write_message};
 use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
 
+fn committed_reply(text: &str) -> Response {
+    Response::committed(
+        text,
+        jc_core::Snapshot {
+            rows: jc_core::candidate_layout::DEFAULT_ROWS,
+            columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
+            ..jc_core::Snapshot::from_preedit("")
+        },
+    )
+    .with_output_simplified(false)
+}
+
 fn spawn(root: &std::path::Path) -> Child {
     Command::new(env!("CARGO_BIN_EXE_jc-engine"))
         .args(["--data", &root.to_string_lossy()])
@@ -918,7 +930,7 @@ fn pinned_down_after_left_keeps_last_unit_only() {
 fn commit(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> String {
     let reply = press(child, output, KeyCode::Enter);
     match reply {
-        Response::Committed { text } => text,
+        Response::Committed { text, .. } => text,
         other => panic!("Enter 應回 Committed，得到 {other:?}"),
     }
 }
@@ -1446,15 +1458,44 @@ fn select_insert_commits_immediately_and_next_key_starts_composition() {
     let response = select(&mut child, &mut out, 2);
     assert_eq!(
         response,
-        Response::Committed { text: "躂".into() },
+        committed_reply("躂"),
         "Select 的一次插入要直接回 Committed"
     );
-    let seen = type_text(&mut child, &mut out, "9");
-    assert_eq!(
-        seen.last().map(|(_, text)| text.as_str()),
-        Some("ㄞ"),
-        "下一個按鍵要建立新的注音組字，不能被 pending 清掉"
-    );
+    let Response::Committed { text, post_state } = &response else {
+        panic!("Select 應回 Committed，得到 {response:?}");
+    };
+    assert_eq!(text, "躂");
+    let Some(post_state) = post_state else {
+        panic!("v5 的 Committed 一定要帶 post_state");
+    };
+    let Response::State {
+        committed,
+        preedit,
+        handled,
+        ..
+    } = post_state.as_ref()
+    else {
+        panic!("post_state 應是 State");
+    };
+    assert_eq!(committed, "躂", "post_state 要帶送出的文字");
+    assert_eq!(preedit, "", "Select 送出後組字要清空");
+    assert_eq!(*handled, Some(true), "Select 要明確標成 handled");
+
+    // IPC 層的 regression：select 之後的 9 必須建立新的注音組字（ㄞ），
+    // 不能被 select 的 pending 吃掉，也不能被外殼當成沒處理而放行。
+    let reply = key(&mut child, &mut out, Key::char('9', false));
+    let Response::State {
+        committed,
+        preedit,
+        handled,
+        ..
+    } = reply
+    else {
+        panic!("select 後按 9 應回 State，得到 {reply:?}");
+    };
+    assert_eq!(preedit, "ㄞ", "9 要建立新的注音組字，不能被吃掉");
+    assert_eq!(committed, "", "一般按鍵沒有送出文字");
+    assert_eq!(handled, Some(true), "select 後的 9 要明確標成 handled");
     shutdown(child, out);
 }
 

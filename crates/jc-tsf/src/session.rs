@@ -278,9 +278,11 @@ pub struct MenuState {
 pub struct Snapshot {
     /// 由 jc `Response` 是否為 State 決定。
     pub ok: bool,
-    /// jc 尚無對應；由 preedit／candidates／suggestion 推導。
+    /// jc `State::handled`：`true` 表示引擎吃掉這個請求，`false` 表示要轉送。
+    ///
+    /// 版本 5 起直接讀引擎欄位；舊引擎沒帶時一律當 `false`，不再用 preedit 推斷。
     pub handled: bool,
-    /// jc `Response::Committed` 的文字；State 沒有這一欄，空字串。
+    /// 這次回覆送出的文字：`State::committed` 或 `Committed::text`；沒有時空字串。
     pub commit: String,
     /// jc `State::preedit` 依 `segments` 切段；沒有 segments 時整段一段。
     pub preedit: Vec<Segment>,
@@ -370,6 +372,7 @@ fn utf16_at_rune(text: &str, rune: usize) -> usize {
 /// 缺的欄位給預設值並在 [`Snapshot`] 的註解標「jc 尚無對應」。
 pub fn state_to_snapshot_value(response: &Response) -> Value {
     let Response::State {
+        committed,
         preedit,
         candidates,
         details,
@@ -445,12 +448,10 @@ pub fn state_to_snapshot_value(response: &Response) -> Value {
         (start, end.saturating_sub(start))
     };
 
-    let pending = suggestion.is_some();
-    // 引擎可以明確說「這次沒處理」（例如候選 index 越界）；有值時尊重它。
-    // 組字中或選單開著時的 Backspace／Delete，即使把 preedit 或候選刪空，
-    // 引擎也會明確回 `handled = true`；這裡不能改用 preedit 猜，否則那一鍵
-    // 會被放行給應用程式。只有舊引擎沒帶 `handled` 時才退回內容推斷。
-    let handled = handled.unwrap_or(!preedit.is_empty() || !candidates.is_empty() || pending);
+    // 版本 5 起引擎對每個 State 都明確填 handled，外殼直接讀，不再用
+    // preedit／candidates 推斷。`None` 只會出現在版本 5 以前的舊引擎；那時
+    // 沒有可靠資訊，寧可當成「沒處理」讓外殼轉送，也不要吞掉使用者的按鍵。
+    let handled = handled.unwrap_or(false);
 
     let items: Vec<Value> = candidates
         .iter()
@@ -470,6 +471,7 @@ pub fn state_to_snapshot_value(response: &Response) -> Value {
 
     json!({
         "handled": handled,
+        "commit": committed,
         "japanese": segments.iter().any(|segment| segment.mode == "japanese"),
         "preedit": preedit_segments,
         "cursor": {"rune": cursor_rune, "utf16": utf16_at_rune(preedit, cursor_rune)},
@@ -510,9 +512,20 @@ pub fn response_to_reply(response: &Response) -> Value {
         Response::State { .. } => json!({
             "ok": true, "snapshot": state_to_snapshot_value(response),
         }),
-        Response::Committed { text } => json!({
-            "ok": true, "snapshot": {"handled": true, "commit": text},
-        }),
+        Response::Committed { text, post_state } => match post_state.as_deref() {
+            // 版本 5：post_state 是 commit 後的完整 State，外殼直接套用，
+            // 不要自己把舊畫面清空或猜候選窗。
+            Some(post @ Response::State { .. }) => {
+                let mut snapshot = state_to_snapshot_value(post);
+                snapshot["handled"] = Value::Bool(true);
+                snapshot["commit"] = Value::String(text.clone());
+                json!({"ok": true, "snapshot": snapshot})
+            }
+            // 舊引擎只帶文字：維持舊形狀，至少讓 commit 文字送進文件。
+            _ => json!({
+                "ok": true, "snapshot": {"handled": true, "commit": text},
+            }),
+        },
         Response::Error { code, message } => {
             json!({"ok": false, "code": code, "error": message})
         }
@@ -2350,6 +2363,7 @@ mod parse_tests {
     #[test]
     fn suggestion_source_separates_zhuyin_from_english() {
         let state = |mode: &str, suggestion: Option<&str>| Response::State {
+            committed: String::new(),
             preedit: "su".into(),
             cursor: 2,
             candidates: Vec::new(),
@@ -2367,7 +2381,7 @@ mod parse_tests {
             navigating: false,
             rows: 0,
             columns: 0,
-            handled: None,
+            handled: Some(true),
             menu: None,
             output_simplified: None,
         };
@@ -2396,7 +2410,7 @@ mod parse_tests {
         let open = open_request();
         assert_eq!(open["op"], "hello", "adapter 改點一：0c open 改成 jc hello");
         assert_eq!(open["protocol"], PROTOCOL_VERSION);
-        assert_eq!(open["protocol"], 4);
+        assert_eq!(open["protocol"], 5);
         assert_eq!(open["client"], CLIENT_NAME);
         assert!(open.get("version").is_none());
         assert!(open.get("language").is_none(), "open 不能帶語言：{open}");
@@ -2464,6 +2478,7 @@ mod parse_tests {
     #[test]
     fn english_candidates_keep_core_keys_and_notes() {
         let response = Response::State {
+            committed: String::new(),
             preedit: "hel".into(),
             cursor: 3,
             candidates: vec!["hello".into(), "help".into()],
@@ -2500,7 +2515,7 @@ mod parse_tests {
             navigating: true,
             rows: 10,
             columns: 1,
-            handled: None,
+            handled: Some(true),
             menu: None,
             output_simplified: None,
         };
@@ -2542,6 +2557,49 @@ mod parse_tests {
         assert!(parse(&json!({"snapshot": {"handled": true}}))
             .preedit
             .is_empty());
+    }
+
+    #[test]
+    fn handled_is_read_from_the_field_not_inferred_from_preedit() {
+        let response = Response::state_with_handled(jc_proto::Snapshot::from_preedit("a"), None);
+        let wire = state_to_snapshot_value(&response);
+        assert_eq!(
+            wire["handled"], false,
+            "沒有 handled 的舊引擎不能再用 preedit 推斷"
+        );
+
+        let response =
+            Response::state_with_handled(jc_proto::Snapshot::from_preedit(""), Some(true));
+        let wire = state_to_snapshot_value(&response);
+        assert_eq!(wire["handled"], true, "preedit 空也可以是 handled");
+    }
+
+    #[test]
+    fn state_committed_becomes_snapshot_commit() {
+        let response =
+            Response::state_with_committed(jc_proto::Snapshot::from_preedit(""), Some(true), "我");
+        let snapshot = parse(&response_to_reply(&response));
+        assert_eq!(snapshot.commit, "我");
+        assert!(snapshot.handled);
+        assert!(!snapshot.composing());
+    }
+
+    #[test]
+    fn committed_post_state_is_applied_whole() {
+        let response = Response::committed(
+            "我",
+            jc_proto::Snapshot {
+                rows: 10,
+                columns: 1,
+                ..jc_proto::Snapshot::from_preedit("")
+            },
+        );
+        let snapshot = parse(&response_to_reply(&response));
+        assert_eq!(snapshot.commit, "我");
+        assert!(snapshot.handled);
+        assert_eq!(snapshot.text(), "", "post_state 的 preedit 直接套用");
+        assert_eq!(snapshot.rows, 10);
+        assert_eq!(snapshot.columns, 1);
     }
 
     #[test]
@@ -2603,6 +2661,7 @@ mod parse_tests {
     #[test]
     fn english_suggestion_is_plain_text_without_pending() {
         let state = Response::State {
+            committed: String::new(),
             preedit: "hel".into(),
             cursor: 3,
             candidates: vec!["hello".into()],
@@ -2628,7 +2687,7 @@ mod parse_tests {
             navigating: false,
             rows: 0,
             columns: 0,
-            handled: None,
+            handled: Some(true),
             menu: None,
             output_simplified: None,
         };
@@ -2641,6 +2700,7 @@ mod parse_tests {
         assert_eq!(s.candidate_keys, vec!["1"]);
 
         let no_suggestion = Response::State {
+            committed: String::new(),
             preedit: "hel".into(),
             cursor: 3,
             candidates: Vec::new(),
@@ -2653,7 +2713,7 @@ mod parse_tests {
             navigating: false,
             rows: 0,
             columns: 0,
-            handled: None,
+            handled: Some(true),
             menu: None,
             output_simplified: None,
         };
@@ -3002,6 +3062,7 @@ mod tests {
         let (client, st) = mock_client(|request, _st| match request["op"].as_str() {
             Some("hello") => Some(json!({"ok": true, "session": 1, "info": {}})),
             Some("select") => Some(json!(Response::State {
+                committed: String::new(),
                 preedit: "窩".into(),
                 cursor: 1,
                 candidates: vec!["窩".into(), "我".into()],
@@ -3019,7 +3080,7 @@ mod tests {
                 navigating: true,
                 rows: 0,
                 columns: 0,
-                handled: None,
+                handled: Some(true),
                 menu: None,
                 output_simplified: None,
             })),
@@ -3047,6 +3108,7 @@ mod tests {
         let (client, _st) = mock_client(|request, _st| match request["op"].as_str() {
             Some("hello") => Some(json!({"ok": true, "session": 1, "info": {}})),
             Some("select") => Some(json!(Response::State {
+                committed: String::new(),
                 preedit: "ㄨㄛ".into(),
                 cursor: 2,
                 candidates: vec!["我".into()],
@@ -3140,6 +3202,7 @@ mod tests {
                 .unwrap(),
             ),
             Some("key") => Some(json!(Response::State {
+                committed: String::new(),
                 preedit: String::new(),
                 cursor: 0,
                 candidates: Vec::new(),
@@ -3499,10 +3562,16 @@ mod tests {
                 }
                 if st.commit_keys {
                     st.keys.push(key.clone()); // 假引擎照 Go 的 RestartServer 記下收到的鍵
-                    return Some(json!(Response::Committed { text: key }));
+                    return Some(json!(Response::Committed {
+                        text: key,
+                        post_state: None
+                    }));
                 }
                 if let Some(text) = st.handoff_commit.clone() {
-                    return Some(json!(Response::Committed { text }));
+                    return Some(json!(Response::Committed {
+                        text,
+                        post_state: None
+                    }));
                 }
                 st.keys.push(key);
                 Some(json!(toy_state(st)))
@@ -3571,6 +3640,7 @@ mod tests {
             }]
         };
         Response::State {
+            committed: String::new(),
             preedit: text.to_string(),
             cursor,
             cursor_rune: cursor,
@@ -3583,7 +3653,7 @@ mod tests {
             navigating: false,
             rows: 0,
             columns: 0,
-            handled: None,
+            handled: Some(true),
             menu: None,
             output_simplified: None,
         }
@@ -3592,6 +3662,7 @@ mod tests {
     /// 空組字的 State；模擬引擎換到新 session 或重繪後沒有結果。
     fn empty_toy_state() -> Response {
         Response::State {
+            committed: String::new(),
             preedit: String::new(),
             cursor: 0,
             candidates: Vec::new(),
@@ -3604,7 +3675,7 @@ mod tests {
             navigating: false,
             rows: 0,
             columns: 0,
-            handled: None,
+            handled: Some(true),
             menu: None,
             output_simplified: None,
         }
@@ -3684,7 +3755,10 @@ mod tests {
         }
         if !commit.is_empty() {
             st.keys.clear(); // 提交後清空組字緩衝
-            return Response::Committed { text: commit };
+            return Response::Committed {
+                text: commit,
+                post_state: None,
+            };
         }
 
         let candidates = if joined == "=" || !st.candidates.is_empty() {
@@ -3718,7 +3792,10 @@ mod tests {
                 script: "han".to_string(),
             }]
         };
+        // 假引擎仍依內容模擬新引擎的 handled：有組字或候選才算吃掉。
+        let handled = Some(!preedit.is_empty() || !candidates.is_empty());
         Response::State {
+            committed: String::new(),
             preedit,
             cursor,
             cursor_rune: cursor,
@@ -3731,7 +3808,7 @@ mod tests {
             navigating: false,
             rows: 0,
             columns: 0,
-            handled: None,
+            handled,
             menu: None,
             // 假引擎預設像新版：每次 State 都帶目前值；`omit_state_simplified`
             // 模擬舊引擎，讓外殼退回 health。

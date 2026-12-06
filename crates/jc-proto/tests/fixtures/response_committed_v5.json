@@ -1,0 +1,12 @@
+{
+  "op": "committed",
+  "text": "我",
+  "post_state": {
+    "op": "state",
+    "committed": "我",
+    "preedit": "",
+    "cursor": 0,
+    "candidates": [],
+    "handled": true
+  }
+}

@@ -137,9 +137,11 @@ Alt」的錯誤並繼續等，不會把焦點帶走。只按 Shift、Ctrl、平�
 
 `handled` 的語意是「這一鍵被輸入法吃掉」，不是「還有組字」。組字中或候選窗／
 選單開著時按 Backspace／Delete，即使把組字或候選刪光，那一鍵仍回
-`handled = Some(true)`；`preedit` 與候選都空時才維持 `None`，讓外殼放行給
-應用程式。引擎的「當時是否組字」與 TSF 的 `Snapshot::composing()` 用同一個
-謂詞：`!preedit.is_empty() || !candidates.is_empty()`。
+`handled = Some(true)`；沒有組字、這一鍵也沒有改變可見狀態時回
+`handled = Some(false)`，讓外殼放行給應用程式。版本 5 起引擎一律明確填
+`Some(true)`／`Some(false)`，不再留 `None`。引擎的「當時是否組字」與 TSF 的
+`Snapshot::composing()` 用同一個謂詞：`!preedit.is_empty() ||
+!candidates.is_empty()`。
 
 ## TSF 轉發
 
