@@ -35,6 +35,7 @@ team:
 - `team:` 的相對路徑以這份 `AGENTS.md` 的上一層目錄（orchestrator 的工作目錄）為基準；checker 段以 repo 為基準。
 - todo 檔是 orchestrator 工作目錄的 `team-todo.md`，不在 repo 內，不要 commit。
 - task 完成一律呼叫 `team.done({ path })`；沒呼叫就不算完成。
+- task 判斷無法執行時，把目前狀態、原因、建議寫進 result，第一行 `status: cannot`，呼叫 `team.done({ path, status: "cannot" })`；orchestrator 標 `blocked`，不交 checker。
 - 沒有 base 依賴的 task 同一輪一起派出，平行跑；依賴前一條分支的等它完成再建。
 - 查目前狀態用 `team.status`，看 agent 最新回覆用 `team.output`。
 - 要指定模型就在 `team.task`／`team.tab`／`team.spawn` 加 `model: provider/model#variant`；不給就用預設。
