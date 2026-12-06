@@ -133,14 +133,20 @@ export JC_TESTDATA="$(git rev-parse --path-format=absolute --git-common-dir)/../
 
 ## 收尾
 
-orchestrator 用 `team.cleanup({ workspace, repo, branch })` 收 worktree、分支與 task session，再確認：
+全部由 orchestrator 操作 `team.cleanup`，順序固定：
+
+1. checker PASS 後：`team.cleanup({ workspace })` 收 task 的 worktree 與 session，分支留給 merger。
+2. merge 完成後：`team.cleanup({ name: "<name>-check" })`、`team.cleanup({ name: "<name>-merge" })` 關掉 checker、merger 的 tab 與 session；再 `team.cleanup({ repo, branch })` 刪掉已合併的分支。
+3. task 失敗或被放棄：`team.cleanup({ workspace, repo, branch })` 一次收乾淨。
+
+再確認：
 
 ```sh
 git worktree list
 df -h / /mnt/work
 ```
 
-- 分支一進 main（即使是「只併不發版」）就可以回收，不要累積。
+- 分支一進 main（即使是「只併不發版」）就可以刪，不要累積。
 - task 失敗或被放棄也要 `team.cleanup`，不要只收成功的。
 - 合併後回收 worktree 要用 `mbx gc`（或 `scripts/mbx-gc.sh --yes`）：worktree 刪掉只會讓 hard link 消失，mbx 的 store 不會自己縮小。
 - 要回收編譯快取空間不要用 `cargo clean`：它不會釋放 mbx 的 store。先跑 `scripts/mbx-gc.sh` 看 dry-run 摘要，確定要清再加 `--yes`（等於 `mbx gc`）。mbx 的 clippy 產物在 `target/check/<triple>/debug`（host 是 `target/check/debug`），cargo 的是 `target/<triple>/debug`。
