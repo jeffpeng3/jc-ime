@@ -2,7 +2,9 @@
 # test-plan.sh：從 git diff 或明確檔案清單推算「內圈該跑哪些 crate 與模組」。
 #
 # 只印建議指令，--run 才執行。內圈用 cargo nextest；doctest 因為 nextest
-# 不跑，另外接一行 `cargo test --doc`。這不是 gate：checker 與 Linux CI 跑
+# 不跑，另外接一行 cargo test --doc，但只補有 lib target 的 crate：
+# binary-only crate（例如 jc-tsf-smoke、jc-settings-ui）跑 --doc 會
+# exit 101，用 cargo metadata 過濾。這不是 gate：checker 與 Linux CI 跑
 # `cargo nextest run --workspace` 加 `cargo test --workspace --doc`。
 set -euo pipefail
 
@@ -19,7 +21,9 @@ crate 與模組測試。預設只印指令，不執行。
   --run          執行建議指令
   -h, --help     顯示這段說明
 
-內圈用 `cargo nextest run`；doctest 由 nextest 另外補上 `cargo test --doc`。
+內圈用 `cargo nextest run`；doctest 由 nextest 另外補上 `cargo test --doc`，
+但只補有 lib target 的 crate；binary-only 的 crate 跳過，否則 cargo 會
+exit 101（no library targets found）。
 這不是 gate。gate（checker／Linux CI）跑 `cargo nextest run --workspace` 加
 `cargo test --workspace --doc`。
 EOF
@@ -144,6 +148,56 @@ declare -A seen=()
 workspace=0
 installer_changed=0
 reasons=()
+
+# 判定哪些 package 有 lib 系 target（lib／rlib／proc-macro／dylib／cdylib）。
+# binary-only crate 跑 `cargo test -p <crate> --doc` 會 exit 101（no library
+# targets found），所以補 doctest 前先用 cargo metadata --no-deps 過濾：不編譯、
+# 不解析依賴，實測 ~0.1s。查詢或解析失敗時 fallback 到舊行為：全部補
+# doctest，寧可多跑也不吞掉真的 doctest 失敗。
+declare -A crate_has_doc=()
+doc_query_done=0
+doc_query_ok=0
+doc_query_err=
+doc_skipped=()
+
+query_doc_targets() {
+  if ((doc_query_done)); then
+    return 0
+  fi
+  doc_query_done=1
+
+  local json tmp_err parsed name flag
+  tmp_err=$(mktemp)
+  if ! json=$(cargo metadata --no-deps --format-version 1 2>"$tmp_err"); then
+    doc_query_ok=0
+    doc_query_err=$(head -n1 "$tmp_err")
+    rm -f "$tmp_err"
+    return 0
+  fi
+  rm -f "$tmp_err"
+
+  if ! parsed=$(python3 - "$json" <<'PY'
+import json
+import sys
+
+LIB_KINDS = {"lib", "rlib", "proc-macro", "dylib", "cdylib"}
+data = json.loads(sys.argv[1])
+for pkg in data["packages"]:
+    has = any(kind in LIB_KINDS for t in pkg["targets"] for kind in t["kind"])
+    print(pkg["name"], "1" if has else "0")
+PY
+  ); then
+    doc_query_ok=0
+    doc_query_err='python3 解析 cargo metadata 失敗'
+    return 0
+  fi
+
+  doc_query_ok=1
+  while read -r name flag; do
+    [[ -n $name ]] && crate_has_doc[$name]=$flag
+  done <<<"$parsed"
+  return 0
+}
 
 for raw in "${changed[@]}"; do
   path=$(normalize "$raw")
@@ -291,9 +345,18 @@ else
   done < <(sorted_keys crate_tests)
 
   # nextest 不跑 doctest，受影響的 crate 各補一條。放在最後，讓上面的
-  # nextest 指令可以整段貼上。
+  # nextest 指令可以整段貼上。binary-only crate（沒有 lib target）跑
+  # `cargo test --doc` 會 exit 101，用 cargo metadata 判定後跳過。
+  if ((${#doctest_crates[@]} > 0)); then
+    query_doc_targets
+  fi
   while IFS= read -r crate; do
-    [[ -n $crate ]] && commands+=("cargo test -p $crate --doc")
+    [[ -n $crate ]] || continue
+    if ((doc_query_ok)) && [[ ${crate_has_doc[$crate]:-1} == 0 ]]; then
+      doc_skipped+=("$crate")
+    else
+      commands+=("cargo test -p $crate --doc")
+    fi
   done < <(sorted_keys doctest_crates)
 fi
 
@@ -318,6 +381,20 @@ if ((${#reasons[@]} > 0)); then
   done
 else
   echo '  （沒有變更的檔案）'
+fi
+
+if ((${#doc_skipped[@]} > 0)); then
+  echo
+  for crate in "${doc_skipped[@]}"; do
+    echo "注意：$crate 沒有 lib target（binary-only），不補 doctest。"
+  done
+fi
+if ((doc_query_done)) && ((doc_query_ok == 0)); then
+  echo
+  echo '注意：cargo metadata 查詢失敗，無法判斷 lib target，doctest 維持全部補上。'
+  if [[ -n $doc_query_err ]]; then
+    echo "  $doc_query_err"
+  fi
 fi
 
 if ((installer_changed)); then

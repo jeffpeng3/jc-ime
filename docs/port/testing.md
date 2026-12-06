@@ -138,7 +138,7 @@ C 外來語人名、D 混打五組，印出轉換次數與 `neural_requests`。�
 | `crates/<name>/tests/<test>/main.rs` | `nextest run -p <name> --test <test>` |
 | `tests/<dir>/` 的其他檔案（共用 helper） | `nextest run -p <name>`（整包） |
 | `Cargo.toml`、`Cargo.lock`、crate 根目錄 `build.rs` | `nextest run --workspace` |
-| 任何受影響的 crate | 最後補一行 `cargo test -p <name> --doc` |
+| 任何受影響的 crate（有 lib target） | 最後補一行 `cargo test -p <name> --doc`；binary-only crate（沒有 lib target）不補，否則 cargo 會 exit 101 |
 | `docs/`、`scripts/` | 不跑 Rust 測試 |
 | `installer/` | 不跑 Rust 測試；另外提醒跑 `installer/validate-linux.sh` 與 `jc-tsf-smoke --json`（doctor） |
 | 其他無法判斷的路徑、未追蹤的未知檔案 | `nextest run --workspace` + `cargo test --workspace --doc` |
@@ -225,5 +225,6 @@ bash -n scripts/check-nextest-compat.sh
 scripts/test-plan-test.sh
 ```
 
-`test-plan-test.sh` 只走 `--files`，不編譯、不執行 cargo。
+`test-plan-test.sh` 只走 `--files` 與假 repo，不編譯、不執行測試；
+`cargo metadata` 只查 target 清單，不編譯。
 `check-nextest-compat.sh` 會真的跑兩套完整測試，平常不要放進內圈。
