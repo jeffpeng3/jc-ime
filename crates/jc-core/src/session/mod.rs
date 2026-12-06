@@ -295,6 +295,8 @@ pub(super) struct LiteralSpan {
     pub(super) end: usize,
     /// 原本的注音讀音；英文／符號等非注音字面為 `None`。
     pub(super) reading: Option<String>,
+    /// 這段字面在按鍵流的原始 keys；顯示被換成非 ASCII 時仍要保留。
+    pub(super) keys: Option<String>,
 }
 
 impl LiteralSpan {
@@ -304,6 +306,7 @@ impl LiteralSpan {
             start,
             end,
             reading: None,
+            keys: None,
         }
     }
 
@@ -313,7 +316,14 @@ impl LiteralSpan {
             start,
             end,
             reading: Some(reading.into()),
+            keys: None,
         }
+    }
+
+    /// 附上這段字面的原始按鍵。
+    pub(super) fn with_keys(mut self, keys: impl Into<String>) -> Self {
+        self.keys = Some(keys.into());
+        self
     }
 }
 
@@ -570,6 +580,11 @@ pub struct Session {
     /// 新 session 沒有原本的按鍵流，若把 ASCII 交給混打重解，`你k` 會被讀成
     /// `你ㄜ`；這個旗標讓 restore 之後的英數字元維持字面，直到組字結束。
     pub(super) restore_literal_ascii: bool,
+    /// `restore` 放回的 preedit；空字串代表目前組字不是 restore 來的。
+    ///
+    /// 沒有原始按鍵流，畫面開頭與這串相同的字元要標成
+    /// [`DisplayUnitMeta::Rebuilt`]，`keys` 留空；之後才打的按鍵不受影響。
+    pub(super) restored: String,
     pub(super) candidates: Vec<Candidate>,
     pub(super) highlighted: usize,
     /// 候選視窗是否由 Tab／方向鍵開啟；數字鍵只在開啟時選字。
@@ -815,6 +830,7 @@ impl Session {
             literal_tail: String::new(),
             literal_tail_absorbed: false,
             restore_literal_ascii: false,
+            restored: String::new(),
             candidates: Vec::new(),
             highlighted: 0,
             candidate_window: false,
@@ -1162,6 +1178,9 @@ impl Session {
         if preedit.is_empty() {
             return self.snapshot();
         }
+        // 先標記再放回字面：`literal()` 內部就會同步 units，晚一步標記
+        // 會先留下一份把 surface 當 keys 的快照。
+        self.restored = preedit.to_string();
         // 省略 lane 時不看按鍵流：純 ASCII 走英文字面，其餘照舊走注音。
         let lane = if lane.is_empty() {
             if preedit.is_ascii() {

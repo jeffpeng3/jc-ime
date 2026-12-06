@@ -66,6 +66,11 @@ pub struct CompSegment {
     pub meta: SegmentMeta,
     /// 所有權。
     pub owner: Owner,
+    /// 這段片段的原始按鍵；由實際按鍵流建立，restore 時為空。
+    ///
+    /// 顯示字反推不出按鍵，所以 keys 必須跟著片段一起帶下去。沒有 keys
+    /// 的片段（restore）只能標 `Rebuilt`，不得用 `reading` 補回。
+    pub keys: String,
 }
 
 impl CompSegment {
@@ -84,6 +89,7 @@ impl CompSegment {
             lang,
             meta: SegmentMeta::Language,
             owner,
+            keys: String::new(),
         }
     }
 
@@ -101,6 +107,7 @@ impl CompSegment {
             lang: Lang::Mixed,
             meta: SegmentMeta::Literal,
             owner,
+            keys: String::new(),
         }
     }
 
@@ -117,6 +124,12 @@ impl CompSegment {
         } else {
             Self::literal(span, reading, units, owner)
         }
+    }
+
+    /// 附上這個片段的原始按鍵。
+    pub fn with_keys(mut self, keys: impl Into<String>) -> Self {
+        self.keys = keys.into();
+        self
     }
 
     /// 這個片段是否會被送去轉換。
@@ -279,6 +292,7 @@ impl Composition {
             self.segments[index].span.end = at;
             self.segments[index].reading.clear();
             self.segments[index].units = 0;
+            self.segments[index].keys.clear();
             self.segments.insert(
                 index + 1,
                 CompSegment {

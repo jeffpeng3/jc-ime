@@ -278,14 +278,12 @@ impl Session {
         true
     }
 
-    /// 某個已完成音節的實際按鍵；沒有記錄時才退回正規按鍵。
+    /// 某個已完成音節的實際按鍵；沒有記錄時回空字串，不從音節反推。
     pub(super) fn zh_syllable_key(&self, index: usize) -> String {
-        if let Some(keys) = self.zh_syllable_keys.get(index) {
-            return keys.clone();
-        }
-        self.syllables
+        // 只回傳實際存下來的按鍵；沒有存過就回空字串，不從音節反推。
+        self.zh_syllable_keys
             .get(index)
-            .and_then(|syllable| self.zh.keyboard().keys(syllable).ok())
+            .cloned()
             .unwrap_or_default()
     }
 
@@ -2612,6 +2610,7 @@ impl Session {
     pub(super) fn clear_composition(&mut self) {
         self.ja_run = false;
         self.restore_literal_ascii = false;
+        self.restored.clear();
         self.ja_lane_grace = false;
         self.ja_run_keys.clear();
         self.ja_delete_surface = None;
@@ -2769,6 +2768,11 @@ impl Session {
         {
             return None;
         }
+        // restore 放回的字沒有原始 keys，不能和其他 unit 的 keys 串成
+        // 「已釘住」的按鍵流；否則重建會把字面再插一次。
+        if units.iter().any(|unit| unit.keys.is_empty()) {
+            return None;
+        }
         let keys: String = units.iter().map(|unit| unit.keys.as_str()).collect();
         if keys.is_empty() {
             return None;
@@ -2797,7 +2801,13 @@ impl Session {
     /// `unit_override` 只涵蓋已完成的字面；游標移動或新輸入讓它失效後，
     /// 所有權仍要留在 `Composition` 的 User 標記裡，否則日文後端會把釘住
     /// 的字重轉成別的讀音。
-    fn rebuild_pinned_composition(&mut self, display: &str, keys: &str, tail: &str) {
+    fn rebuild_pinned_composition(
+        &mut self,
+        display: &str,
+        keys: &str,
+        tail: &str,
+        tail_keys: &str,
+    ) {
         let reading = Self::ja_keys_kana(keys).unwrap_or_else(|| display.to_string());
         let display_runes = display.chars().count();
         let tail_runes = tail.chars().count();
@@ -2807,15 +2817,19 @@ impl Session {
             reading.chars().count(),
             Lang::Ja,
             crate::composition::Owner::Auto,
-        )];
+        )
+        .with_keys(keys)];
         if tail_runes > 0 {
-            segments.push(crate::composition::CompSegment::new(
-                display_runes..display_runes + tail_runes,
-                tail.to_string(),
-                tail_runes,
-                Lang::Ja,
-                crate::composition::Owner::Auto,
-            ));
+            segments.push(
+                crate::composition::CompSegment::new(
+                    display_runes..display_runes + tail_runes,
+                    tail.to_string(),
+                    tail_runes,
+                    Lang::Ja,
+                    crate::composition::Owner::Auto,
+                )
+                .with_keys(tail_keys),
+            );
         }
         self.composition.clear();
         self.composition
@@ -2927,9 +2941,9 @@ impl Session {
         // 只留釘住字面。
         let pinned_parts = self.pinned_display_and_keys().and_then(|(display, keys)| {
             let current = self.romaji.raw_keys();
-            current.strip_prefix(keys.as_str())?;
+            let tail_keys = current.strip_prefix(keys.as_str())?;
             let tail = self.ja_tail_surface_after(keys.len())?;
-            Some((display, keys, tail))
+            Some((display, keys, tail, tail_keys.to_string()))
         });
         let preserve_ja_base = manual_ja;
         if !preserve_ja_base {
@@ -2953,7 +2967,7 @@ impl Session {
             self.literal_offset = 0;
         }
         if self.in_ja_lane() {
-            if let Some((display, keys, tail)) = pinned_parts {
+            if let Some((display, keys, tail, tail_keys)) = pinned_parts {
                 // 日文後端可能還留著舊的 draft（`わtaし`），不能拿它覆蓋
                 // `わたし`。釘住字面加上之後打進來的讀音才是完整畫面；
                 // 片段從同一份字串重切，byte 位移才不會對到別的內容。
@@ -2961,7 +2975,7 @@ impl Session {
                 self.segments = crate::segment::split(&self.base);
                 self.pending = self.romaji.pending().to_string();
                 if self.composition.text() != self.base {
-                    self.rebuild_pinned_composition(&display, &keys, &tail);
+                    self.rebuild_pinned_composition(&display, &keys, &tail, &tail_keys);
                 }
                 // 控制器只快取讀音；seq 要對齊目前的 romaji，否則下一次
                 // Idle 會拿刪除前的讀音把剛刪掉的かな轉回來。
