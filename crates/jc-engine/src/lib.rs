@@ -1683,9 +1683,21 @@ mod tests {
     fn state_of(preedit: &str) -> Response {
         // 引擎回應一律帶目前 session 的字形開關；這裡的 session 沒有轉換器，
         // 所以是明確的 `false`，不是「沒回報」。
+        // `Snapshot.segments` 必須覆蓋整段 preedit（I-5），預期值也照同一份
+        // 字串切段，才不會把新的覆蓋行為誤判成回歸。
+        let segments = jc_core::segment::split(preedit)
+            .into_iter()
+            .map(|mut segment| {
+                if segment.mode == jc_core::Lang::Mixed {
+                    segment.mode = jc_core::Lang::En;
+                }
+                segment
+            })
+            .collect();
         Response::state(Snapshot {
             rows: jc_core::candidate_layout::DEFAULT_ROWS,
             columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
+            segments,
             ..Snapshot::from_preedit(preedit)
         })
         .with_output_simplified(false)

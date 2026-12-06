@@ -57,6 +57,7 @@ fn state(preedit: &str) -> Response {
     Response::state(jc_core::Snapshot {
         rows: jc_core::candidate_layout::DEFAULT_ROWS,
         columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
+        segments: expected_segments(preedit),
         ..jc_core::Snapshot::from_preedit(preedit)
     })
     .with_output_simplified(false)
@@ -67,11 +68,25 @@ fn state_handled(preedit: &str, handled: bool) -> Response {
         jc_core::Snapshot {
             rows: jc_core::candidate_layout::DEFAULT_ROWS,
             columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
+            segments: expected_segments(preedit),
             ..jc_core::Snapshot::from_preedit(preedit)
         },
         Some(handled),
     )
     .with_output_simplified(false)
+}
+
+/// `Snapshot.segments` 必須覆蓋整段 preedit（I-5）；預期值照同一份字串切段。
+fn expected_segments(preedit: &str) -> Vec<jc_core::Segment> {
+    jc_core::segment::split(preedit)
+        .into_iter()
+        .map(|mut segment| {
+            if segment.mode == jc_core::Lang::Mixed {
+                segment.mode = jc_core::Lang::En;
+            }
+            segment
+        })
+        .collect()
 }
 
 #[test]

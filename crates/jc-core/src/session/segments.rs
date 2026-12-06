@@ -97,15 +97,68 @@ impl Session {
     /// 呼叫端修改回傳值不影響 session。手動編輯過的片段會原樣回傳，直到下一次
     /// 按鍵讓組字狀態重新推導為止。
     pub fn segments(&self) -> Vec<Segment> {
-        let mut segments = self
-            .segment_manual
-            .clone()
-            .unwrap_or_else(|| self.segments.clone());
-        if !self.literal_tail.is_empty() {
-            let end = self.composed_text().len();
-            let start = end.saturating_sub(self.literal_tail.len());
-            segments.push(Segment::new(start, end, Lang::En, Script::Latin));
+        // 手動編輯過的片段是使用者當下的視圖；保留原本的索引與內容，不套用
+        // 下面的覆蓋修正（既有測試允許手動插入超出 preedit 的片段）。
+        if let Some(manual) = &self.segment_manual {
+            let mut segments = manual.clone();
+            if !self.literal_tail.is_empty() {
+                let end = self.composed_text().len();
+                let start = end.saturating_sub(self.literal_tail.len());
+                segments.push(Segment::new(start, end, Lang::En, Script::Latin));
+            }
+            return segments;
         }
+
+        let text = self.composed_text();
+        if text.is_empty() {
+            return Vec::new();
+        }
+        let mut known: Vec<Segment> = Vec::with_capacity(self.segments.len() + 4);
+        // `self.segments` 的位移以 `base` 為準，字面另外插在 `literal_offset`；
+        // 換成顯示位移時，插入點之後的片段要一起右移。
+        let literal_len = self.literal.len();
+        let literal_at = clamp_boundary(&self.base, self.literal_offset.min(self.base.len()));
+        for segment in &self.segments {
+            // 重建時追加的未完成注音以 `base.len()` 為起點；游標在中間時
+            // 那個位置不是顯示位置，下面用 `pending` 的實際插入點重建。
+            if segment.start >= self.base.len() {
+                continue;
+            }
+            let start = shift_offset(segment.start, literal_at, literal_len, true);
+            let end = shift_offset(segment.end, literal_at, literal_len, false);
+            known.push(Segment::new(start, end, segment.mode, segment.script));
+        }
+        if !self.pending.is_empty() {
+            let base = self.insert_literal(&self.displayed_base());
+            let at = if self.in_zh_lane() && self.zh_cell() < self.syllables.len() {
+                self.cell_byte(&base, self.zh_cell()).unwrap_or(base.len())
+            } else {
+                base.len()
+            };
+            let at = clamp_boundary(&text, at);
+            for piece in crate::segment::split(&self.pending) {
+                let mode = match piece.mode {
+                    Lang::Mixed => Lang::En,
+                    mode => mode,
+                };
+                known.push(Segment::new(
+                    at + piece.start,
+                    at + piece.end,
+                    mode,
+                    piece.script,
+                ));
+            }
+        }
+        if !self.literal_tail.is_empty() {
+            let end = text.len();
+            let start = end.saturating_sub(self.literal_tail.len());
+            known.push(Segment::new(start, end, Lang::En, Script::Latin));
+        }
+        let segments = cover_preedit(&text, known);
+        debug_assert!(
+            covers_preedit(&text, &segments),
+            "segments 必須依序覆蓋整段 preedit：preedit={text:?} segments={segments:?}"
+        );
         segments
     }
 
@@ -760,6 +813,87 @@ pub(super) fn byte_at_rune(text: &str, pos: usize) -> usize {
         .nth(pos)
         .map(|(byte, _)| byte)
         .unwrap_or(text.len())
+}
+
+/// 夾到字串長度與前一個 UTF-8 字元邊界。
+fn clamp_boundary(text: &str, mut pos: usize) -> usize {
+    pos = pos.min(text.len());
+    while pos > 0 && !text.is_char_boundary(pos) {
+        pos -= 1;
+    }
+    pos
+}
+
+/// 字面插入點之後的位移要加上字面長度；片段結尾剛好落在插入點時不算在內。
+fn shift_offset(pos: usize, at: usize, len: usize, is_start: bool) -> usize {
+    if len == 0 {
+        return pos;
+    }
+    if pos > at || (is_start && pos == at) {
+        pos + len
+    } else {
+        pos
+    }
+}
+
+/// 用已知片段拼出依序覆蓋整段文字的片段；中間的洞補成字面片段。
+fn cover_preedit(text: &str, mut known: Vec<Segment>) -> Vec<Segment> {
+    known.retain(|segment| segment.start < segment.end);
+    known.sort_by_key(|segment| segment.start);
+    let mut out = Vec::with_capacity(known.len() + 2);
+    let mut at = 0usize;
+    for segment in known {
+        let start = clamp_boundary(text, segment.start.max(at));
+        let end = clamp_boundary(text, segment.end.min(text.len()));
+        if start >= end {
+            continue;
+        }
+        if start > at {
+            push_filled(&mut out, text, at, start);
+        }
+        out.push(Segment::new(start, end, segment.mode, segment.script));
+        at = end;
+    }
+    if at < text.len() {
+        push_filled(&mut out, text, at, text.len());
+    }
+    out
+}
+
+/// 把兩個已知片段之間的洞補成字面片段；依實際字元判定腳本。
+fn push_filled(out: &mut Vec<Segment>, text: &str, from: usize, to: usize) {
+    let mut pushed = false;
+    for piece in crate::segment::split(&text[from..to]) {
+        let mode = match piece.mode {
+            Lang::Mixed => Lang::En,
+            mode => mode,
+        };
+        out.push(Segment::new(
+            from + piece.start,
+            from + piece.end,
+            mode,
+            piece.script,
+        ));
+        pushed = true;
+    }
+    if !pushed && from < to {
+        out.push(Segment::new(from, to, Lang::En, Script::Latin));
+    }
+}
+
+/// 片段是否從 0 開始、相鄰、無洞、無重疊地連到文字結尾。
+fn covers_preedit(text: &str, segments: &[Segment]) -> bool {
+    let mut at = 0usize;
+    for segment in segments {
+        if segment.start != at || segment.end < segment.start || segment.end > text.len() {
+            return false;
+        }
+        if !text.is_char_boundary(segment.start) || !text.is_char_boundary(segment.end) {
+            return false;
+        }
+        at = segment.end;
+    }
+    at == text.len()
 }
 
 /// 取得互斥鎖；被毒化時仍取回內容，聲調判斷不需要 panic。
