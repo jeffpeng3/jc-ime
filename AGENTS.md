@@ -33,6 +33,7 @@ team:
 ```
 
 - `team:` 的相對路徑以這份 `AGENTS.md` 的上一層目錄（orchestrator 的工作目錄）為基準；checker 段以 repo 為基準。
+- todo 檔是 orchestrator 工作目錄的 `team-todo.md`，不在 repo 內，不要 commit。
 - task 完成一律呼叫 `team.done({ path })`；沒呼叫就不算完成，`watch.py` 不要再使用。
 - 沒有 base 依賴的 task 同一輪一起派出，平行跑；依賴前一條分支的等它完成再建。
 - 查目前狀態用 `team.status`，看 agent 最新回覆用 `team.output`。
