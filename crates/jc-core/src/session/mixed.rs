@@ -921,6 +921,177 @@ impl Session {
         self.ja_run_keys.clear();
     }
 
+    /// 混打游標所在的 `ascii.typed()` 插入點。
+    ///
+    /// `base` 的顯示 unit 帶著各自的按鍵範圍；游標在 unit 起點時回傳該
+    /// unit 的按鍵起點，在 unit 結尾時回傳按鍵終點。字面、待定注音與尾巴
+    /// 沒有按鍵範圍，游標落在它們旁邊時由前後 base unit 的邊界決定。
+    fn typed_offset_for_base_rune(&self, base_rune: usize) -> usize {
+        let typed = self.ascii.typed();
+        if base_rune == 0 {
+            return 0;
+        }
+        let mut at = 0usize;
+        for (index, unit) in self.units.iter().enumerate() {
+            let (start, end) = self.unit_spans.get(index).copied().unwrap_or((0, 0));
+            if end <= start {
+                continue;
+            }
+            let width = unit.surface.chars().count();
+            if base_rune < at + width {
+                return start;
+            }
+            at += width;
+            if base_rune == at {
+                return end;
+            }
+        }
+        // 沒有可對應的 unit（例如顯示由字面直接拼出）時，只有純 ASCII
+        // 的 base 才和 typed 逐字對齊；其他情況夾到結尾。
+        if typed.chars().count() == self.base.chars().count() {
+            return self
+                .base
+                .char_indices()
+                .nth(base_rune)
+                .map(|(byte, _)| byte)
+                .unwrap_or(typed.len())
+                .min(typed.len());
+        }
+        typed.len()
+    }
+
+    /// 插入後的按鍵位移換回 base 的顯示 rune 終點。
+    fn base_rune_after_typed(&self, typed_end: usize) -> usize {
+        let mut at = 0usize;
+        for (index, unit) in self.units.iter().enumerate() {
+            let (start, end) = self.unit_spans.get(index).copied().unwrap_or((0, 0));
+            if end <= start {
+                continue;
+            }
+            if typed_end <= start {
+                return at;
+            }
+            let width = unit.surface.chars().count();
+            if typed_end < end {
+                return at + width;
+            }
+            at += width;
+        }
+        at
+    }
+
+    /// 在混打組字游標插入文字，回傳是否接手。
+    ///
+    /// `literal` 為真時把插入的文字固定成字面，不讓混打切分器重新解釋
+    /// （Shift 字面、外部送來的漢字與 `Session::literal`）。游標在結尾時
+    /// 回傳 `false`，呼叫端照原本的接尾端路徑處理。
+    pub(super) fn insert_mixed_text_at_cursor(&mut self, text: &str, literal: bool) -> bool {
+        if text.is_empty()
+            || self.in_zh_lane()
+            || self.in_ja_lane()
+            || self.candidate_window
+            || self.menu.is_some()
+        {
+            return false;
+        }
+        self.pending_cursor = None;
+        self.sync_units();
+        let total = self.rune_count();
+        let cursor = self.cursor_runes();
+        if cursor >= total {
+            return false;
+        }
+        let base_runes = self.base.chars().count();
+        let literal_start =
+            crate::output::rune_offset(&self.base, self.literal_offset.min(self.base.len()));
+        let literal_width = self.literal.chars().count();
+        let literal_end = literal_start + literal_width;
+        let tail_width = self.literal_tail.chars().count();
+        let tail_start = total.saturating_sub(tail_width);
+        // 游標在既有字面內：直接插進字面字串，游標留在插入內容之後。
+        if cursor > literal_start && cursor < literal_end {
+            let byte = super::segments::byte_at_rune(&self.literal, cursor - literal_start);
+            self.literal.insert_str(byte, text);
+            self.sync_units();
+            self.set_mixed_rune(cursor.saturating_add(text.chars().count()));
+            return true;
+        }
+        // 游標在尾巴內：尾巴永遠在最後，插進尾巴即可。
+        if tail_width > 0 && cursor > tail_start && cursor < total {
+            let byte = super::segments::byte_at_rune(&self.literal_tail, cursor - tail_start);
+            self.literal_tail.insert_str(byte, text);
+            self.sync_units();
+            self.set_mixed_rune(cursor.saturating_add(text.chars().count()));
+            return true;
+        }
+        let base_rune = if cursor <= literal_start {
+            cursor
+        } else if cursor >= literal_end {
+            if tail_width > 0 && cursor >= tail_start {
+                base_runes
+            } else {
+                cursor.saturating_sub(literal_width).min(base_runes)
+            }
+        } else {
+            literal_start
+        };
+        let typed_at = self.typed_offset_for_base_rune(base_rune);
+        let typed = self.ascii.typed().to_string();
+        if typed_at > typed.len() || !typed.is_char_boundary(typed_at) {
+            return false;
+        }
+        let before_literal = literal_width > 0 && cursor <= literal_start;
+        let after_literal = literal_width > 0 && cursor >= literal_end;
+        let old_base_len = self.base.len();
+        let mut next = String::with_capacity(typed.len() + text.len());
+        next.push_str(&typed[..typed_at]);
+        next.push_str(text);
+        next.push_str(&typed[typed_at..]);
+        // 全部都是 ASCII 字面的組字（英文 run、字面符號）不能把前後文
+        // 重播成注音；把插入點兩側固定成字面，順序與字面不變。
+        let ascii_literal = self
+            .units
+            .iter()
+            .all(|unit| unit.meta == DisplayUnitMeta::Literal && unit.surface.is_ascii());
+        // 既有字面範圍跟著往右移；插入點落在範圍內時範圍一併變長。
+        for span in &mut self.literal_spans {
+            if span.start >= typed_at {
+                span.start += text.len();
+                span.end += text.len();
+            } else if span.end > typed_at {
+                span.end += text.len();
+            }
+        }
+        if ascii_literal {
+            if typed_at > 0 {
+                self.literal_spans.push(LiteralSpan::new(0, typed_at));
+            }
+            let suffix_start = typed_at + text.len();
+            if suffix_start < next.len() {
+                self.literal_spans
+                    .push(LiteralSpan::new(suffix_start, next.len()));
+            }
+        }
+        if literal || ascii_literal {
+            self.literal_spans
+                .push(LiteralSpan::new(typed_at, typed_at + text.len()));
+        }
+        self.ascii.replay(&next, &self.lexicon);
+        self.rebuild();
+        if before_literal {
+            let delta = self.base.len().saturating_sub(old_base_len);
+            self.literal_offset = self.literal_offset.saturating_add(delta);
+        }
+        self.sync_units();
+        let typed_end = typed_at + text.len();
+        let mut target = self.base_rune_after_typed(typed_end);
+        if after_literal {
+            target = target.saturating_add(literal_width);
+        }
+        self.set_mixed_rune(target.min(self.rune_count()));
+        true
+    }
+
     /// 目前顯示片段對應的按鍵流範圍（位元組）。
     ///
     /// 顯示一律走統一管線，因此用同一份 `plan_input` 重算；回傳長度與

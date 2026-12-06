@@ -174,14 +174,8 @@ impl Session {
             self.rebuild();
         }
         let _ = self.literal(text);
-        // 字面固定接在整段最後，游標跟著到最後。
-        if self.in_ja_lane() {
-            self.set_ja_byte(self.composed_text().len());
-        } else if self.in_zh_lane() {
-            self.set_zh_cell(self.syllables.len());
-        } else {
-            self.cursor_rune = Self::MIXED_CURSOR_END;
-        }
+        // 游標本來就在結尾時，字面接在最後是等價的；中間插入已由
+        // `literal()` 放在游標，不再把游標踢回尾端。
         self.snapshot()
     }
 
@@ -375,8 +369,15 @@ impl Session {
         // restore 用 en／mixed lane 重建的字面：後續 ASCII 照字面接上。
         // 沒有原本的按鍵流可重播，交給混打會把 `你k` 再解成 `你ㄜ`。
         if self.restore_literal_ascii && ch.is_ascii() && !ch.is_ascii_control() {
+            if self.insert_mixed_text_at_cursor(&ch.to_string(), true) {
+                return;
+            }
             self.literal(&ch.to_string());
-            self.cursor_rune = Self::MIXED_CURSOR_END;
+            return;
+        }
+        // 游標在中間時，ASCII 與直接送來的漢字都插在游標；結尾仍走原本
+        // 的接尾端路徑（內含注音／日文 lane 的既有狀態機）。
+        if self.insert_char_at_cursor(ch) {
             return;
         }
         // 新字元讓先前的片段候選失效；Tab 用自動轉換開的窗不能沿用。
@@ -531,6 +532,68 @@ impl Session {
         }
     }
 
+    /// 在注音／混打游標插入字面，回傳是否接手。
+    ///
+    /// 注音字面以音節格為插入點；游標在未完成注音之前時，字面落在該
+    /// 符號前面，游標留在字面之後，而不是被推到整段結尾。
+    pub(super) fn insert_zh_literal_at_cursor(&mut self, text: &str) -> bool {
+        if !self.in_zh_lane() || text.is_empty() {
+            return false;
+        }
+        let before = self.cursor_runes();
+        if before >= self.rune_count() {
+            return false;
+        }
+        if self.literal.is_empty() {
+            self.literal_anchor = self.zh_cell();
+            self.literal_offset = 0;
+            self.literal_tail_absorbed = false;
+            self.literal.push_str(text);
+        } else {
+            // 已有字面時只在游標落在字面內插入；其他位置維持原本結構。
+            let start = self
+                .zh_rune_at_cell(self.literal_anchor)
+                .min(self.rune_count());
+            let width = self.literal.chars().count();
+            if before < start || before > start.saturating_add(width) {
+                return false;
+            }
+            let rel = before - start;
+            let byte = self
+                .literal
+                .char_indices()
+                .nth(rel)
+                .map(|(byte, _)| byte)
+                .unwrap_or(self.literal.len());
+            self.literal.insert_str(byte, text);
+        }
+        self.rebuild();
+        self.cursor_rune = before
+            .saturating_add(text.chars().count())
+            .min(self.rune_count());
+        if !self.pending.is_empty() {
+            // 字面插在未完成注音之前：游標停在注音區塊的左緣，不是整段結尾。
+            self.pending_cursor = Some(0);
+        } else {
+            self.pending_cursor = None;
+        }
+        self.sync_units();
+        true
+    }
+
+    /// 把一個可見字元插在混打游標；不在混打 lane 或游標在結尾時回 `false`。
+    ///
+    /// 漢字與非 ASCII 直接送來的字元當字面；ASCII 交給混打切分，和正常
+    /// 逐鍵輸入一樣決定它是注音、かな或英文。
+    fn insert_char_at_cursor(&mut self, ch: char) -> bool {
+        // 空白有注音的聲調／字面與混打的分隔語意，不能當一般字元插入。
+        if ch == ' ' || ch.is_ascii_control() {
+            return false;
+        }
+        let literal = is_han(ch) || !ch.is_ascii();
+        self.insert_mixed_text_at_cursor(&ch.to_string(), literal)
+    }
+
     /// 問一次 P1 router。
     ///
     /// 測試可用 `legacy_routing` 強制走既有決策，對照快速路徑。
@@ -611,16 +674,29 @@ impl Session {
             if self.ja_insert_at_cursor(ch) {
                 return;
             }
+            // 中間插入失敗時不能退回「接在尾端」再偷偷把游標移到結尾：
+            // 那會違反 I-1。保留游標與現有 units，只記錄這次 fallback。
+            // 尾端逐鍵輸入時游標可能在穩定字串結尾、後面還有未完成羅馬字，
+            // 這種情況仍算結尾，交回下面的羅馬字狀態機。
+            let at_tail = self.cursor_rune == Self::MIXED_CURSOR_END
+                || (self.pending_cursor.is_none() && self.cursor_runes() >= self.base_rune_count());
+            if !at_tail {
+                log::debug!(
+                    "ja_insert_at_cursor 失敗（cursor {} / {}），保留游標不接尾端：{ch:?}",
+                    self.cursor_runes(),
+                    self.rune_count()
+                );
+                return;
+            }
             let event = self.romaji.press(Key::char(ch, false));
             if event == crate::ja::input::RomajiEvent::Rejected {
                 self.leave_ja_run_for_mixed(ch, caps);
             } else {
                 // 留下原始按鍵，退回混打時用同一串按鍵重算切分。
                 self.ja_run_keys.push(ch);
-                // 新輸入一律接在組字尾端；游標要跟著到 pending 之後。
-                // 選字後游標可能還停在釘住的 unit（`わたし` 的 た），不移動
-                // 的話 Backspace 會刪到釘住的字，pending 的 `n` 沒被處理，
-                // 重建再把舊字接回來而疊字。
+                // 走到這裡代表游標在結尾（中間插入失敗已在上方 fallback
+                // 返回），逐鍵輸入仍把游標留在尾端；穩定字串後面的未完成
+                // 羅馬字也要一起涵蓋。
                 self.cursor_rune = Self::MIXED_CURSOR_END;
             }
             return;
@@ -662,7 +738,6 @@ impl Session {
 
     /// 一般英數／混打路徑的既有實作。
     fn press_char_ascii(&mut self, ch: char, caps: bool) {
-        self.cursor_rune = Self::MIXED_CURSOR_END;
         // 直接送來的漢字照字面留下，不當成英數按鍵推斷。
         if is_han(ch) {
             self.push_literal(&ch.to_string());

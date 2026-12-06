@@ -504,6 +504,40 @@ impl Session {
         true
     }
 
+    /// 在日文 lane 的游標插入字面；游標在結尾時回 `false`。
+    ///
+    /// 字面直接成為 `Literal` unit，右側既有的かな與漢字不重解；游標停在
+    /// 插入字面之後。
+    pub(super) fn insert_ja_literal_at_cursor(&mut self, text: &str) -> bool {
+        // 混打管線也可能直接顯示かな；游標停在かな旁邊時同樣用 unit 模型
+        // 插入，不能把整串按鍵重播回切分器。
+        let has_kana = self
+            .units
+            .iter()
+            .any(|unit| unit.meta == DisplayUnitMeta::Kana);
+        if text.is_empty() || (!self.in_ja_lane() && !has_kana) {
+            return false;
+        }
+        if self.cursor_runes() >= self.rune_count() {
+            return false;
+        }
+        self.sync_units();
+        let mut model = self.ja_model_from_display();
+        if model.units.is_empty() {
+            return false;
+        }
+        for ch in text.chars() {
+            insert_literal(&mut model, ch);
+        }
+        self.apply_ja_model(model);
+        if !self.in_ja_lane() {
+            // 模型接管後由 `ja_model_active()` 繼續持有畫面；lane 標記只
+            // 表示「這段顯示由日文 unit 模型維護」，不改變使用者模式。
+            self.ja_run = true;
+        }
+        true
+    }
+
     /// 刪掉游標所在的中間字面按鍵；尾巴的未完成前綴與其他 unit 不變。
     ///
     /// 只有使用者明確把游標移到中間、而且目標是 ASCII Literal unit 時接手；

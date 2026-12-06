@@ -1207,6 +1207,25 @@ impl Session {
         self.accepted_completion = None;
         self.suggestion = None;
         self.candidates.clear();
+        // 游標不在結尾時，字面要插在游標，不是固定接在整段最後。各 lane
+        // 用自己的 units 表示插入點；結尾仍走下面的字面尾巴路徑。
+        if self.cursor_runes() < self.rune_count() {
+            let inserted = if self.in_zh_lane() {
+                self.insert_zh_literal_at_cursor(text)
+            } else if self.in_ja_lane()
+                || self
+                    .units
+                    .iter()
+                    .any(|unit| unit.meta == DisplayUnitMeta::Kana)
+            {
+                self.insert_ja_literal_at_cursor(text)
+            } else {
+                self.insert_mixed_text_at_cursor(text, true)
+            };
+            if inserted {
+                return self.snapshot();
+            }
+        }
         // 前導開始後才收到的 literal：反引號已被引擎算進 raw，但使用者把
         // literal 插在兩者之間；把反引號留在一般組字，後續碼位才會接在
         // literal 之後，完成時也只替換真正的碼位。
@@ -1222,7 +1241,13 @@ impl Session {
             self.rebuild();
             self.prefix_mark_literal = true;
         }
+        let at_end = self.cursor_runes() >= self.rune_count();
         self.literal_tail.push_str(text);
+        if at_end {
+            // 字面尾巴接在最後；游標原本就在結尾時跟著到新的結尾，下一次
+            // 字面才不會被當成「插在尾巴前面」而切開。
+            self.cursor_rune = Self::MIXED_CURSOR_END;
+        }
         self.sync_units();
         self.snapshot()
     }
