@@ -69,6 +69,12 @@ pub struct Candidate {
     pub cost: i32,
     /// 候選來源。
     pub source: CandidateSource,
+    /// 選了這個候選之後要寫回 unit 的原始按鍵。
+    ///
+    /// 一般候選是 `None`：套用時沿用 target 已有的 keys。模糊音與かな
+    /// 分解這類「詞面讀音和輸入不同」的候選由建立者明確帶上 keys，套用端
+    /// 不得再從 `reading`／`surface` 反推。
+    pub keys: Option<String>,
     /// pack 的 POS id；來源沒有詞性時是 `None`（注音一律如此）。
     pub pos: Option<u32>,
     /// POS id 對應的名稱表，與其他候選共用。
@@ -88,9 +94,16 @@ impl Candidate {
             reading: reading.into(),
             cost,
             source,
+            keys: None,
             pos: None,
             pos_table: None,
         }
+    }
+
+    /// 明確指定套用後要寫回 unit 的按鍵。
+    pub fn with_keys(mut self, keys: impl Into<String>) -> Self {
+        self.keys = Some(keys.into());
+        self
     }
 
     /// 附上 POS id 與查名用的表。

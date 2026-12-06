@@ -2034,9 +2034,9 @@ impl Session {
     /// 注音候選的固定順序：目前值、原始輸入、其餘推薦排序。
     ///
     /// `current` 是組字區已經顯示的字，`raw` 是打出這個讀音的按鍵（選了
-    /// `ㄨㄛˇ` 這種注音字面時會由讀音還原成 `ji3`）。第一項永遠是使用者
-    /// 現在看到的字，第二項是原始輸入；英文被誤判成注音、或注音被誤判成
-    /// 其他語言時，直接按 `2` 就能選回原樣。第三項起才接詞典、學習與
+    /// `ㄨㄛˇ` 這種注音字面時，呼叫端從統一管線的 plan 帶來原始按鍵）。第一
+    /// 項永遠是使用者現在看到的字，第二項是原始輸入；英文被誤判成注音、或注音
+    /// 被誤判成其他語言時，直接按 `2` 就能選回原樣。第三項起才接詞典、學習與
     /// rerank 的推薦結果。
     pub(super) fn zh_choice_candidates(
         &self,
@@ -2045,7 +2045,7 @@ impl Session {
         current: &str,
         syllable_edit: Option<EditWindow>,
     ) -> (Vec<Candidate>, Vec<Option<CandidateAction>>) {
-        let raw = zh_raw_keys(reading, raw);
+        let raw = raw.to_string();
         let mut out: Vec<(Candidate, CandidateAction)> = Vec::new();
         if !current.is_empty() {
             let literal = current == reading || current == raw || current.is_ascii();
@@ -2108,11 +2108,14 @@ impl Session {
             {
                 continue;
             }
-            let insert_keys = zh_keys_from_reading(&candidate.reading);
+            let insert_keys = super::units::fuzzy_candidate_keys(&raw, &candidate.reading);
+            let surface = candidate.surface.clone();
+            let mut candidate = candidate;
+            candidate.keys = insert_keys.clone();
             out.push((
-                candidate.clone(),
+                candidate,
                 CandidateAction {
-                    insert: candidate.surface.clone(),
+                    insert: surface,
                     // 模糊音候選有詞典讀音時，套用要換成它自己的 ASCII
                     // 按鍵（`遭` → `yl4`），不能把字面塞進按鍵流讓 keys
                     // 變成非 ASCII。沒有讀音時才退回原本的字面凍結。
@@ -2381,6 +2384,11 @@ impl Session {
             return false;
         };
         let target = &target;
+        // 候選清單在重播前會被清掉；先把候選明確帶的 keys 留下來。
+        let candidate_keys = self
+            .candidates
+            .get(action.index)
+            .and_then(|candidate| candidate.keys.clone());
         // 注音的已完成音節：只換游標所在的那一個音節，範圍不跨詞。
         // 其餘 unit 用待套用快照固定，詞外的 surface／keys 不會被整句
         // 重播成 raw 或換語言（R19）。
@@ -2519,12 +2527,20 @@ impl Session {
         self.ascii.replay(&next, &self.lexicon);
         self.literal_spans.clear();
         if action.force_literal {
-            match reading.as_deref() {
-                Some(reading) => self
-                    .literal_spans
-                    .push(LiteralSpan::with_reading(start, insert_end, reading)),
-                None => self.literal_spans.push(LiteralSpan::new(start, insert_end)),
-            }
+            // 顯示被換成非 ASCII（注音字面、かな）時，按鍵流裡只剩 surface；
+            // 候選自己的 keys 要留在字面段，重建才不會從 reading 反推。
+            let span_keys = candidate_keys
+                .clone()
+                .or_else(|| Some(target.raw.clone()).filter(|keys| !keys.is_empty()));
+            let span = match reading.as_deref() {
+                Some(reading) => LiteralSpan::with_reading(start, insert_end, reading),
+                None => LiteralSpan::new(start, insert_end),
+            };
+            let span = match span_keys {
+                Some(keys) => span.with_keys(keys),
+                None => span,
+            };
+            self.literal_spans.push(span);
         }
         self.rebuild();
         // 模糊音候選用候選字自己的讀音按鍵重播；解碼器可能挑到同音的另
@@ -2895,8 +2911,8 @@ impl Session {
         // 待定按鍵還沒清空，但統一管線已經把尾巴判成完成的注音音節
         // （`savul3` 是 `sa`＋`vul3`）。候選要列那個音節的詞，不能只列
         // 原始按鍵；`cands=1` 的字面候選會讓使用者永遠選不到「小」。
-        if let Some(reading) =
-            split.and_then(|(plans, text)| Self::planned_trailing_zh_reading(plans, text))
+        if let Some((reading, _)) =
+            split.and_then(|(plans, text)| Self::planned_trailing_zh(plans, text))
         {
             if self.mixed_rune().min(self.segments.len()) == self.segments.len() {
                 let current = self.decode_reading(&reading);
@@ -3002,24 +3018,36 @@ impl Session {
         // 片段。這條路不依賴 `AsciiInput` 的 pending 狀態，`ej/ ` 這種
         // 空白當一聲、或前段是 ja 的混合 run 才不會只剩字面候選。
         if self.mixed_rune().min(self.segments.len()) == self.segments.len() {
-            if let Some(reading) =
-                split.and_then(|(plans, text)| Self::planned_trailing_zh_reading(plans, text))
+            if let Some((reading, raw)) =
+                split.and_then(|(plans, text)| Self::planned_trailing_zh(plans, text))
             {
-                self.fill_zh_candidates(reading);
+                self.fill_zh_candidates(reading, raw);
                 return;
             }
         }
-        let Some((_, _, syllable)) = self.mixed_zh_syllable() else {
+        let raw = self
+            .mixed_target_at_cursor()
+            .map(|target| target.raw)
+            .unwrap_or_default();
+        if let Some((_, _, syllable)) = self.mixed_zh_syllable() {
+            self.fill_zh_candidates(syllable.as_str().to_string(), raw);
             return;
-        };
-        self.fill_zh_candidates(syllable.as_str().to_string());
+        }
+        // 按鍵流已經被換成顯示字（注音字面）時，重播 `ascii.typed()` 不再
+        // 是合法按鍵；改用目前 unit 的 provenance 找回 target。
+        self.sync_units();
+        if let Some(target) = self.mixed_target_at_cursor() {
+            if let Some(reading) = target.reading {
+                self.fill_zh_candidates(reading, target.raw);
+            }
+        }
     }
 
     /// 最後一個輸出片段是完成的注音時，回傳尾巴那個音節的讀音。
     ///
     /// 只認結尾是聲調鍵或空白（一聲）的注音片段；打在音節中間的前綴仍走
     /// 原本的英文／注音前綴候選邏輯。
-    fn planned_trailing_zh_reading(plans: &[crate::mixed::Plan], text: &str) -> Option<String> {
+    fn planned_trailing_zh(plans: &[crate::mixed::Plan], text: &str) -> Option<(String, String)> {
         let plan = plans.last()?;
         if plan.mode != Lang::Zh {
             return None;
@@ -3033,20 +3061,22 @@ impl Session {
         if !completed {
             return None;
         }
-        plan.zh
+        let reading = plan
+            .zh
             .as_deref()?
             .split_whitespace()
-            .next_back()
-            .map(str::to_string)
+            .next_back()?
+            .to_string();
+        let raw = text.get(plan.start..plan.end)?.to_string();
+        Some((reading, raw))
     }
 
     /// 用一個注音讀音重建候選：目前值、原始按鍵，再來才是詞典推薦。
-    fn fill_zh_candidates(&mut self, reading: String) {
-        // 顯示值取同一段讀音的最佳解；原始按鍵由讀音反查，兩者都交給
-        // 共用的 `zh_choice_candidates()`，和其他注音候選走同一份順序。
+    fn fill_zh_candidates(&mut self, reading: String, raw: String) {
+        // 顯示值取同一段讀音的最佳解；原始按鍵由呼叫端從實際按鍵流帶來，
+        // 不再從讀音反查。兩者都交給共用的 `zh_choice_candidates()`。
         let current = self.decode_reading(&reading);
-        let (mut candidates, choices) =
-            self.zh_choice_candidates(&reading, &reading, &current, None);
+        let (mut candidates, choices) = self.zh_choice_candidates(&reading, &raw, &current, None);
         trim_candidate_tail(&mut candidates);
         candidates.truncate(super::DEFAULT_MAX_CANDIDATES);
         self.candidates = candidates;
@@ -3232,7 +3262,7 @@ impl Session {
         let mut text = String::new();
         let mut segments = Vec::new();
         let mut pieces = Vec::new();
-        for item in rendered {
+        for (plan, item) in plans.iter().zip(rendered) {
             if item.surface.is_empty() {
                 continue;
             }
@@ -3242,13 +3272,31 @@ impl Session {
             segments.push(Segment::new(start, end, item.mode, Script::Latin));
             let rune_start = crate::output::rune_len(&text[..start]);
             let rune_end = crate::output::rune_len(&text[..end]);
-            pieces.push(CompSegment::from_lang(
-                rune_start..rune_end,
-                item.reading,
-                item.units,
-                item.mode,
-                Owner::Auto,
-            ));
+            let mut keys = text_input
+                .get(plan.start..plan.end)
+                .unwrap_or_default()
+                .to_string();
+            if !keys.is_ascii() {
+                if let Some(span) = self
+                    .literal_spans
+                    .iter()
+                    .find(|span| span.start < plan.end && plan.start < span.end)
+                {
+                    if let Some(keys_override) = &span.keys {
+                        keys = keys_override.clone();
+                    }
+                }
+            }
+            pieces.push(
+                CompSegment::from_lang(
+                    rune_start..rune_end,
+                    item.reading,
+                    item.units,
+                    item.mode,
+                    Owner::Auto,
+                )
+                .with_keys(keys),
+            );
         }
         let cursor = crate::output::rune_len(&text);
         self.composition
@@ -3419,25 +3467,30 @@ fn push_decomposition(
     raw_toneless: &str,
     tone_key: Option<char>,
 ) {
-    let push =
-        |out: &mut Vec<(Candidate, CandidateAction)>, surface: String, choice: CandidateAction| {
-            if surface.is_empty() {
-                return;
-            }
-            if out
-                .iter()
-                .any(|(candidate, _)| candidate.surface == surface)
-            {
-                return;
-            }
-            out.push((
-                Candidate::new(surface, reading.to_string(), 0, CandidateSource::Literal),
-                choice,
-            ));
-        };
+    let push = |out: &mut Vec<(Candidate, CandidateAction)>,
+                surface: String,
+                keys: Option<String>,
+                choice: CandidateAction| {
+        if surface.is_empty() {
+            return;
+        }
+        if out
+            .iter()
+            .any(|(candidate, _)| candidate.surface == surface)
+        {
+            return;
+        }
+        let mut candidate =
+            Candidate::new(surface, reading.to_string(), 0, CandidateSource::Literal);
+        if let Some(keys) = keys {
+            candidate.keys = Some(keys);
+        }
+        out.push((candidate, choice));
+    };
     push(
         out,
         reading.to_string(),
+        Some(raw.to_string()),
         CandidateAction {
             insert: reading.to_string(),
             leftover: String::new(),
@@ -3452,6 +3505,7 @@ fn push_decomposition(
         push(
             out,
             raw.to_string(),
+            Some(raw.to_string()),
             CandidateAction {
                 insert: raw.to_string(),
                 leftover: String::new(),
@@ -3466,6 +3520,7 @@ fn push_decomposition(
         push(
             out,
             raw_toneless.to_string(),
+            Some(raw_toneless.to_string()),
             CandidateAction {
                 insert: raw_toneless.to_string(),
                 leftover: tone_key.map(|key| key.to_string()).unwrap_or_default(),
@@ -3489,6 +3544,7 @@ fn push_decomposition(
                 push(
                     out,
                     surface.clone(),
+                    Some(raw.to_string()),
                     CandidateAction {
                         insert: surface,
                         leftover: String::new(),
@@ -3502,47 +3558,6 @@ fn push_decomposition(
                 );
             }
         }
-    }
-}
-
-/// 把注音讀音還原成原始按鍵。
-///
-/// 讀音必須全是注音符號；模糊音候選要換成自己的 ASCII 按鍵。
-fn zh_keys_from_reading(reading: &str) -> Option<String> {
-    if reading.is_empty()
-        || !reading
-            .chars()
-            .filter(|ch| !ch.is_whitespace())
-            .all(|ch| class_of(ch) != Class::None)
-    {
-        return None;
-    }
-    let mut keys = String::new();
-    for syllable in parse_reading(reading) {
-        keys.push_str(&Keyboard::standard().keys(&syllable).ok()?);
-    }
-    (!keys.is_empty() && keys.is_ascii()).then_some(keys)
-}
-
-/// 把注音字面還原成原始按鍵。
-///
-/// 已經是按鍵或英數字面時原樣保留；注音字面（`ㄨㄛˇ`）或かな則由讀音
-/// 反查按鍵。多音節讀音會串成整段按鍵。
-fn zh_raw_keys(reading: &str, raw: &str) -> String {
-    if raw.is_empty() || raw.is_ascii() {
-        return raw.to_string();
-    }
-    let mut keys = String::new();
-    for syllable in parse_reading(reading) {
-        match Keyboard::standard().keys(&syllable) {
-            Ok(syllable_keys) => keys.push_str(&syllable_keys),
-            Err(_) => return raw.to_string(),
-        }
-    }
-    if keys.is_empty() {
-        raw.to_string()
-    } else {
-        keys
     }
 }
 
@@ -5130,10 +5145,9 @@ mod tests {
     #[test]
     fn test_down_inside_raw_zhuyin_targets_right_symbol() {
         // 沒有詞典時純注音字面不會被轉成漢字，才能測每個符號的目標。
+        // 用實際按鍵走引擎路徑，不用 surface 直接塞 ascii。
         let mut s = Session::new(SessionConfig::new(Mode::Mixed));
-        let lexicon = s.lexicon.clone();
-        s.ascii.replay("ㄨㄛˇ", &lexicon);
-        s.rebuild();
+        mixed_type(&mut s, "ji3");
         assert_eq!(s.preedit(), "ㄨㄛˇ");
 
         // ㄨ|ㄛˇ：目標是 ㄛ，候選往右涵蓋 ˇ。

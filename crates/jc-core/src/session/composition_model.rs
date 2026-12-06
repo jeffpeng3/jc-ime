@@ -358,7 +358,9 @@ impl Unit {
                 DisplayUnitMeta::Kana => UnitMeta::Kana,
                 DisplayUnitMeta::Han => UnitMeta::Han,
                 DisplayUnitMeta::Zh | DisplayUnitMeta::Zhuyin => UnitMeta::Zh,
-                DisplayUnitMeta::Literal | DisplayUnitMeta::Unknown => UnitMeta::Literal,
+                DisplayUnitMeta::Literal | DisplayUnitMeta::Unknown | DisplayUnitMeta::Rebuilt => {
+                    UnitMeta::Literal
+                }
             },
         }
     }

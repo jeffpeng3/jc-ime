@@ -93,13 +93,16 @@ impl Session {
             }
             let from = seg.start.min(readings.len());
             let to = seg.end.min(readings.len()).max(from);
-            segments.push(CompSegment::new(
-                start..end,
-                readings[from..to].join(" "),
-                to - from,
-                Lang::Zh,
-                Owner::Auto,
-            ));
+            segments.push(
+                CompSegment::new(
+                    start..end,
+                    readings[from..to].join(" "),
+                    to - from,
+                    Lang::Zh,
+                    Owner::Auto,
+                )
+                .with_keys(self.zh_keys_for_range(from, to)),
+            );
         }
         if !self.literal.is_empty() {
             segments.push(CompSegment::literal(
@@ -193,9 +196,11 @@ impl Session {
     pub(super) fn sync_composition_ja(&mut self) {
         let base = self.base.clone();
         let units = self.romaji.units().to_vec();
+        let raw_units = self.romaji.raw_units().to_vec();
         let reading: String = units.iter().map(Unit::as_str).collect();
         let mut segments: Vec<CompSegment> = Vec::new();
         let mut at = 0usize;
+        let mut covered = 0usize;
         if let Some(draft) = self.live.as_ref().and_then(|live| live.draft()) {
             // draft 只是快取：字面必須是這次 base 的前綴才能拿來切片段。
             // 選字後 draft 還是舊的 `私`，硬套會把 `わたし` 切成 `私たし`。
@@ -210,37 +215,56 @@ impl Session {
                 at = at.saturating_add(clause.surface.len()).min(base.len());
                 let end = crate::output::rune_len(&base[..at]);
                 let units = clause.reading.chars().count();
-                segments.push(CompSegment::new(
-                    start..end,
-                    clause.reading.clone(),
-                    units,
-                    Lang::Ja,
-                    Owner::Auto,
-                ));
+                let keys = raw_units
+                    .get(covered..covered.saturating_add(units))
+                    .map(|parts| parts.concat())
+                    .unwrap_or_default();
+                covered = covered.saturating_add(units);
+                segments.push(
+                    CompSegment::new(
+                        start..end,
+                        clause.reading.clone(),
+                        units,
+                        Lang::Ja,
+                        Owner::Auto,
+                    )
+                    .with_keys(keys),
+                );
             }
         }
         let mut text = base;
-        let covered: usize = segments.iter().map(|segment| segment.units).sum();
+        let covered_units: usize = segments.iter().map(|segment| segment.units).sum();
         if !text.is_empty() && segments.is_empty() {
             let chars = crate::output::rune_len(&text);
-            segments.push(CompSegment::new(
-                0..chars,
-                reading.clone(),
-                reading.chars().count(),
-                Lang::Ja,
-                Owner::Auto,
-            ));
-        } else if covered < units.len() {
-            let tail: String = units[covered..].iter().map(Unit::as_str).collect();
+            segments.push(
+                CompSegment::new(
+                    0..chars,
+                    reading.clone(),
+                    reading.chars().count(),
+                    Lang::Ja,
+                    Owner::Auto,
+                )
+                .with_keys(raw_units.concat()),
+            );
+        } else if covered_units < units.len() {
+            let tail: String = units[covered_units..].iter().map(Unit::as_str).collect();
             let start = crate::output::rune_len(&text);
             text.push_str(&tail);
-            segments.push(CompSegment::new(
-                start..start + crate::output::rune_len(&tail),
-                reading.chars().skip(covered).collect::<String>(),
-                units.len() - covered,
-                Lang::Ja,
-                Owner::Auto,
-            ));
+            segments.push(
+                CompSegment::new(
+                    start..start + crate::output::rune_len(&tail),
+                    reading.chars().skip(covered_units).collect::<String>(),
+                    units.len() - covered_units,
+                    Lang::Ja,
+                    Owner::Auto,
+                )
+                .with_keys(
+                    raw_units
+                        .get(covered_units..)
+                        .map(|parts| parts.concat())
+                        .unwrap_or_default(),
+                ),
+            );
         }
         if !self.pending.is_empty() {
             let start = crate::output::rune_len(&text);
@@ -289,9 +313,11 @@ impl Session {
             return;
         }
         let base = self.base.clone();
+        let typed = self.ascii.typed().to_string();
+        let typed_spans = self.mixed_typed_spans();
         let mut pieces = Vec::new();
         let mut at = 0usize;
-        for piece in self.ascii.pieces() {
+        for (index, piece) in self.ascii.pieces().iter().enumerate() {
             let (text, lang, reading, units) = match piece {
                 super::mixed::AsciiPiece::Zh(syllable) => {
                     let surface = self.decode_syllable(syllable);
@@ -301,16 +327,31 @@ impl Session {
                     (text.clone(), Lang::Mixed, String::new(), 0usize)
                 }
             };
+            let mut keys = typed_spans
+                .get(index)
+                .and_then(|&(start, end)| typed.get(start..end))
+                .unwrap_or_default()
+                .to_string();
+            if !keys.is_ascii() {
+                if let Some(&(start, end)) = typed_spans.get(index) {
+                    if let Some(span) = self
+                        .literal_spans
+                        .iter()
+                        .find(|span| span.start < end && start < span.end)
+                    {
+                        if let Some(keys_override) = &span.keys {
+                            keys = keys_override.clone();
+                        }
+                    }
+                }
+            }
             let start = crate::output::rune_len(&base[..at.min(base.len())]);
             at = at.saturating_add(text.len()).min(base.len());
             let end = crate::output::rune_len(&base[..at]);
-            pieces.push(CompSegment::from_lang(
-                start..end,
-                reading,
-                units,
-                lang,
-                Owner::Auto,
-            ));
+            pieces.push(
+                CompSegment::from_lang(start..end, reading, units, lang, Owner::Auto)
+                    .with_keys(keys),
+            );
         }
         let mut text = base;
         if !self.ascii.pending().is_empty() {

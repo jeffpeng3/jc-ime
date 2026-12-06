@@ -118,6 +118,149 @@ fn plain_kana_are_not_merged() {
     );
 }
 
+/// 模糊音候選要明確帶 keys；選完後 unit 用候選的 keys，不是從讀音反推。
+#[test]
+fn fuzzy_candidate_carries_its_own_keys() {
+    let mut lex = InMemoryLexicon::new();
+    lex.push(LexEntry::new("宗", "ㄗㄨㄥ", 0, 0));
+    lex.push(LexEntry::new("中", "ㄓㄨㄥ", 1, 0));
+    let mut config = SessionConfig::new(Mode::Mixed);
+    config.zh_lexicon = Some(Arc::new(lex));
+    config.fuzzy_pairs = vec![('ㄗ', 'ㄓ')];
+    let mut s = Session::new(config);
+
+    // 實際按鍵順序不是正規的 `yj/ `；選模糊音候選後要換成候選自己的
+    // 按鍵（ㄓㄨㄥ 的正規鍵序），而不是留著原本的讀音或從 surface 反推。
+    type_keys(&mut s, "jy/ ");
+    assert_eq!(units(&s), [("宗".to_string(), "jy/ ".to_string())]);
+
+    s.press(key(KeyCode::Down));
+    let index = s
+        .candidates()
+        .iter()
+        .position(|candidate| candidate.surface == "中")
+        .expect("模糊音候選 中");
+    let candidate_keys = s.candidates()[index]
+        .keys
+        .clone()
+        .expect("模糊音候選要明確帶 keys");
+    assert_eq!(candidate_keys, "5j/ ", "候選 keys 是候選讀音的正規鍵序");
+
+    s.choose_candidate(index).expect("套用模糊音候選");
+    assert_eq!(
+        units(&s),
+        [("中".to_string(), candidate_keys)],
+        "選完後 unit.keys 必須是候選指定的 keys"
+    );
+
+    let snap = s.press(key(KeyCode::Backspace));
+    assert_eq!(snap.preedit, "", "Backspace 刪掉候選字，不是反推的鍵");
+    assert!(s.units().is_empty());
+}
+
+/// restore 只有 preedit、沒有原始按鍵流：unit 要標 Rebuilt，不留假 keys。
+#[test]
+fn restore_marks_units_rebuilt_without_raw_keys() {
+    let mut s = zh_session();
+    s.restore("ㄨㄛˇ", "zh");
+    assert_eq!(s.preedit(), "ㄨㄛˇ");
+    assert!(
+        s.units()
+            .iter()
+            .all(|unit| unit.meta == jc_core::session::DisplayUnitMeta::Rebuilt),
+        "restore 的 unit 必須標 Rebuilt：{:?}",
+        s.units()
+            .iter()
+            .map(|unit| (unit.surface.clone(), unit.keys.clone(), unit.meta))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        s.units().iter().all(|unit| unit.keys.is_empty()),
+        "restore 沒有原始按鍵，不得留下假 keys"
+    );
+
+    // 候選不得由 surface／reading 反推 keys 產生（ㄨㄛˇ 不應冒出 我／窩）。
+    let snap = s.press(key(KeyCode::Down));
+    assert!(
+        snap.candidates
+            .iter()
+            .all(|candidate| candidate.surface != "我" && candidate.surface != "窩"),
+        "restore 的候選不得從反推 keys 產生：{:?}",
+        snap.candidates
+            .iter()
+            .map(|candidate| candidate.surface.as_str())
+            .collect::<Vec<_>>()
+    );
+}
+/// restore 的前綴沒有 keys；之後才打的字元仍保有自己的 keys。
+#[test]
+fn restore_prefix_stays_rebuilt_after_new_input() {
+    let mut s = Session::new(SessionConfig::new(Mode::Mixed));
+    s.restore("hello", "en");
+    s.press(Key::char('k', false));
+    assert_eq!(
+        units(&s),
+        [
+            ("h".to_string(), String::new()),
+            ("e".to_string(), String::new()),
+            ("l".to_string(), String::new()),
+            ("l".to_string(), String::new()),
+            ("o".to_string(), String::new()),
+            ("k".to_string(), "k".to_string()),
+        ],
+        "restore 前綴不得有假 keys，新按鍵要保留自己的 key"
+    );
+    assert!(
+        s.units()[..5]
+            .iter()
+            .all(|unit| unit.meta == jc_core::session::DisplayUnitMeta::Rebuilt),
+        "restore 前綴要維持 Rebuilt"
+    );
+
+    let mut z = zh_session();
+    z.restore("ㄨㄛˇ", "zh");
+    z.press(Key::char('j', false));
+    let list = z.units();
+    assert_eq!(list[0].keys, "", "restore 的符號沒有 keys");
+    assert_eq!(
+        list[0].meta,
+        jc_core::session::DisplayUnitMeta::Rebuilt,
+        "restore 的符號要維持 Rebuilt"
+    );
+    let last = list.last().expect("新打的注音符號");
+    assert_eq!(last.keys, "j", "新打的符號用自己的按鍵");
+    assert_ne!(last.meta, jc_core::session::DisplayUnitMeta::Rebuilt);
+}
+
+/// 日文 lane 的 restore 也不能把 preedit 當成已打的かな重插一次。
+#[test]
+fn restore_ja_prefix_stays_rebuilt_and_is_not_reinserted() {
+    let mut s = Session::new(SessionConfig::new(Mode::Mixed));
+    s.restore("にほん", "ja");
+    assert!(
+        s.units().iter().all(
+            |unit| unit.meta == jc_core::session::DisplayUnitMeta::Rebuilt && unit.keys.is_empty()
+        ),
+        "日文 restore 的 unit 也要標 Rebuilt：{:?}",
+        s.units()
+            .iter()
+            .map(|unit| (unit.surface.clone(), unit.keys.clone(), unit.meta))
+            .collect::<Vec<_>>()
+    );
+    s.press(Key::char('a', false));
+    assert_eq!(s.preedit(), "にほんあ", "restore 的 preedit 只能出現一次");
+    let list = s.units();
+    assert_eq!(
+        list[..3]
+            .iter()
+            .map(|unit| unit.keys.as_str())
+            .collect::<Vec<_>>(),
+        ["", "", ""],
+        "restore 前綴沒有 keys"
+    );
+    assert_eq!(list.last().expect("新かな").keys, "a");
+}
+
 /// 注音 pending 的每個符號有自己的 unit 與 keys；Backspace 只刪最右邊。
 #[test]
 fn pending_zhuyin_symbols_are_units() {
