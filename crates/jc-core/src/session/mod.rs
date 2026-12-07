@@ -594,6 +594,13 @@ pub struct Session {
     pub(super) highlighted: usize,
     /// 候選視窗是否由 Tab／方向鍵開啟；數字鍵只在開啟時選字。
     pub(super) candidate_window: bool,
+    /// 這份候選清單每一項涵蓋的 unit range（`start..end`）；`None` 表示清單
+    /// 是整段或由其他 lane 產生，套用時再由讀音判定。內層 `None` 表示該候選
+    /// 涵蓋整段組字。
+    ///
+    /// 候選清單、`CandidateAction.unit_span` 與選字套用都讀這一份，範圍只由
+    /// core 算一次（I-7、§8）。
+    pub(super) candidate_spans: Option<Vec<Option<(usize, usize)>>>,
     /// 目前日文候選清單是否是整段組字的候選。
     ///
     /// Tab 也可能用自動產生的目前轉換打開候選窗；那種清單不是片段候選，
@@ -844,6 +851,7 @@ impl Session {
             candidates: Vec::new(),
             highlighted: 0,
             candidate_window: false,
+            candidate_spans: None,
             navigating: false,
             segments: Vec::new(),
             composition: Composition::new(),
