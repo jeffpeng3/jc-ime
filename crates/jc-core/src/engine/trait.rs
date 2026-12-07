@@ -3,13 +3,20 @@
 //! 引擎只回資料：`interest()` 判斷這一鍵屬不屬於自己，`feed()` 產生
 //! [`Hypothesis`]，`candidates()` 提供候選。畫面、組字與提交仍由
 //! [`crate::session::Session`] 執行。
+//!
+//! Phase 3a 依 `docs/core-invariants.md` §4 補齊介面：`units()`、
+//! `cursor_unit()`、`boundary()`、`snapshot()`、`candidates()`、`apply()`、
+//! `delete()`、`on_idle()`。目前都是骨架（預設實作或空回傳），Phase 4 的
+//! 引擎實作才會接上 production；這一包不改任何既有行為。
+
+use std::time::Instant;
 
 use crate::candidate::Candidate;
 use crate::key::Key;
-use crate::session::CandidateAction;
 
 use super::{
-    CommitUnit, Hypothesis, InputContext, Interest, LanguageId, Released, Span, StyleHint,
+    ApplyAction, ApplyOutcome, CommitUnit, Cursor, DeleteOutcome, Dir, Hypothesis, IdleOutcome,
+    InputContext, Interest, LanguageId, LanguageSnapshot, Released, StyleHint, Unit, UnitRange,
 };
 
 /// 引擎種類。
@@ -24,7 +31,8 @@ pub enum EngineKind {
 /// 一個語言引擎。
 ///
 /// P1 註冊的三個 adapter 都是 owned：不借用 `&mut Session`，因此可以放進
-/// `Box<dyn LanguageEngine + 'static>`。
+/// `Box<dyn LanguageEngine + 'static>`。§4 的新方法（`units()` 到 `on_idle()`）
+/// 在 Phase 3a 只補介面與預設實作；production 仍走 `Session` 的既有路徑。
 pub trait LanguageEngine: Send {
     /// 穩定 id；同一 registry 不可重複。
     fn id(&self) -> LanguageId;
@@ -49,13 +57,78 @@ pub trait LanguageEngine: Send {
     #[allow(dead_code)] // P1 的 router 只選 lane；P2 才呼叫 feed()。
     fn feed(&mut self, key: &Key, ctx: &InputContext<'_>) -> Option<Hypothesis>;
 
-    /// `span` 這段的其他候選；順序即建議順序。
-    #[allow(dead_code)] // P1 候選仍由 CandidateSet 產生；P2 才接。
-    fn candidates(&self, span: Span) -> Vec<Candidate>;
+    /// 目前的 unit 串（§3）。
+    ///
+    /// 預設空：Phase 3a 的 adapter 還沒有 [`Unit`] 狀態，Phase 4 才產生。
+    #[allow(dead_code)] // Phase 3a 骨架；Phase 4 的引擎實作才會覆寫。
+    fn units(&self) -> &[Unit] {
+        &[]
+    }
 
-    /// 套用被選中的動作；只更新引擎狀態，不改畫面、不提交。
-    #[allow(dead_code)] // P1 的 apply() 還是 no-op；P2 才接。
-    fn apply(&mut self, action: &CandidateAction);
+    /// `at` 這個游標落在哪個 unit（§3）；不在任何 unit 就回 `None`。
+    #[allow(dead_code)] // Phase 3a 骨架；Phase 4 的游標流程才會呼叫。
+    fn cursor_unit(&self, _at: Cursor) -> Option<usize> {
+        None
+    }
+
+    /// 純函式：給 `at` 與方向，回下一個插入點提議（§4）。
+    ///
+    /// 不得真的移動游標；core 會 clamp 到合法 char boundary（I-1）。
+    /// 預設原樣回傳：不可拆的 unit 只能停在邊界。
+    #[allow(dead_code)] // Phase 3a 骨架；Phase 4 的方向鍵流程才會呼叫。
+    fn boundary(&self, at: Cursor, _dir: Dir) -> Cursor {
+        at
+    }
+
+    /// owned、便宜的狀態快照（§4）。
+    ///
+    /// 平行 job 只能用這份快照，不得借用 `&mut Session`。預設空快照。
+    #[allow(dead_code)] // Phase 3a 骨架；Phase 4c 的平行 feed 才會呼叫。
+    fn snapshot(&self) -> LanguageSnapshot {
+        LanguageSnapshot::default()
+    }
+
+    /// 對 core 給的 `range` 產生候選，順序即建議順序（§4、I-7）。
+    ///
+    /// 可快取但不可改 [`Unit`]；不得放大 `range`。預設空：Phase 3a 的
+    /// 候選仍由 `Session` 的 `CandidateSet` 產生。
+    #[allow(dead_code)] // Phase 3a 骨架；Phase 4 的開窗流程才會呼叫。
+    fn candidates(&mut self, _range: UnitRange, _ctx: &InputContext<'_>) -> Vec<Candidate> {
+        Vec::new()
+    }
+
+    /// 套用 `Select`，回要換掉的 `range` 與新 units（§4、§7.3）。
+    ///
+    /// 語言只回 [`ApplyOutcome`]，不直接改 session 的 units、自己 commit、
+    /// 自己記學習。預設空結果：無所替換。
+    #[allow(dead_code)] // Phase 3a 骨架；Phase 4 的選字流程才會呼叫。
+    fn apply(&mut self, _action: ApplyAction) -> ApplyOutcome {
+        ApplyOutcome {
+            replace: UnitRange::default(),
+            units: Vec::new(),
+        }
+    }
+
+    /// 對 `at` 往 `dir` 刪最小可刪單位（§4）。
+    ///
+    /// 回要替換的 `range`、剩餘 units 與新游標提議；不得刪整段、不得把
+    /// 游標移到尾端、不得從 `surface` 反推 keys。預設無所替換、游標不動。
+    #[allow(dead_code)] // Phase 3a 骨架；Phase 4 的刪除流程才會呼叫。
+    fn delete(&mut self, at: Cursor, _dir: Dir) -> DeleteOutcome {
+        DeleteOutcome {
+            replace: UnitRange::default(),
+            units: Vec::new(),
+            cursor: at,
+        }
+    }
+
+    /// 時間到才動作；只回可覆寫 [`Unit`] 的新版本，沒有就 `None`（§4、§7.5）。
+    ///
+    /// 不得 commit、移動游標、碰 `User` unit。
+    #[allow(dead_code)] // Phase 3a 骨架；Phase 4b 的 live 流程才會呼叫。
+    fn on_idle(&mut self, _now: Instant) -> Option<IdleOutcome> {
+        None
+    }
 
     /// Enter／空白一次送出的單位。
     #[allow(dead_code)] // P1 只保留介面；P2 的 commit 流程會用。

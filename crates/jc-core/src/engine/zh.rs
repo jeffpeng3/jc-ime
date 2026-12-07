@@ -4,9 +4,7 @@
 //! `Session`，由既有 `press_zh_char()`／`rebuild_zh()` 執行。`feed()` 目前是
 //! shadow：不驅動畫面，P2 才接上真正的假設產生。
 
-use crate::candidate::Candidate;
 use crate::key::{Key, KeyCode};
-use crate::session::CandidateAction;
 use crate::zh::keyboard::Keyboard;
 use crate::zh::syllable::{class_of, Class};
 
@@ -141,12 +139,8 @@ impl LanguageEngine for ZhEngine {
         })
     }
 
-    fn candidates(&self, _span: Span) -> Vec<Candidate> {
-        // P1 候選仍由 `Session::rebuild_zh()` 與 `CandidateSet` 產生。
-        Vec::new()
-    }
-
-    fn apply(&mut self, _action: &CandidateAction) {}
+    // `candidates()`／`apply()` 用 trait 的 Phase 3a 骨架預設：候選仍由
+    // `Session::rebuild_zh()` 與 `CandidateSet` 產生，選字尚未接引擎。
 
     fn commit_unit(&self) -> CommitUnit {
         CommitUnit::Syllable

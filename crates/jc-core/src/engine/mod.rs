@@ -1,9 +1,8 @@
-//! 語言引擎介面（P1）。
+//! 語言引擎介面（P1 骨架 + Phase 3a 補完）。
 //!
-//! 這一輪 module 仍是 `pub(crate)`：`CandidateAction` 是 `pub(crate)`，trait
-//! 的 `apply()` 還不對外公開；P2 把引擎狀態與候選動作接上後再公開。
+//! 這一輪 module 仍是 `pub(crate)`：P2 把引擎狀態與候選動作接上後再公開。
 //!
-//! 這一輪只建立骨架與快速路徑：
+//! P1 建立的骨架與快速路徑：
 //! - [`LanguageEngine`] 與 [`LanguageId`]／[`Interest`]／[`InputContext`]／
 //!   [`Hypothesis`] 等設計型別。
 //! - 注音 [`ZhEngine`]、日文 [`JaEngine`]、英數 [`AsciiEngine`] 三個 owned
@@ -11,9 +10,20 @@
 //! - [`Router`] 的 P1 快速路徑：唯一 `Claim` 或唯一參與者直接跑該 lane；
 //!   多個參與者退回 `Session` 既有路徑。
 //!
-//! 這一輪不改畫面、候選、提交或轉換：`Session::press_char()` 只多問一次
+//! Phase 3a 依 `docs/core-invariants.md` §3／§4／§7.1 補完：
+//! - [`Unit`]／[`Cursor`]／[`UnitRange`]／[`LangScript`]／[`Provenance`]
+//!   目標型別，與 [`Dir`]／[`ApplyAction`]／[`ApplyOutcome`]／
+//!   [`DeleteOutcome`]／[`IdleOutcome`]／[`LanguageSnapshot`] 介面型別。
+//! - [`LanguageEngine`] 補 `units()`／`cursor_unit()`／`boundary()`／
+//!   `snapshot()`／`candidates()`／`apply()`／`delete()`／`on_idle()`；
+//!   全部是骨架（預設實作），不改任何既有行為。
+//! - [`Router`] 補 `interest()`／`hypothesize()`：單執行緒序列，用
+//!   [`StateToken`] 的 `epoch` 過濾過期結果；平行留到 Phase 4c。
+//!
+//! 這一包不改畫面、候選、提交或轉換：`Session::press_char()` 只多問一次
 //! router，真正的 lane 實作仍是原本的 `press_zh_char()`／`press_char()`。
 
+mod actions;
 mod ascii;
 mod context;
 mod hypothesis;
@@ -23,9 +33,13 @@ mod prefix;
 mod registry;
 mod router;
 mod span;
+#[cfg(test)]
+mod stub;
 mod r#trait;
+mod units;
 mod zh;
 
+pub use actions::{ApplyAction, ApplyOutcome, DeleteOutcome, Dir, IdleOutcome, LanguageSnapshot};
 pub use ascii::AsciiEngine;
 pub use context::{InputContext, LaneView};
 #[allow(unused_imports)] // P1 先保留完整介面；release() 在 P2 才接上。
@@ -39,6 +53,10 @@ pub use r#trait::{EngineKind, LanguageEngine};
 pub use registry::EngineRegistry;
 pub use router::{Route, Router};
 pub use span::{Span, StateToken};
+#[cfg(test)]
+pub(crate) use stub::StubEngine;
+#[allow(unused_imports)] // LangScript／Provenance 在 Phase 4 才有人引用。
+pub use units::{Cursor, LangScript, Provenance, Unit, UnitRange};
 pub(crate) use zh::starts_key;
 pub use zh::ZhEngine;
 
@@ -376,11 +394,7 @@ mod tests {
             None
         }
 
-        fn candidates(&self, _span: Span) -> Vec<crate::candidate::Candidate> {
-            Vec::new()
-        }
-
-        fn apply(&mut self, _action: &crate::session::CandidateAction) {}
+        // `candidates()`／`apply()` 用 trait 的 Phase 3a 骨架預設。
 
         fn commit_unit(&self) -> CommitUnit {
             CommitUnit::Run
