@@ -117,6 +117,15 @@ pub(super) const TONELESS_COMBINATIONS: usize = 256;
 /// 模糊音最多展開幾種讀音組合。
 pub(super) const FUZZY_COMBINATIONS: usize = 16;
 
+/// 讀音容錯（模糊音／變調／輕聲）合計最多展開的變體數。
+pub(super) const NEAR_COMBINATIONS: usize = FUZZY_COMBINATIONS;
+
+/// 三聲變調回推的扣分，單位是 log10，對照 BopoMola `tone3::DELTA_TONE3`。
+pub(super) const TONE3_DELTA_LOG10: f64 = 3.0;
+
+/// 輕聲回推的扣分，單位是 log10，對照 BopoMola `tone3::DELTA_NEUTRAL`。
+pub(super) const NEUTRAL_DELTA_LOG10: f64 = 4.0;
+
 /// 預設開啟的模糊音配對：ㄗ／ㄓ、ㄘ／ㄔ、ㄙ／ㄕ、ㄣ／ㄥ。
 pub const DEFAULT_FUZZY_PAIRS: [(char, char); 4] =
     [('ㄗ', 'ㄓ'), ('ㄘ', 'ㄔ'), ('ㄙ', 'ㄕ'), ('ㄣ', 'ㄥ')];
@@ -530,6 +539,11 @@ pub struct Session {
     /// 所以游標進到注音符號之間時要用這個位移另外表示，才能在那裡插入與
     /// 刪除，而不是一律落到整段結尾。
     pub(super) pending_cursor: Option<usize>,
+    /// 剛插入的音節格；下一次注音重建後把游標放回這個音節後面。
+    ///
+    /// 顯示字會隨解碼在漢字與注音字面之間變長變短，插入當下算出的 rune
+    /// 位移在重建後可能失效；記住音節格比記住 rune 穩定。
+    pub(super) zh_insert_cell: Option<usize>,
     /// 顯示字元的 provenance；`units.surface` 串接等於目前 `preedit`。
     pub(super) units: Vec<DisplayUnit>,
     /// 與 [`Session::units`] 平行：每個字元在 `AsciiInput::typed()` 的位元組範圍。
@@ -825,6 +839,7 @@ impl Session {
             zh_syllable_keys: Vec::new(),
             cursor_rune: Self::MIXED_CURSOR_END,
             pending_cursor: None,
+            zh_insert_cell: None,
             units: Vec::new(),
             unit_spans: Vec::new(),
             ja_units: composition_model::Composition::new(),

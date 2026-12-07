@@ -9,6 +9,7 @@ use super::*;
 use crate::engine::LanguageEngine;
 use crate::ja::decode::decode_with_gate;
 use crate::lattice::Lattice;
+use crate::lattice::Lexicon;
 use crate::score::BigramLm;
 
 /// 「常用」候選標示的系統詞頻門檻，對照上游 `commonLabelProbability`。
@@ -16,6 +17,11 @@ pub(super) const COMMON_LABEL_PROBABILITY: f64 = 1e-4;
 
 /// 「關聯」候選標示所需的鄰詞機率提升倍數，對照上游 `relatedLabelLift`。
 pub(super) const RELATED_LABEL_LIFT: f64 = 2.0;
+
+/// BopoMola 的 log10 扣分換成 jc 的詞典成本（`-ln(p) × 1000`）。
+fn log10_cost(delta: f64) -> i32 {
+    (delta * std::f64::consts::LN_10 * 1000.0).round() as i32
+}
 
 /// 目前 Unix 秒數；時鐘早於 epoch 時回傳 0。
 pub(super) fn now_seconds() -> i64 {
@@ -242,6 +248,7 @@ impl Session {
         self.zh_syllable_keys.insert(key_at, keys);
         self.shift_locks(at, 1);
         self.cursor_rune = start.saturating_add(advance);
+        self.zh_insert_cell = Some(self.syllables.len().min(at + 1));
         self.edit = None;
         // 只撤銷保留旗標：窗與高亮不動（插入音節不關窗）。
         self.keep_candidates = false;
@@ -3152,7 +3159,18 @@ impl Session {
             self.ja_manual_display = false;
             self.composition.clear();
         } else if self.zh_lane {
+            let inserted = self.zh_insert_cell.take();
             self.rebuild_zh(zh_anchor);
+            // 顯示字可能在這一鍵換掉（混打把單音節換成漢字，下一鍵又換回
+            // 注音字面），舊的 rune 游標位置就跟新字串對不上。游標在音節
+            // 邊界時以音節格重算，下一個音節才會插在正確位置。
+            if self.pending_cursor.is_none() {
+                if let Some(cell) = inserted {
+                    self.cursor_rune = self.zh_rune_at_cell(cell);
+                } else if self.zh_cell() != zh_anchor {
+                    self.cursor_rune = self.zh_rune_at_cell(zh_anchor);
+                }
+            }
         } else {
             self.rebuild_mixed();
         }
@@ -3710,19 +3728,23 @@ impl Session {
             }
         }
         let fuzzy_readings = readings[fuzzy_start..end].to_vec();
-        let near: Vec<Candidate> = self
+        // 單詞的近音／變調候選插在顯示字前；整句重解（沒有詞典讀音、
+        // 讀音尾帶 `?`）不是讀音容錯，留在尾端，不要擠掉正常的同音候選。
+        let (words, sentences): (Vec<_>, Vec<_>) = self
             .fuzzy_candidates(&fuzzy_readings)
             .into_iter()
-            .map(|mut candidate| {
-                if start > 0 {
-                    candidate.surface =
-                        format!("{fuzzy_prefix}{}{fuzzy_suffix}", candidate.surface);
-                }
-                candidate.reading = reading.clone();
-                candidate
-            })
-            .collect();
-        set.insert_before_unique(&literal, near);
+            .partition(|candidate| !candidate.reading.ends_with('?'));
+        let decorate = |mut candidate: Candidate| {
+            if start > 0 {
+                candidate.surface = format!("{fuzzy_prefix}{}{fuzzy_suffix}", candidate.surface);
+            }
+            candidate.reading = reading.clone();
+            candidate
+        };
+        let near: Vec<Candidate> = words.into_iter().map(decorate).collect();
+        let far: Vec<Candidate> = sentences.into_iter().map(decorate).collect();
+        set.insert_before_unique(&self.base.clone(), near);
+        set.append_unique(far);
         // 尾端差一個符號的完整詞：一般候選只是顯示，選了才改字。
         let phonetic = self.phonetic_candidates(&display_segments);
         set.append_unique(phonetic);
@@ -4002,11 +4024,8 @@ impl Session {
         });
     }
 
-    /// 模糊音候選：把已完成的音節換成近音讀音，取候選補進清單。
+    /// 讀音容錯候選：把已完成的音節換成近音／變調／輕聲讀音，取候選補進清單。
     pub(super) fn fuzzy_candidates(&self, readings: &[String]) -> Vec<Candidate> {
-        if self.config.fuzzy_pairs.is_empty() {
-            return Vec::new();
-        }
         let cached = self
             .fuzzy_cache
             .borrow()
@@ -4025,28 +4044,50 @@ impl Session {
 
     fn compute_fuzzy_candidates(&self, readings: &[String]) -> Vec<Candidate> {
         super::cand_pool::note_fuzzy_call();
-        let variants = self.fuzzy_variants(readings);
+        let variants = self.near_variants(readings);
+        if variants.len() < 2 {
+            return Vec::new();
+        }
         let original = readings.join(" ");
-        // 模糊音變體固定先試常駐 pool；任務太短、pool 忙或沒有多個變體時
+        let plain: Vec<Vec<String>> = variants
+            .iter()
+            .map(|(variant, _)| variant.clone())
+            .collect();
+        // 近音變體固定先試常駐 pool；任務太短、pool 忙或沒有多個變體時
         // `try_decode_variants` 回 `None`，改走序列路徑。兩條路徑共用同一個
         // 變體解碼，平行批次依索引回傳，下面再照序列版順序去重與排序，因此
         // 輸出逐項相同。
-        let decoded = super::cand_pool::try_decode_variants(
-            &variants,
+        let mut decoded = super::cand_pool::try_decode_variants(
+            &plain,
             &original,
             &self.lexicon,
             self.zh_lm.as_ref(),
             &self.ctx,
         )
-        .unwrap_or_else(|| self.decode_fuzzy_variants(&variants, &original));
+        .unwrap_or_else(|| self.decode_fuzzy_variants(&plain, &original));
+        // 扣分加在解碼成本上，讓變調／輕聲候選排在原讀音與模糊音後面。
+        Self::apply_near_penalties(&mut decoded, &variants);
         Self::finish_fuzzy(decoded)
     }
 
-    /// 展開模糊音變體；第一項永遠是原讀音。
-    fn fuzzy_variants(&self, readings: &[String]) -> Vec<Vec<String>> {
-        let mut variants: Vec<Vec<String>> = vec![Vec::new()];
-        for reading in readings {
-            let mut alternatives = vec![reading.clone()];
+    /// 把每個變體的扣分加到解出來的成本上。
+    fn apply_near_penalties(decoded: &mut [Option<Candidate>], variants: &[(Vec<String>, i32)]) {
+        for (slot, (_, penalty)) in decoded.iter_mut().zip(variants) {
+            if let Some(candidate) = slot {
+                candidate.cost = candidate.cost.saturating_add(*penalty);
+            }
+        }
+    }
+
+    /// 展開讀音容錯變體；第一項永遠是原讀音。
+    ///
+    /// 每個位置先放原音節，再放模糊音（扣分不變，維持既有行為），最後放
+    /// 三聲變調與輕聲回推。後兩者只在多音節視窗生效，而且整個視窗讀音
+    /// 必須真的在詞庫裡，避免替一般陽平詞製造假候選。
+    fn near_variants(&self, readings: &[String]) -> Vec<(Vec<String>, i32)> {
+        let mut variants: Vec<(Vec<String>, i32)> = vec![(Vec::new(), 0)];
+        for (index, reading) in readings.iter().enumerate() {
+            let mut alternatives = vec![(reading.clone(), 0)];
             for &(left, right) in &self.config.fuzzy_pairs {
                 for (from, to) in [(left, right), (right, left)] {
                     if reading.contains(from) {
@@ -4054,26 +4095,72 @@ impl Session {
                             .chars()
                             .map(|ch| if ch == from { to } else { ch })
                             .collect();
-                        if !alternatives.contains(&swapped) {
-                            alternatives.push(swapped);
+                        if !alternatives.iter().any(|(alt, _)| alt == &swapped) {
+                            alternatives.push((swapped, 0));
                         }
                     }
                 }
             }
+            if readings.len() > 1 {
+                if let Some(third) = self.tone3_alternative(readings, index) {
+                    alternatives.push((third, log10_cost(TONE3_DELTA_LOG10)));
+                }
+                for neutral in self.neutral_alternatives(reading) {
+                    alternatives.push((neutral, log10_cost(NEUTRAL_DELTA_LOG10)));
+                }
+            }
             let mut next = Vec::new();
-            for prefix in &variants {
-                for alternative in &alternatives {
+            for (prefix, prefix_penalty) in &variants {
+                for (alternative, penalty) in &alternatives {
                     let mut variant = prefix.clone();
                     variant.push(alternative.clone());
-                    next.push(variant);
+                    next.push((variant, prefix_penalty.saturating_add(*penalty)));
                 }
             }
             variants = next;
-            if variants.len() > FUZZY_COMBINATIONS {
-                variants.truncate(FUZZY_COMBINATIONS);
+            if variants.len() > NEAR_COMBINATIONS {
+                variants.sort_by_key(|(_, penalty)| *penalty);
+                variants.truncate(NEAR_COMBINATIONS);
             }
         }
+        // 有扣分的變體要整段讀音真的存在才保留；原讀音與模糊音維持原行為。
+        variants.retain(|(variant, penalty)| {
+            *penalty == 0 || !self.lexicon.lookup(&variant.join(" ")).is_empty()
+        });
         variants
+    }
+
+    /// 三聲變調回推：`ˊ` 後接三聲或輕聲尾時，詞庫原本的讀音是 `ˇ`。
+    fn tone3_alternative(&self, readings: &[String], index: usize) -> Option<String> {
+        let syllable = Syllable::parse(&readings[index]).ok()?;
+        if syllable.tone() != 2 {
+            return None;
+        }
+        let next_tone = readings[index + 1..]
+            .iter()
+            .filter_map(|reading| Syllable::parse(reading).ok())
+            .find(|next| next.tone() != 2)?
+            .tone();
+        if next_tone != 3 && next_tone != 5 {
+            return None;
+        }
+        let third = syllable.with_tone(3);
+        (!self.lexicon.lookup(third.as_str()).is_empty()).then(|| third.as_str().to_string())
+    }
+
+    /// 輕聲回推：詞庫沒有輕聲讀音時，依序試 X／Xˊ／Xˇ／Xˋ。
+    fn neutral_alternatives(&self, reading: &str) -> Vec<String> {
+        let Ok(syllable) = Syllable::parse(reading) else {
+            return Vec::new();
+        };
+        if syllable.tone() != 5 {
+            return Vec::new();
+        }
+        (1..=4)
+            .map(|tone| syllable.with_tone(tone))
+            .filter(|alternative| !self.lexicon.lookup(alternative.as_str()).is_empty())
+            .map(|alternative| alternative.as_str().to_string())
+            .collect()
     }
 
     /// 依序列版規則去重並穩定排序。
@@ -4594,9 +4681,15 @@ mod tests {
     fn test_fuzzy_pool_output_matches_serial_item_by_item() {
         let s = session();
         let readings = vec!["ㄕˋ".to_string(); 20];
-        let variants = s.fuzzy_variants(&readings);
+        let variants = s.near_variants(&readings);
+        let plain: Vec<Vec<String>> = variants
+            .iter()
+            .map(|(variant, _)| variant.clone())
+            .collect();
         let original = readings.join(" ");
-        let serial = Session::finish_fuzzy(s.decode_fuzzy_variants(&variants, &original));
+        let mut serial = s.decode_fuzzy_variants(&plain, &original);
+        Session::apply_near_penalties(&mut serial, &variants);
+        let serial = Session::finish_fuzzy(serial);
         let pooled = s.compute_fuzzy_candidates(&readings);
         assert!(!serial.is_empty(), "測試資料要產生模糊音候選");
         assert_eq!(pooled, serial, "pool 與序列候選必須逐項相同");

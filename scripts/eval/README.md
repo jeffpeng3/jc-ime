@@ -93,10 +93,13 @@ python3 scripts/eval/bopomola-readings.py --check  # 只驗證可讀性，不寫
 cargo run -p jc-cli -- bopomola            # 表格輸出
 cargo run -p jc-cli -- bopomola --json     # JSON 輸出
 cargo run -p jc-cli -- bopomola --top 32   # oracle@N 的深度（預設 32）
+cargo run -p jc-cli -- bopomola --data /mnt/work/jc/jc-ime-data/build-zh  # 指定資料包
 ```
 
 引擎資料預設用資料根目錄的 `build-zh`（完整詞庫）＋`build-zh-bigram/lm.bin`；缺少時
-退回 golden 固定詞庫並提示。`trap`／`daily`／`moedict` 的讀音快取缺少時該集跳過並提示。
+退回 golden 固定詞庫並提示。`--data <詞庫>` 時若同層有 `<詞庫>-bigram/lm.bin` 會接上
+（`build-zh/lm.bin` 只有 unigram，載入器會拒絕）；`build-zh-merged` 這類自帶 bigram
+的資料包則直接用它的 `lm.bin`。`trap`／`daily`／`moedict` 的讀音快取缺少時該集跳過並提示。
 
 ## 指標定義
 

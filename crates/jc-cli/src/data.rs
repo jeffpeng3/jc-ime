@@ -158,6 +158,31 @@ pub fn load_zh_bin_resources_with_lm(
     loader::load_zh_bin_resources_with_lm(data_dir, lm_path).map_err(to_cli)
 }
 
+/// 從資料包目錄載入注音資源，並回傳實際接上的 bigram 路徑。
+///
+/// 產品的 shipped 組合是 `build-zh/`（詞庫）＋`build-zh-bigram/lm.bin`
+/// （bigram）；`build-zh/lm.bin` 只有 unigram，現在的載入器會直接拒絕。
+/// 指定 `<詞庫>` 時若同層有 `<詞庫>-bigram/lm.bin` 就接上它，與
+/// [`load_zh_bin_from_root`] 的預設組合一致；否則用資料包自己的 `lm.bin`
+/// （例如 `build-zh-merged`）。
+pub fn load_zh_bin_pack(data_dir: &Path) -> Result<(ZhResources, Option<PathBuf>), CliError> {
+    let bigram = sibling_bigram_lm(data_dir);
+    let resources = load_zh_bin_resources_with_lm(data_dir, bigram.as_deref())?;
+    Ok((resources, bigram))
+}
+
+/// `<詞庫>-bigram/lm.bin`；不存在時回傳 `None`。
+///
+/// 這裡的 `<詞庫>` 是目錄名稱本身，例如 `build-zh` 對應 `build-zh-bigram`。
+pub fn sibling_bigram_lm(data_dir: &Path) -> Option<PathBuf> {
+    let name = data_dir.file_name()?.to_str()?;
+    let candidate = data_dir
+        .parent()?
+        .join(format!("{name}-bigram"))
+        .join("lm.bin");
+    candidate.is_file().then_some(candidate)
+}
+
 /// 從資料根目錄載入 shipped 的注音二進位資源。
 ///
 /// 產品把詞典放 `build-zh/`、bigram 放 `build-zh-bigram/`，不是單一目錄的
