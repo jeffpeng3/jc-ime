@@ -1112,6 +1112,7 @@ impl Session {
             insert,
             cursor: ChoiceCursor::AfterInsert,
             learn: true,
+            unit_span: self.insert_unit_span(index),
             ..CandidateAction::default()
         })
     }
@@ -1386,9 +1387,92 @@ impl Session {
         if action.learn {
             self.learn_candidate(action.index);
         }
+        // 直接選字只送出候選涵蓋的 unit；其他已完成的組字留在畫面上
+        // （§7.3 Select 步驟 4）。沒有 range 或無法局部移除時，維持原本
+        // 的整段插入。
+        if let Some((start, end)) = action.unit_span {
+            let text = self.finalize(action.insert.clone());
+            if self.commit_unit_range(start, end) {
+                self.pending_commit = Some(text);
+                self.pending_commit_keeps_composition = true;
+                return true;
+            }
+        }
         let text = self.insert_literal(&action.insert);
         self.pending_commit = Some(self.finalize(text));
         self.clear_composition();
+        true
+    }
+
+    /// 直接送出時，候選涵蓋的 unit 範圍；`None` 表示整段組字。
+    ///
+    /// 清單沒有帶 target 時（外殼直接選字、空白開窗後選字），用候選讀音
+    /// 對回組字尾端的 unit 讀音：候選涵蓋幾個音節，就只送出那幾個 unit。
+    /// 讀音對不上或中間有無讀音的 unit 時回 `None`，維持原本整段送出。
+    fn insert_unit_span(&self, index: usize) -> Option<(usize, usize)> {
+        let want: String = self
+            .candidates
+            .get(index)?
+            .reading
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect();
+        if want.is_empty() {
+            return None;
+        }
+        let mut acc = String::new();
+        for start in (0..self.units.len()).rev() {
+            let reading = self.units[start].reading.as_deref()?;
+            let piece: String = reading.chars().filter(|ch| !ch.is_whitespace()).collect();
+            acc.insert_str(0, &piece);
+            if acc == want {
+                // 整個組字都涵蓋時走原本的整段送出。
+                return (start > 0).then_some((start, self.units.len()));
+            }
+            if !want.ends_with(acc.as_str()) {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// 把 `start..end` 這段 unit 從組字移除，其他 unit 原樣保留。
+    ///
+    /// 目前只處理混打 lane 的尾端 range：把這段按鍵從 `AsciiInput` 的
+    /// 按鍵流移除後重播，剩下的 unit 用快照釘住，字面與 keys 不會被重解。
+    /// 其他 lane／不是尾端的中間 range 回 `false`，由呼叫端維持整段送出。
+    fn commit_unit_range(&mut self, start: usize, end: usize) -> bool {
+        self.sync_units();
+        if start == 0 || start >= end || end != self.units.len() {
+            return false;
+        }
+        if self.in_zh_lane() || self.in_ja_lane() || self.menu.is_some() {
+            return false;
+        }
+        let removed: String = self.units[start..end]
+            .iter()
+            .map(|unit| unit.keys.as_str())
+            .collect();
+        if removed.is_empty() {
+            return false;
+        }
+        let typed = self.ascii.typed().to_string();
+        let Some(rest) = typed.strip_suffix(removed.as_str()) else {
+            return false;
+        };
+        let rest = rest.to_string();
+        let remaining: Vec<DisplayUnit> = self.units[..start].to_vec();
+        let literal_spans = self.mixed_literal_spans_after(rest.len(), typed.len());
+        self.ascii.replay(&rest, &self.lexicon);
+        self.literal_spans = literal_spans;
+        self.rebuild();
+        // 剩下的 unit 是畫面唯一真相：重播若把前段解成別的詞，仍以原本的
+        // 字面與 keys 為準（I-2、I-3）。
+        let joined: String = remaining.iter().map(|unit| unit.surface.as_str()).collect();
+        if joined == self.composed_text() {
+            self.override_units(remaining);
+            self.sync_units();
+        }
         true
     }
 
@@ -2611,6 +2695,7 @@ impl Session {
         self.ja_run = false;
         self.restore_literal_ascii = false;
         self.restored.clear();
+        self.pending_commit_keeps_composition = false;
         self.ja_lane_grace = false;
         self.ja_run_keys.clear();
         self.ja_delete_surface = None;
