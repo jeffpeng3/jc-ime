@@ -1112,7 +1112,12 @@ impl Session {
             insert,
             cursor: ChoiceCursor::AfterInsert,
             learn: true,
-            unit_span: self.insert_unit_span(index),
+            // 2.7：清單已帶逐項 range 時直接沿用同一份範圍；其他清單（外殼
+            // 直接開窗、混打尾端）才由讀音反推。
+            unit_span: match &self.candidate_spans {
+                Some(spans) => spans.get(index).copied().flatten(),
+                None => self.insert_unit_span(index),
+            },
             ..CandidateAction::default()
         })
     }
@@ -1438,15 +1443,29 @@ impl Session {
 
     /// 把 `start..end` 這段 unit 從組字移除，其他 unit 原樣保留。
     ///
-    /// 目前只處理混打 lane 的尾端 range：把這段按鍵從 `AsciiInput` 的
-    /// 按鍵流移除後重播，剩下的 unit 用快照釘住，字面與 keys 不會被重解。
-    /// 其他 lane／不是尾端的中間 range 回 `false`，由呼叫端維持整段送出。
+    /// 注音 lane 直接移除對應音節（unit 與音節一一對應），混打 lane 把這段
+    /// 按鍵從 `AsciiInput` 的按鍵流移除後重播；剩下的 unit 都用快照釘住，
+    /// 字面與 keys 不會被重解（I-2、I-3）。其他 lane／無法對應的 range 回
+    /// `false`，由呼叫端維持整段送出。
     fn commit_unit_range(&mut self, start: usize, end: usize) -> bool {
         self.sync_units();
-        if start == 0 || start >= end || end != self.units.len() {
+        if start >= end || end > self.units.len() {
             return false;
         }
-        if self.in_zh_lane() || self.in_ja_lane() || self.menu.is_some() {
+        // 範圍內的 User unit 不可改；留給呼叫端的整段路徑處理。
+        if self.units[start..end]
+            .iter()
+            .any(|unit| unit.owner == crate::composition::Owner::User)
+        {
+            return false;
+        }
+        if self.menu.is_some() {
+            return false;
+        }
+        if self.in_zh_lane() {
+            return self.commit_zh_unit_range(start, end);
+        }
+        if start == 0 || end != self.units.len() || self.in_ja_lane() {
             return false;
         }
         let removed: String = self.units[start..end]
@@ -1468,6 +1487,45 @@ impl Session {
         self.rebuild();
         // 剩下的 unit 是畫面唯一真相：重播若把前段解成別的詞，仍以原本的
         // 字面與 keys 為準（I-2、I-3）。
+        let joined: String = remaining.iter().map(|unit| unit.surface.as_str()).collect();
+        if joined == self.composed_text() {
+            self.override_units(remaining);
+            self.sync_units();
+        }
+        true
+    }
+
+    /// 注音 lane 的局部送出：移除 `start..end` 這段音節，其餘音節留在
+    /// preedit，游標停在移除位置。
+    ///
+    /// 注音 lane 的 unit 由 `split_zh_units` 一個音節一個 unit 產生，所以
+    /// `start..end` 同時是音節索引範圍；對不上時回 `false`，不猜。
+    fn commit_zh_unit_range(&mut self, start: usize, end: usize) -> bool {
+        let syllables = self.syllables.len();
+        if syllables == 0 || end > syllables || self.units.len() != syllables {
+            return false;
+        }
+        let remaining: Vec<DisplayUnit> = self
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index < start || *index >= end)
+            .map(|(_, unit)| unit.clone())
+            .collect();
+        let cursor = self.zh_rune_at_cell(start);
+        for _ in start..end {
+            self.syllables.remove(start);
+            if start < self.zh_syllable_keys.len() {
+                self.zh_syllable_keys.remove(start);
+            }
+        }
+        self.shift_locks(start, -((end - start) as isize));
+        self.edit = None;
+        self.keep_candidates = false;
+        self.clear_candidate_highlight();
+        self.cursor_rune = cursor.min(self.base_rune_count());
+        self.rebuild();
+        // 剩下的音節是畫面唯一真相；重解若換詞，仍以原本字面與 keys 為準。
         let joined: String = remaining.iter().map(|unit| unit.surface.as_str()).collect();
         if joined == self.composed_text() {
             self.override_units(remaining);
@@ -2983,6 +3041,8 @@ impl Session {
     pub(super) fn rebuild(&mut self) {
         #[cfg(test)]
         crate::engine::probe::note_rebuild();
+        // 候選範圍只跟著這一次重建產生的清單；早退或換清單時先失效。
+        self.candidate_spans = None;
         // 中間插入開始後，畫面由 units 模型持有；重建只同步 provenance，
         // 不再讓 live draft 重解既有 unit。模型推導的顯示等於 `base` 時，
         // 這次按鍵已經處理完，重建不必再從讀音重算一次。
@@ -3165,6 +3225,39 @@ impl Session {
             let display = hypotheses.remove(index);
             hypotheses.insert(0, display);
         }
+    }
+
+    /// 注音候選範圍：游標所在片段到下一個片段邊界（注音以詞/音節為界）。
+    ///
+    /// 游標在組字結尾時取最後一個已完成片段（剛打完的詞），游標停在片段中間
+    /// 則從游標所在 unit 開始、到該片段結尾。回傳音節索引 `start..end`；注音
+    /// lane 的 unit 與音節一一對應，同一組索引就是 `CandidateAction.unit_span`。
+    fn zh_candidate_range(
+        &self,
+        display_segments: &[crate::decode::Seg],
+    ) -> Option<(usize, usize)> {
+        let syllables = self.syllables.len();
+        if syllables == 0 {
+            return None;
+        }
+        let cell = self.zh_cell();
+        let mut last: Option<(usize, usize)> = None;
+        for segment in display_segments {
+            if segment.end <= segment.start {
+                continue;
+            }
+            if cell >= syllables {
+                last = Some((segment.start, segment.end.min(syllables)));
+            } else if segment.start <= cell && cell < segment.end {
+                return Some((cell.min(syllables), segment.end.min(syllables)));
+            }
+        }
+        if cell >= syllables {
+            return last;
+        }
+        // 游標落在片段覆蓋範圍之外（例如字面插入點）時退回那一個音節。
+        let start = cell.min(syllables - 1);
+        Some((start, start + 1))
     }
 
     /// 游標附近要重解的音節範圍；尾巴打字時取尾巴 N 個。
@@ -3704,6 +3797,77 @@ impl Session {
         if let Some(edit) = self.edit {
             if edit.len > 0 && edit.start.saturating_add(edit.len) <= syllables.len() {
                 self.candidates = self.window_candidates(edit);
+            }
+        } else if !self.candidate_window && self.pending.is_empty() {
+            // 2.7 候選範圍：整段顯示仍由上面的解碼決定，但未開窗的清單只涵蓋
+            // 游標所在的片段（語言回報的 boundary）。整段候選已在本鍵解碼好，
+            // 這裡只把前後片段的字面剝掉，不重跑一次解碼（避免每鍵雙倍成本）。
+            if let Some((start, end)) = self.zh_candidate_range(&display_segments) {
+                let count = syllables.len();
+                if start > 0 || end < count {
+                    let mut prefix = String::new();
+                    let mut suffix = String::new();
+                    let mut aligned = true;
+                    for segment in &display_segments {
+                        if segment.end <= start {
+                            prefix.push_str(&segment.word);
+                        } else if segment.start >= end {
+                            suffix.push_str(&segment.word);
+                        } else if segment.start < start || segment.end > end {
+                            // 游標落在詞中間：畫面前段是半個詞，剝不準；
+                            // 保留整段清單，不猜。
+                            aligned = false;
+                        }
+                    }
+                    if aligned {
+                        let mut list: Vec<Candidate> = Vec::new();
+                        let mut spans: Vec<Option<(usize, usize)>> = Vec::new();
+                        for candidate in &self.candidates {
+                            let Some(surface) =
+                                strip_range_surface(&candidate.surface, &prefix, &suffix)
+                            else {
+                                continue;
+                            };
+                            if surface.is_empty() || list.iter().any(|item| item.surface == surface)
+                            {
+                                continue;
+                            }
+                            let mut item = candidate.clone();
+                            item.surface = surface;
+                            list.push(item);
+                            spans.push(Some((start, end)));
+                        }
+                        // 原始輸入固定排第二項，和整段清單的規則一致。
+                        let raw = self.zh_keys_for_range(start, end - start);
+                        if !raw.is_empty() && !list.iter().any(|item| item.surface == raw) {
+                            let reading = self.zh_readings(&self.syllables[start..end]).join(" ");
+                            let at = list.len().min(1);
+                            list.insert(
+                                at,
+                                Candidate::new(raw, reading, 0, CandidateSource::Literal),
+                            );
+                            spans.insert(at, Some((start, end)));
+                        }
+                        // 整段尾巴差一個符號的完整詞是既有行為（`phoneticWindow`）；
+                        // 它涵蓋整段組字，逐項範圍記成 `None`（整段送出），不因
+                        // 游標範圍縮小而消失。
+                        for candidate in self.phonetic_candidates(&display_segments) {
+                            if list.iter().any(|item| item.surface == candidate.surface) {
+                                continue;
+                            }
+                            let len = candidate.reading.split_whitespace().count();
+                            let from = count.saturating_sub(len);
+                            spans.push((from > start).then_some((from, count)));
+                            list.push(candidate);
+                        }
+                        list.truncate(self.max_candidates());
+                        spans.truncate(list.len());
+                        if !list.is_empty() {
+                            self.candidates = list;
+                            self.candidate_spans = Some(spans);
+                        }
+                    }
+                }
             }
         }
         // 尚未完成的注音也是組字的一部分；片段要覆蓋整個 preedit。
@@ -4339,6 +4503,24 @@ pub(super) fn zh_decoder<'a>(
         decoder.beam = crate::decode::DEFAULT_BEAM;
     }
     decoder
+}
+
+/// 把整段候選的字面剝成游標片段的字面。
+///
+/// `prefix`／`suffix` 是游標片段前後已解碼的顯示字；候選字面必須同時帶有
+/// 這兩段才算是同一個切分路徑。剝不準時回 `None`，呼叫端不把它放進局部清單。
+fn strip_range_surface(surface: &str, prefix: &str, suffix: &str) -> Option<String> {
+    let rest = if prefix.is_empty() {
+        surface
+    } else {
+        surface.strip_prefix(prefix)?
+    };
+    let rest = if suffix.is_empty() {
+        rest
+    } else {
+        rest.strip_suffix(suffix)?
+    };
+    Some(rest.to_string())
 }
 
 #[cfg(test)]
