@@ -3278,6 +3278,91 @@ impl Session {
         Some((start, start + 1))
     }
 
+    /// 候選範圍的詞段拓展：整串讀音成立成詞時，範圍併進整個詞段。
+    ///
+    /// 2.7 的範圍是游標所在片段；但需要整串讀音才成立的讀音容錯候選（三聲
+    /// 變調／輕聲回推、一不破音），在第一個音節先被轉成單字時會被片段剝掉。
+    /// 兩種依據，任一成立就把範圍併到對應的詞段：
+    ///
+    /// 1. 近音候選的解碼視窗有詞庫依據的跨音節變體（`ㄓ ㄉㄠ˙`→`ㄓ ㄉㄠˋ`
+    ///    知道、`ㄓㄚˊ ㄧㄢˇ`→`ㄓㄚˇ ㄧㄢˇ` 眨眼）：併進整個變體視窗。
+    /// 2. nbest 假設用到單字的非最低成本讀音（一不破音，如 一`ㄧˊ`），且與
+    ///    游標片段重疊（`ㄧˊ ㄉㄧㄢˋ`→一店）：併進該假設的音節範圍。
+    ///
+    /// 純本調讀音的組合（`ji3su3` 的我你／我妳）兩種依據都不成立，範圍維持
+    /// 游標片段，2.7 契約不變。
+    fn zh_word_span(
+        &self,
+        start: usize,
+        end: usize,
+        fuzzy_start: usize,
+        fuzzy_readings: &[String],
+        readings: &[String],
+    ) -> (usize, usize) {
+        let total = readings.len();
+        if (start, end) == (0, total) {
+            return (start, end);
+        }
+        let fuzzy_end = fuzzy_start + fuzzy_readings.len();
+        // 1. 跨音節變體（三聲變調／輕聲回推）在詞庫有依據：整段讀音成立。
+        if fuzzy_end > fuzzy_start && self.has_backed_sandhi(fuzzy_readings) {
+            return (start.min(fuzzy_start), end.max(fuzzy_end));
+        }
+        // 2. 一不破音：nbest 假設用到非最低成本讀音且涵蓋游標片段。
+        let mut span = (start, end);
+        for hypothesis in &self.last_hypotheses {
+            let (Some(first), Some(last)) =
+                (hypothesis.segments.first(), hypothesis.segments.last())
+            else {
+                continue;
+            };
+            let (hyp_start, hyp_end) = (first.start, last.end);
+            if hyp_start >= span.1 || span.0 >= hyp_end {
+                continue;
+            }
+            if !hypothesis
+                .segments
+                .iter()
+                .any(|seg| self.uses_nonprimary_reading(seg, readings))
+            {
+                continue;
+            }
+            span = (span.0.min(hyp_start), span.1.max(hyp_end));
+            if span == (0, total) {
+                break;
+            }
+        }
+        span
+    }
+
+    /// 單音節片段是否用了這個字的非最低成本讀音（一不破音的變調讀音，如
+    /// 一`ㄧˊ`；最低成本讀音是 一`ㄧ`）。詞典沒有詞面索引時回 `false`。
+    fn uses_nonprimary_reading(&self, seg: &crate::decode::Seg, readings: &[String]) -> bool {
+        if seg.partial || seg.end != seg.start + 1 || seg.word.chars().count() != 1 {
+            return false;
+        }
+        let Some(typed) = readings.get(seg.start) else {
+            return false;
+        };
+        self.lexicon
+            .surface_reading(&seg.word)
+            .is_some_and(|cheapest| cheapest != typed)
+    }
+
+    /// 近音候選的讀音視窗裡有沒有詞庫依據的跨音節變體。
+    ///
+    /// 與 [`Session::near_variants`] 同源：三聲變調回推與輕聲回推都只在詞庫
+    /// 查得到對應讀音時才產生；有變體代表整串讀音在詞庫成立成詞。
+    fn has_backed_sandhi(&self, readings: &[String]) -> bool {
+        if readings.len() < 2 {
+            return false;
+        }
+        (0..readings.len()).any(|index| self.tone3_alternative(readings, index).is_some())
+            || readings
+                .iter()
+                .any(|reading| !self.neutral_alternatives(reading).is_empty())
+    }
+
     /// 游標附近要重解的音節範圍；尾巴打字時取尾巴 N 個。
     fn zh_window_bounds(total: usize, anchor: usize, edit: Option<EditWindow>) -> (usize, usize) {
         let window = ZH_WINDOW_SYLLABLES.max(1);
@@ -3825,6 +3910,11 @@ impl Session {
             // 游標所在的片段（語言回報的 boundary）。整段候選已在本鍵解碼好，
             // 這裡只把前後片段的字面剝掉，不重跑一次解碼（避免每鍵雙倍成本）。
             if let Some((start, end)) = self.zh_candidate_range(&display_segments) {
+                // 詞段拓展：整串讀音成立成詞時（讀音規則的跨音節變體或一不破音
+                // 假設在詞庫有依據），範圍涵蓋整個詞段，整詞候選不會被游標片段
+                // 剝掉。純本調讀音組合（ji3su3 的我你／我妳）不拓展。
+                let (start, end) =
+                    self.zh_word_span(start, end, fuzzy_start, &fuzzy_readings, &readings);
                 let count = syllables.len();
                 if start > 0 || end < count {
                     let mut prefix = String::new();
