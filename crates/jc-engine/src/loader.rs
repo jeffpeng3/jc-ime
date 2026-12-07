@@ -1083,7 +1083,7 @@ mod tests {
 
     /// 最小合法 unigram-only `lm.bin`；退役檔案不再出貨，測試自己產生。
     fn unigram_only_lm() -> std::path::PathBuf {
-        let bytes = jc_data::zh::testutil::encode_lm(&[("我", 0.5)], &[]);
+        let bytes = jc_data::zh::encode::encode_lm(&[("我", 0.5)], &[]);
         let path =
             std::env::temp_dir().join(format!("jc-engine-unigram-only-{}.bin", std::process::id()));
         std::fs::write(&path, bytes).expect("寫入 unigram-only lm.bin");

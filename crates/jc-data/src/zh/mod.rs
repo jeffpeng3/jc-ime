@@ -5,14 +5,12 @@
 //! 映射內容；[`Bundle::open`] 會先比對 manifest 的大小與 SHA-256，再驗證
 //! 各自格式的魔術字、版本、CRC32 與欄位範圍。
 
+pub mod encode;
 pub mod error;
 pub mod format;
 pub mod lexicon;
 pub mod lm;
-
-#[cfg(any(test, feature = "testutil"))]
-#[doc(hidden)]
-pub mod testutil;
+pub mod merge;
 
 #[cfg(test)]
 mod tests;

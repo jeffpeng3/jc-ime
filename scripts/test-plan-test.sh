@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# scripts/test-plan.sh 的案例測試：全部走 --files，不編譯、不執行 cargo。
+# scripts/test-plan.sh 的案例測試：全部走 --files 或假 repo，不編譯、不執行
+# 測試；test-plan 會跑 cargo metadata 查 target 清單（不編譯），假 repo 故意
+# 讓 cargo metadata 失敗，驗證 fallback。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -113,6 +115,16 @@ expect 'lib.rs 整包' 'crates/jc-core/src/lib.rs → jc-core（整包）'
 expect 'lib.rs 產生 crate 指令' 'cargo nextest run -p jc-core'
 reject 'lib.rs 不當成模組' 'jc-core lib'
 
+echo '== binary-only crate 不補 doctest =='
+plan --files crates/jc-tsf-smoke/src/main.rs
+expect 'jc-tsf-smoke 整包 nextest 指令還在' 'cargo nextest run -p jc-tsf-smoke'
+reject 'jc-tsf-smoke 不補 doctest' 'cargo test -p jc-tsf-smoke --doc'
+expect 'jc-tsf-smoke 跳過理由寫出來' 'jc-tsf-smoke 沒有 lib target'
+
+plan --files crates/jc-settings-ui/src/main.rs
+expect 'jc-settings-ui 整包 nextest 指令還在' 'cargo nextest run -p jc-settings-ui'
+reject 'jc-settings-ui 不補 doctest' 'cargo test -p jc-settings-ui --doc'
+
 echo '== crate 根目錄 build.rs 跑 workspace =='
 plan --files crates/jc-core/build.rs
 expect 'crate build.rs 跑 workspace' '整個 workspace（build script）'
@@ -166,6 +178,10 @@ printf '\n// changed\n' >>"$repo/crates/jc-core/src/session/mixed.rs"
 (cd "$repo" && bash scripts/test-plan.sh) >"$OUT"
 expect 'git diff 抓到已追蹤變更' "cargo nextest run -p jc-core -E 'test(/session::mixed/)'"
 reject 'git 模式不是 workspace' 'cargo nextest run --workspace'
+# 假 repo 的 jc-core 沒有 lib／bin target，cargo metadata 會失敗；
+# fallback 要維持舊行為：doctest 照補，並提醒查詢失敗。
+expect 'metadata 失敗 fallback 仍補 doctest' 'cargo test -p jc-core --doc'
+expect 'metadata 失敗有提醒' 'cargo metadata 查詢失敗'
 
 printf 'x\n' >"$repo/untracked.bin"
 (cd "$repo" && bash scripts/test-plan.sh) >"$OUT"

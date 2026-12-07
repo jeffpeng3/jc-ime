@@ -9,6 +9,7 @@
 //! * [`Report`] 可以輸出成與 `ja/baseline.json` 相同形狀的 JSON 或表格。
 //! * [`RuleSet::gate`] 依 `rules.json` 的容許量判定是否退步。
 
+mod bopomola;
 mod corpus;
 mod error;
 mod fuzzy;
@@ -23,6 +24,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
     sha256::hex_digest(data)
 }
 
+pub use bopomola::{load_learn, load_pipe, load_plain, BopomolaRow};
 pub use corpus::{
     load_fuzzy_input, load_ja_lexicon_ambiguous, load_zhuyin_golden, AmbiguousCandidate,
     FuzzyCorpus, FuzzyItem, FuzzyMutation, FuzzySourcePin, JaAmbiguousItem, JaLexiconAmbiguous,
