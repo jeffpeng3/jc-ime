@@ -1,8 +1,8 @@
-//! Phase 2.7：候選範圍由 core 定為 `cursor .. end()`（I-7、§8）。
+//! Model A：候選範圍由 core 定為 `游標 .. 組字結尾`（I-7、§8），不切在片段邊界。
 //!
-//! 組字裡有兩個以上獨立音節時，未開窗的候選清單只涵蓋游標所在的那一個
-//! 音節（語言回報的邊界），不是整段；選字也只套用同一個 range。全部走
-//! `Session::press` 與 `choose_candidate` 的真實路徑。
+//! 游標在組字結尾時範圍取最後一個已完成片段（剛打完的詞）；游標在中間時範圍
+//! 從游標延伸到組字結尾。選字只送出候選自己的 span。全部走 `Session::press`
+//! 與 `choose_candidate` 的真實路徑。
 
 use std::sync::Arc;
 
@@ -67,8 +67,9 @@ fn zh_session() -> Session {
     ])
 }
 
-/// `ji3su3`（游標在結尾）的無窗清單只涵蓋 `su3` 那個音節，不是整段
-/// `我你`／`我妳`。這是 2.4 留下的限制：無窗直接選字會送出整個候選。
+/// `ji3su3`（游標在結尾）：範圍＝最後一個片段 `su3`，無窗清單不列涵蓋前面
+/// `我` 的整段候選（`我你`／`我妳`）；剝不準的整詞候選（讀音容錯、別種分段）
+/// 保留原樣、範圍記整段。這是 2.4 留下的限制：無窗直接選字會送出整個候選。
 #[test]
 fn no_window_candidates_cover_only_the_cursor_syllable() {
     let mut session = zh_session();
@@ -152,7 +153,8 @@ fn select_at_end_commits_only_the_last_syllable() {
     assert_eq!(units(&session), vec![("我".to_string(), "ji3".to_string())]);
 }
 
-/// 移動游標後開窗：候選涵蓋游標所在的那一段，不是整段組字。
+/// 移動游標後開窗：候選涵蓋游標 .. 組字結尾。`ji3su3` 游標在 cell 1、
+/// 結尾是 cell 2，範圍 `{1,2}` 即 `su3`，不是整段組字。
 #[test]
 fn window_after_cursor_move_covers_only_the_cursor_run() {
     let mut session = zh_session();
@@ -168,8 +170,8 @@ fn window_after_cursor_move_covers_only_the_cursor_run() {
     assert_eq!(list[0], "你", "{list:?}");
 }
 
-/// `s|u3`：游標在同一個音節的按鍵流中間時，範圍仍是那一個音節，
-/// 不會因為游標不在結尾就放大成整段。
+/// `s|u3`：單音節組字的游標 .. 組字結尾範圍就是那一個音節。Model A 不為
+/// s|u3 設例外，這是 cursor..end 套在單音節組字上的自然結果。
 #[test]
 fn cursor_inside_pending_syllable_keeps_that_syllable() {
     let mut session = zh_session();
