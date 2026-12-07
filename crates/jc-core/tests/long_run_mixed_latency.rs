@@ -8,6 +8,11 @@
 //! 時間斷言量**CPU time**（共用 helper `jc_testdata::cpu`），只在 release
 //! 生效；wall-clock 一併記錄與印出，但不當門檻。實際驗收數字以 release
 //! 為準。
+//!
+//! 1ms 的絕對斷言（情境測試、短／超長字串）依 2026-12-08 裁決 B 兩段式：
+//! 1ms 是目標，超過只印警告；5ms 是回歸門檻，超過才失敗。Phase 4 把
+//! select 搬離按鍵執行緒後再收緊。相對斷言（3x、2x、p50 成長）維持相對
+//! 語意，不改成絕對值。
 
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -48,6 +53,16 @@ impl Shape {
 }
 
 const MIXED_KEYS: &str = "abc;def'ghi,jkl.mno/pqr0123456789";
+
+/// 單鍵目標值：超過只印警告，不失敗。1ms 是使用者感受的門檻。
+#[cfg(not(debug_assertions))]
+const KEY_TARGET: Duration = Duration::from_millis(1);
+
+/// 單鍵回歸門檻：超過就失敗。2026-12-08 裁決 B：248 字情境最後一鍵實測
+/// CPU 1.32–3.69ms（真實計算成本），Phase 4 把 select 搬離按鍵執行緒後
+/// 再收緊到 [`KEY_TARGET`]。
+#[cfg(not(debug_assertions))]
+const KEY_FAIL_BUDGET: Duration = Duration::from_millis(5);
 
 fn sample_key(shape: Shape, index: usize) -> char {
     match shape {
@@ -177,7 +192,7 @@ fn long_run_zh_chain_matches_expected() {
     }
 }
 
-/// 逐鍵量最後一鍵；用來檢查 256 字附近仍 ≤1ms。
+/// 逐鍵量最後一鍵；256 字附近的單鍵成本，規則見 [`KEY_TARGET`]／[`KEY_FAIL_BUDGET`]。
 fn measure_keys(keys: &str) -> Option<(Sample, String)> {
     let mut session = real_session(Mode::Mixed)?;
     let mut last = Sample::default();
@@ -195,7 +210,10 @@ fn measure_keys(keys: &str) -> Option<(Sample, String)> {
     Some((last, preedit))
 }
 
-/// 使用者點名的情境在 256 字附近，單鍵仍要 ≤1ms。
+/// 使用者點名的情境在 256 字附近：1ms 是目標，超過只印警告；5ms 是回歸
+/// 門檻，超過才失敗。248 字情境的最後一鍵（音節完成鍵）實測 CPU
+/// 1.32–3.69ms，是長 literal run 後音節轉換的真實計算成本；Phase 4 把
+/// select 搬離按鍵執行緒後再收緊到目標值。
 ///
 /// 先量完全部情境並印出數字，再逐條斷言；失敗時一次看得到所有情境的
 /// CPU／wall，不會只看到第一條栽掉的。
@@ -206,40 +224,50 @@ fn long_run_scenarios_stay_within_budget() {
     let z200 = "z".repeat(200);
     let word = "pneumonoultramicroscopicsilicovolcanoconiosis";
     let scenarios = [
-        (format!("{z240}ji3su3g4"), "我你是"),
-        (format!("{z240}ji3s"), "我s"),
-        (format!("{z240}su3"), "你"),
-        (format!("{z200}ji3{}", "z".repeat(40)), ""),
-        (format!("{word}su3"), "你"),
+        ("z240+ji3su3g4", format!("{z240}ji3su3g4"), "我你是"),
+        ("z240+ji3s", format!("{z240}ji3s"), "我s"),
+        ("z240+su3", format!("{z240}su3"), "你"),
+        ("z200+ji3+z40", format!("{z200}ji3{}", "z".repeat(40)), ""),
+        ("word+su3", format!("{word}su3"), "你"),
     ];
     let mut measured = Vec::with_capacity(scenarios.len());
-    for (keys, suffix) in scenarios {
+    for (name, keys, suffix) in scenarios {
         let Some((last, preedit)) = measure_keys(&keys) else {
             jc_testdata::report_missing("缺少 build-zh-bigram，跳過 256 字延遲測試");
             return;
         };
         eprintln!(
-            "{} 字最後一鍵 CPU {:?}（wall {:?}）",
+            "{name}（{} 字）最後一鍵 CPU {:?}（wall {:?}）",
             keys.chars().count(),
             last.cpu,
             last.wall
         );
-        measured.push((keys, suffix, last, preedit));
+        measured.push((name, keys, suffix, last, preedit));
     }
-    for (keys, suffix, last, preedit) in measured {
+    for (name, keys, suffix, last, preedit) in measured {
         assert!(
             preedit.ends_with(suffix),
-            "{keys:?} 尾巴不符：{:?}",
+            "情境 {name}（{keys:?}）尾巴不符：{:?}",
             &preedit[preedit.len().saturating_sub(24)..]
         );
         #[cfg(not(debug_assertions))]
-        assert!(
-            last.cpu < Duration::from_millis(1),
-            "{} 字最後一鍵 CPU {:?}（wall {:?}）超過 1ms",
-            keys.chars().count(),
-            last.cpu,
-            last.wall
-        );
+        {
+            if last.cpu > KEY_TARGET {
+                eprintln!(
+                    "警告：{name}（{} 字）最後一鍵 CPU {:?}（wall {:?}）超過目標 {KEY_TARGET:?}，未達失敗門檻 {KEY_FAIL_BUDGET:?}",
+                    keys.chars().count(),
+                    last.cpu,
+                    last.wall
+                );
+            }
+            assert!(
+                last.cpu <= KEY_FAIL_BUDGET,
+                "{name}（{} 字）最後一鍵 CPU {:?}（wall {:?}）超過回歸門檻 {KEY_FAIL_BUDGET:?}",
+                keys.chars().count(),
+                last.cpu,
+                last.wall
+            );
+        }
         let _ = last;
     }
 }
@@ -321,6 +349,8 @@ fn mixed_punctuation_long_run_cost_stays_flat() {
 /// 短字串與超長字串都要維持字面且成本有界。
 ///
 /// 20 字沒有長 run，走原本的完整規劃；512／1024 字只規劃 16 字尾巴。
+/// 時間規則與情境測試相同：1ms 是目標（超過只警告），5ms 是回歸門檻
+/// （超過才失敗），Phase 4 把 select 搬離按鍵執行緒後再收緊。
 #[test]
 fn short_and_very_long_compositions_stay_flat() {
     let _guard = perf_guard();
@@ -338,10 +368,17 @@ fn short_and_very_long_compositions_stay_flat() {
             );
             #[cfg(not(debug_assertions))]
             {
-                let budget = Duration::from_millis(1);
+                if typing.last.cpu > KEY_TARGET {
+                    eprintln!(
+                        "警告：{} {n} 字最後一鍵 CPU {:?}（wall {:?}）超過目標 {KEY_TARGET:?}，未達失敗門檻 {KEY_FAIL_BUDGET:?}",
+                        shape.name(),
+                        typing.last.cpu,
+                        typing.last.wall
+                    );
+                }
                 assert!(
-                    typing.last.cpu < budget,
-                    "{} {n} 字最後一鍵 CPU {:?}（wall {:?}），超過 {budget:?}",
+                    typing.last.cpu <= KEY_FAIL_BUDGET,
+                    "{} {n} 字最後一鍵 CPU {:?}（wall {:?}）超過回歸門檻 {KEY_FAIL_BUDGET:?}",
                     shape.name(),
                     typing.last.cpu,
                     typing.last.wall

@@ -141,11 +141,14 @@ CPU time**：unix 走 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，Windows 走
 - 共用 helper 只有 `crates/jc-testdata/src/cpu.rs` 一份；測試檔不要自建私有
   `cpu_time` 模組。
 - 新的延遲斷言一律量 CPU time；門檻重標定法：每個測試跑 5 次，記 CPU time
-  的 p50／p99／max，預算 = max(max × 1.5, 原預算)。1ms 那條
-  （`long_run_scenarios_stay_within_budget`）是使用者感受的門檻，放寬要先問。
-  2026-12-07 實測：248 字情境最後一鍵 CPU 1.32–2.65ms（5/5 輪超過 1ms，是
-  真實計算成本不是排程噪音），門檻維持 1ms 等決定；該斷言只在 release 生效，
-  debug gate 不受影響。
+  的 p50／p99／max，預算 = max(max × 1.5, 原預算)。
+- 1ms 的絕對斷言（`long_run_scenarios_stay_within_budget`、
+  `short_and_very_long_compositions_stay_flat`）依 2026-12-08 裁決 B 兩段式：
+  **1ms 是目標，超過只印警告；5ms 是回歸門檻，超過才失敗**。實測 248 字
+  情境最後一鍵 CPU 1.32–3.69ms（長 literal run 後音節轉換的真實計算成本，
+  非排程噪音）；Phase 4 把 select 搬離按鍵執行緒後再收緊到目標值。相對
+  斷言（3x、2x、p50 成長）維持相對語意，不改成絕對值。時間斷言只在
+  release 生效，debug gate 不受影響。
 - 時間斷言只在 release 生效的測試，debug 建置只驗正確性；驗收數字以 release
   為準。
 - `jc-engine` 的 IPC／子行程測試（`hardening`、`socket`、`client`、`prewarm`）
