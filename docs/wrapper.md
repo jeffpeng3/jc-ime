@@ -13,7 +13,7 @@
 | 能力 | 狀態 | 對應程式 |
 |---|---|---|
 | stdio 傳輸 | 已實作 | `crates/jc-engine/src/main.rs` |
-| Unix domain socket | 已實作，限 unix | 同上 |
+| AF_UNIX socket | 已實作，限 unix；Linux 是 abstract socket（無檔案節點），macOS／其他 unix 是 `/tmp/` 檔案路徑 | 同上 |
 | Windows named pipe | 已實作，`--socket` 或 `--supervise` 走 pipe | `crates/jc-engine/src/pipe_listener.rs` |
 | 長度前綴＋JSON 訊框 | 已實作，上限 1 MiB | `crates/jc-proto/src/frame.rs` |
 | 版本握手 | 已實作，精確比對 `4` | `crates/jc-engine/src/lib.rs` |
@@ -50,7 +50,7 @@ jc-engine --data <資料根目錄> \
 | 參數 | 說明 |
 |---|---|
 | `--data <dir>` | 資料根目錄；沒給時讀 `JC_DATA`，兩者都沒有就結束（exit 1） |
-| `--socket <path>` | Unix 上用 domain socket；Windows 上取最後一段掛到 `\\.\pipe\`；`--supervise` 不給時用 `jc-ime-<SID 尾段>` |
+| `--socket <path>` | Linux：完整字串原樣當 abstract socket 名稱，不會建立檔案；macOS／其他 unix：取最後一段掛到 `/tmp/`；Windows：取最後一段掛到 `\\.\pipe\`；`--supervise` 不給時用 `jc-ime-<SID 尾段>` |
 | `--max-frame` | 單一訊框上限，預設 1048576 |
 | `--allow-empty-data` | 不載入資料，只給協定測試用；**產品不可使用** |
 
@@ -153,7 +153,8 @@ wrapper 要自己做：
 | 平台 | 傳輸 | 參數 | 狀態 |
 |---|---|---|---|
 | 全部 | stdio | 無，預設 | 已實作 |
-| Linux／macOS | Unix domain socket | `--socket <path>` | 已實作 |
+| Linux | abstract socket（AF_UNIX，無檔案節點） | `--socket <path>`，完整字串即名稱 | 已實作 |
+| macOS／其他 Unix | 檔案路徑 socket（`/tmp/<最後一段>`） | `--socket <path>`，取最後一段 | 已實作 |
 | Windows | named pipe | `--socket <名稱或路徑>` | 已實作 |
 
 Windows 的 `--socket` 一律取最後一段掛到 `\\.\pipe\`：
@@ -210,19 +211,62 @@ SID 只取最後一段（RID），名稱只含 `[A-Za-z0-9-]`。同一台機器�
 - wrapper 關閉 stdin 就等於要求引擎結束。
 - 適合「一個宿主行程一個引擎」；不適合多應用共用。
 
-### 2.3 Unix domain socket
+### 2.3 Unix local socket
 
-- 路徑用 `--socket` 指定。建議放在 `$XDG_RUNTIME_DIR/jc-ime/engine.sock`
-  或 `/run/user/<uid>/jc-ime/engine.sock`，目錄權限 `0700`。
-- Linux 的 socket 路徑上限是 108 bytes，含結尾 NUL；太長會在 bind 失敗。
-- 啟動時如果路徑已存在：能連上就拒絕啟動並回 `已經有引擎在 ... 監聽`；
-  連不上就當殘留檔刪掉再 bind。
-- 正常結束會刪掉 socket 檔；被 SIGKILL 時會留下殘留檔，下次啟動自動清。
-- **TODO（尚未實作）**：沒有 chmod、沒有 peer credential 檢查。使用者定案
-  「Linux 連線驗證先放著」，所以目前能連上 socket 的行程仍可送
-  `reset_personal`／`shutdown`，目錄權限是唯一防線。要做時在 accept 後用
-  `SO_PEERCRED` 比對 uid（macOS 用 `LOCAL_PEERCRED`／`getpeereid`），不符就
-  關閉連線並寫 log；不要以為現在已經安全。
+底層都是 AF_UNIX，但名稱語意分平台。實作在
+`crates/jc-transport/src/transport.rs` 的 `socket_name`／`ns_name`，走
+interprocess 的 `GenericNamespaced`：
+
+| 平台 | `--socket <path>` 解讀 | 檔案系統 |
+|---|---|---|
+| Linux | 完整字串原樣當 abstract namespace 名稱 | **不會建立任何檔案**，`ls` 看不到 |
+| macOS／其他 Unix | 取最後一段，掛到 `/tmp/<最後一段>` | 真實的 socket 檔 |
+
+**Linux 上用檔案系統路徑 `connect()` 必定失敗**，即使字串長得像路徑：名稱
+只是 abstract namespace 的識別子，沒有檔案節點，路徑 connect 會回
+`NotFound`（`ENOENT`）。名稱建議仍沿用 `$XDG_RUNTIME_DIR/jc-ime/engine.sock`
+或 `/run/user/<uid>/jc-ime/engine.sock` 這類每使用者字串；Linux 保留完整
+字串，就是為了讓不同使用者天然區隔名稱。
+
+可用的連線寫法（以 `--socket /run/user/1000/jc-ime/engine.sock` 為例）：
+
+- 用 `jc-transport`（推薦，見 §10）：`Client::connect` 或 `LocalSocket::connect`
+  傳與 `--socket` 相同的名稱字串，內部自動處理 abstract namespace 與 `/tmp/`
+  路徑的平台差異。`crates/jc-engine/tests/socket.rs` 的整合測試就是這樣連。
+- 原生 Rust 直接連 Linux abstract socket：
+
+  ```rust
+  use std::os::linux::net::SocketAddrExt;
+  use std::os::unix::net::UnixStream;
+
+  let addr = std::os::unix::net::SocketAddr::from_abstract_name(
+      b"/run/user/1000/jc-ime/engine.sock",
+  )?;
+  let stream = UnixStream::connect_addr(&addr)?;
+  ```
+
+- 其他語言的 AF_UNIX client 同樣要送「前導 NUL byte＋名稱」的抽象位址，
+  不是檔案路徑：C 的 `struct sockaddr_un` 把 `sun_path[0]` 設成 `\0`、名稱
+  接在後面；Python 用 `connect(b"\0/run/user/1000/jc-ime/engine.sock")`。
+
+名稱上限與啟動行為：
+
+- Linux abstract 名稱上限 107 bytes；108 bytes 以上 `from_abstract_name`
+  直接回 `InvalidInput`。macOS／其他 Unix 的 `/tmp/<名稱>` 受檔案路徑
+  108 bytes（含結尾 NUL）限制。
+- 引擎只做一次 bind，不探測「已經有引擎在監聽」，也沒有專屬錯誤碼：名稱被
+  佔用時 bind 失敗，報「監聽 local socket 失敗：<名稱>」後 exit 1。
+- Linux 的 abstract 名稱隨行程結束釋放，SIGKILL 也不留殘留，重啟不需要清
+  任何東西。
+- macOS／其他 Unix 正常結束時，interprocess 的 name reclamation（預設開）
+  會刪掉 `/tmp/<名稱>`；被 SIGKILL 時檔案留下，引擎**沒有**清殘留檔邏輯，
+  下次啟動會 bind 失敗，要自己刪掉 `/tmp/<最後一段>` 再重啟。
+- **TODO（尚未實作）**：沒有 peer credential 檢查。使用者定案「Linux 連線
+  驗證先放著」。Linux 的 abstract socket 沒有檔案節點，目錄權限管不到，
+  知道名稱就能連，目前沒有防線；macOS 的 `/tmp/` 檔案至少受檔案權限限制。
+  所以目前能連上 socket 的行程仍可送 `reset_personal`／`shutdown`。要做時
+  在 accept 後用 `SO_PEERCRED` 比對 uid（macOS 用 `LOCAL_PEERCRED`／
+  `getpeereid`），不符就關閉連線並寫 log；不要以為現在已經安全。
 - 同一條連線內序列處理；多條連線可並行，每條各有 session。斷線後可重連；
   重連要重新握手，拿到新的 session。
 - 同時連線預設上限 64（`--max-connections`）；超過時新連線被關閉並寫 log，
@@ -788,8 +832,10 @@ Jinen 在互動路徑有 60 ms 逾時（批次 180 ms），會自動回退統計
   `drain`、`reset_personal`、`apply_settings` 一律回 `not_handshaked`（訊息
   「尚未完成握手」）並寫 log。
 - socket 沒有認證，也沒有 ACL；**Linux peer 驗證仍未實作**（見 §2.3 的 TODO）。
-  pipe 的自訂 SDDL 授權目前使用者與兩個 AppContainer SID，沒有
-  `PIPE_REJECT_REMOTE_CLIENTS`。請把 socket 放在只有本人能進入的目錄。
+  Linux 的 abstract socket 沒有檔案節點，目錄權限管不到它，知道名稱的行程
+  都連得上；macOS／其他 Unix 的 `/tmp/` socket 檔受檔案權限限制，請放在
+  只有本人能進入的目錄。pipe 的自訂 SDDL 授權目前使用者與兩個 AppContainer
+  SID，沒有 `PIPE_REJECT_REMOTE_CLIENTS`。
 - 殘餘風險：同使用者與其沙箱程式都能連 pipe。握手閘只擋「未 hello 的破壞性
   op」，不是身分驗證；完成 hello 後仍可送 `reset_personal`／`shutdown`。
 
@@ -842,19 +888,20 @@ stdout。
 ## 10. client crate
 
 `jc-transport` 是跨平台的 local socket client：Windows 走 named pipe，Unix 走
-unix domain socket。它只依賴 `jc-proto`，訊框與版本常數沿用同一份實作。
+AF_UNIX（Linux 是 abstract namespace、macOS／其他 unix 是 `/tmp/` 路徑）。
+它只依賴 `jc-proto`，訊框與版本常數沿用同一份實作。
 Linux／macOS adapter 尚未實作，未來分別用 `jc-fcitx5`、`jc-ibus`、`jc-macos`。
 
 ### 10.1 介面
 
 | 項目 | 簽章 | 說明 |
 |---|---|---|
-| `Client::connect` | `(name, client_name, timeout) -> Result<Self, Error>` | `Client<LocalSocket>`；Windows 連 `\\.\pipe\<name>`，Unix 連 local socket 後握手 |
+| `Client::connect` | `(name, client_name, timeout) -> Result<Self, Error>` | `Client<LocalSocket>`；`name` 與引擎的 `--socket` 相同；Windows 連 `\\.\pipe\<name>`，Unix 走 abstract namespace／`/tmp/` 路徑，連上後握手 |
 | `Client::connect_with_retry` | `(name, client_name, timeout, attempts, backoff) -> Result<Self, Error>` | 啟動階段重連；`attempts` 為 0 視同 1 次 |
 | `Client::handshake` | `(stream, client_name, timeout) -> Result<Self, Error>` | 任意 `Read + Write` 串流；需 `Send + 'static` |
 | `Client::request` | `(&mut self, &Request, timeout) -> Result<Response, Error>` | 送一個請求等一個回應 |
 | `Client::is_closed` | `(&self) -> bool` | 送出 `Shutdown` 或讀到 EOF 後為真 |
-| `LocalSocket::connect` | `(name, wait) -> Result<Self, Error>` | named pipe 或 unix domain socket 傳輸 |
+| `LocalSocket::connect` | `(name, wait) -> Result<Self, Error>` | named pipe 或 AF_UNIX 傳輸（Linux abstract namespace、macOS／其他 unix `/tmp/` 路徑） |
 | `Error` | `Io`、`Protocol`、`VersionMismatch`、`Timeout`、`Unsupported`、`BadFrame` | 呼叫端依類型處理 |
 
 ### 10.2 用法
@@ -897,10 +944,11 @@ if let Response::State(state) = response {
 
 | crate | 狀態 | 傳輸 |
 |---|---|---|
-| `jc-transport` | 實作完成 | Windows named pipe、Unix domain socket（`LocalSocket`） |
+| `jc-transport` | 實作完成 | Windows named pipe、AF_UNIX（`LocalSocket`；Linux abstract namespace、macOS／其他 unix `/tmp/` 路徑） |
 
-`jc-transport` 的 `LocalSocket` 用 `interprocess`：Windows 是 named pipe，Unix 是
-unix domain socket。Linux／macOS adapter 尚未實作；未來用 `jc-fcitx5`／
+`jc-transport` 的 `LocalSocket` 用 `interprocess` 的 `GenericNamespaced`：
+Windows 是 named pipe，Linux 是 abstract namespace，macOS／其他 unix 是
+`/tmp/` 路徑。Linux／macOS adapter 尚未實作；未來用 `jc-fcitx5`／
 `jc-ibus`／`jc-macos`，不建 `jc-linux`／`jc-mac` 空殼。
 
 ## 11. 已知限制
