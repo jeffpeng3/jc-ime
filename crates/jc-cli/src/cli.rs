@@ -321,6 +321,17 @@ pub enum Command {
         /// 把不一致案例寫成 JSON 檔。
         cases: Option<PathBuf>,
     },
+    /// 跑 BopoMola 評測集，量 jc 的 baseline。
+    Bopomola {
+        /// 評測集根目錄；未指定時用 repo 的 `testdata/eval/bopomola`。
+        root: Option<PathBuf>,
+        /// 注音二進位資料包目錄；未指定時依序找 `<資料根>/build-zh` 與 golden 固定詞庫。
+        data: Option<PathBuf>,
+        /// 取幾個候選；oracle 與平均候選排名用這個深度。
+        top: usize,
+        /// 輸出 JSON 而非表格。
+        json: bool,
+    },
     /// 顯示說明。
     Help,
     /// 顯示版本。
@@ -348,6 +359,7 @@ pub fn parse(args: &[String]) -> Result<Command, CliError> {
         "mixed-split" => parse_mixed_split(&args[1..]),
         "mixed-diff" => parse_mixed_diff(&args[1..]),
         "corpus-diff" => parse_corpus_diff(&args[1..]),
+        "bopomola" => parse_bopomola(&args[1..]),
         "command" => {
             let action = args.get(1).ok_or_else(|| {
                 CliError::Usage("command 需要一個 action，例如 symbol_menu".to_string())
@@ -1017,6 +1029,48 @@ fn parse_corpus_diff(args: &[String]) -> Result<Command, CliError> {
     })
 }
 
+/// 解析 `bopomola` 子命令。
+fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
+    let mut root = None;
+    let mut data = None;
+    let mut top = 32usize;
+    let mut json = false;
+    let mut index = 0usize;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--root" => {
+                index += 1;
+                root = Some(PathBuf::from(value(args, index, "--root")?));
+            }
+            "--data" => {
+                index += 1;
+                data = Some(PathBuf::from(value(args, index, "--data")?));
+            }
+            "--top" => {
+                index += 1;
+                let text = value(args, index, "--top")?;
+                top = text
+                    .parse()
+                    .map_err(|_| CliError::Usage(format!("--top 必須是整數：{text}")))?;
+                if top == 0 {
+                    return Err(CliError::Usage("--top 至少 1".to_string()));
+                }
+            }
+            "--json" => json = true,
+            other => {
+                return Err(CliError::Usage(format!("bopomola 不認得的參數 {other}")));
+            }
+        }
+        index += 1;
+    }
+    Ok(Command::Bopomola {
+        root,
+        data,
+        top,
+        json,
+    })
+}
+
 /// 解析 `on`／`off` 開關。
 fn switch(value: &str, flag: &str) -> Result<bool, CliError> {
     match value {
@@ -1315,6 +1369,20 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
             },
             out,
         ),
+        Command::Bopomola {
+            root,
+            data,
+            top,
+            json,
+        } => crate::bopomola_cmd::run(
+            &crate::bopomola_cmd::BopomolaOptions {
+                root: root.clone(),
+                data: data.clone(),
+                top: *top,
+                json: *json,
+            },
+            out,
+        ),
         Command::Help => {
             write!(out, "{}", usage())?;
             Ok(())
@@ -1500,6 +1568,7 @@ pub fn usage() -> String {
          jc-cli mixed-split --keys <字串>... [--testdata <dir>] [--data <dir>] [--incremental] [--repeat 1] [--steps] [--json]\n  \
          jc-cli mixed-diff [--seed 1] [--count 20000] [--top 3] [--testdata <dir>] [--data <dir>] [--json] [--cases <file>]\n  \
          jc-cli corpus-diff [--source <dir>] [--limit 0] [--top 5] [--json] [--cases <file>]\n  \
+         jc-cli bopomola [--root <dir>] [--data <dir>] [--top 32] [--json]\n  \
          jc-cli convert <reading> [--mode en] [--testdata <dir>] [--data <dir>] [--lm <lm.bin>] [--mu <0..1>] [--stats] [--n 5] [--select-model on|off] [--backend candle] [--user-data <dir>] [--pick <n>] [--json]\n  \
          jc-cli tokenize ja [--testdata <dir>] [--vocab <model>] [--text <字串>]... [--diff] [--json]\n  \
          jc-cli bench <file> [--testdata <dir>] [--data <dir>] [--repeat 20] [--json]\n\

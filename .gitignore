@@ -14,6 +14,16 @@ data/
 !/crates/jc-core/data/big5/**
 !/testdata/golden/zh/data/
 !/testdata/golden/zh/data/**
+# BopoMola 評測集的產生讀音：由小麥注音詞庫（MIT）的 to_syllables 產生，是詞庫的
+# 衍生工作，放本機快取、不進版控（與「BY-ND 只留本機」一致）。產生方式見
+# scripts/eval/bopomola-readings.py 與 scripts/eval/README.md。
+/testdata/eval/bopomola/generated/
+# 從 BopoMola 參考 repo 本機取得的評測檔，不進版控、不散布：
+# - sw/sensitive-reading.txt：上游未標示授權（data.md 沒列、檔頭沒寫），需向上游確認。
+# - probe/colloq-probe-words.tsv：CC BY-ND 3.0 TW（教育部辭典），只評測。
+# 取得方式見 scripts/eval/README.md。
+/testdata/eval/bopomola/sw/sensitive-reading.txt
+/testdata/eval/bopomola/probe/colloq-probe-words.tsv
 models/
 *.tmp
 .tmp*/
