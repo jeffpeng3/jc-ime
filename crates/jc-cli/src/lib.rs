@@ -5,6 +5,7 @@
 //! 模式看到完全一樣的排序。
 
 pub mod bench;
+pub mod bopomola_cmd;
 pub mod cli;
 pub mod converter;
 pub mod corpus_cmd;

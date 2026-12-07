@@ -1,0 +1,124 @@
+# BopoMola 評測集接入
+
+把 [BopoMola](https://github.com/BoBoYCH/BopoMola)（參考 repo 路徑見下）的評測集
+轉成 `jc-eval` 能跑的形式，對目前 main 的引擎量 baseline。任務簡報與授權限制見
+`/tmp/opencode/task-eval-sets.md`；本目錄只放「怎麼取得」與轉檔程式，**BY-ND 內容
+不進版控**。
+
+## 目錄Contents
+
+```
+scripts/eval/
+  bopomola-readings.py   # 產生 trap／daily／moedict 的注音讀音（本機快取）
+testdata/eval/bopomola/
+  # 已收進版控（CC0）：
+  dev/*.txt              # user-typing 76、user-reported 203、existing 109、
+                         #   homophones 165、oov 25
+  sets/trap.txt 64       # 自寫陷阱集（無讀音欄）
+  sets/daily.txt 45      # 自寫日常集（無讀音欄）
+  learn/cases.tsv 70     # 學習回歸 14 組×5
+  probe/s2r-probe.txt 83 # 變調探針
+  # 本機取得（gitignore，不散布）：
+  sw/sensitive-reading.txt 11  # 降權回歸；上游未標示授權，需向上游確認
+  probe/colloq-probe-words.tsv # 口語詞表；CC BY-ND 3.0 TW（教育部）；未評分
+  # 本機快取（gitignore）：
+  generated/             # 產生讀音檔
+```
+
+## 授權boundary
+
+| 檔案 | 授權 | 進版控？ |
+|---|---|---|
+| `dev/*.txt`、`sets/trap.txt`、`sets/daily.txt`、`learn/cases.tsv`、`probe/s2r-probe.txt` | CC0 | **是** |
+| `sw/sensitive-reading.txt`（降權回歸） | 上游未標示授權（`LICENSES/data.md` 沒列、檔頭沒寫），需向上游確認 | **否**，只留本機（gitignore） |
+| `probe/colloq-probe-words.tsv`（口語詞表） | CC BY-ND 3.0 TW（教育部辭典；`LICENSES/data.md`、檔頭均有載） | **否**，只留本機（gitignore） |
+| `sets/moedict.txt`（教育部例句抽樣） | CC BY-ND 3.0 TW | **否**，只留本機 |
+| `variants.tsv`、`forms.tsv`、`forms-extra.tsv`（同義寫法判準） | CC BY-ND 3.0 TW | **否**，只留本機 |
+| `accept/*.tsv`（逐列可接受答案） | 句子 CC0／依據欄 BY-ND | **否**，只留本機 |
+| `generated/*.readings`（產生讀音） | 小麥注音詞庫衍生（MIT） | **否**，本機快取（gitignore） |
+
+## 怎麼取得 BopoMola 參考 repo
+
+`moedict.txt`、`variants.tsv`、`forms.tsv`、`sw/sensitive-reading.txt`、
+`probe/colloq-probe-words.tsv` 與產生讀音所需的 S0 詞庫都在 BopoMola 參考 repo，
+**不進 jc 版控**。取得方式：
+
+```sh
+# 參考 repo（本機參考，不進 jc repo）
+git clone <bopomola> /mnt/work/jc/ref/bopomola
+cd /mnt/work/jc/ref/bopomola
+git checkout b310201   # 本任務固定的 commit
+```
+
+需要其中的：
+- `reference/proto/ime.py`：`to_syllables`（產生讀音用）。
+- `data/lexicon/mcbpmf-data.txt`：S0 詞庫（小麥注音，MIT）。
+- `eval/sets/moedict.txt`：教育部例句抽樣（BY-ND，只評測）。
+- `eval/sw/sensitive-reading.txt`：降權回歸（上游未標示授權，需向上游確認；只評測）。
+- `eval/probe/colloq-probe-words.tsv`：口語詞表（CC BY-ND 3.0 TW，教育部；只評測）。
+
+路徑可用環境變數 `JC_BOPOMOLA_REF` 覆寫（預設 `/mnt/work/jc/ref/bopomola`）。
+
+### 本機取得不進版控的評測檔
+
+`sw/sensitive-reading.txt` 與 `probe/colloq-probe-words.tsv` 不進版控（授權見上）。
+要在本機評分／參考時，從參考 repo 拷貝到 jc 的對應路徑（已被 gitignore，不會誤加）：
+
+```sh
+REF=${JC_BOPOMOLA_REF:-/mnt/work/jc/ref/bopomola}
+cp "$REF/eval/sw/sensitive-reading.txt"     testdata/eval/bopomola/sw/
+cp "$REF/eval/probe/colloq-probe-words.tsv" testdata/eval/bopomola/probe/
+```
+
+`sw/sensitive-reading.txt` 存在時 `jc-cli bopomola` 會評分它（11 列）；缺少時該集
+跳過並提示（與 `trap`／`daily`／`moedict` 相同）。`colloq-probe-words.tsv` 是詞表，
+不評分，拷貝供未來探針參考。
+
+## 怎麼產生讀音
+
+`trap`／`daily`／`moedict` 沒有讀音欄；用 BopoMola 的 `to_syllables`（S0 詞庫最佳
+讀音）產生到本機快取：
+
+```sh
+python3 scripts/eval/bopomola-readings.py          # 產生到 testdata/eval/bopomola/generated/
+python3 scripts/eval/bopomola-readings.py --check  # 只驗證可讀性，不寫檔
+```
+
+產生是**確定性的**：同一份詞庫＋同一組句子，輸出固定（已驗證兩次輸出 SHA-256 相同）。
+依賴 BopoMola 參考 repo（見上）。
+
+## 怎麼跑 baseline
+
+```sh
+cargo run -p jc-cli -- bopomola            # 表格輸出
+cargo run -p jc-cli -- bopomola --json     # JSON 輸出
+cargo run -p jc-cli -- bopomola --top 32   # oracle@N 的深度（預設 32）
+```
+
+引擎資料預設用資料根目錄的 `build-zh`（完整詞庫）＋`build-zh-bigram/lm.bin`；缺少時
+退回 golden 固定詞庫並提示。`trap`／`daily`／`moedict` 的讀音快取缺少時該集跳過並提示。
+
+## 指標定義
+
+- **正確率（top-1）**：候選第一項與正解完全相同。
+- **top-5**：正解出現在前 5 個候選。
+- **oracle@N**：正解出現在前 N 個候選（N＝`--top`，預設 32）。
+- **OOV 比例**：正解不在前 N 個候選（＝1－oracle@N）。這是「引擎在前 N 名內無法讀到
+  正解」的代理，**不是**「讀音不在詞庫」的嚴格 OOV。
+- **平均候選排名**：正解在候選列表中的第一次出現位置（1 起算）的平均；只對有找到的
+  案例計算，找不到案例另外計入 OOV。
+
+## 已知限制
+
+1. **lenient 比對未實作**：`variants.tsv`／`forms.tsv` 的「同義寫法不算錯」判準
+   （BopoMola 的 `Lenient`：char_map＋variants 最長比對）需要 BY-ND 檔案，只留本機。
+   目前評分器只做**精確比對**；同義寫法會被算錯。
+2. **existing.txt 與 trap＋daily 重疊**：`dev/existing.txt` 的句子集合與 `trap`＋`daily`
+   完全相同（109＝109），但讀音標記不同（existing 用 BopoMola 原有讀音，trap／daily
+   用 `to_syllables` 產生）。兩邊都評，重疊列為已知限制。
+3. **learn/cases.tsv 只評讀音→句子**：`group`／`kind`／`same_ctx` 是 BopoMola 學習模擬
+   的分類欄；baseline 只做讀音→句子比對，不重現學習模擬。
+4. **colloq-probe-words.tsv 未評分**：口語詞表（詞、位置、改法、來源），不是
+   讀音→句子對；CC BY-ND 3.0 TW（教育部），本機取得、不進版控，baseline 不評分。
+5. **神經重排未接入**：baseline 用純統計排序（`ZhConverter::new`，空的 PersonalStore），
+   不接選字模型，確保可重現。
