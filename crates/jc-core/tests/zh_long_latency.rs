@@ -1,7 +1,8 @@
 //! 注音長句的每鍵延遲與尾巴視窗回歸。
 //!
-//! 80 個音節的逐鍵 `press` 只能重解尾巴；時間斷言只在 release 生效，
-//! debug 建置只驗證行為。資料包不在時整組跳過。
+//! 80 個音節的逐鍵 `press` 只能重解尾巴；時間斷言量**CPU time**（共用
+//! helper `jc_testdata::cpu`），只在 release 生效，debug 建置只驗證行為。
+//! wall-clock 一併記錄與印出，但不當門檻。資料包不在時整組跳過。
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,6 +11,7 @@ use jc_core::lattice::{InMemoryLexicon, LexEntry};
 use jc_core::score::{probability_cost, BigramLm, ScoreContext, ZhLm};
 use jc_core::session::{Session, SessionConfig};
 use jc_core::{Key, KeyCode, Mode};
+use jc_testdata::cpu;
 
 const LONG_READINGS: &str = "ㄐㄧㄣ ㄊㄧㄢ ㄊㄧㄢ ㄑㄧˋ ㄏㄣˇ ㄏㄠˇ ㄨㄛˇ ㄒㄧㄤˇ ㄑㄩˋ \
     ㄊㄞˊ ㄅㄟˇ ㄔㄜ ㄓㄢˋ ㄈㄨˋ ㄐㄧㄣˋ ㄔ ㄨˇ ㄘㄢ ㄕㄨㄣˋ ㄅㄧㄢˋ ㄇㄞˇ ㄧ ㄅㄟ \
@@ -51,8 +53,15 @@ fn real_session() -> Option<Session> {
     Some(Session::new(config))
 }
 
-fn percentile(values: &mut [Duration], p: f64) -> Duration {
-    values.sort_unstable();
+/// 單鍵量測：`cpu` 是斷言門檻，`wall` 只記錄供對照。
+#[derive(Clone, Copy, Default)]
+struct Sample {
+    cpu: Duration,
+    wall: Duration,
+}
+
+fn percentile(values: &mut [Sample], p: f64) -> Sample {
+    values.sort_unstable_by_key(|sample| sample.cpu);
     let index = ((values.len() - 1) as f64 * p).round() as usize;
     values[index.min(values.len() - 1)]
 }
@@ -67,13 +76,17 @@ fn keys_for(count: usize) -> String {
     keys
 }
 
-fn type_prefix(session: &mut Session, count: usize) -> (Vec<Duration>, String) {
+fn type_prefix(session: &mut Session, count: usize) -> (Vec<Sample>, String) {
     let mut samples = Vec::new();
     let mut preedit = String::new();
     for ch in keys_for(count).chars() {
-        let started = Instant::now();
+        let wall = Instant::now();
+        let cpu_start = cpu::now();
         preedit = session.press(Key::char(ch, false)).preedit;
-        samples.push(started.elapsed());
+        samples.push(Sample {
+            cpu: cpu::elapsed(&cpu_start),
+            wall: wall.elapsed(),
+        });
     }
     (samples, preedit)
 }
@@ -95,32 +108,44 @@ fn long_zh_per_key_cost_stays_flat() {
         units.iter().all(|unit| !unit.keys.is_empty()),
         "每個 unit 都要保留原始按鍵"
     );
-    let last = samples.last().copied().unwrap_or_default();
+    let last = *samples.last().unwrap_or(&Sample::default());
     let mut values = samples;
     let p50 = percentile(&mut values, 0.50);
     let p95 = percentile(&mut values, 0.95);
-    eprintln!("80 音節：p50={p50:?} p95={p95:?} last={last:?}");
+    eprintln!(
+        "80 音節：p50 CPU {:?}（wall {:?}），p95 CPU {:?}（wall {:?}），last CPU {:?}（wall {:?}）",
+        p50.cpu, p50.wall, p95.cpu, p95.wall, last.cpu, last.wall
+    );
     #[cfg(not(debug_assertions))]
     {
         assert!(
-            p95 < Duration::from_millis(30),
-            "80 音節每鍵 p95 {p95:?} 超過 30ms"
+            p95.cpu < Duration::from_millis(30),
+            "80 音節每鍵 p95 CPU {:?}（wall {:?}）超過 30ms",
+            p95.cpu,
+            p95.wall
         );
         assert!(
-            p50 * 2 < Duration::from_millis(20),
-            "80 音節每鍵 p50 {p50:?} 已超過短句量級"
+            p50.cpu * 2 < Duration::from_millis(20),
+            "80 音節每鍵 p50 CPU {:?} 已超過短句量級",
+            p50.cpu
         );
     }
-    let started = Instant::now();
+    let wall = Instant::now();
+    let cpu_start = cpu::now();
     let opened = session.press(Key::new(KeyCode::Down, None, false));
-    let open = started.elapsed();
+    let open_cpu = cpu::elapsed(&cpu_start);
+    let open_wall = wall.elapsed();
+    eprintln!("↓ 開窗 CPU {open_cpu:?}（wall {open_wall:?}）");
     assert!(!opened.candidates.is_empty(), "↓ 要開候選窗");
     #[cfg(not(debug_assertions))]
     assert!(
-        open < Duration::from_millis(30),
-        "↓ 開窗 {open:?} 超過 30ms"
+        open_cpu < Duration::from_millis(30),
+        "↓ 開窗 CPU {:?}（wall {:?}）超過 30ms",
+        open_cpu,
+        open_wall
     );
-    let _ = open;
+    let _ = open_cpu;
+    let _ = open_wall;
 }
 
 /// 每鍵 p50 不能隨組字長度線性上升；20 與 80 音節要在同一個量級。
@@ -137,14 +162,20 @@ fn long_zh_p50_does_not_grow_with_length() {
     let (mut large, _) = type_prefix(&mut long, 80);
     let small = percentile(&mut small, 0.50);
     let large = percentile(&mut large, 0.50);
-    eprintln!("每鍵 p50：20 音節 {small:?}，80 音節 {large:?}");
+    eprintln!(
+        "每鍵 p50：20 音節 CPU {:?}（wall {:?}），80 音節 CPU {:?}（wall {:?}）",
+        small.cpu, small.wall, large.cpu, large.wall
+    );
     #[cfg(not(debug_assertions))]
     {
         let floor = Duration::from_micros(50);
-        let budget = std::cmp::max(small, floor) * 2;
+        let budget = std::cmp::max(small.cpu, floor) * 2;
         assert!(
-            large <= budget,
-            "80 音節每鍵 p50 {large:?} 超過 20 音節 {small:?} 的兩倍（預算 {budget:?}）"
+            large.cpu <= budget,
+            "80 音節每鍵 p50 CPU {:?}（wall {:?}）超過 20 音節 {:?} 的兩倍（預算 {budget:?}）",
+            large.cpu,
+            large.wall,
+            small.cpu
         );
     }
     let _ = (small, large);

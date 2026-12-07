@@ -126,6 +126,34 @@ C 外來語人名、D 混打五組，印出轉換次數與 `neural_requests`。�
 與 `JC_BENCH_SELECT_REPEATS`（預設 10）；日文前綴用 `JC_BENCH_JA_REPEATS`
 （預設 25），只跑日文可用 `JC_BENCH_JA_ONLY=1`。
 
+### 預算測試量 CPU time
+
+所有「量執行時間並斷言」的測試（`jc-core` 的 `tone7`、`long_run_latency`、
+`long_run_mixed_latency`、`zh_long_latency`）用 `jc_testdata::cpu` 量**執行緒
+CPU time**：unix 走 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，Windows 走
+`GetThreadTimes`，其他平台退回 wall-clock 只求編譯。wall-clock 仍記錄並印出，
+但不當門檻；斷言失敗時兩個數字都在訊息裡，方便分辨「真的算太久」與「只是被
+排隊」。helper 另提供 `jc_testdata::cpu::process`（`getrusage`／`GetProcessTimes`）
+給跨執行緒的量測，目前沒有測試用到。
+
+規則：
+
+- 共用 helper 只有 `crates/jc-testdata/src/cpu.rs` 一份；測試檔不要自建私有
+  `cpu_time` 模組。
+- 新的延遲斷言一律量 CPU time；門檻重標定法：每個測試跑 5 次，記 CPU time
+  的 p50／p99／max，預算 = max(max × 1.5, 原預算)。
+- 1ms 的絕對斷言（`long_run_scenarios_stay_within_budget`、
+  `short_and_very_long_compositions_stay_flat`）依 2026-12-08 裁決 B 兩段式：
+  **1ms 是目標，超過只印警告；5ms 是回歸門檻，超過才失敗**。實測 248 字
+  情境最後一鍵 CPU 1.32–3.69ms（長 literal run 後音節轉換的真實計算成本，
+  非排程噪音）；Phase 4 把 select 搬離按鍵執行緒後再收緊到目標值。相對
+  斷言（3x、2x、p50 成長）維持相對語意，不改成絕對值。時間斷言只在
+  release 生效，debug gate 不受影響。
+- 時間斷言只在 release 生效的測試，debug 建置只驗正確性；驗收數字以 release
+  為準。
+- `jc-engine` 的 IPC／子行程測試（`hardening`、`socket`、`client`、`prewarm`）
+  量的是 wall：round-trip 本質是 wall，這些測試不在 CPU time 遷移範圍。
+
 ## 對應規則
 
 | 變更路徑 | 建議 |
@@ -212,8 +240,11 @@ nextest 漏跑、多跑或行為不同，不能只看兩邊都綠就放過。
   整合測試不一定帶模組前綴；改 `src/` 不會自動跑 `tests/` 的每一支。
 - 跨 crate 的間接影響（例如改 `jc-core` 的行為讓 `jc-engine` 測試失敗）抓不到。
   這種改動要自己加跑下游 crate，或直接跑 workspace。
-- `--run` 只執行印出來的指令，不會自動加 `flock`；和其他 agent 同時跑重測試時
-  仍要自己排隊。
+- `--run` 只執行印出來的指令。延遲預算測試已改量 CPU time（見上文），和其他
+  agent 同時跑重測試不會再讓時間斷言偽失敗，不需要為測試正確性排隊；
+  `flock /tmp/opencode/cargo-test.lock` 自 2026-12-07 起不再是 gate 的一環。
+  綁固定資源的測試用 per-process 唯一路徑（pid＋時間戳），不留需要序列化的
+  測試。仍存在的 wall 斷言只有 `prewarm`（門檻寬）；被平行負載拖慢時重跑即可。
 - `test-windows` 仍用 `cargo test`；`windows (msvc)` gate 已切 nextest。
 
 ## 測試
