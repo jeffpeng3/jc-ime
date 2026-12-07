@@ -64,17 +64,35 @@ Get-Content "$env:LOCALAPPDATA\jc-ime\tsf.log" -Tail 120 -Encoding UTF8
 & "C:\Program Files\jc-ime\jc-tsf-smoke.exe" --json | Out-File -Encoding UTF8 "$env:TEMP\doctor.json"
 ```
 
-## 長任務用 background
+## 長指令一律前景
 
-`cargo nextest run --workspace`、`cargo test --workspace --doc`、`gh run watch` 等長時間任務一律用 `background: true`，不要佔前景。通知會自動進來，不要 sleep / poll。
+`cargo nextest`、`cargo test`、`scripts/check.sh`、`gh run watch` 等長指令一律前景跑完再回報。不要丟背景後結束回合：背景結果不會回到對話，agent 會卡在 idle。
 
 管理 agent 時，`team.prompt` 只負責送出；完成訊號是 task 自己呼叫 `team.done`。brief 一定要寫「最後呼叫 `team.done({ path: <result> })`，只回 `done: <path>`」；沒收到完成通知就是還沒完成，不要用 sleep 輪詢。
 
-## 內圈測試只跑受影響範圍
+## 內圈測試與並行度
 
-task agent 自己驗證時用 `scripts/test-plan.sh --run`：它從 `git diff main` 推出受影響的 crate 與模組，底層用 nextest，最後補 `cargo test --doc`（nextest 不跑 doctest）。預設不加 `--run` 只印建議指令。
+task agent（含自己驗證）**只能**用：
+
+```sh
+scripts/test-plan.sh --run
+```
+
+它從 `git diff main` 推出受影響的 crate 與模組，底層用 nextest，最後補 `cargo test --doc`（nextest 不跑 doctest）。預設不加 `--run` 只印建議指令。
+
+**禁止**在 task 內直接跑 `cargo nextest run --workspace`、`cargo test --workspace`，或自行拼多個 `-p` 的全量測試。需要更大範圍時，在回報寫明原因，由 orchestrator 決定是否另開 checker——多 agent 同時全量測試曾把 load 推到 110（20 核）。
 
 這不是 gate。checker 與 Linux CI 一律 `cargo nextest run --workspace` 加 `cargo test --workspace --doc`，不准用 test-plan 取代或縮小 gate 範圍。Windows 的兩個測試 job 仍用 `cargo test --workspace`（尚未實機驗證 nextest 能跑同一批）。詳細規則看 `docs/port/testing.md`。
+
+checker 跑完整 gate 時遵守並行度：
+
+```sh
+CARGO_BUILD_JOBS=6 NEXTEST_TEST_THREADS=8 cargo nextest run -p jc-core
+CARGO_BUILD_JOBS=6 NEXTEST_TEST_THREADS=3 cargo nextest run -p jc-engine
+CARGO_BUILD_JOBS=6 NEXTEST_TEST_THREADS=6 cargo nextest run --workspace
+```
+
+理由：`jc-engine` 的整合測試每個會 spawn 一個引擎子行程，`-j` 等於兩倍 runnable；20 核上跑 `-j 20` 再加多個 agent 會超賣到 load 100 以上，context switch 反而更慢。同時跑 gate 的 agent 不要超過 3 個。
 
 clippy／check 統一走 `scripts/check.sh`：
 
