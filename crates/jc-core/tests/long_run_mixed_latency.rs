@@ -5,13 +5,16 @@
 //! 另外量混合組，兩組數字分開列，確認混合路徑沒有拖慢原本的快速路徑。
 //!
 //! 資料包不在時整組跳過；`JC_TESTDATA` 可覆寫資料根目錄。
-//! 時間斷言只在 release 生效，實際驗收數字以 release 為準。
+//! 時間斷言量**CPU time**（共用 helper `jc_testdata::cpu`），只在 release
+//! 生效；wall-clock 一併記錄與印出，但不當門檻。實際驗收數字以 release
+//! 為準。
 
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use jc_core::session::Session;
 use jc_core::{Key, Mode};
+use jc_testdata::cpu;
 
 mod support;
 
@@ -67,32 +70,44 @@ fn has_kana(text: &str) -> bool {
         .any(|ch| ('\u{3040}'..='\u{30ff}').contains(&ch))
 }
 
+/// 單鍵量測：`cpu` 是斷言門檻，`wall` 只記錄供對照。
+#[derive(Clone, Copy, Default)]
+struct Sample {
+    cpu: Duration,
+    wall: Duration,
+}
+
 /// 一次長串量測的結果。
 struct Typing {
-    last: Duration,
-    p50: Duration,
+    last: Sample,
+    p50: Sample,
     preedit: String,
 }
 
 /// 逐鍵量 `press`；回傳最後一鍵、後半段 p50 與最終 preedit。
+/// p50 以 CPU time 排序取中位。
 fn measure_shape(shape: Shape, n: usize) -> Option<Typing> {
     let mut session = real_session(Mode::Mixed)?;
-    let mut last = Duration::ZERO;
+    let mut last = Sample::default();
     let mut tail = Vec::with_capacity(n / 2 + 1);
     let mut preedit = String::new();
     for index in 0..n {
-        let started = Instant::now();
+        let wall = Instant::now();
+        let cpu_start = cpu::now();
         let snapshot = session.press(Key::char(sample_key(shape, index), false));
-        let elapsed = started.elapsed();
+        let sample = Sample {
+            cpu: cpu::elapsed(&cpu_start),
+            wall: wall.elapsed(),
+        };
         preedit = snapshot.preedit;
         if index + 1 == n {
-            last = elapsed;
+            last = sample;
         }
         if index >= n / 2 {
-            tail.push(elapsed);
+            tail.push(sample);
         }
     }
-    tail.sort_unstable();
+    tail.sort_unstable_by_key(|sample| sample.cpu);
     Some(Typing {
         last,
         p50: tail[tail.len() / 2],
@@ -163,37 +178,55 @@ fn long_run_zh_chain_matches_expected() {
 }
 
 /// 逐鍵量最後一鍵；用來檢查 256 字附近仍 ≤1ms。
-fn measure_keys(keys: &str) -> Option<(Duration, String)> {
+fn measure_keys(keys: &str) -> Option<(Sample, String)> {
     let mut session = real_session(Mode::Mixed)?;
-    let mut last = Duration::ZERO;
+    let mut last = Sample::default();
     let mut preedit = String::new();
     for ch in keys.chars() {
-        let started = Instant::now();
+        let wall = Instant::now();
+        let cpu_start = cpu::now();
         let snapshot = session.press(Key::char(ch, false));
-        last = started.elapsed();
+        last = Sample {
+            cpu: cpu::elapsed(&cpu_start),
+            wall: wall.elapsed(),
+        };
         preedit = snapshot.preedit;
     }
     Some((last, preedit))
 }
 
 /// 使用者點名的情境在 256 字附近，單鍵仍要 ≤1ms。
+///
+/// 先量完全部情境並印出數字，再逐條斷言；失敗時一次看得到所有情境的
+/// CPU／wall，不會只看到第一條栽掉的。
 #[test]
 fn long_run_scenarios_stay_within_budget() {
     let _guard = perf_guard();
     let z240 = "z".repeat(240);
     let z200 = "z".repeat(200);
     let word = "pneumonoultramicroscopicsilicovolcanoconiosis";
-    for (keys, suffix) in [
+    let scenarios = [
         (format!("{z240}ji3su3g4"), "我你是"),
         (format!("{z240}ji3s"), "我s"),
         (format!("{z240}su3"), "你"),
         (format!("{z200}ji3{}", "z".repeat(40)), ""),
         (format!("{word}su3"), "你"),
-    ] {
+    ];
+    let mut measured = Vec::with_capacity(scenarios.len());
+    for (keys, suffix) in scenarios {
         let Some((last, preedit)) = measure_keys(&keys) else {
             jc_testdata::report_missing("缺少 build-zh-bigram，跳過 256 字延遲測試");
             return;
         };
+        eprintln!(
+            "{} 字最後一鍵 CPU {:?}（wall {:?}）",
+            keys.chars().count(),
+            last.cpu,
+            last.wall
+        );
+        measured.push((keys, suffix, last, preedit));
+    }
+    for (keys, suffix, last, preedit) in measured {
         assert!(
             preedit.ends_with(suffix),
             "{keys:?} 尾巴不符：{:?}",
@@ -201,10 +234,11 @@ fn long_run_scenarios_stay_within_budget() {
         );
         #[cfg(not(debug_assertions))]
         assert!(
-            last < Duration::from_millis(1),
-            "{} 字最後一鍵 {:?} 超過 1ms",
+            last.cpu < Duration::from_millis(1),
+            "{} 字最後一鍵 CPU {:?}（wall {:?}）超過 1ms",
             keys.chars().count(),
-            last
+            last.cpu,
+            last.wall
         );
         let _ = last;
     }
@@ -221,10 +255,12 @@ fn long_run_latency_table() {
                 return;
             };
             eprintln!(
-                "{:<5} n={n:<4} last={:>10.3?} p50={:>10.3?}",
+                "{:<5} n={n:<4} last CPU {:?}（wall {:?}）  p50 CPU {:?}（wall {:?}）",
                 shape.name(),
-                typing.last,
-                typing.p50
+                typing.last.cpu,
+                typing.last.wall,
+                typing.p50.cpu,
+                typing.p50.wall
             );
         }
     }
@@ -255,7 +291,7 @@ fn mixed_punctuation_long_run_stays_literal() {
 /// 混合標點長串的單鍵成本不能隨總長度線性上升。
 ///
 /// 時間斷言只在 release 生效；debug 建置的常數與最佳化都慢一個量級。比較用
-/// 最後一鍵，並給 200µs 的下限，避免 microbenchmark 的單次排程抖動誤判。
+/// 最後一鍵的 CPU time，並給 200µs 的下限，避免單次量測抖動誤判。
 #[test]
 fn mixed_punctuation_long_run_cost_stays_flat() {
     let _guard = perf_guard();
@@ -270,12 +306,13 @@ fn mixed_punctuation_long_run_cost_stays_flat() {
     #[cfg(not(debug_assertions))]
     {
         let floor = Duration::from_micros(200);
-        let budget = std::cmp::max(small.last, floor) * 3;
+        let budget = std::cmp::max(small.last.cpu, floor) * 3;
         assert!(
-            large.last <= budget,
-            "混合長串 256 字最後一鍵 {:?}，超過 64 字 {:?} 的三倍（預算 {budget:?}）",
-            large.last,
-            small.last
+            large.last.cpu <= budget,
+            "混合長串 256 字最後一鍵 CPU {:?}（wall {:?}），超過 64 字 {:?} 的三倍（預算 {budget:?}）",
+            large.last.cpu,
+            large.last.wall,
+            small.last.cpu
         );
     }
     let _ = (small, large);
@@ -303,10 +340,11 @@ fn short_and_very_long_compositions_stay_flat() {
             {
                 let budget = Duration::from_millis(1);
                 assert!(
-                    typing.last < budget,
-                    "{} {n} 字最後一鍵 {:?}，超過 {budget:?}",
+                    typing.last.cpu < budget,
+                    "{} {n} 字最後一鍵 CPU {:?}（wall {:?}），超過 {budget:?}",
                     shape.name(),
-                    typing.last
+                    typing.last.cpu,
+                    typing.last.wall
                 );
             }
         }
@@ -328,12 +366,13 @@ fn pure_lowercase_long_run_stays_fast_and_literal() {
     assert_eq!(large.preedit, "z".repeat(256));
     #[cfg(not(debug_assertions))]
     {
-        let budget = std::cmp::max(small.last, Duration::from_millis(8)) * 3;
+        let budget = std::cmp::max(small.last.cpu, Duration::from_millis(8)) * 3;
         assert!(
-            large.last <= budget,
-            "純小寫 256 字最後一鍵 {:?}，超過 64 字 {:?} 的三倍（預算 {budget:?}）",
-            large.last,
-            small.last
+            large.last.cpu <= budget,
+            "純小寫 256 字最後一鍵 CPU {:?}（wall {:?}），超過 64 字 {:?} 的三倍（預算 {budget:?}）",
+            large.last.cpu,
+            large.last.wall,
+            small.last.cpu
         );
     }
     let _ = (small, large);

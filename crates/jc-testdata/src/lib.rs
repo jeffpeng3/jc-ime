@@ -13,6 +13,8 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
+pub mod cpu;
+
 /// 測試資料的預設根目錄。
 pub const DEFAULT_ROOT: &str = "/mnt/work/jc/jc-ime-data";
 
@@ -203,7 +205,10 @@ mod tests {
 
     #[test]
     fn root_returns_none_when_env_points_to_missing_path() {
-        let missing = env::temp_dir().join("jc-testdata-does-not-exist-4f1b");
+        let missing = env::temp_dir().join(format!(
+            "jc-testdata-does-not-exist-{}-4f1b",
+            std::process::id()
+        ));
         let got = with_env(Some(missing.to_str().unwrap()), root);
         assert_eq!(got, None);
     }
@@ -219,7 +224,8 @@ mod tests {
     }
 
     fn fixture_root(tag: &str) -> PathBuf {
-        let root = env::temp_dir().join(format!("jc-testdata-{tag}-9c2e"));
+        // 帶 pid：兩個並行的測試 run 不會踩到同一個暫存目錄。
+        let root = env::temp_dir().join(format!("jc-testdata-{tag}-{}-9c2e", std::process::id()));
         std::fs::create_dir_all(root.join("nested")).expect("建立測試資料夾");
         std::fs::write(root.join("nested/file.txt"), b"ok").expect("建立測試檔");
         root
@@ -267,7 +273,8 @@ mod tests {
 
     #[test]
     fn require_data_skips_without_panicking_when_missing() {
-        let missing = env::temp_dir().join("jc-testdata-missing-9c2e");
+        let missing =
+            env::temp_dir().join(format!("jc-testdata-missing-{}-9c2e", std::process::id()));
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let old_testdata = env::var_os("JC_TESTDATA");
         let old_require = env::var_os("JC_REQUIRE_DATA");

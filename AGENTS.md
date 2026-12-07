@@ -14,8 +14,8 @@ team:
   brief: "{report_dir}/task-{name}.md"
   result: "{report_dir}/{name}-result.md"
   gate:
-    - flock /tmp/opencode/cargo-test.lock cargo nextest run --workspace
-    - flock /tmp/opencode/cargo-test.lock cargo test --workspace --doc
+    - cargo nextest run --workspace
+    - cargo test --workspace --doc
     - installer/validate-linux.sh
     - python3 scripts/gen-rust-notices.py --check
   lint:
@@ -110,7 +110,7 @@ export JC_TESTDATA="$(git rev-parse --path-format=absolute --git-common-dir)/../
 - 驗的是「疊在最新 main 上」的狀態，不是分支自己的 base。在 repo 上一層的 `../wt/check-<name>` 開 scratch worktree，`git worktree add --detach` 到最新 `main`，再依序 cherry-pick 要驗的 commit；驗完 `git worktree remove --force`。
 - 分支落後 main 就回報落後，不要自己 rebase。
 - 建置產物一律留在 worktree 的 `target/`（mbx 會接管），不要設 `CARGO_TARGET_DIR` 到 `/tmp`。曾經有 31 個 checker 把 `CARGO_TARGET_DIR=/tmp/opencode/*-head-target` 留在 `/tmp`，每個 17–20 GB，累積 420 GB 把 root 塞滿（`/` 與 `/tmp` 同一顆 NVMe）。真的要另一個產物目錄，用 `/mnt/work/targets/<name>`，驗完自己 `rm -rf`。
-- 重測試前先拿鎖：`flock /tmp/opencode/cargo-test.lock cargo nextest run --workspace`。同時跑多個 nextest 會讓時間斷言偽失敗。
+- 重測試不用拿鎖：延遲預算測試自 2026-12-07 改量 CPU time（共用 helper `jc_testdata::cpu`），同時跑多個 nextest 不會再讓時間斷言偽失敗，gate 已移除 `flock /tmp/opencode/cargo-test.lock`。綁固定資源的測試一律用 per-process 唯一路徑（pid＋時間戳）；2026-12-07 稽核沒有需要序列化的測試。剩下的 wall-clock 斷言只有 `jc-engine` 的 `prewarm`（載入＋預熱 < 5s／首鍵中位 < 500ms，IO-bound，門檻寬）；若因平行負載偽失敗，重跑該測試即可，不要把鎖加回 gate。
 - 有動 Windows 專屬程式時，`x86_64-pc-windows-msvc` 與 `i686-pc-windows-msvc` 都要 `cargo check` 與 `cargo clippy -D warnings`。Windows target 的 clippy 一律跑整個 workspace：
 
   ```sh
