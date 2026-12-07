@@ -620,7 +620,7 @@ impl Session {
     #[cfg(test)]
     pub(crate) fn register_engine_for_test(
         &mut self,
-        engine: Box<dyn crate::engine::LanguageEngine + 'static>,
+        engine: Box<dyn crate::engine::LanguageEngine + Send + 'static>,
     ) {
         self.engines.register(engine);
     }

@@ -3,9 +3,7 @@
 //! P1 只 owned 路由狀態；`AsciiInput`、`crate::mixed::Router` 與候選仍留在
 //! `Session`。`feed()` 是 shadow，P2 才由引擎產生真正的字面／混打假設。
 
-use crate::candidate::Candidate;
 use crate::key::{Key, KeyCode};
-use crate::session::CandidateAction;
 use crate::zh::han::is_han;
 
 use super::{
@@ -104,12 +102,8 @@ impl LanguageEngine for AsciiEngine {
         })
     }
 
-    fn candidates(&self, _span: Span) -> Vec<Candidate> {
-        // P1 候選仍由 `Session::rebuild_mixed()` 與 `CandidateSet` 產生。
-        Vec::new()
-    }
-
-    fn apply(&mut self, _action: &CandidateAction) {}
+    // `candidates()`／`apply()` 用 trait 的 Phase 3a 骨架預設：候選仍由
+    // `Session::rebuild_mixed()` 與 `CandidateSet` 產生，選字尚未接引擎。
 
     fn commit_unit(&self) -> CommitUnit {
         CommitUnit::Run

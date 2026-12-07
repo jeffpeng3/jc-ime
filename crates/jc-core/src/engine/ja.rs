@@ -4,9 +4,7 @@
 //! 留在 `Session`。`LiveController` 的 `Controller` 不保證 `Send`，因此不在
 //! 這一輪搬進引擎。
 
-use crate::candidate::Candidate;
 use crate::key::{Key, KeyCode};
-use crate::session::CandidateAction;
 
 use super::{
     CommitUnit, Hypothesis, InputContext, Interest, LaneView, LanguageEngine, LanguageId, Span,
@@ -109,12 +107,8 @@ impl LanguageEngine for JaEngine {
         })
     }
 
-    fn candidates(&self, _span: Span) -> Vec<Candidate> {
-        // P1 候選仍由 `Session::rebuild_ja()` 產生。
-        Vec::new()
-    }
-
-    fn apply(&mut self, _action: &CandidateAction) {}
+    // `candidates()`／`apply()` 用 trait 的 Phase 3a 骨架預設：候選仍由
+    // `Session::rebuild_ja()` 產生，選字尚未接引擎。
 
     fn commit_unit(&self) -> CommitUnit {
         CommitUnit::Clause
