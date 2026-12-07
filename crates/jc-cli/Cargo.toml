@@ -19,7 +19,3 @@ jc-testdata = { path = "../jc-testdata" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-
-[dev-dependencies]
-# 測試要產生最小的 unigram-only `lm.bin` 驗證舊格式會被拒絕。
-jc-data = { path = "../jc-data", features = ["testutil"] }
