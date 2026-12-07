@@ -278,7 +278,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::zh::testutil::Builder;
+    use crate::zh::encode::Builder;
 
     #[test]
     fn reader_accepts_valid_payload() {

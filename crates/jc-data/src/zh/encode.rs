@@ -1,7 +1,10 @@
-//! 測試用的資料包寫入器。
+//! 注音資料包的寫入器。
 //!
 //! 依前身 Go `core/lexicon/compact.go` 與 `core/lm/compact.go` 的寫入順序
-//! 產生最小資料包，讓讀取端能在沒有外部資料時驗證格式。
+//! 產生 `lexicon.bin`／`lm.bin`。既有 `build-zh/lexicon.bin` 與
+//! `build-zh-bigram/lm.bin` 都是 Go 編譯器的產物；本模組重編碼它們必須
+//! 位元組一致（`zh::tests` 與 `jc_core::lm` 的 round-trip 測試把這個守著），
+//! 所以詞庫合併工具可以用同一套寫入器產出 shadow 資料包。
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -68,7 +71,7 @@ impl Builder {
     }
 }
 
-/// 一筆測試詞條。
+/// 一筆詞條。
 #[derive(Debug, Clone)]
 pub struct Sample {
     surface: String,
@@ -93,10 +96,13 @@ impl Sample {
 }
 
 /// 產生 `lexicon.bin`。
+///
+/// 相同（詞面, 讀音）的詞條保留 `prw` 較大者；詞條依讀音 ID 序列與詞面
+/// 排序，與 Go `compact.go` 的 `Build` 相同。
 pub fn encode_lexicon(samples: &[Sample]) -> Vec<u8> {
     let mut unit_set = BTreeSet::new();
     for sample in samples {
-        assert!(!sample.reading.is_empty(), "測試詞條的讀音不可為空");
+        assert!(!sample.reading.is_empty(), "詞條的讀音不可為空");
         unit_set.extend(sample.reading.iter().cloned());
     }
     let units: Vec<String> = unit_set.into_iter().collect();

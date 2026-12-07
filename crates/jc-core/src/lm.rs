@@ -624,6 +624,60 @@ mod tests {
     }
 
     #[test]
+    fn test_real_bigram_pack_decode_encode_roundtrip() {
+        // 既有 build-zh-bigram/lm.bin 是 Go 編譯器的產物；解碼再編碼必須
+        // 位元組一致，否則 Rust 寫入器與 Go 輸出格式不相容。
+        let path = jc_testdata::require_data!("build-zh-bigram/lm.bin");
+        let bytes = std::fs::read(&path).expect("讀取既有 bigram 資料包");
+        let compact = Compact::decode(&bytes).expect("解碼既有 bigram 資料包");
+        let reencoded = compact.encode();
+        assert_eq!(
+            reencoded.len(),
+            bytes.len(),
+            "重編碼大小應與原檔相同：{} vs {}",
+            reencoded.len(),
+            bytes.len()
+        );
+        assert_eq!(reencoded, bytes, "重編碼應位元組一致");
+    }
+
+    #[test]
+    fn test_real_bigram_pack_extract_rebuild_roundtrip() {
+        // 既有 bigram lm.bin：解碼後抽出 unigram＋bigram，再用 Compact::build
+        // 重建、編碼，必須位元組一致。這驗證「抽出→重建」不會遺失量化精度
+        // （dequantize→quantize 必須是恆等），否則 shadow lm.bin 會與原檔
+        // 有微差，A/B 評測會混入雜訊。
+        let path = jc_testdata::require_data!("build-zh-bigram/lm.bin");
+        let bytes = std::fs::read(&path).expect("讀取既有 bigram 資料包");
+        let compact = Compact::decode(&bytes).expect("解碼既有 bigram 資料包");
+
+        // 抽出 unigram：用 jc-data 的 Lm 迭代器。
+        let lm = jc_data::zh::Lm::open(&path).expect("開啟既有 lm");
+        let mut uni = HashMap::new();
+        for (word, prob) in lm.unigrams() {
+            uni.insert(word.to_string(), prob);
+        }
+        // 抽出 bigram：用 Compact::each_bigram。
+        let mut bi = HashMap::new();
+        compact.each_bigram(|left, right, prob| {
+            bi.insert((left.to_string(), right.to_string()), prob);
+        });
+        assert_eq!(uni.len(), compact.words());
+        assert_eq!(bi.len(), compact.bigrams());
+
+        let rebuilt = Compact::build(&uni, &bi).expect("重建");
+        let reencoded = rebuilt.encode();
+        assert_eq!(
+            reencoded.len(),
+            bytes.len(),
+            "重建後大小應相同：{} vs {}",
+            reencoded.len(),
+            bytes.len()
+        );
+        assert_eq!(reencoded, bytes, "重建後應位元組一致");
+    }
+
+    #[test]
     fn test_quantize() {
         for p in [1.0, 0.5, 0.1, 1e-3, 1e-6, 1e-8] {
             assert!(

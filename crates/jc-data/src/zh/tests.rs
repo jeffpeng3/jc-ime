@@ -51,6 +51,40 @@ fn real_lexicon_answers_exact_and_prefix() {
 }
 
 #[test]
+fn real_lexicon_reencodes_byte_identical() {
+    // 現有 build-zh/lexicon.bin 是 Go 編譯器的產物；用測試寫入器重編碼
+    // 必須位元組一致，否則合併工具寫出的詞庫會與 Go 的版面不相容。
+    use crate::zh::encode::{encode_lexicon, Sample};
+
+    let dir = jc_testdata::require_data!("build-zh");
+    let path = dir.join("lexicon.bin");
+    let original = std::fs::read(&path).unwrap();
+    let lexicon = Lexicon::open(&path).unwrap();
+
+    let samples: Vec<Sample> = lexicon
+        .entries()
+        .map(|entry| {
+            let flags = u8::from(entry.correction) | (u8::from(entry.rare) << 1);
+            Sample::flags(
+                entry.surface,
+                &lexicon.reading_units(entry.index),
+                entry.prw,
+                flags,
+            )
+        })
+        .collect();
+    let reencoded = encode_lexicon(&samples);
+    assert_eq!(
+        reencoded.len(),
+        original.len(),
+        "重編碼大小應與原檔相同：{} vs {}",
+        reencoded.len(),
+        original.len()
+    );
+    assert_eq!(reencoded, original, "重編碼應位元組一致");
+}
+
+#[test]
 fn real_lm_unigram_matches_known_words() {
     let dir = jc_testdata::require_data!("build-zh-bigram");
     let lm = Lm::open(dir.join("lm.bin")).unwrap();
@@ -73,8 +107,8 @@ fn real_bigram_pack_exposes_bigrams() {
 
 #[test]
 fn unigram_only_pack_is_rejected() {
+    use crate::zh::encode::encode_lm;
     use crate::zh::format::sha256_hex;
-    use crate::zh::testutil::encode_lm;
 
     let dir = jc_testdata::require_data!("build-zh");
     // 退役的 unigram-only `lm.bin` 不再出貨，用最小的合法檔重現。

@@ -16,7 +16,3 @@ crc32fast = "1"
 [dev-dependencies]
 jc-testdata = { path = "../jc-testdata" }
 
-[features]
-# 讓其他 crate 的測試可以產生格式正確的 `lexicon.bin`／`lm.bin` 小樣本。
-# 正式建置不啟用，模組本身標了 doc(hidden)。
-testutil = []

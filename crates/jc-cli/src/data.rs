@@ -296,7 +296,7 @@ mod tests {
     /// 最小合法 unigram-only `lm.bin`。退役的 `build-zh/lm.bin` 不再出貨，
     /// 拒絕行為改成在測試裡現做。
     fn unigram_only_lm() -> PathBuf {
-        let bytes = jc_data::zh::testutil::encode_lm(&[("我", 0.5)], &[]);
+        let bytes = jc_data::zh::encode::encode_lm(&[("我", 0.5)], &[]);
         let path =
             std::env::temp_dir().join(format!("jc-cli-unigram-only-{}.bin", std::process::id()));
         std::fs::write(&path, bytes).expect("寫入 unigram-only lm.bin");

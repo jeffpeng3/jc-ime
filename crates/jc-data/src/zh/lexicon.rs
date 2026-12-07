@@ -486,7 +486,7 @@ impl ExactSizeIterator for Entries<'_> {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::zh::testutil::{encode_lexicon, Sample};
+    use crate::zh::encode::{encode_lexicon, Sample};
 
     fn sample() -> Vec<Sample> {
         vec![

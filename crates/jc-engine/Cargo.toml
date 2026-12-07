@@ -25,8 +25,6 @@ sha2 = "0.10"
 jc-testdata = { path = "../jc-testdata" }
 # F-05 跨 crate 測試：比對 TIP 與引擎的正式 pipe 名稱入口。
 jc-tsf = { path = "../jc-tsf" }
-# 測試要產生最小的 unigram-only `lm.bin` 驗證舊格式會被拒絕。
-jc-data = { path = "../jc-data", features = ["testutil"] }
 
 # 延遲量測不是測試：不讓 nextest 多一個 skipped，也不讓 gate 選擇性跳過。
 [[bench]]

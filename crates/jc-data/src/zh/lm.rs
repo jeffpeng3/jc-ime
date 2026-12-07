@@ -344,7 +344,7 @@ fn verify_image(path: &Path, info: &FileInfo, map: &[u8]) -> Result<(), ZhDataEr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::zh::testutil::{encode_lm, Builder};
+    use crate::zh::encode::{encode_lm, Builder};
 
     fn write_temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!("jc-data-lm-{name}-{}", std::process::id()));
