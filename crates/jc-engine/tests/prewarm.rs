@@ -3,12 +3,19 @@
 //! 需要 `JC_TESTDATA`（預設 `/mnt/work/jc/jc-ime-data`）；資料不存在時跳過。
 //! 門檻用寬鬆值，讓 debug 測試在慢機器上也能跑；正式驗收請用
 //! `cargo test --release -p jc-engine --test prewarm -- --nocapture`。
+//!
+//! 預熱成本的斷言量**程序 CPU time**（共用 helper `jc_testdata::cpu::process`）：
+//! CPU 是成本門檻、wall 是卡死保險。wall-clock 在高負載下會被排程拉長：
+//! 2026-12-08 整機平行負載時這支測試以 wall 6.46s 偽失敗，計算本身沒有變慢；
+//! CPU time 才反映預熱真正花掉的計算成本。wall 只留 20s 當「卡死」保險，
+//! 不當成本門檻。
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use jc_core::session::Session;
 use jc_core::{Key, Mode};
 use jc_engine::loader::load_engine_data;
+use jc_testdata::cpu;
 
 /// 實機上第一鍵會變慢的四音節輸入，用來量第一鍵與預熱後的最後一鍵。
 const KEYS: &str = "gp6au42k7au4";
@@ -37,19 +44,31 @@ fn prewarm_warms_first_key_and_keeps_select_model() {
     config.max_candidates = jc_core::session::DEFAULT_MAX_CANDIDATES;
     let had_model = jc_core::zh::select::installed().is_some();
 
-    let started = Instant::now();
+    let cpu_started = cpu::process::now();
+    let wall_started = Instant::now();
     let stats = data.prewarm(&config);
-    let total = started.elapsed();
+    let wall = wall_started.elapsed();
+    let cpu_time = cpu::process::elapsed(&cpu_started);
 
     println!("{}", stats.log_line());
     println!(
-        "pipeline={:.1}ms 量測總時間={:.1}ms",
+        "pipeline={:.1}ms 量測總時間 wall={:.1}ms CPU={:.1}ms",
         stats.pipeline.as_secs_f64() * 1000.0,
-        total.as_secs_f64() * 1000.0
+        wall.as_secs_f64() * 1000.0,
+        cpu_time.as_secs_f64() * 1000.0
     );
     assert!(stats.decode.as_nanos() > 0, "第一次解碼要有耗時");
     assert!(stats.lexicon.as_nanos() > 0, "詞典掃描要有耗時");
-    assert!(total.as_millis() < 5_000, "預熱不該拖垮啟動：{total:?}");
+    // CPU 是成本門檻（5s 保留，2026-12-08 前用 wall 5s，整機負載下 6.46s
+    // 偽失敗）：預熱的計算成本不受排程影響。wall 20s 只當「卡死」保險。
+    assert!(
+        cpu_time < Duration::from_secs(5),
+        "預熱計算成本過高：CPU {cpu_time:?}（wall {wall:?}）超過 5s"
+    );
+    assert!(
+        wall < Duration::from_secs(20),
+        "預熱卡死保險：wall {wall:?}（CPU {cpu_time:?}）超過 20s"
+    );
     if had_model {
         assert!(
             jc_core::zh::select::installed().is_some(),
