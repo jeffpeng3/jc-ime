@@ -170,6 +170,31 @@ pub enum MergeError {
     },
 }
 
+/// 新詞評分模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScoreMode {
+    /// A 方案：新詞 `prw` 照上游 softmax，LM 一律給偽計數，只記錄 displacement。
+    Upstream,
+    /// B+ 方案：新詞 `prw` 以我們的 lm unigram 為準；lm 沒登錄的新詞如果同讀音
+    /// 已有 jc 候選，就把成本墊到既有第一名之後（`cost + epsilon`）。
+    FromLm,
+}
+
+/// 未登錄新詞的偽計數 unigram。
+///
+/// 落在既有分佈內、約 p85；低於常用詞、高於引擎的 `UNSEEN`（1e-8），讓新詞
+/// 仍可被選取但不會僅憑偽計數贏過真有頻率的詞。
+pub const DEFAULT_PSEUDO_UNI: f64 = 1e-6;
+
+/// 不允許擠掉既有第一名時，新詞成本至少比舊第一名高這個值（毫成本）。
+///
+/// 1 毫成本＝約 0.001 nat。取 100（約 0.1 nat）留給引擎端的 LM 內插差額與
+/// f32 量化誤差：新詞沒有 bigram，內插補償與同讀音既有詞最多差約 40 毫成本。
+pub const DEFAULT_DISPLACE_EPSILON: i64 = 100;
+
+/// 引擎對 lm 沒有的詞使用的 unigram；與 `jc_core::score::UNSEEN_UNIGRAM` 同值。
+const UNSEEN_UNI: f64 = 1e-8;
+
 /// 合併參數。
 #[derive(Debug, Clone)]
 pub struct MergeParams<'a> {
@@ -180,6 +205,28 @@ pub struct MergeParams<'a> {
     /// 「不在 `char_table` 且有唯一映射」的字；本次資料實測觸發 0 次，
     /// 但機制保留並有測試。
     pub s2t: &'a BTreeMap<String, String>,
+    /// 新詞評分模式。
+    pub score_mode: ScoreMode,
+    /// lm 沒登錄新詞時使用的偽計數 unigram。
+    pub pseudo_uni: f64,
+    /// 不允許擠掉既有第一名時的成本下界增量。
+    pub displace_epsilon: i64,
+}
+
+impl<'a> MergeParams<'a> {
+    /// 舊 A 模式的參數（上游 softmax、偽計數、只記錄 displacement）。
+    pub fn legacy(
+        char_table: &'a BTreeSet<String>,
+        s2t: &'a BTreeMap<String, String>,
+    ) -> MergeParams<'a> {
+        MergeParams {
+            char_table,
+            s2t,
+            score_mode: ScoreMode::Upstream,
+            pseudo_uni: DEFAULT_PSEUDO_UNI,
+            displace_epsilon: DEFAULT_DISPLACE_EPSILON,
+        }
+    }
 }
 
 /// 合并結果。
@@ -200,6 +247,8 @@ pub struct MergeReport {
     pub dropped: Vec<Dropped>,
     /// 新詞擠掉舊第一名：新詞的 cost 低於同讀音的既有第一名。
     pub displaced: Vec<Displacement>,
+    /// 新詞被墊到既有第一名之後：B+ 模式不允許擠掉時調整 `prw`。
+    pub clamped: Vec<Clamped>,
     /// 計數。
     pub counts: Counts,
 }
@@ -245,6 +294,25 @@ pub struct Displacement {
     pub old_cost: i64,
 }
 
+/// 一筆「B+ 把新詞成本墊到既有第一名之後」。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clamped {
+    /// 讀音（空白分隔）。
+    pub reading: String,
+    /// 新詞詞面。
+    pub surface: String,
+    /// 調整前的自然成本。
+    pub natural_cost: i64,
+    /// 墊高後的目標成本（舊第一名 cost + epsilon）。
+    pub floor: i64,
+    /// 調整前的 `P(r|w)`。
+    pub prw_before: f32,
+    /// 調整後的 `P(r|w)`。
+    pub prw_after: f32,
+    /// 我們的 lm 是否有這個詞。
+    pub in_lm: bool,
+}
+
 /// 計數。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -262,6 +330,8 @@ pub struct Counts {
     pub converted: usize,
     /// 新詞擠掉舊第一名的筆數。
     pub displaced: usize,
+    /// B+ 把新詞墊到既有第一名之後的筆數。
+    pub clamped: usize,
 }
 
 /// 把既有詞條與 BopoMola 詞條合并。
@@ -274,13 +344,17 @@ pub struct Counts {
 /// 4. 新詞的每個字都要在 `char_table`；缺字就丟掉該詞並記進報告。
 /// 5. 詞面含「不在 `char_table` 且有唯一簡轉繁映射」的字時，轉換為繁體。
 ///
-/// `uni_lookup` 給定詞面回傳 unigram 機率：既有詞查 Lm，新詞回傳
-/// 偽計數（由呼叫端決定）。用於「新詞擠掉舊第一名」的 cost 比較。
+/// `lm_uni` 給定詞面回傳我們 lm 的 unigram 機率；`None` 表示 lm 沒有這個詞。
+/// 既有詞缺登錄時比照引擎用 `UNSEEN`；新詞缺登錄時用 `params.pseudo_uni`。
+///
+/// B+ 模式（[`ScoreMode::FromLm`]）下，lm 有登錄的新詞 `prw` 直接取我們的
+/// unigram 機率（不用上游 log10 softmax）；lm 沒登錄且同讀音已有 jc 候選的
+/// 新詞，成本會被墊到既有第一名 + `displace_epsilon` 之後。
 pub fn merge(
     existing: &[JcEntry],
     bopo: &[BopoEntry],
     params: &MergeParams<'_>,
-    uni_lookup: &dyn Fn(&str) -> f64,
+    lm_uni: &dyn Fn(&str) -> Option<f64>,
 ) -> Result<MergeResult, MergeError> {
     // 1. BopoMola 詞條去重：(詞面, 讀音) 保留最高分。
     let mut best: BTreeMap<(&str, Vec<String>), (&BopoEntry, f64)> = BTreeMap::new();
@@ -306,6 +380,21 @@ pub fn merge(
     let mut by_surface: BTreeMap<&str, Vec<(&BopoEntry, f64)>> = BTreeMap::new();
     for ((surface, _reading), (entry, score)) in &best {
         by_surface.entry(surface).or_default().push((entry, *score));
+    }
+
+    // 既有詞依讀音分組，算最小 cost 與對應的 lm unigram；新詞的成本下界要用。
+    // 同讀音的長度折扣相同（音節數相等），比較時抵消，不算。
+    let mut old_best: BTreeMap<String, (i64, &JcEntry, f64)> = BTreeMap::new();
+    for entry in existing {
+        let reading_str = entry.reading.join(" ");
+        let uni = lm_uni(&entry.surface).unwrap_or(UNSEEN_UNI);
+        let cost = word_cost(entry.prw as f64, uni);
+        match old_best.get(&reading_str) {
+            Some((best_cost, _, _)) if *best_cost <= cost => {}
+            _ => {
+                old_best.insert(reading_str, (cost, entry, uni));
+            }
+        }
     }
 
     let mut entries: Vec<MergedEntry> = Vec::with_capacity(existing.len());
@@ -353,8 +442,9 @@ pub fn merge(
         if is_new_surface {
             new_surface_count += 1;
         }
+        let lm_prob = lm_uni(surface_ref);
 
-        // 同詞面的所有讀音：分數 → softmax。
+        // 同詞面的所有讀音：上游分數 → softmax（B+ 只把它當 lm 沒登錄時的退路）。
         let scores: Vec<f64> = grouped.iter().map(|(_, score)| *score).collect();
         let prws = softmax_prw(&scores);
 
@@ -364,11 +454,52 @@ pub fn merge(
                 // jc 已有這個 (詞面, 讀音)：jc 為準，跳過。
                 continue;
             }
-            let final_prw = if is_new_surface {
-                *prw // 新詞：softmax。
-            } else {
+
+            // 新詞分數：B+ 以我們的 lm unigram 為準；lm 沒登錄才用上游 softmax。
+            let mut final_prw = if !is_new_surface {
                 0.1 // 既有詞面：補缺的讀音，attested 等級。
+            } else {
+                match (params.score_mode, lm_prob) {
+                    (ScoreMode::FromLm, Some(p)) => p as f32,
+                    _ => *prw,
+                }
             };
+            // 新詞的 unigram：B+ 用 lm 真值，缺登錄用偽計數；既有詞面比照引擎 UNSEEN。
+            let uni = if is_new_surface {
+                match params.score_mode {
+                    ScoreMode::Upstream => params.pseudo_uni,
+                    ScoreMode::FromLm => lm_prob.unwrap_or(params.pseudo_uni),
+                }
+            } else {
+                lm_prob.unwrap_or(UNSEEN_UNI)
+            };
+
+            // B+ displacement 規則：只有「我們 lm 的頻率真的比較高」才允許新詞
+            // 擠掉同讀音的既有第一名；其餘（含 lm 完全沒登錄）一律墊到
+            // `舊第一名 cost + displace_epsilon` 之後。
+            if is_new_surface && params.score_mode == ScoreMode::FromLm {
+                if let Some((old_cost, _old_entry, old_uni)) = old_best.get(&reading_str) {
+                    let allowed = lm_prob.map(|p| p > *old_uni).unwrap_or(false);
+                    if !allowed {
+                        let natural_cost = word_cost(final_prw as f64, uni);
+                        let floor = old_cost.saturating_add(params.displace_epsilon);
+                        if natural_cost < floor {
+                            let prw_before = final_prw;
+                            final_prw = clamp_prw_to_cost(floor, uni);
+                            report.clamped.push(Clamped {
+                                reading: reading_str.clone(),
+                                surface: surface_ref.to_string(),
+                                natural_cost,
+                                floor,
+                                prw_before,
+                                prw_after: final_prw,
+                                in_lm: lm_prob.is_some(),
+                            });
+                        }
+                    }
+                }
+            }
+
             entries.push(MergedEntry {
                 surface: surface_ref.to_string(),
                 reading: entry.reading.clone(),
@@ -396,28 +527,26 @@ pub fn merge(
     }
     report.counts.new_surfaces = new_surface_count;
     report.counts.dropped = report.dropped.len();
+    report.counts.clamped = report.clamped.len();
 
     // 4. 新詞擠掉舊第一名：同讀音下，新詞 cost < 既有第一名 cost。
-    //    同讀音的長度折扣相同（音節數相等），比較時抵消，不算。
-    //    既有詞依讀音分組，算最小 cost。
-    let mut old_best: BTreeMap<String, (i64, &JcEntry)> = BTreeMap::new();
-    for entry in existing {
-        let reading_str = entry.reading.join(" ");
-        let cost = word_cost(entry.prw as f64, uni_lookup(&entry.surface));
-        match old_best.get(&reading_str) {
-            Some((best_cost, _)) if *best_cost <= cost => {}
-            _ => {
-                old_best.insert(reading_str, (cost, entry));
-            }
-        }
-    }
+    //    B+ 墊高後自然不會出現在這裡；仍出現的代表 lm 頻率真的比較高。
     for entry in &entries {
         if entry.origin == "jc" {
             continue;
         }
         let reading_str = entry.reading.join(" ");
-        let new_cost = word_cost(entry.prw as f64, uni_lookup(&entry.surface));
-        if let Some((old_cost, old_entry)) = old_best.get(&reading_str) {
+        let is_new_surface = !existing_surfaces.contains(entry.surface.as_str());
+        let uni = if is_new_surface {
+            match params.score_mode {
+                ScoreMode::Upstream => params.pseudo_uni,
+                ScoreMode::FromLm => lm_uni(&entry.surface).unwrap_or(params.pseudo_uni),
+            }
+        } else {
+            lm_uni(&entry.surface).unwrap_or(UNSEEN_UNI)
+        };
+        let new_cost = word_cost(entry.prw as f64, uni);
+        if let Some((old_cost, old_entry, _)) = old_best.get(&reading_str) {
             if new_cost < *old_cost {
                 report.displaced.push(Displacement {
                     reading: reading_str,
@@ -434,6 +563,23 @@ pub fn merge(
     report.counts.displaced = report.displaced.len();
 
     Ok(MergeResult { entries, report })
+}
+
+/// 回傳能把 `word_cost(prw, uni)` 墊到至少 `floor` 的 `prw`。
+///
+/// `prw` 越小成本越高；`probability_cost` 上限 100000，所以無法無限制墊高。
+/// 找不到可行值時回傳最小正 f32（成本最高），呼叫端仍會記進報告。
+fn clamp_prw_to_cost(floor: i64, uni: f64) -> f32 {
+    let uni_cost = probability_cost(uni);
+    let mut delta = floor.saturating_sub(uni_cost).max(1);
+    while delta <= 100_000 {
+        let prw = (-(delta as f64) / 1000.0).exp() as f32;
+        if prw > 0.0 && prw <= 1.0 && word_cost(prw as f64, uni) >= floor {
+            return prw;
+        }
+        delta += 1;
+    }
+    f32::from_bits(1)
 }
 
 /// 簡轉繁：只轉換「不在 `char_table` 且有唯一映射」的字。
@@ -587,11 +733,8 @@ mod tests {
         let char_table: BTreeSet<String> =
             ["風", "之", "谷"].iter().map(|s| s.to_string()).collect();
         let s2t: BTreeMap<String, String> = BTreeMap::new();
-        let params = MergeParams {
-            char_table: &char_table,
-            s2t: &s2t,
-        };
-        let result = merge(&existing, &bopo, &params, &|_| 1e-6).unwrap();
+        let params = MergeParams::legacy(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|_| None).unwrap();
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.entries[0].surface, "風之谷");
         assert_eq!(result.entries[0].prw, 1.0); // 單讀音
@@ -615,11 +758,8 @@ mod tests {
         }];
         let char_table: BTreeSet<String> = ["八"].iter().map(|s| s.to_string()).collect();
         let s2t: BTreeMap<String, String> = BTreeMap::new();
-        let params = MergeParams {
-            char_table: &char_table,
-            s2t: &s2t,
-        };
-        let result = merge(&existing, &bopo, &params, &|_| 1e-6).unwrap();
+        let params = MergeParams::legacy(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|_| None).unwrap();
         // jc 既有 (八, ㄅㄚ) → 跳過 BopoMola 的同讀音。
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.entries[0].prw, 1.0); // jc 為準
@@ -643,11 +783,8 @@ mod tests {
         }];
         let char_table: BTreeSet<String> = ["八", "字"].iter().map(|s| s.to_string()).collect();
         let s2t: BTreeMap<String, String> = BTreeMap::new();
-        let params = MergeParams {
-            char_table: &char_table,
-            s2t: &s2t,
-        };
-        let result = merge(&existing, &bopo, &params, &|_| 1e-6).unwrap();
+        let params = MergeParams::legacy(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|_| None).unwrap();
         // 既有詞條全留 + 補的讀音 prw=0.1。
         assert_eq!(result.entries.len(), 2);
         let added = result.entries.iter().find(|e| e.origin != "jc").unwrap();
@@ -669,11 +806,8 @@ mod tests {
         // 字表只有「字」，沒有「𢻷」。
         let char_table: BTreeSet<String> = ["字"].iter().map(|s| s.to_string()).collect();
         let s2t: BTreeMap<String, String> = BTreeMap::new();
-        let params = MergeParams {
-            char_table: &char_table,
-            s2t: &s2t,
-        };
-        let result = merge(&existing, &bopo, &params, &|_| 1e-6).unwrap();
+        let params = MergeParams::legacy(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|_| None).unwrap();
         assert!(result.entries.is_empty());
         assert_eq!(result.report.counts.dropped, 1);
         assert_eq!(result.report.dropped[0].missing_chars, vec!['𢻷']);
@@ -692,11 +826,8 @@ mod tests {
         let char_table: BTreeSet<String> = ["黨", "員"].iter().map(|s| s.to_string()).collect();
         let mut s2t = BTreeMap::new();
         s2t.insert("党".to_string(), "黨".to_string());
-        let params = MergeParams {
-            char_table: &char_table,
-            s2t: &s2t,
-        };
-        let result = merge(&existing, &bopo, &params, &|_| 1e-6).unwrap();
+        let params = MergeParams::legacy(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|_| None).unwrap();
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.entries[0].surface, "黨員"); // 轉換為繁體
         assert_eq!(result.report.counts.converted, 1);
@@ -715,11 +846,8 @@ mod tests {
         let char_table: BTreeSet<String> = ["党", "員"].iter().map(|s| s.to_string()).collect();
         let mut s2t = BTreeMap::new();
         s2t.insert("党".to_string(), "黨".to_string());
-        let params = MergeParams {
-            char_table: &char_table,
-            s2t: &s2t,
-        };
-        let result = merge(&existing, &bopo, &params, &|_| 1e-6).unwrap();
+        let params = MergeParams::legacy(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|_| None).unwrap();
         assert_eq!(result.entries[0].surface, "党員"); // 不轉換
         assert_eq!(result.report.counts.converted, 0);
     }
@@ -741,11 +869,8 @@ mod tests {
         }];
         let char_table: BTreeSet<String> = ["八"].iter().map(|s| s.to_string()).collect();
         let s2t: BTreeMap<String, String> = BTreeMap::new();
-        let params = MergeParams {
-            char_table: &char_table,
-            s2t: &s2t,
-        };
-        let result = merge(&existing, &bopo, &params, &|_| 1e-6).unwrap();
+        let params = MergeParams::legacy(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|_| None).unwrap();
         // 既有詞條全留，BopoMola 同讀音跳過 → 還是 1 筆。
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.entries[0].prw, 1.0);
@@ -771,15 +896,12 @@ mod tests {
         }];
         let char_table: BTreeSet<String> = ["甲", "乙"].iter().map(|s| s.to_string()).collect();
         let s2t: BTreeMap<String, String> = BTreeMap::new();
-        let params = MergeParams {
-            char_table: &char_table,
-            s2t: &s2t,
-        };
+        let params = MergeParams::legacy(&char_table, &s2t);
         let uni = |surface: &str| {
             if surface == "甲" {
-                1e-7
+                Some(1e-7)
             } else {
-                1e-6
+                None
             }
         };
         let result = merge(&existing, &bopo, &params, &uni).unwrap();
@@ -810,15 +932,12 @@ mod tests {
         }];
         let char_table: BTreeSet<String> = ["甲", "乙"].iter().map(|s| s.to_string()).collect();
         let s2t: BTreeMap<String, String> = BTreeMap::new();
-        let params = MergeParams {
-            char_table: &char_table,
-            s2t: &s2t,
-        };
+        let params = MergeParams::legacy(&char_table, &s2t);
         let uni = |surface: &str| {
             if surface == "甲" {
-                1e-3
+                Some(1e-3)
             } else {
-                1e-6
+                None
             }
         };
         let result = merge(&existing, &bopo, &params, &uni).unwrap();
@@ -858,13 +977,172 @@ mod tests {
         ];
         let char_table: BTreeSet<String> = ["測", "試"].iter().map(|s| s.to_string()).collect();
         let s2t: BTreeMap<String, String> = BTreeMap::new();
-        let params = MergeParams {
-            char_table: &char_table,
-            s2t: &s2t,
-        };
-        let result = merge(&existing, &bopo, &params, &|_| 1e-6).unwrap();
+        let params = MergeParams::legacy(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|_| None).unwrap();
         // 去重後只剩一筆（最高分）。
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.entries[0].origin, "bopomola-zhwiki");
+    }
+
+    fn from_lm_params<'a>(
+        char_table: &'a BTreeSet<String>,
+        s2t: &'a BTreeMap<String, String>,
+    ) -> MergeParams<'a> {
+        MergeParams {
+            char_table,
+            s2t,
+            score_mode: ScoreMode::FromLm,
+            pseudo_uni: DEFAULT_PSEUDO_UNI,
+            displace_epsilon: DEFAULT_DISPLACE_EPSILON,
+        }
+    }
+
+    #[test]
+    fn from_lm_uses_our_unigram_for_new_word_prw() {
+        // 我們的 lm 有「風之谷」=0.02：B+ 的 prw 取我們的頻率，不用上游 softmax（1.0）。
+        let existing: Vec<JcEntry> = Vec::new();
+        let bopo = vec![BopoEntry {
+            surface: "風之谷".to_string(),
+            reading: vec!["ㄈㄥˊ".to_string(), "ㄓ".to_string(), "ㄍㄨˇ".to_string()],
+            score: -5.0,
+            origin: "bopomola-wikt".to_string(),
+        }];
+        let char_table: BTreeSet<String> =
+            ["風", "之", "谷"].iter().map(|s| s.to_string()).collect();
+        let s2t: BTreeMap<String, String> = BTreeMap::new();
+        let params = from_lm_params(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|s| {
+            (s == "風之谷").then_some(0.02)
+        })
+        .unwrap();
+        assert_eq!(result.entries.len(), 1);
+        assert!((result.entries[0].prw - 0.02).abs() < 1e-6);
+        assert_eq!(result.report.counts.clamped, 0);
+        assert_eq!(result.report.counts.displaced, 0);
+    }
+
+    #[test]
+    fn from_lm_clamps_missing_new_word_behind_existing_first() {
+        // 既有「甲」prw=0.1、uni=1e-7 → cost=2302+16118=18420。
+        // 新詞「乙」不在 lm、同讀音已有「甲」：自然 cost 13816 < 18420，
+        // B+ 要把它墊到 18420+100。
+        let existing = vec![JcEntry {
+            surface: "甲".to_string(),
+            reading: vec!["ㄅㄚ".to_string()],
+            prw: 0.1,
+            flags: 0,
+        }];
+        let bopo = vec![BopoEntry {
+            surface: "乙".to_string(),
+            reading: vec!["ㄅㄚ".to_string()],
+            score: -5.0,
+            origin: "bopomola-wikt".to_string(),
+        }];
+        let char_table: BTreeSet<String> = ["甲", "乙"].iter().map(|s| s.to_string()).collect();
+        let s2t: BTreeMap<String, String> = BTreeMap::new();
+        let params = from_lm_params(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|s| (s == "甲").then_some(1e-7)).unwrap();
+        assert_eq!(result.entries.len(), 2);
+        assert_eq!(result.report.counts.displaced, 0);
+        assert_eq!(result.report.counts.clamped, 1);
+        let c = &result.report.clamped[0];
+        assert_eq!(c.surface, "乙");
+        assert!(!c.in_lm);
+        assert!(c.prw_after < c.prw_before);
+        let new_entry = result.entries.iter().find(|e| e.surface == "乙").unwrap();
+        assert!(word_cost(new_entry.prw as f64, DEFAULT_PSEUDO_UNI) >= c.floor);
+    }
+
+    #[test]
+    fn from_lm_allows_higher_frequency_new_word_to_displace() {
+        // 既有「甲」prw=0.1、uni=1e-6 → cost=2302+13816=16118。
+        // 新詞「乙」在 lm、prw=uni=0.01 → cost=4605+4605=9210 < 16118，
+        // 而且 0.01 > 1e-6（我們的頻率真的比較高）→ 允許擠掉。
+        let existing = vec![JcEntry {
+            surface: "甲".to_string(),
+            reading: vec!["ㄅㄚ".to_string()],
+            prw: 0.1,
+            flags: 0,
+        }];
+        let bopo = vec![BopoEntry {
+            surface: "乙".to_string(),
+            reading: vec!["ㄅㄚ".to_string()],
+            score: -5.0,
+            origin: "bopomola-wikt".to_string(),
+        }];
+        let char_table: BTreeSet<String> = ["甲", "乙"].iter().map(|s| s.to_string()).collect();
+        let s2t: BTreeMap<String, String> = BTreeMap::new();
+        let params = from_lm_params(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|s| {
+            if s == "甲" {
+                Some(1e-6)
+            } else if s == "乙" {
+                Some(0.01)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+        assert_eq!(result.report.counts.displaced, 1);
+        assert_eq!(result.report.counts.clamped, 0);
+        assert_eq!(result.report.displaced[0].new_surface, "乙");
+    }
+
+    #[test]
+    fn from_lm_clamps_lower_frequency_new_word_even_if_cost_lower() {
+        // 既有「甲」prw=1e-6、uni=1e-3 → cost=13816+6908=20724。
+        // 新詞「乙」在 lm、p=1e-4（低於 1e-3）→ 自然 cost=9210+9210=18420，
+        // 雖然比既有低，但我們的頻率沒有比較高，B+ 要墊到 20724+100。
+        let existing = vec![JcEntry {
+            surface: "甲".to_string(),
+            reading: vec!["ㄅㄚ".to_string()],
+            prw: 1e-6,
+            flags: 0,
+        }];
+        let bopo = vec![BopoEntry {
+            surface: "乙".to_string(),
+            reading: vec!["ㄅㄚ".to_string()],
+            score: -5.0,
+            origin: "bopomola-wikt".to_string(),
+        }];
+        let char_table: BTreeSet<String> = ["甲", "乙"].iter().map(|s| s.to_string()).collect();
+        let s2t: BTreeMap<String, String> = BTreeMap::new();
+        let params = from_lm_params(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|s| {
+            if s == "甲" {
+                Some(1e-3)
+            } else if s == "乙" {
+                Some(1e-4)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+        assert_eq!(result.report.counts.displaced, 0);
+        assert_eq!(result.report.counts.clamped, 1);
+        let c = &result.report.clamped[0];
+        assert!(c.in_lm);
+        let new_entry = result.entries.iter().find(|e| e.surface == "乙").unwrap();
+        assert!(word_cost(new_entry.prw as f64, 1e-4) >= c.floor);
+    }
+
+    #[test]
+    fn from_lm_adds_missing_word_when_reading_has_no_jc_candidate() {
+        // 同讀音沒有其他 jc 候選：照常加入、不墊高（規則 2）。
+        let existing: Vec<JcEntry> = Vec::new();
+        let bopo = vec![BopoEntry {
+            surface: "風之谷".to_string(),
+            reading: vec!["ㄈㄥˊ".to_string()],
+            score: -5.0,
+            origin: "bopomola-wikt".to_string(),
+        }];
+        let char_table: BTreeSet<String> =
+            ["風", "之", "谷"].iter().map(|s| s.to_string()).collect();
+        let s2t: BTreeMap<String, String> = BTreeMap::new();
+        let params = from_lm_params(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|_| None).unwrap();
+        assert_eq!(result.entries.len(), 1);
+        assert_eq!(result.entries[0].prw, 1.0); // 上游 softmax，沒有東西可擠
+        assert_eq!(result.report.counts.clamped, 0);
     }
 }
