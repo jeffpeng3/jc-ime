@@ -51,13 +51,14 @@ repo 內的檔案相對於本 repo 根目錄。同一個資料包目錄的 `mani
 
 | 散布檔案 | 大小 | SHA-256 | 授權條目 |
 |---|---:|---|---|
-| `build-zh/lexicon.bin` | 8,791,416 | `46721ccb95e55c7fc36abd3a351f9191eef087e47bd30b580c5711c05dc30f57` | L-04、L-05、L-06、L-13～L-17 |
+| `build-zh/lexicon.bin` | 8,791,416 | `46721ccb95e55c7fc36abd3a351f9191eef087e47bd30b580c5711c05dc30f57` | L-04、L-05、L-06、L-13～L-17、L-28 |
 | `build-zh/lm.bin` | 4,766,114 | `353fd25aca9bf80cef0eb23fb6bbc551aa91abd46ee15f07b4d88f231bf858fb` | L-04、L-05、L-06、L-13～L-17 |
 | `build-zh-bigram/lexicon.bin` | 8,791,416 | `46721ccb95e55c7fc36abd3a351f9191eef087e47bd30b580c5711c05dc30f57` | L-04、L-05、L-06、L-13～L-17 |
-| `build-zh-bigram/lm.bin` | 32,879,418 | `10ffd7fccef6b66bfe1efed901117b40a3049d0274eeb24ad0c1385d3c168174` | L-04、L-05、L-06、L-13～L-17 |
+| `build-zh-bigram/lm.bin` | 32,879,418 | `10ffd7fccef6b66bfe1efed901117b40a3049d0274eeb24ad0c1385d3c168174` | L-04、L-05、L-06、L-13～L-17、L-28 |
 
-`build-zh` 與 `build-zh-bigram` 的 manifest 都列出 13 個來源；逐來源的版本、
-署名與授權全文見 [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt)。
+`build-zh` 與 `build-zh-bigram` 是 B+ 版本：小麥基底之外另含 BopoMola 合併詞庫層
+（L-28），新詞以自家 LM unigram 計分；逐來源的版本、署名與授權全文見
+[`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt)（共 14 個來源）。
 
 ### 英文詞表
 
@@ -180,6 +181,7 @@ Public Domain，`ja/ajimee_200.json` 是 CC-BY-SA-3.0。若要隨產品散布題
 | L-25 | `rinna/japanese-gpt2-xsmall`（Shizuku judge 權重） | rev `8e91527b3276e0565154935e84a08bf0137ed99f`；本地 q8_0 轉檔 | MIT；產生程式 `n-seiji/shizuku-ime` 為 GPL-3.0-or-later | reranker fusion spike | **否，僅本機留存** | `models/external/shizuku-judge/`；[`licenses/MIT.txt`](licenses/MIT.txt) |
 | L-26 | GPUI Kit（`longbridge/gpui-kit`：`gpui-kit`、`gpui-base`、`gpui-component`、`gpui-kit-assets`、`gpui-component-macros`） | `gpui-kit`／`gpui-base`／`gpui-component`／`gpui-kit-assets`／`gpui-component-macros` 皆 0.10.0 | Apache-2.0 | 設定程式的視窗與 UI 元件 | 是（連進 `jc-settings-ui` 執行檔） | `crates/jc-settings-ui/Cargo.toml`；[`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt) |
 | L-27 | GPUI（Zed 的 `gpui-pre`，crate 名 `gpui`，含 `gpui-pre-*` 系列） | `gpui-pre` 0.3.12 | Apache-2.0 | GPUI Kit 的繪圖與視窗底層 | 是（連進 `jc-settings-ui` 執行檔） | `crates/jc-settings-ui/Cargo.toml`；[`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt) |
+| L-28 | BopoMola 合併詞庫層（上游 `Nanako0129/BopoMola`） | commit `b310201fa2c3395e9a5d63eb7ac32b8faf3c872b`（2026-12-06） | 逐檔：CC-BY-SA-4.0（疊加層、名單層、ACG／IT 詞包）、MIT（小麥基底差分、變調）、BSD-3-Clause（name-suggestion-index）、政府資料開放授權條款第 1 版（名單層與 IT 詞包部分資料）、CC0（美妝詞包）；法務結論待法務確認 | 注音詞典與語言模型（B+） | 是 | [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt)、[`licenses/name-suggestion-index-BSD-3-Clause.txt`](licenses/name-suggestion-index-BSD-3-Clause.txt) |
 
 
 ## 與資料 manifest 的散布對照
@@ -190,7 +192,7 @@ Public Domain，`ja/ajimee_200.json` 是 CC-BY-SA-3.0。若要隨產品散布題
 | manifest 路徑 | role | 帳本條目 | 散布 |
 |---|---|---|---|
 | `packs/ja-lexicon-mozc-v2.pack` | `ja_lexicon` | L-01 | 是 |
-| `build-zh/lexicon.bin`、`build-zh/lm.bin` | `zh_lexicon`、`zh_lm` | L-04～L-06、L-13～L-17 | 是 |
+| `build-zh/lexicon.bin`、`build-zh/lm.bin` | `zh_lexicon`、`zh_lm` | L-04～L-06、L-13～L-17、L-28 | 是 |
 | `english/words.bin`、`english/manifest.json`、`english/NOTICE.txt` | `english` | L-08 | 是 |
 | `models/external/jinen-v2-small/jinen-v2-small-Q4_K_M.gguf` | `ja_neural` | L-21 | 是 |
 | `models/quant/jinen-v2-xsmall/tokenizer.json` | `ja_tokenizer` | L-21 | 是 |
