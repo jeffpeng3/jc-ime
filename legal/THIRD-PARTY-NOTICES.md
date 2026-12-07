@@ -145,9 +145,9 @@ distribute，條件是保留 copyright 與授權全文；本專案已遵守，�
   `model.onnx` 只是本機轉檔來源，不進 MSI、Release 或 git。
 - 散布檢查（L-12）：`models/zh-punct/` 全部檔案不進 MSI、Release 或 git。
 
-## 12. 注音詞典其他來源（L-13～L-17）
+## 12. 注音詞典其他來源（L-13～L-17、L-28）
 
-`build-zh` 的 13 個來源與完整聲明在
+`build-zh` 的 14 個來源與完整聲明在
 [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt)。摘要：
 
 | 來源 | 授權 | 署名 |
@@ -157,6 +157,12 @@ distribute，條件是保留 copyright 與授權全文；本專案已遵守，�
 | CC-CEDICT | CC-BY-SA-4.0 | CC-CEDICT，MDBG 與 CC-CEDICT 編者 |
 | 中文維基百科 n-gram | CC-BY-SA-4.0 | Wikipedia contributors |
 | 內政部、教育部統計處、健保署、檔案管理局 | 政府資料開放授權條款第 1 版 | 各資料集提供機關 |
+| BopoMola 合併詞庫層（上游 `Nanako0129/BopoMola`，B+） | 逐檔：CC-BY-SA-4.0、MIT、BSD-3-Clause、政府資料開放授權條款第 1 版、CC0 | 小麥注音、libtabe、Wikipedia／Wiktionary 貢獻者、CC-CEDICT 貢獻者、name-suggestion-index contributors、國家教育研究院、30 個政府開放資料提供機關 |
+
+B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊高規則避免新詞
+擠掉既有第一名；`萌典補詞` 等 CC BY-ND 內容排除。逐檔授權、修改標示、政府資料
+提供機關清單與 NSI BSD-3-Clause 全文見 `ZH-DATA-NOTICE.txt` 的 bopomola 一節；
+法務結論待法務確認。
 
 政府資料開放授權條款第 1 版允許重製、改作、散布與商業利用，要求署名；條款全文與
 各資料集出處見 `ZH-DATA-NOTICE.txt`。
@@ -230,5 +236,6 @@ distribute，條件是保留 copyright 與授權全文；本專案已遵守，�
 | [`licenses/MIT.txt`](licenses/MIT.txt) | 日文標點 MIT 全文 |
 | [`licenses/MIT-Funmula.txt`](licenses/MIT-Funmula.txt) | Funmula 注音模型 MIT 全文 |
 | [`licenses/ESDB-SCOWL-LICENSE.txt`](licenses/ESDB-SCOWL-LICENSE.txt) | ESDB／SCOWL 全文 |
-| [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt) | 注音詞典 13 個來源的版本、署名與授權 |
+| [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt) | 注音詞典 14 個來源的版本、署名與授權 |
+| [`licenses/name-suggestion-index-BSD-3-Clause.txt`](licenses/name-suggestion-index-BSD-3-Clause.txt) | BopoMola 名單層所用 NSI 的 BSD-3-Clause 全文 |
 | [`licenses/ENGLISH-DATA-NOTICE.txt`](licenses/ENGLISH-DATA-NOTICE.txt) | 英文詞表的建置與來源聲明 |
