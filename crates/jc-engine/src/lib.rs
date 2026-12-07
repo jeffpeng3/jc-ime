@@ -1483,6 +1483,14 @@ fn apply_key(session: &mut Session, key: Key, policy: Apply) -> Response {
             return committed_response(session, text);
         }
     }
+    // 局部選字只送出候選的 unit range，其餘組字還在；這種 pending 仍要
+    // 立即回 Committed，不能等下一次 Enter。
+    if !enters && session.has_pending_commit() && session.pending_commit_keeps_composition() {
+        let text = session.commit();
+        if !text.is_empty() {
+            return committed_response(session, text);
+        }
+    }
     // 沒有組字、這一鍵也沒讓畫面進入組字或改變任何可見狀態（方向鍵、
     // Home／End、沒有組字時的 Backspace／Delete 等）就交還外殼。舊版外殼
     // 靠 preedit 推斷時也是這個結果；現在由引擎明確回 handled=false。
