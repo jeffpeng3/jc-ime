@@ -1,4 +1,4 @@
-//! 線格式凍結測試：用手寫 JSON fixture 鎖住 v3 協定的欄位名稱、型別與預設值。
+//! 線格式凍結測試：用手寫 JSON fixture 鎖住 v6 協定的欄位名稱、型別與預設值。
 //!
 //! 每個 fixture 都先反序列化成對應型別，再序列化回去，與原 fixture 做語意比較
 //! （`serde_json::Value` 相等，因此鍵順序與空白不計）。這樣欄位被改名、換型別
@@ -9,7 +9,10 @@
 use std::fs;
 use std::path::PathBuf;
 
-use jc_proto::{CandidateSource, ErrorCode, Key, KeyCode, Request, Response, PROTOCOL_VERSION};
+use jc_proto::{
+    CandidateSource, ErrorCode, Key, KeyCode, Request, RequestEnvelope, Response, ResponseEnvelope,
+    PROTOCOL_VERSION,
+};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -294,6 +297,39 @@ fn response_state_v5_round_trips_committed_and_handled() {
         } => {
             assert_eq!(committed, "我");
             assert_eq!(preedit, "");
+            assert_eq!(handled, Some(true));
+        }
+        other => panic!("應是 State，得到 {other:?}"),
+    }
+}
+
+/// v6 請求訊框：`id` 與 `op` 並存，往返後 id 不變。
+#[test]
+fn request_key_v6_round_trips_with_id() {
+    let envelope: RequestEnvelope = round_trip("request_key_v6.json");
+    assert_eq!(envelope.id, 7);
+    assert_eq!(
+        envelope.request,
+        Request::Key {
+            key: Key::new(KeyCode::Char('ㄇ'), Some('ㄇ'), false),
+        }
+    );
+}
+
+/// v6 回應訊框：引擎原樣回帶請求的 `id`。
+#[test]
+fn response_state_v6_round_trips_with_echoed_id() {
+    let envelope: ResponseEnvelope = round_trip("response_state_v6.json");
+    assert_eq!(envelope.id, 7, "回應的 id 要與請求相同");
+    match envelope.response {
+        Response::State {
+            preedit,
+            candidates,
+            handled,
+            ..
+        } => {
+            assert_eq!(preedit, "ㄨㄛˇ");
+            assert_eq!(candidates, ["我", "窩"]);
             assert_eq!(handled, Some(true));
         }
         other => panic!("應是 State，得到 {other:?}"),
