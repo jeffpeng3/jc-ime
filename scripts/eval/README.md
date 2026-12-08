@@ -9,6 +9,7 @@
 
 ```
 scripts/eval/
+  prepare-root.sh        # 建立 worktree 外的共用評測資料根（可重複跑）
   bopomola-readings.py   # 產生 trap／daily／moedict 的注音讀音（本機快取）
 testdata/eval/bopomola/
   # 已收進版控（CC0）：
@@ -82,10 +83,66 @@ cp "$REF/eval/probe/colloq-probe-words.tsv" testdata/eval/bopomola/probe/
 ```sh
 python3 scripts/eval/bopomola-readings.py          # 產生到 testdata/eval/bopomola/generated/
 python3 scripts/eval/bopomola-readings.py --check  # 只驗證可讀性，不寫檔
+python3 scripts/eval/bopomola-readings.py --out /mnt/work/jc/eval/bopomola/generated  # 指定輸出目錄
 ```
+
+`--out` 預設維持 `testdata/eval/bopomola/generated/`（既有用法不變）；共用根請用
+`--out <root>/generated`，或直接跑 `scripts/eval/prepare-root.sh`（見下）。
 
 產生是**確定性的**：同一份詞庫＋同一組句子，輸出固定（已驗證兩次輸出 SHA-256 相同）。
 依賴 BopoMola 參考 repo（見上）。
+
+## 可重現 baseline：共用評測資料根
+
+baseline 的 1151 題需要三份**不進版控**的本機檔：
+
+```
+generated/*.readings            # 產生讀音（小麥詞庫衍生）
+sw/sensitive-reading.txt        # 降權回歸（上游授權未明）
+probe/colloq-probe-words.tsv    # 口語詞表（CC BY-ND）
+```
+
+它們原本只存在於當初產生它們的那個 worktree；乾淨 checkout 直接跑
+`cargo run -p jc-cli -- bopomola` 會少掉 trap／daily／moedict／sw，變成
+**n=731**。分母不一致，任何「有沒有退步」的比較都不可靠。
+
+所以評測資料根一律放在 **worktree 外**的共用目錄，用 `scripts/eval/prepare-root.sh`
+建立（冪等，重跑會覆寫成同樣內容）：
+
+```sh
+scripts/eval/prepare-root.sh                          # 預設 --out /mnt/work/jc/eval/bopomola
+scripts/eval/prepare-root.sh --out /tmp/eval-root-test  # 或指定目錄
+```
+
+腳本做的事：
+
+1. 把此 repo **tracked** 的 `testdata/eval/bopomola/` 複製到 out。
+2. 用 `bopomola-readings.py --out <out>/generated` 產生讀音。
+3. 從 BopoMola 參考 repo 複製 `eval/sw/sensitive-reading.txt` 與
+   `eval/probe/colloq-probe-words.tsv`。
+4. 印出每集題數與總計，**總計必須是 1151**，否則以非 0 結束。
+5. 寫 `MANIFEST`（題數、產生時間、jc commit、參考 repo commit）。
+
+參考 repo 或小麥詞庫不存在時會直接報錯並列出取得指令，不會靜默跳過
+（靜默跳過正是分母漂移的來源）。參考 repo 路徑可用 `JC_BOPOMOLA_REF` 覆寫。
+
+任何 worktree 都用同一個根跑：
+
+```sh
+scripts/eval/prepare-root.sh
+cargo run --release -p jc-cli -- bopomola \
+  --root /mnt/work/jc/eval/bopomola \
+  --data /mnt/work/jc/jc-ime-data/build-zh-merged-b --top 32
+```
+
+期望輸出：**n=1151、top-1 848、top-5 1062、oracle@32 1086、OOV 65**
+（73.7%／92.3%／94.4%／5.6%）。不同 worktree 只要 `--root` 指到同一個根，
+四個數字必須完全相同。
+
+為什麼不進版控：這三份檔的授權見上表——`sw/sensitive-reading.txt` 上游未標示、
+`colloq-probe-words.tsv` 是 CC BY-ND 3.0 TW、`generated/*.readings` 是小麥詞庫
+（MIT）的衍生工作。進 repo 等於散布，違反「BY-ND 只留本機」的既有約定；改成
+本機產生＋共用根，既不散布又能讓所有 worktree 用同一份分母。
 
 ## 怎麼跑 baseline
 
