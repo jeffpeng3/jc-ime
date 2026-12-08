@@ -76,6 +76,65 @@ impl Session {
             .clamp(1, super::DEFAULT_MAX_CANDIDATES)
     }
 
+    /// 目前音節要交給詞格的讀音（實作在
+    /// [`ZhEngine::zh_readings`](crate::engine::ZhEngine)，P4 起組裝在引擎）。
+    pub(crate) fn zh_readings(&self, syllables: &[Syllable]) -> Vec<String> {
+        self.zh_engine.zh_readings(syllables, &self.config)
+    }
+
+    /// 已完成的注音讀音轉成字面（實作在
+    /// [`ZhEngine::decode_reading`](crate::engine::ZhEngine)）。
+    pub(crate) fn decode_reading(&self, reading: &str) -> String {
+        self.zh_engine.decode_reading(reading, &self.config)
+    }
+
+    /// 注音候選的固定順序（實作在
+    /// [`ZhEngine::zh_choice_candidates`](crate::engine::ZhEngine)）。
+    pub(crate) fn zh_choice_candidates(
+        &self,
+        reading: &str,
+        raw: &str,
+        current: &str,
+        syllable_edit: Option<EditWindow>,
+    ) -> (Vec<Candidate>, Vec<Option<CandidateAction>>) {
+        use crate::engine::zh_candidates::ZhChoiceView;
+        let view = ZhChoiceView {
+            units: &self.units,
+            fuzzy_cache: &self.fuzzy_cache,
+            config: &self.config,
+            personal: &self.personal,
+        };
+        self.zh_engine
+            .zh_choice_candidates(reading, raw, current, syllable_edit, &view)
+    }
+
+    /// 展開讀音容錯變體（實作在
+    /// [`ZhEngine::near_variants`](crate::engine::ZhEngine)）；只有測試用
+    /// Session 介面呼叫，production 走引擎的模糊音鏈。
+    #[cfg(test)]
+    pub(crate) fn near_variants(&self, readings: &[String]) -> Vec<(Vec<String>, i32)> {
+        self.zh_engine.near_variants(readings, &self.config)
+    }
+
+    /// 讀音容錯候選（實作在
+    /// [`ZhEngine::compute_fuzzy_candidates`](crate::engine::ZhEngine)）；只有測試用。
+    #[cfg(test)]
+    pub(crate) fn compute_fuzzy_candidates(&self, readings: &[String]) -> Vec<Candidate> {
+        self.zh_engine
+            .compute_fuzzy_candidates(readings, &self.config)
+    }
+
+    /// 序列解一組模糊音變體（實作在
+    /// [`ZhEngine::decode_fuzzy_variants`](crate::engine::ZhEngine)）；只有測試用。
+    #[cfg(test)]
+    pub(crate) fn decode_fuzzy_variants(
+        &self,
+        variants: &[Vec<String>],
+        original: &str,
+    ) -> Vec<Option<Candidate>> {
+        self.zh_engine.decode_fuzzy_variants(variants, original)
+    }
+
     /// 下一次輸入決定上一次提交的學習要留下還是補償。
     ///
     /// Backspace、Esc 與 Ctrl+Z 視為撤銷：rollback 窗口內把學習還原成提交前的
@@ -280,32 +339,17 @@ impl Session {
         true
     }
 
-    /// 某個已完成音節的實際按鍵；沒有記錄時回空字串，不從音節反推。
-    pub(crate) fn zh_syllable_key(&self, index: usize) -> String {
-        // 只回傳實際存下來的按鍵；沒有存過就回空字串，不從音節反推。
-        self.zh_syllable_keys
-            .get(index)
-            .cloned()
-            .unwrap_or_default()
-    }
-
     /// 一段連續音節的實際按鍵，照使用者按下的順序串接。
-    pub(crate) fn zh_keys_for_range(&self, start: usize, len: usize) -> String {
-        let end = start.saturating_add(len).min(self.syllables.len());
-        (start..end)
-            .map(|index| self.zh_syllable_key(index))
-            .collect()
-    }
-
-    /// 游標所在音節的索引；游標在組字結尾時算最後一個音節。
     ///
-    /// 原始輸入候選的粒度是游標所在的一個音節；沒有音節時回 `None`。
-    pub(crate) fn zh_cursor_syllable(&self) -> Option<usize> {
-        let syllables = self.syllables.len();
-        if syllables == 0 {
-            return None;
-        }
-        Some(self.zh_cell().min(syllables - 1))
+    /// 計算在 [`zh_keys_for_range_in`]（[`crate::engine::zh_candidates`]，
+    /// 與引擎共用同一份）。
+    pub(crate) fn zh_keys_for_range(&self, start: usize, len: usize) -> String {
+        crate::engine::zh_candidates::zh_keys_for_range_in(
+            &self.zh_syllable_keys,
+            self.syllables.len(),
+            start,
+            len,
+        )
     }
 
     /// 在 `at` 插入（`delta = +1`）或刪除（`delta = -1`）音節後平移鎖定。
@@ -1513,31 +1557,62 @@ impl Session {
         true
     }
 
-    /// 注音 lane 的局部送出：移除 `start..end` 這段音節，其餘音節留在
+    /// 注音 lane 的局部送出：移除候選涵蓋的音節群組，其餘音節留在
     /// preedit，游標停在移除位置。
     ///
-    /// 注音 lane 的 unit 由 `split_zh_units` 一個音節一個 unit 產生，所以
-    /// `start..end` 同時是音節索引範圍；對不上時回 `false`，不猜。
+    /// `start..end` 是候選帶的範圍，可能是音節索引（`candidate_spans`，
+    /// 修剪路徑記的就是音節格）或 unit 索引（讀音反推 `insert_unit_span`，
+    /// 尾端對齊、`end == units.len()`）。用 [`zh_syllable_groups`] 把範圍
+    /// 映到最小 group 集合後按 group 移除：已轉漢字的音節 1 個 unit，未轉
+    /// 的音節逐符號各 1 個 unit 但同屬一個 group，不再要求
+    /// `units.len() == syllables`。group 推不出來時退回原本的 1:1 規則，
+    /// 不猜。
     fn commit_zh_unit_range(&mut self, start: usize, end: usize) -> bool {
         let syllables = self.syllables.len();
-        if syllables == 0 || end > syllables || self.units.len() != syllables {
+        if syllables == 0 || start >= end || end > syllables.max(self.units.len()) {
             return false;
         }
+        // 呼叫端 `commit_unit_range` 已跑過 `sync_units()`；units 是最新畫面。
+        let (unit_start, unit_end, syl_start, syl_end) =
+            match crate::engine::zh_syllable_groups(&self.units, &self.syllables) {
+                Some(groups) if groups.len() == syllables => {
+                    if end > syllables {
+                        // unit 空間（讀音反推）：尾端對齊，end 就是 units.len()。
+                        if end != self.units.len() {
+                            return false;
+                        }
+                        let Some(first) = groups.iter().position(|group| group.end > start) else {
+                            return false;
+                        };
+                        (groups[first].start, self.units.len(), first, syllables)
+                    } else {
+                        // 音節空間（candidate_spans）：移除音節 start..end。
+                        (groups[start].start, groups[end - 1].end, start, end)
+                    }
+                }
+                // group 推不出來（Rebuilt／Unknown unit 等）：維持舊 1:1 規則。
+                _ => {
+                    if self.units.len() != syllables || end > syllables {
+                        return false;
+                    }
+                    (start, end, start, end)
+                }
+            };
         let remaining: Vec<DisplayUnit> = self
             .units
             .iter()
             .enumerate()
-            .filter(|(index, _)| *index < start || *index >= end)
+            .filter(|(index, _)| *index < unit_start || *index >= unit_end)
             .map(|(_, unit)| unit.clone())
             .collect();
-        let cursor = self.zh_rune_at_cell(start);
-        for _ in start..end {
-            self.syllables.remove(start);
-            if start < self.zh_syllable_keys.len() {
-                self.zh_syllable_keys.remove(start);
+        let cursor = self.zh_rune_at_cell(syl_start);
+        for _ in syl_start..syl_end {
+            self.syllables.remove(syl_start);
+            if syl_start < self.zh_syllable_keys.len() {
+                self.zh_syllable_keys.remove(syl_start);
             }
         }
-        self.shift_locks(start, -((end - start) as isize));
+        self.shift_locks(syl_start, -((syl_end - syl_start) as isize));
         self.edit = None;
         self.keep_candidates = false;
         self.clear_candidate_highlight();
@@ -2725,6 +2800,8 @@ impl Session {
     /// 自訂詞變動後重建詞典。
     pub(super) fn refresh_lexicon(&mut self) {
         self.lexicon = self.personal.augment_lexicon(&self.base_lexicon);
+        // P4：注音引擎擁有自己的詞庫，換詞典時一起同步（同一份 Arc）。
+        self.zh_engine.set_lexicon(Arc::clone(&self.lexicon));
         self.fuzzy_cache.borrow_mut().take();
         self.zh_window = None;
         self.install_tone_gate();
@@ -3066,13 +3143,90 @@ impl Session {
 
     /// 注音候選重建：組裝工作由 [`ZhEngine`](crate::engine::ZhEngine) 執行。
     ///
-    /// P3 起 `Session` 不再自己組注音候選；這裡只把引擎借出、交棒、收回。
-    /// 引擎在 `engine::zh_candidates` 讀寫 session 的注音狀態，完成後把
-    /// 候選清單留在 `self.candidates`。
+    /// P4 起引擎不再被 `mem::take` 借出：組裝需要的 `Session` 狀態透過
+    /// [`ZhAssembly`](crate::engine::zh_candidates::ZhAssembly) 借用（互相獨位
+    /// 的欄位，借用檢查保證不重疊），引擎用自己的詞庫／ctx／`zh_lm` 組裝，
+    /// 候選清單寫回 `self.candidates`。
     pub(super) fn rebuild_zh(&mut self, anchor: usize) {
-        let mut engine = std::mem::take(&mut self.zh_engine);
-        engine.assemble_candidates(self, anchor, &crate::candidate::LearningHint::none());
-        self.zh_engine = engine;
+        use crate::engine::zh_candidates::ZhAssembly;
+        let mut assembly = ZhAssembly {
+            config: &self.config,
+            personal: &self.personal,
+            syllables: &self.syllables,
+            zh_syllable_keys: &self.zh_syllable_keys,
+            zh: &self.zh,
+            zh_run_breaks: &self.zh_run_breaks,
+            zh_rank_epoch: &self.zh_rank_epoch,
+            composition: &mut self.composition,
+            units: &self.units,
+            literal: &self.literal,
+            literal_anchor: self.literal_anchor,
+            literal_offset: &mut self.literal_offset,
+            pending_cursor: &mut self.pending_cursor,
+            literal_tail: &self.literal_tail,
+            accepted_completion: &self.accepted_completion,
+            cursor_rune: self.cursor_rune,
+            edit: self.edit,
+            candidate_window: self.candidate_window,
+            zh_lane: self.zh_lane,
+            locks: &mut self.locks,
+            zh_window: &mut self.zh_window,
+            fuzzy_cache: &self.fuzzy_cache,
+            unit_override: &mut self.unit_override,
+            base: &mut self.base,
+            segments: &mut self.segments,
+            candidates: &mut self.candidates,
+            candidate_spans: &mut self.candidate_spans,
+            pending: &mut self.pending,
+            suggestion: &mut self.suggestion,
+            last_hypotheses: &mut self.last_hypotheses,
+        };
+        self.zh_engine.assemble_candidates(
+            anchor,
+            &mut assembly,
+            &crate::candidate::LearningHint::none(),
+        );
+    }
+
+    /// 游標移動後按需重建：用快取的整段清單重新修剪範圍，不重新解碼。
+    ///
+    /// 組裝在 [`ZhEngine::retrim_zh_candidates`]；這裡只建 [`ZhAssembly`]
+    /// 視圖（與 [`Session::rebuild_zh`] 同一組欄位借用）。
+    pub(super) fn retrim_zh_candidates(&mut self) {
+        use crate::engine::zh_candidates::ZhAssembly;
+        let mut assembly = ZhAssembly {
+            config: &self.config,
+            personal: &self.personal,
+            syllables: &self.syllables,
+            zh_syllable_keys: &self.zh_syllable_keys,
+            zh: &self.zh,
+            zh_run_breaks: &self.zh_run_breaks,
+            zh_rank_epoch: &self.zh_rank_epoch,
+            composition: &mut self.composition,
+            units: &self.units,
+            literal: &self.literal,
+            literal_anchor: self.literal_anchor,
+            literal_offset: &mut self.literal_offset,
+            pending_cursor: &mut self.pending_cursor,
+            literal_tail: &self.literal_tail,
+            accepted_completion: &self.accepted_completion,
+            cursor_rune: self.cursor_rune,
+            edit: self.edit,
+            candidate_window: self.candidate_window,
+            zh_lane: self.zh_lane,
+            locks: &mut self.locks,
+            zh_window: &mut self.zh_window,
+            fuzzy_cache: &self.fuzzy_cache,
+            unit_override: &mut self.unit_override,
+            base: &mut self.base,
+            segments: &mut self.segments,
+            candidates: &mut self.candidates,
+            candidate_spans: &mut self.candidate_spans,
+            pending: &mut self.pending,
+            suggestion: &mut self.suggestion,
+            last_hypotheses: &mut self.last_hypotheses,
+        };
+        self.zh_engine.retrim_zh_candidates(&mut assembly);
     }
 
     pub(super) fn rebuild(&mut self) {
@@ -3217,40 +3371,19 @@ impl Session {
         self.sync_units();
         self.stamp_candidate_ranges();
         self.remember_zh_window_units();
+        // 注音引擎的整段守衛與局部送出用這一鍵結束後的 units 蓋章；
+        // `assemble_candidates` 執行時 units 還是舊快照，不能在那裡定。
+        if self.zh_lane {
+            self.zh_engine
+                .sync_production_units(&self.units, &self.syllables);
+        }
     }
 
-    /// 依讀音對回組字尾端的 unit 範圍；對不上時回 `None`。
-    ///
-    /// 這是舊 `insert_unit_span` 的規則（讀音忽略空白逐字比對尾端 units 的
-    /// `reading`）。候選建立時用它填 `span`/`start`，兩者就與舊的「只送出
-    /// 候選自己的範圍」同一套算法。
-    fn reading_unit_match(&self, reading: &str) -> Option<(usize, usize)> {
-        let whole = self.units.len();
-        let want: String = reading.chars().filter(|ch| !ch.is_whitespace()).collect();
-        if want.is_empty() {
-            return None;
-        }
-        let mut acc = String::new();
-        for start in (0..whole).rev() {
-            let Some(piece) = self.units[start].reading.as_deref() else {
-                break;
-            };
-            let piece: String = piece.chars().filter(|ch| !ch.is_whitespace()).collect();
-            acc.insert_str(0, &piece);
-            if acc == want {
-                return Some((start, whole));
-            }
-            if !want.ends_with(acc.as_str()) {
-                break;
-            }
-        }
-        None
-    }
-
-    /// [`Self::reading_unit_match`]，對不上時當成整段 `0..units.len()`。
+    /// [`Self::reading_unit_match`] 的規則在
+    /// [`reading_unit_range_in`]（[`crate::engine::zh_candidates`]，與引擎
+    /// 共用同一份）；對不上時當成整段 `0..units.len()`。
     pub(crate) fn reading_unit_range(&self, reading: &str) -> (usize, usize) {
-        self.reading_unit_match(reading)
-            .unwrap_or((0, self.units.len()))
+        crate::engine::zh_candidates::reading_unit_range_in(&self.units, reading)
     }
 
     /// 把候選的 `span`/`start` 對齊舊的「只送出候選自己的範圍」。
@@ -3906,6 +4039,50 @@ mod tests {
         Session::new(config)
     }
 
+    /// P4：整段守衛用真正的 units 數；局部 range 不得回整份快取。
+    ///
+    /// production 引擎從不被 `feed()`，舊守衛讀 shadow 的 `run.units`（恆空）
+    /// 退化成「`start == 0` 就回整份」。改用重建蓋章的 `last_units` 後：
+    /// 整段回快取、局部回空（快取只有整段版本，回整份就是放大 range）。
+    #[test]
+    fn zh_engine_candidates_guard_rejects_partial_ranges() {
+        let mut s = session();
+        for ch in "ji3su3".chars() {
+            s.press(Key::char(ch, false));
+        }
+        let units = s.units.len();
+        assert!(units >= 2, "要有數個 unit 才能測局部範圍");
+        let context = s.input_context();
+        // 整段：回使用者看到的那份清單。
+        let full = s.zh_engine.candidates(
+            crate::engine::UnitRange::new(0, units),
+            &context,
+            &crate::candidate::LearningHint::none(),
+        );
+        assert!(!full.is_empty(), "整段 range 要回快取清單");
+        // 局部（start == 0、end 較小）：不得回整份。
+        let partial = s.zh_engine.candidates(
+            crate::engine::UnitRange::new(0, 1),
+            &context,
+            &crate::candidate::LearningHint::none(),
+        );
+        assert!(
+            partial.is_empty(),
+            "局部 range 不得回整份快取：{:?}",
+            partial
+                .iter()
+                .map(|c| c.surface.as_str())
+                .collect::<Vec<_>>()
+        );
+        // 空範圍同樣不回整份。
+        let empty = s.zh_engine.candidates(
+            crate::engine::UnitRange::new(0, 0),
+            &context,
+            &crate::candidate::LearningHint::none(),
+        );
+        assert!(empty.is_empty(), "空範圍不得回整份快取");
+    }
+
     /// 方向鍵連按 20 次不得重新解碼整個視窗：游標移動只重新修剪已解碼的清單。
     ///
     /// 計數器只記 `rebuild_zh` 的整段解碼；單音節候選的逐音節解碼有快取，
@@ -4055,8 +4232,9 @@ mod tests {
             .collect();
         let original = readings.join(" ");
         let mut serial = s.decode_fuzzy_variants(&plain, &original);
-        Session::apply_near_penalties(&mut serial, &variants);
-        let serial = Session::finish_fuzzy(serial);
+        // 扣分與收斂在引擎（P4 起組裝在引擎）；同一份函式，測試走同一條。
+        crate::engine::ZhEngine::apply_near_penalties(&mut serial, &variants);
+        let serial = crate::engine::ZhEngine::finish_fuzzy(serial);
         let pooled = s.compute_fuzzy_candidates(&readings);
         assert!(!serial.is_empty(), "測試資料要產生模糊音候選");
         assert_eq!(pooled, serial, "pool 與序列候選必須逐項相同");

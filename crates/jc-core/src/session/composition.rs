@@ -64,100 +64,39 @@ impl Session {
 
     /// 依目前注音轉換結果重建 `Composition`。
     ///
-    /// `readings` 是每個音節的讀音，`segs` 是最佳路徑的片段。片段顯示文字
-    /// 取自 [`Session::base`]，所以 `segs` 的順序必須與 `base` 一致。
-    ///
-    /// 位移一律以 rune 累加。`base` 是轉換後的顯示字串，`seg.word` 是解碼
-    /// 片段；早退路徑可能讓兩者寬度不同（例如 `base` 退回原始注音），用位元組
-    /// 累加會切在多 byte 字元中間。
+    /// 實作在 [`ZhEngine::sync_composition_zh`]
+    /// （[`crate::engine::zh_candidates`]，P4 起組裝在引擎）；這裡只是
+    /// `Session` 的呼叫端：從自己的欄位建出 [`ZhDisplay`](crate::engine::zh_candidates::ZhDisplay)
+    /// 視圖交進引擎。`readings` 是每個音節的讀音，`segs` 是最佳路徑的片段。
     pub(crate) fn sync_composition_zh(&mut self, readings: &[String], segs: &[crate::decode::Seg]) {
-        let base = self.base.clone();
-        let base_runes = crate::output::rune_len(&base);
-        let mut literal_offset = self.literal_offset.min(base.len());
-        while literal_offset > 0 && !base.is_char_boundary(literal_offset) {
-            literal_offset -= 1;
-        }
-        let literal_at = crate::output::rune_len(&base[..literal_offset]);
-        let literal_width = crate::output::rune_len(&self.literal);
-        let mut segments = Vec::with_capacity(segs.len() + 2);
-        let mut at = 0usize;
-        for seg in segs {
-            let mut start = at.min(base_runes);
-            at = at
-                .saturating_add(crate::output::rune_len(&seg.word))
-                .min(base_runes);
-            let mut end = at;
-            if !self.literal.is_empty() && start >= literal_at {
-                start += literal_width;
-                end += literal_width;
-            }
-            let from = seg.start.min(readings.len());
-            let to = seg.end.min(readings.len()).max(from);
-            segments.push(
-                CompSegment::new(
-                    start..end,
-                    readings[from..to].join(" "),
-                    to - from,
-                    Lang::Zh,
-                    Owner::Auto,
-                )
-                .with_keys(self.zh_keys_for_range(from, to)),
-            );
-        }
-        if !self.literal.is_empty() {
-            segments.push(CompSegment::literal(
-                literal_at..literal_at + literal_width,
-                "",
-                0,
-                Owner::Auto,
-            ));
-        }
-        let mut text = base;
-        if !self.literal.is_empty() {
-            text.insert_str(literal_offset, &self.literal);
-        }
-        if !self.pending.is_empty() {
-            let start = crate::output::rune_len(&text);
-            text.push_str(&self.pending);
-            segments.push(CompSegment::new(
-                start..start + crate::output::rune_len(&self.pending),
-                "",
-                0,
-                Lang::Zh,
-                Owner::Auto,
-            ));
-        }
-        segments.sort_by_key(|segment| segment.span.start);
-        let cursor = crate::output::rune_offset(&text, self.cursor_byte())
-            .min(crate::output::rune_len(&text));
-        self.composition.replace_segments(text, cursor, segments);
+        use crate::engine::zh_candidates::ZhDisplay;
+        let display = ZhDisplay {
+            zh_lane: self.zh_lane,
+            cursor_rune: self.cursor_rune,
+            pending_cursor: self.pending_cursor,
+            syllables_len: self.syllables.len(),
+            base: &self.base,
+            literal: &self.literal,
+            literal_offset: self.literal_offset,
+            literal_tail: &self.literal_tail,
+            pending: &self.pending,
+            last_hypotheses: &self.last_hypotheses,
+            unit_override: &self.unit_override,
+            zh_syllable_keys: &self.zh_syllable_keys,
+            accepted_completion: &self.accepted_completion,
+        };
+        self.zh_engine
+            .sync_composition_zh(&display, &mut self.composition, readings, segs);
     }
 
     /// 從 `Composition` 產生注音解碼器的鎖定。
     ///
-    /// `User` 標記的讀音起點就是音節索引；超出目前音節數的舊標記會自然被
-    /// 丟掉，不需要另外清理。
+    /// 計算在 [`zh_locks_from`]（[`crate::engine::zh_candidates`]，與引擎
+    /// 共用同一份）；`User` 標記的讀音起點就是音節索引，超出目前音節數的
+    /// 舊標記會自然被丟掉。
     pub(crate) fn sync_zh_locks(&mut self) {
-        let count = self.syllables.len();
-        let mut locks = crate::decode::Locks::new();
-        for mark in self.composition.user_marks() {
-            if mark.lang != Lang::Zh || mark.units == 0 {
-                continue;
-            }
-            let end = mark.start.saturating_add(mark.units);
-            if mark.start >= count || end > count {
-                continue;
-            }
-            locks.insert(
-                mark.start,
-                crate::decode::Lock {
-                    word: mark.surface.clone(),
-                    len: mark.units,
-                    ..crate::decode::Lock::default()
-                },
-            );
-        }
-        self.locks = locks;
+        self.locks =
+            crate::engine::zh_candidates::zh_locks_from(&self.composition, self.syllables.len());
     }
 
     /// 把一段音節標成使用者固定。

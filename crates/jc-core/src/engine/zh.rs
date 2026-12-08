@@ -1,9 +1,12 @@
 //! 注音引擎 adapter。
 //!
-//! Phase 3b 起引擎能從按鍵算出讀音、產生假設與候選；Phase 4 P3 起
-//! production 的注音候選組裝也由引擎執行：[`Self::assemble_candidates`] 呼叫
-//! [`crate::engine::zh_candidates`] 的實作，`Session::rebuild_zh()` 只借出引擎、
-//! 交棒、收回。按鍵路徑、組字畫面與 units 仍由 `Session` 持有，等 P4 再搬。
+//! Phase 3b 起引擎能從按鍵算出讀音、產生假設與候選；Phase 4 起 production 的
+//! 注音候選組裝由引擎執行：[`ZhEngine::assemble_candidates`]（實作在
+//! [`crate::engine::zh_candidates`]）用引擎自己的詞庫／ctx／`zh_lm` 組裝，
+//! `Session` 的注音顯示狀態（`base`／`segments`／`units`／`composition`…，
+//! 同時被混打、日文與游標／提交路徑讀寫）透過 `ZhAssembly` 借用，引擎不再
+//! 整體借用 `Session`。按鍵路徑與組字畫面的所有權仍在 `Session`；引擎的
+//! shadow `run` 只服務 `interest()`／`feed()` 的逐鍵假設比對。
 //! `interest()` 仍由 [`Router`] 用於選 lane；registry 裡的 shadow adapter 只做
 //! 逐鍵假設比對。
 //!
@@ -24,6 +27,7 @@ use crate::decode::{Decoder, Hypothesis as DecodeHypothesis, Locks};
 use crate::key::{Key, KeyCode};
 use crate::lattice::{InMemoryLexicon, Lattice};
 use crate::score::ScoreContext;
+use crate::session::units::{zh_reading_display, DisplayUnit};
 use crate::zh::keyboard::Keyboard;
 use crate::zh::syllable::{class_of, Class, Composer, Syllable, TONE1};
 
@@ -158,6 +162,57 @@ fn replay(keys: &str, keyboard: Keyboard) -> ZhRun {
     run
 }
 
+/// 注音組字的音節群組：一個音節一個 [`UnitRange`]，依序覆蓋全部 unit。
+///
+/// 已轉成漢字的音節佔 1 個 unit（該 unit 的 `reading` 就是音節讀音）；
+/// 還是注音符號的音節，每個符號各一個 unit，但同屬一個 group（串接字面
+/// 等於音節顯示符號才收斂）。局部選字只送出整個 group，不切在中間。
+///
+/// 對不上時回 `None`（例如 [`DisplayUnit::reading`] 缺漏、Rebuilt／Unknown
+/// unit、符號串接湊不出顯示字面），呼叫端退回「unit 與音節一一對應」的
+/// 舊規則，不猜。
+pub(crate) fn zh_syllable_groups(
+    units: &[DisplayUnit],
+    syllables: &[Syllable],
+) -> Option<Vec<UnitRange>> {
+    let mut groups = Vec::with_capacity(syllables.len());
+    let mut at = 0usize;
+    for syllable in syllables {
+        let reading = syllable.as_str();
+        // 已轉換：unit 帶著完整音節讀音，一個音節一個 unit。
+        if units.get(at).and_then(|unit| unit.reading.as_deref()) == Some(reading) {
+            groups.push(UnitRange::new(at, at + 1));
+            at += 1;
+            continue;
+        }
+        // 未轉換：逐符號收 unit，直到串接字面等於音節的顯示符號。
+        let display = zh_reading_display(reading);
+        let mut surface = String::new();
+        let mut end = at;
+        while end < units.len() {
+            let unit = &units[end];
+            let Some(symbol) = unit.reading.as_deref() else {
+                break;
+            };
+            if symbol.chars().count() != 1 {
+                break;
+            }
+            surface.push_str(&unit.surface);
+            end += 1;
+            if surface == display {
+                break;
+            }
+        }
+        if surface != display || end == at {
+            return None;
+        }
+        groups.push(UnitRange::new(at, end));
+        at = end;
+    }
+    // group 必須覆蓋全部 unit；有剩餘（游標外多餘的 unit）時不猜。
+    (at == units.len()).then_some(groups)
+}
+
 /// owned 注音 adapter。
 #[derive(Debug)]
 pub struct ZhEngine {
@@ -168,17 +223,33 @@ pub struct ZhEngine {
     run_keys: String,
     /// 重播 [`Self::run_keys`] 的結果；`feed`／`observe` 後刷新，供各方法讀取。
     run: ZhRun,
-    /// shadow 詞典：測試用 [`ZhEngine::with_lexicon`] 注入，Phase 4 接 production。
-    /// `None` 時 `feed` 的 surface 退回注音預編輯、`candidates` 回空。
-    lexicon: Option<Arc<InMemoryLexicon>>,
+    /// 詞典：shadow 用 [`ZhEngine::with_lexicon`] 注入，production 由
+    /// [`ZhEngine::with_production`]（`Session::new`）注入同一份。
+    /// `None` 時 `feed` 的 surface 退回注音預編輯、`candidates` 回空、
+    /// production 組裝不執行。
+    pub(crate) lexicon: Option<Arc<InMemoryLexicon>>,
     /// 建詞格與解碼的成本設定；與 Session 的 `zh_ctx` 同源，未注入時用預設。
-    ctx: ScoreContext,
-    /// 最近一次 production 重建產生的候選清單（P3）。
+    pub(crate) ctx: ScoreContext,
+    /// 最近一次 production 重建產生的候選清單。
     ///
-    /// [`Self::assemble_candidates`] 從 `Session` 的注音狀態算出使用者實際
-    /// 看到的那份清單，存在這裡；[`LanguageEngine::candidates`] 對整段 run
-    /// 就回這一份，shadow 或單元測試的引擎沒有重建過時仍走原本的即時解碼。
-    last_candidates: Vec<Candidate>,
+    /// [`ZhEngine::assemble_candidates`]（實作在 [`crate::engine::zh_candidates`]）
+    /// 從注音狀態算出使用者實際看到的那份清單，存在這裡；
+    /// [`LanguageEngine::candidates`] 對整段 run 就回這份，shadow 或單元測試
+    /// 的引擎沒有重建過時仍走原本的即時解碼。
+    pub(crate) last_candidates: Vec<Candidate>,
+    /// 最近一次 production 重建涵蓋的 unit 數。
+    ///
+    /// [`LanguageEngine::candidates`] 的整段守衛用這個數字，不用 shadow
+    /// 的 `run.units.len()`：production 引擎從不被 `feed()`，`run` 恆空，
+    /// 守衛會退化成「`start == 0` 就回整份」。0 表示還沒重建過。
+    pub(crate) last_units: usize,
+    /// 最近一次 production 重建的音節群組（[`zh_syllable_groups`]）。
+    ///
+    /// 局部選字只送出整個 group；`Session::commit_zh_unit_range` 用同一份
+    /// [`zh_syllable_groups`] 即時重算，不讀這份快取。
+    pub(crate) groups: Vec<UnitRange>,
+    /// production 的注音語言模型；`Session::new` 注入，與 `Session.zh_lm` 同一份。
+    pub(crate) zh_lm: Option<Arc<crate::score::ZhLm>>,
 }
 
 impl Default for ZhEngine {
@@ -188,26 +259,45 @@ impl Default for ZhEngine {
 }
 
 impl ZhEngine {
-    /// 執行一次 production 注音候選重建。
+    /// 注入 production 的詞庫／成本設定／語言模型（P4：引擎擁有組裝資源）。
     ///
-    /// Phase 4 P3：`Session` 不再自己組注音候選，改由引擎執行
-    /// [`crate::engine::zh_candidates`] 裡的組裝（詞格解碼、`zh_lm`、個人學習
-    /// 排序、模糊音／近音、原始輸入候選、修剪到游標音節）。`hint` 這一包
-    /// 先忽略，語意等於 [`LearningHint::none`]；P8 再折進成本。
-    pub(crate) fn assemble_candidates(
-        &mut self,
-        session: &mut crate::session::Session,
-        anchor: usize,
-        _hint: &crate::candidate::LearningHint,
-    ) -> Vec<Candidate> {
-        session.rebuild_zh_inner(anchor);
-        self.last_candidates = session.candidates.clone();
-        self.last_candidates.clone()
+    /// `Session::new` 與個人學習換詞庫時呼叫；`new()` 簽名不變，shadow 與
+    /// 單元測試引擎不受影響。
+    pub(crate) fn with_production(
+        mut self,
+        lexicon: Arc<InMemoryLexicon>,
+        ctx: ScoreContext,
+        zh_lm: Option<Arc<crate::score::ZhLm>>,
+    ) -> Self {
+        self.lexicon = Some(lexicon);
+        self.ctx = ctx;
+        self.zh_lm = zh_lm;
+        self
     }
 
-    /// 更新 production 重建快取的候選清單。
-    pub(crate) fn set_last_candidates(&mut self, candidates: Vec<Candidate>) {
-        self.last_candidates = candidates;
+    /// 個人學習換詞庫時同步引擎的詞庫（與 `Session.lexicon` 同一份 Arc）。
+    pub(crate) fn set_lexicon(&mut self, lexicon: Arc<InMemoryLexicon>) {
+        self.lexicon = Some(lexicon);
+    }
+
+    /// 最近一次 production 重建的音節群組（[`zh_syllable_groups`]）。
+    ///
+    /// `Rebuild.groups` 與局部送出的形狀；P4 的 core 重建流程接上後由它讀。
+    /// 目前 [`Session::commit_zh_unit_range`] 用同一份 [`zh_syllable_groups`]
+    /// 即時重算（`sync_units()` 後 units 可能與蓋章時不同），不讀這份快取。
+    #[allow(dead_code)]
+    pub(crate) fn groups(&self) -> &[UnitRange] {
+        &self.groups
+    }
+
+    /// production 重建完成後，用最終的 units／音節同步快取。
+    ///
+    /// `Session::rebuild()` 在 `sync_units()` 之後呼叫：`assemble_candidates`
+    /// 執行時 `Session.units` 還是這一次重建前的舊快照，unit 數與 groups
+    /// 必須用 `sync_units()` 後的結果蓋章，守衛才不會拿到上一鍵的數字。
+    pub(crate) fn sync_production_units(&mut self, units: &[DisplayUnit], syllables: &[Syllable]) {
+        self.last_units = units.len();
+        self.groups = zh_syllable_groups(units, syllables).unwrap_or_default();
     }
 
     /// 建立注音引擎。
@@ -221,13 +311,16 @@ impl ZhEngine {
             lexicon: None,
             ctx: ScoreContext::default(),
             last_candidates: Vec::new(),
+            last_units: 0,
+            groups: Vec::new(),
+            zh_lm: None,
         }
     }
 
     /// 注入詞典；`new()` 簽名不變，`Session`／[`EngineRegistry`] 不受影響。
     ///
-    /// shadow 階段只有測試使用；Phase 4 才由 production 接上同一份詞典。
-    #[allow(dead_code)] // shadow 測試才會呼叫；Phase 4 接 production。
+    /// shadow 階段只有測試使用；production 由 [`ZhEngine::with_production`] 注入。
+    #[allow(dead_code)] // shadow 測試才會呼叫；production 走 with_production。
     pub fn with_lexicon(mut self, lexicon: Arc<InMemoryLexicon>) -> Self {
         self.lexicon = Some(lexicon);
         self
@@ -435,18 +528,25 @@ impl LanguageEngine for ZhEngine {
     ///
     /// 讀音由 keys 即時算出（重點 #1）：把 range 映射到它涵蓋的**已完成**音節，
     /// 經 [`Lattice`] + [`Decoder::nbest`] 解碼。尚未完成的注音不產生候選；
-    /// 不得放大 range。production 引擎在 [`Self::assemble_candidates`] 之後
-    /// 對整段 run 回最近一次重建的清單；沒有重建過且沒有詞典時回空。
+    /// 不得放大 range。
+    ///
+    /// production 引擎重建過（[`Self::last_units`] > 0）時只認整段快取：
+    /// 整段 range 回 [`Self::last_candidates`]，**局部 range 回空**——快取是
+    /// 整段清單，沒有逐段版本，回整份就是放大 range（違反本文件的承諾）。
+    /// 沒有重建過（shadow／單元測試引擎）時走原本的即時解碼。
     fn candidates(
         &mut self,
         range: UnitRange,
         _ctx: &InputContext<'_>,
         _hint: &crate::candidate::LearningHint,
     ) -> Vec<Candidate> {
-        // production 重建過的引擎：整段 run 就是使用者看到的那份清單。
-        if !self.last_candidates.is_empty() && range.start == 0 && range.end >= self.run.units.len()
-        {
-            return self.last_candidates.clone();
+        if self.last_units > 0 {
+            // production 重建過的引擎：整段 run 就是使用者看到的那份清單；
+            // 局部 range 不放大，回空。
+            if range.start == 0 && range.end >= self.last_units {
+                return self.last_candidates.clone();
+            }
+            return Vec::new();
         }
         let Some(lexicon) = self.lexicon.clone() else {
             return Vec::new();
@@ -492,7 +592,8 @@ impl LanguageEngine for ZhEngine {
 
     // `apply()`／`delete()`／`on_idle()` 用 trait 的預設骨架：Unit 不可變、
     // apply 是 delete + insert，但選字與刪除的接線留到 Phase 4（重點 #2）。
-    // 候選組裝已在 P3 搬進引擎；units／surface 仍由 `Session` 持有（P4）。
+    // 候選組裝已在 P4 搬進引擎（詞庫／ctx／zh_lm 由引擎擁有，Session 狀態
+    // 經 `ZhAssembly` 借用）；組字畫面的所有權仍由 `Session` 持有。
 
     fn commit_unit(&self) -> CommitUnit {
         CommitUnit::Syllable
@@ -506,6 +607,8 @@ impl LanguageEngine for ZhEngine {
         self.run_keys.clear();
         self.revision = 0;
         self.last_candidates.clear();
+        self.last_units = 0;
+        self.groups.clear();
         self.refresh();
     }
 }
@@ -760,5 +863,143 @@ mod tests {
             &crate::candidate::LearningHint::none(),
         );
         assert!(!candidates.is_empty());
+    }
+
+    // ── Phase 4 P4：音節群組（groups）────────────────────────────────
+
+    use crate::composition::Owner;
+    use crate::engine::Rebuild;
+    use crate::lang::Lang;
+    use crate::session::units::{DisplayUnit, DisplayUnitMeta};
+
+    /// 一個組字狀態的 DisplayUnit；`reading` 是音節或單一符號。
+    fn unit(surface: &str, reading: Option<&str>) -> DisplayUnit {
+        DisplayUnit {
+            surface: surface.to_string(),
+            keys: surface.to_string(),
+            reading: reading.map(str::to_string),
+            lang: Lang::Zh,
+            owner: Owner::Auto,
+            meta: DisplayUnitMeta::Zh,
+        }
+    }
+
+    /// `我ㄋㄧˇ`：已轉的音節 1 個 unit，未轉的音節逐符號 3 個 unit、同一群組。
+    #[test]
+    fn groups_split_converted_and_unconverted_syllables() {
+        let units = vec![
+            unit("我", Some("ㄨㄛˇ")),
+            unit("ㄋ", Some("ㄋ")),
+            unit("ㄧ", Some("ㄧ")),
+            unit("ˇ", Some("ˇ")),
+        ];
+        let syllables = vec![
+            Syllable::parse("ㄨㄛˇ").unwrap(),
+            Syllable::parse("ㄋㄧˇ").unwrap(),
+        ];
+        let groups = zh_syllable_groups(&units, &syllables).expect("要能推出群組");
+        assert_eq!(
+            groups.iter().map(|g| (g.start, g.end)).collect::<Vec<_>>(),
+            vec![(0, 1), (1, 4)],
+            "已轉音節 1 unit；未轉音節 3 個符號同屬一個群組"
+        );
+    }
+
+    /// 全部已轉換：一個音節一個 unit、一個群組。
+    #[test]
+    fn groups_one_per_converted_syllable() {
+        let units = vec![unit("我", Some("ㄨㄛˇ")), unit("你", Some("ㄋㄧˇ"))];
+        let syllables = vec![
+            Syllable::parse("ㄨㄛˇ").unwrap(),
+            Syllable::parse("ㄋㄧˇ").unwrap(),
+        ];
+        let groups = zh_syllable_groups(&units, &syllables).expect("要能推出群組");
+        assert_eq!(
+            groups.iter().map(|g| (g.start, g.end)).collect::<Vec<_>>(),
+            vec![(0, 1), (1, 2)]
+        );
+    }
+
+    /// 全部未轉換：每個符號一個 unit，整句一個群組... 不，一個音節一個群組。
+    #[test]
+    fn groups_per_syllable_not_per_symbol() {
+        let units = vec![
+            unit("ㄋ", Some("ㄋ")),
+            unit("ㄧ", Some("ㄧ")),
+            unit("ˇ", Some("ˇ")),
+            unit("ㄉ", Some("ㄉ")),
+            unit("ㄚ", Some("ㄚ")),
+            unit("ˋ", Some("ˋ")),
+        ];
+        let syllables = vec![
+            Syllable::parse("ㄋㄧˇ").unwrap(),
+            Syllable::parse("ㄉㄚˋ").unwrap(),
+        ];
+        let groups = zh_syllable_groups(&units, &syllables).expect("要能推出群組");
+        assert_eq!(
+            groups.iter().map(|g| (g.start, g.end)).collect::<Vec<_>>(),
+            vec![(0, 3), (3, 6)],
+            "兩個未轉音節各是一個群組，不切在符號中間"
+        );
+    }
+
+    /// reading 缺漏（Rebuilt／Unknown unit）時不猜，回 `None`。
+    #[test]
+    fn groups_reject_units_without_reading() {
+        let units = vec![unit("我", Some("ㄨㄛˇ")), unit("?", None)];
+        let syllables = vec![
+            Syllable::parse("ㄨㄛˇ").unwrap(),
+            Syllable::parse("ㄋㄧˇ").unwrap(),
+        ];
+        assert!(zh_syllable_groups(&units, &syllables).is_none());
+    }
+
+    /// unit 比音節多出不屬於任何音節的尾巴時回 `None`（group 必須覆蓋全部）。
+    #[test]
+    fn groups_reject_leftover_units() {
+        let units = vec![unit("我", Some("ㄨㄛˇ")), unit("你", Some("ㄋㄧˇ"))];
+        let syllables = vec![Syllable::parse("ㄨㄛˇ").unwrap()];
+        assert!(zh_syllable_groups(&units, &syllables).is_none());
+    }
+
+    /// `Rebuild.groups` 不變式：合法覆蓋通過；重疊或留洞時 debug_assert panic。
+    #[test]
+    fn rebuild_groups_invariants() {
+        let units = vec![
+            symbol_unit('我', "ji3"),
+            symbol_unit('ㄋ', "s"),
+            symbol_unit('ㄧ', "u"),
+            symbol_unit('ˇ', "3"),
+        ];
+        let surface = units
+            .iter()
+            .map(|unit| unit.surface.as_ref())
+            .collect::<String>();
+        let groups = vec![UnitRange::new(0, 1), UnitRange::new(1, 4)];
+        let rebuild = Rebuild::new(units.clone(), surface, Vec::new(), groups.clone());
+        rebuild.assert_groups_valid();
+        assert_eq!(rebuild.groups, groups);
+
+        // 重疊：第二組從 0 開始。
+        let overlap = Rebuild {
+            units: units.clone(),
+            surface: String::new(),
+            candidates: Vec::new(),
+            groups: vec![UnitRange::new(0, 2), UnitRange::new(1, 4)],
+        };
+        let result = std::panic::catch_unwind(|| overlap.assert_groups_valid());
+        #[cfg(debug_assertions)]
+        assert!(result.is_err(), "重疊的 groups 要觸發 debug_assert");
+
+        // 留洞：0..1 與 2..4。
+        let gap = Rebuild {
+            units,
+            surface: String::new(),
+            candidates: Vec::new(),
+            groups: vec![UnitRange::new(0, 1), UnitRange::new(2, 4)],
+        };
+        let result = std::panic::catch_unwind(|| gap.assert_groups_valid());
+        #[cfg(debug_assertions)]
+        assert!(result.is_err(), "留洞的 groups 要觸發 debug_assert");
     }
 }

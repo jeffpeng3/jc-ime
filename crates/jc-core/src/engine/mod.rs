@@ -62,6 +62,10 @@ pub use units::{Cursor, LangScript, Provenance, Unit, UnitRange};
 pub(crate) use zh::starts_key;
 pub use zh::ZhEngine;
 
+// 音節群組是注音引擎的組裝概念；`Session::commit_zh_unit_range` 的局部送出
+// 與引擎共用同一份計算，不另長一份規則。
+pub(crate) use zh::zh_syllable_groups;
+
 /// P1 的轉換探針。
 ///
 /// 只用來證明 `interest()` 沒有偷跑 `Session::rebuild()` 或
