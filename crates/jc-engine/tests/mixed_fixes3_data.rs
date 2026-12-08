@@ -10,6 +10,18 @@ use jc_core::{Key, KeyCode};
 use jc_proto::message::{read_message, write_message};
 use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
 
+fn committed_reply(text: &str) -> Response {
+    Response::committed(
+        text,
+        jc_core::Snapshot {
+            rows: jc_core::candidate_layout::DEFAULT_ROWS,
+            columns: jc_core::candidate_layout::VERTICAL_COLUMNS,
+            ..jc_core::Snapshot::from_preedit("")
+        },
+    )
+    .with_output_simplified(false)
+}
+
 fn spawn(root: &std::path::Path) -> Child {
     Command::new(env!("CARGO_BIN_EXE_jc-engine"))
         .args(["--data", &root.to_string_lossy()])
@@ -168,9 +180,7 @@ fn r24_shift_symbol_commits_directly_when_idle() {
         let reply = key(&mut child, &mut out, Key::char(ch, true));
         assert_eq!(
             reply,
-            Response::Committed {
-                text: ch.to_string()
-            },
+            committed_reply(&ch.to_string()),
             "單打 Shift+{ch:?} 要直接送出，不能進組字"
         );
         assert_eq!(preedit(&mut child, &mut out), "", "送出後不能留下組字");
@@ -213,7 +223,7 @@ fn r25_ca_down_enter_commits_selected_candidate() {
     let committed = key(&mut child, &mut out, Key::new(KeyCode::Enter, None, false));
     assert_eq!(
         committed,
-        Response::Committed { text: "化".into() },
+        committed_reply("化"),
         "第二次 Enter 要送出換過的結果"
     );
     shutdown(child);
@@ -252,7 +262,7 @@ fn r25_selected_candidate_survives_rebuild() {
     assert_eq!(preedit(&mut child, &mut out), "化", "重建把選擇蓋回去了");
     assert_eq!(
         request(&mut child, &mut out, Request::Commit),
-        Response::Committed { text: "化".into() }
+        committed_reply("化")
     );
     shutdown(child);
 }
@@ -411,7 +421,7 @@ fn r26_raw_zhuyin_run_decodes_from_cursor_start() {
     assert_eq!(preedit(&mut child, &mut out), "我");
     assert_eq!(
         request(&mut child, &mut out, Request::Commit),
-        Response::Committed { text: "我".into() }
+        committed_reply("我")
     );
     shutdown(child);
 }

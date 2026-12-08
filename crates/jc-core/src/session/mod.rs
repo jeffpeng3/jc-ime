@@ -304,6 +304,8 @@ pub(super) struct LiteralSpan {
     pub(super) end: usize,
     /// 原本的注音讀音；英文／符號等非注音字面為 `None`。
     pub(super) reading: Option<String>,
+    /// 這段字面在按鍵流的原始 keys；顯示被換成非 ASCII 時仍要保留。
+    pub(super) keys: Option<String>,
 }
 
 impl LiteralSpan {
@@ -313,6 +315,7 @@ impl LiteralSpan {
             start,
             end,
             reading: None,
+            keys: None,
         }
     }
 
@@ -322,7 +325,14 @@ impl LiteralSpan {
             start,
             end,
             reading: Some(reading.into()),
+            keys: None,
         }
+    }
+
+    /// 附上這段字面的原始按鍵。
+    pub(super) fn with_keys(mut self, keys: impl Into<String>) -> Self {
+        self.keys = Some(keys.into());
+        self
     }
 }
 
@@ -424,6 +434,11 @@ pub(crate) struct CandidateAction {
     pub(crate) cursor: ChoiceCursor,
     /// 走既有的音節片段選字，不重播按鍵流。
     pub(crate) syllable_edit: Option<EditWindow>,
+    /// 直接送出時要從組字移除的 unit 範圍（半開區間）。
+    ///
+    /// `None` 表示候選涵蓋整段組字；有值時只送出這個範圍、其餘 unit 留在
+    /// 組字裡（§7.3 Select 步驟 4）。由建立動作時決定，套用端不再重推。
+    pub(crate) unit_span: Option<(usize, usize)>,
     /// 成功套用後要不要記一次學習；只在套用成功後執行，且每次套用只執行一次。
     pub(crate) learn: bool,
     /// 反引號前導的變體窗為 `true`：高亮項就是組字現值時，Enter
@@ -584,10 +599,22 @@ pub struct Session {
     /// 新 session 沒有原本的按鍵流，若把 ASCII 交給混打重解，`你k` 會被讀成
     /// `你ㄜ`；這個旗標讓 restore 之後的英數字元維持字面，直到組字結束。
     pub(super) restore_literal_ascii: bool,
+    /// `restore` 放回的 preedit；空字串代表目前組字不是 restore 來的。
+    ///
+    /// 沒有原始按鍵流，畫面開頭與這串相同的字元要標成
+    /// [`DisplayUnitMeta::Rebuilt`]，`keys` 留空；之後才打的按鍵不受影響。
+    pub(super) restored: String,
     pub(super) candidates: Vec<Candidate>,
     pub(super) highlighted: usize,
     /// 候選視窗是否由 Tab／方向鍵開啟；數字鍵只在開啟時選字。
     pub(super) candidate_window: bool,
+    /// 這份候選清單每一項涵蓋的 unit range（`start..end`）；`None` 表示清單
+    /// 是整段或由其他 lane 產生，套用時再由讀音判定。內層 `None` 表示該候選
+    /// 涵蓋整段組字。
+    ///
+    /// 候選清單、`CandidateAction.unit_span` 與選字套用都讀這一份，範圍只由
+    /// core 算一次（I-7、§8）。
+    pub(super) candidate_spans: Option<Vec<Option<(usize, usize)>>>,
     /// 目前日文候選清單是否是整段組字的候選。
     ///
     /// Tab 也可能用自動產生的目前轉換打開候選窗；那種清單不是片段候選，
@@ -619,6 +646,11 @@ pub struct Session {
     pub(super) pending: String,
     /// `Enter` 先放進這裡，下一次 [`Session::commit`] 取走。
     pub(super) pending_commit: Option<String>,
+    /// [`Session::pending_commit`] 是局部選字送出的結果時為 `true`。
+    ///
+    /// 這時 `commit()` 只取走文字，組字裡沒被選到的 unit 要留著；一般
+    /// Enter／選單／整段插入仍會清空組字。
+    pub(super) pending_commit_keeps_composition: bool,
     /// Tab 接受的補全結果；有值時取代組字結果。
     pub(super) accepted_completion: Option<String>,
     /// 尾端補全建議。
@@ -830,9 +862,11 @@ impl Session {
             literal_tail: String::new(),
             literal_tail_absorbed: false,
             restore_literal_ascii: false,
+            restored: String::new(),
             candidates: Vec::new(),
             highlighted: 0,
             candidate_window: false,
+            candidate_spans: None,
             navigating: false,
             segments: Vec::new(),
             composition: Composition::new(),
@@ -843,6 +877,7 @@ impl Session {
             committed: String::new(),
             pending: String::new(),
             pending_commit: None,
+            pending_commit_keeps_composition: false,
             accepted_completion: None,
             suggestion: None,
             last_hypotheses: Vec::new(),
@@ -1177,6 +1212,9 @@ impl Session {
         if preedit.is_empty() {
             return self.snapshot();
         }
+        // 先標記再放回字面：`literal()` 內部就會同步 units，晚一步標記
+        // 會先留下一份把 surface 當 keys 的快照。
+        self.restored = preedit.to_string();
         // 省略 lane 時不看按鍵流：純 ASCII 走英文字面，其餘照舊走注音。
         let lane = if lane.is_empty() {
             if preedit.is_ascii() {
@@ -1222,6 +1260,25 @@ impl Session {
         self.accepted_completion = None;
         self.suggestion = None;
         self.candidates.clear();
+        // 游標不在結尾時，字面要插在游標，不是固定接在整段最後。各 lane
+        // 用自己的 units 表示插入點；結尾仍走下面的字面尾巴路徑。
+        if self.cursor_runes() < self.rune_count() {
+            let inserted = if self.in_zh_lane() {
+                self.insert_zh_literal_at_cursor(text)
+            } else if self.in_ja_lane()
+                || self
+                    .units
+                    .iter()
+                    .any(|unit| unit.meta == DisplayUnitMeta::Kana)
+            {
+                self.insert_ja_literal_at_cursor(text)
+            } else {
+                self.insert_mixed_text_at_cursor(text, true)
+            };
+            if inserted {
+                return self.snapshot();
+            }
+        }
         // 前導開始後才收到的 literal：反引號已被引擎算進 raw，但使用者把
         // literal 插在兩者之間；把反引號留在一般組字，後續碼位才會接在
         // literal 之後，完成時也只替換真正的碼位。
@@ -1237,7 +1294,13 @@ impl Session {
             self.rebuild();
             self.prefix_mark_literal = true;
         }
+        let at_end = self.cursor_runes() >= self.rune_count();
         self.literal_tail.push_str(text);
+        if at_end {
+            // 字面尾巴接在最後；游標原本就在結尾時跟著到新的結尾，下一次
+            // 字面才不會被當成「插在尾巴前面」而切開。
+            self.cursor_rune = Self::MIXED_CURSOR_END;
+        }
         self.sync_units();
         self.snapshot()
     }
@@ -1362,6 +1425,14 @@ impl Session {
         self.pending_commit.is_some()
     }
 
+    /// 待提交結果是否只送出候選涵蓋的 unit range、保留其餘組字。
+    ///
+    /// 引擎靠它決定這一鍵要不要照樣回 `Committed`；局部送出的組字非空，
+    /// 不能用 `composing()` 推斷。
+    pub fn pending_commit_keeps_composition(&self) -> bool {
+        self.pending_commit_keeps_composition
+    }
+
     /// 送出的文字是否為日文；grace 的重新安裝只看內容，不看當下 lane。
     ///
     /// 單鍵 `n` 的 `ん` 是混打管線推斷出來的，`try_japanese_run()` 要求
@@ -1395,6 +1466,8 @@ impl Session {
         let private = self.private;
         self.private = false;
         let pending = self.pending_commit.take();
+        let keep_composition = pending.is_some() && self.pending_commit_keeps_composition;
+        self.pending_commit_keeps_composition = false;
         let from_pending = pending.is_some();
         let text = if let Some(text) = pending {
             // `stage_final_lane()` 已套過標點與中英空格，這裡只做輸出轉換。
@@ -1422,7 +1495,16 @@ impl Session {
         } else {
             self.grace_for_commit(&text)
         };
-        self.clear_composition();
+        if keep_composition {
+            // 局部選字：被選的 range 已送出，其他 unit 留在組字。這裡只
+            // 收起候選介面，不呼叫 `clear_composition()`。
+            self.close_candidate_ui();
+            self.mixed_target = None;
+            self.mixed_choices.clear();
+            self.rebuild();
+        } else {
+            self.clear_composition();
+        }
         self.ja_lane_grace = ja;
         self.remember_committed(&text);
         text
@@ -1438,6 +1520,7 @@ impl Session {
     /// 已送出的左文保留；那是文件內容，不屬於組字狀態。
     pub fn reset(&mut self) {
         self.pending_commit = None;
+        self.pending_commit_keeps_composition = false;
         self.private = false;
         self.clear_composition();
     }

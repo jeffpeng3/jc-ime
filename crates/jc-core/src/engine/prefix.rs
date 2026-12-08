@@ -8,9 +8,7 @@
 //! [`crate::session::Session`] 執行。`u` 的碼位是 Unicode scalar，`b` 的碼位
 //! 走 [`crate::big5::big5_to_unicode`] 的跨平台查表。
 
-use crate::candidate::Candidate;
 use crate::key::{Key, KeyCode};
-use crate::session::CandidateAction;
 
 use super::{
     CommitUnit, Hypothesis, InputContext, Interest, LanguageEngine, LanguageId, Span, StateToken,
@@ -413,12 +411,8 @@ impl LanguageEngine for PrefixEngine {
         })
     }
 
-    fn candidates(&self, _span: Span) -> Vec<Candidate> {
-        // 標點變體仍由 `Session::open_prefix_variants()` 產生。
-        Vec::new()
-    }
-
-    fn apply(&mut self, _action: &CandidateAction) {}
+    // `candidates()`／`apply()` 用 trait 的 Phase 3a 骨架預設：標點變體仍由
+    // `Session::open_prefix_variants()` 產生，選字尚未接引擎。
 
     fn commit_unit(&self) -> CommitUnit {
         CommitUnit::Char

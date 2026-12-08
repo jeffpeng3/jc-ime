@@ -116,7 +116,7 @@ fn commit_japanese(
 ) {
     assert_eq!(type_text(child, output, keys), want);
     let reply = press(child, output, KeyCode::Enter);
-    let Response::Committed { text } = reply else {
+    let Response::Committed { text, .. } = reply else {
         panic!("Enter 應送出 {want:?}，得到 {reply:?}");
     };
     assert_eq!(text, want);
@@ -170,7 +170,7 @@ fn committed_short_kana_then_n_stays_japanese() {
     assert_eq!(type_text(&mut child, &mut out, "n"), "ん");
     let reply = press(&mut child, &mut out, KeyCode::Enter);
     assert!(
-        matches!(reply, Response::Committed { ref text } if text == "ん"),
+        matches!(reply, Response::Committed { ref text, .. } if text == "ん"),
         "Enter 應送出 ん，得到 {reply:?}"
     );
     assert_eq!(type_text(&mut child, &mut out, "n"), "ん");
@@ -242,7 +242,7 @@ fn committed_japanese_then_empty_commit_clears_grace() {
     let mut out = hello(&mut child);
     commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
     let reply = request(&mut child, &mut out, Request::Commit);
-    let Response::Committed { text } = reply else {
+    let Response::Committed { text, .. } = reply else {
         panic!("空 Commit 應回 Committed，得到 {reply:?}");
     };
     assert!(text.is_empty(), "空 Commit 不應送出文字：{text:?}");

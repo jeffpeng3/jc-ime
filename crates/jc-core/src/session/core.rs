@@ -180,14 +180,8 @@ impl Session {
             self.rebuild();
         }
         let _ = self.literal(text);
-        // 字面固定接在整段最後，游標跟著到最後。
-        if self.in_ja_lane() {
-            self.set_ja_byte(self.composed_text().len());
-        } else if self.in_zh_lane() {
-            self.set_zh_cell(self.syllables.len());
-        } else {
-            self.cursor_rune = Self::MIXED_CURSOR_END;
-        }
+        // 游標本來就在結尾時，字面接在最後是等價的；中間插入已由
+        // `literal()` 放在游標，不再把游標踢回尾端。
         self.snapshot()
     }
 
@@ -291,14 +285,12 @@ impl Session {
         true
     }
 
-    /// 某個已完成音節的實際按鍵；沒有記錄時才退回正規按鍵。
+    /// 某個已完成音節的實際按鍵；沒有記錄時回空字串，不從音節反推。
     pub(super) fn zh_syllable_key(&self, index: usize) -> String {
-        if let Some(keys) = self.zh_syllable_keys.get(index) {
-            return keys.clone();
-        }
-        self.syllables
+        // 只回傳實際存下來的按鍵；沒有存過就回空字串，不從音節反推。
+        self.zh_syllable_keys
             .get(index)
-            .and_then(|syllable| self.zh.keyboard().keys(syllable).ok())
+            .cloned()
             .unwrap_or_default()
     }
 
@@ -382,8 +374,15 @@ impl Session {
         // restore 用 en／mixed lane 重建的字面：後續 ASCII 照字面接上。
         // 沒有原本的按鍵流可重播，交給混打會把 `你k` 再解成 `你ㄜ`。
         if self.restore_literal_ascii && ch.is_ascii() && !ch.is_ascii_control() {
+            if self.insert_mixed_text_at_cursor(&ch.to_string(), true) {
+                return;
+            }
             self.literal(&ch.to_string());
-            self.cursor_rune = Self::MIXED_CURSOR_END;
+            return;
+        }
+        // 游標在中間時，ASCII 與直接送來的漢字都插在游標；結尾仍走原本
+        // 的接尾端路徑（內含注音／日文 lane 的既有狀態機）。
+        if self.insert_char_at_cursor(ch) {
             return;
         }
         // 新字元讓先前的片段候選失效；Tab 用自動轉換開的窗不能沿用。
@@ -538,6 +537,68 @@ impl Session {
         }
     }
 
+    /// 在注音／混打游標插入字面，回傳是否接手。
+    ///
+    /// 注音字面以音節格為插入點；游標在未完成注音之前時，字面落在該
+    /// 符號前面，游標留在字面之後，而不是被推到整段結尾。
+    pub(super) fn insert_zh_literal_at_cursor(&mut self, text: &str) -> bool {
+        if !self.in_zh_lane() || text.is_empty() {
+            return false;
+        }
+        let before = self.cursor_runes();
+        if before >= self.rune_count() {
+            return false;
+        }
+        if self.literal.is_empty() {
+            self.literal_anchor = self.zh_cell();
+            self.literal_offset = 0;
+            self.literal_tail_absorbed = false;
+            self.literal.push_str(text);
+        } else {
+            // 已有字面時只在游標落在字面內插入；其他位置維持原本結構。
+            let start = self
+                .zh_rune_at_cell(self.literal_anchor)
+                .min(self.rune_count());
+            let width = self.literal.chars().count();
+            if before < start || before > start.saturating_add(width) {
+                return false;
+            }
+            let rel = before - start;
+            let byte = self
+                .literal
+                .char_indices()
+                .nth(rel)
+                .map(|(byte, _)| byte)
+                .unwrap_or(self.literal.len());
+            self.literal.insert_str(byte, text);
+        }
+        self.rebuild();
+        self.cursor_rune = before
+            .saturating_add(text.chars().count())
+            .min(self.rune_count());
+        if !self.pending.is_empty() {
+            // 字面插在未完成注音之前：游標停在注音區塊的左緣，不是整段結尾。
+            self.pending_cursor = Some(0);
+        } else {
+            self.pending_cursor = None;
+        }
+        self.sync_units();
+        true
+    }
+
+    /// 把一個可見字元插在混打游標；不在混打 lane 或游標在結尾時回 `false`。
+    ///
+    /// 漢字與非 ASCII 直接送來的字元當字面；ASCII 交給混打切分，和正常
+    /// 逐鍵輸入一樣決定它是注音、かな或英文。
+    fn insert_char_at_cursor(&mut self, ch: char) -> bool {
+        // 空白有注音的聲調／字面與混打的分隔語意，不能當一般字元插入。
+        if ch == ' ' || ch.is_ascii_control() {
+            return false;
+        }
+        let literal = is_han(ch) || !ch.is_ascii();
+        self.insert_mixed_text_at_cursor(&ch.to_string(), literal)
+    }
+
     /// 問一次 P1 router。
     ///
     /// 測試可用 `legacy_routing` 強制走既有決策，對照快速路徑。
@@ -566,7 +627,7 @@ impl Session {
     #[cfg(test)]
     pub(crate) fn register_engine_for_test(
         &mut self,
-        engine: Box<dyn crate::engine::LanguageEngine + 'static>,
+        engine: Box<dyn crate::engine::LanguageEngine + Send + 'static>,
     ) {
         self.engines.register(engine);
     }
@@ -618,16 +679,29 @@ impl Session {
             if self.ja_insert_at_cursor(ch) {
                 return;
             }
+            // 中間插入失敗時不能退回「接在尾端」再偷偷把游標移到結尾：
+            // 那會違反 I-1。保留游標與現有 units，只記錄這次 fallback。
+            // 尾端逐鍵輸入時游標可能在穩定字串結尾、後面還有未完成羅馬字，
+            // 這種情況仍算結尾，交回下面的羅馬字狀態機。
+            let at_tail = self.cursor_rune == Self::MIXED_CURSOR_END
+                || (self.pending_cursor.is_none() && self.cursor_runes() >= self.base_rune_count());
+            if !at_tail {
+                log::debug!(
+                    "ja_insert_at_cursor 失敗（cursor {} / {}），保留游標不接尾端：{ch:?}",
+                    self.cursor_runes(),
+                    self.rune_count()
+                );
+                return;
+            }
             let event = self.romaji.press(Key::char(ch, false));
             if event == crate::ja::input::RomajiEvent::Rejected {
                 self.leave_ja_run_for_mixed(ch, caps);
             } else {
                 // 留下原始按鍵，退回混打時用同一串按鍵重算切分。
                 self.ja_run_keys.push(ch);
-                // 新輸入一律接在組字尾端；游標要跟著到 pending 之後。
-                // 選字後游標可能還停在釘住的 unit（`わたし` 的 た），不移動
-                // 的話 Backspace 會刪到釘住的字，pending 的 `n` 沒被處理，
-                // 重建再把舊字接回來而疊字。
+                // 走到這裡代表游標在結尾（中間插入失敗已在上方 fallback
+                // 返回），逐鍵輸入仍把游標留在尾端；穩定字串後面的未完成
+                // 羅馬字也要一起涵蓋。
                 self.cursor_rune = Self::MIXED_CURSOR_END;
             }
             return;
@@ -669,7 +743,6 @@ impl Session {
 
     /// 一般英數／混打路徑的既有實作。
     fn press_char_ascii(&mut self, ch: char, caps: bool) {
-        self.cursor_rune = Self::MIXED_CURSOR_END;
         // 直接送來的漢字照字面留下，不當成英數按鍵推斷。
         if is_han(ch) {
             self.push_literal(&ch.to_string());
@@ -1046,6 +1119,12 @@ impl Session {
             insert,
             cursor: ChoiceCursor::AfterInsert,
             learn: true,
+            // 2.7：清單已帶逐項 range 時直接沿用同一份範圍；其他清單（外殼
+            // 直接開窗、混打尾端）才由讀音反推。
+            unit_span: match &self.candidate_spans {
+                Some(spans) => spans.get(index).copied().flatten(),
+                None => self.insert_unit_span(index),
+            },
             ..CandidateAction::default()
         })
     }
@@ -1320,9 +1399,145 @@ impl Session {
         if action.learn {
             self.learn_candidate(action.index);
         }
+        // 直接選字只送出候選涵蓋的 unit；其他已完成的組字留在畫面上
+        // （§7.3 Select 步驟 4）。沒有 range 或無法局部移除時，維持原本
+        // 的整段插入。
+        if let Some((start, end)) = action.unit_span {
+            let text = self.finalize(action.insert.clone());
+            if self.commit_unit_range(start, end) {
+                self.pending_commit = Some(text);
+                self.pending_commit_keeps_composition = true;
+                return true;
+            }
+        }
         let text = self.insert_literal(&action.insert);
         self.pending_commit = Some(self.finalize(text));
         self.clear_composition();
+        true
+    }
+
+    /// 直接送出時，候選涵蓋的 unit 範圍；`None` 表示整段組字。
+    ///
+    /// 清單沒有帶 target 時（外殼直接選字、空白開窗後選字），用候選讀音
+    /// 對回組字尾端的 unit 讀音：候選涵蓋幾個音節，就只送出那幾個 unit。
+    /// 讀音對不上或中間有無讀音的 unit 時回 `None`，維持原本整段送出。
+    fn insert_unit_span(&self, index: usize) -> Option<(usize, usize)> {
+        let want: String = self
+            .candidates
+            .get(index)?
+            .reading
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect();
+        if want.is_empty() {
+            return None;
+        }
+        let mut acc = String::new();
+        for start in (0..self.units.len()).rev() {
+            let reading = self.units[start].reading.as_deref()?;
+            let piece: String = reading.chars().filter(|ch| !ch.is_whitespace()).collect();
+            acc.insert_str(0, &piece);
+            if acc == want {
+                // 整個組字都涵蓋時走原本的整段送出。
+                return (start > 0).then_some((start, self.units.len()));
+            }
+            if !want.ends_with(acc.as_str()) {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// 把 `start..end` 這段 unit 從組字移除，其他 unit 原樣保留。
+    ///
+    /// 注音 lane 直接移除對應音節（unit 與音節一一對應），混打 lane 把這段
+    /// 按鍵從 `AsciiInput` 的按鍵流移除後重播；剩下的 unit 都用快照釘住，
+    /// 字面與 keys 不會被重解（I-2、I-3）。其他 lane／無法對應的 range 回
+    /// `false`，由呼叫端維持整段送出。
+    fn commit_unit_range(&mut self, start: usize, end: usize) -> bool {
+        self.sync_units();
+        if start >= end || end > self.units.len() {
+            return false;
+        }
+        // 範圍內的 User unit 不可改；留給呼叫端的整段路徑處理。
+        if self.units[start..end]
+            .iter()
+            .any(|unit| unit.owner == crate::composition::Owner::User)
+        {
+            return false;
+        }
+        if self.menu.is_some() {
+            return false;
+        }
+        if self.in_zh_lane() {
+            return self.commit_zh_unit_range(start, end);
+        }
+        if start == 0 || end != self.units.len() || self.in_ja_lane() {
+            return false;
+        }
+        let removed: String = self.units[start..end]
+            .iter()
+            .map(|unit| unit.keys.as_str())
+            .collect();
+        if removed.is_empty() {
+            return false;
+        }
+        let typed = self.ascii.typed().to_string();
+        let Some(rest) = typed.strip_suffix(removed.as_str()) else {
+            return false;
+        };
+        let rest = rest.to_string();
+        let remaining: Vec<DisplayUnit> = self.units[..start].to_vec();
+        let literal_spans = self.mixed_literal_spans_after(rest.len(), typed.len());
+        self.ascii.replay(&rest, &self.lexicon);
+        self.literal_spans = literal_spans;
+        self.rebuild();
+        // 剩下的 unit 是畫面唯一真相：重播若把前段解成別的詞，仍以原本的
+        // 字面與 keys 為準（I-2、I-3）。
+        let joined: String = remaining.iter().map(|unit| unit.surface.as_str()).collect();
+        if joined == self.composed_text() {
+            self.override_units(remaining);
+            self.sync_units();
+        }
+        true
+    }
+
+    /// 注音 lane 的局部送出：移除 `start..end` 這段音節，其餘音節留在
+    /// preedit，游標停在移除位置。
+    ///
+    /// 注音 lane 的 unit 由 `split_zh_units` 一個音節一個 unit 產生，所以
+    /// `start..end` 同時是音節索引範圍；對不上時回 `false`，不猜。
+    fn commit_zh_unit_range(&mut self, start: usize, end: usize) -> bool {
+        let syllables = self.syllables.len();
+        if syllables == 0 || end > syllables || self.units.len() != syllables {
+            return false;
+        }
+        let remaining: Vec<DisplayUnit> = self
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index < start || *index >= end)
+            .map(|(_, unit)| unit.clone())
+            .collect();
+        let cursor = self.zh_rune_at_cell(start);
+        for _ in start..end {
+            self.syllables.remove(start);
+            if start < self.zh_syllable_keys.len() {
+                self.zh_syllable_keys.remove(start);
+            }
+        }
+        self.shift_locks(start, -((end - start) as isize));
+        self.edit = None;
+        self.keep_candidates = false;
+        self.clear_candidate_highlight();
+        self.cursor_rune = cursor.min(self.base_rune_count());
+        self.rebuild();
+        // 剩下的音節是畫面唯一真相；重解若換詞，仍以原本字面與 keys 為準。
+        let joined: String = remaining.iter().map(|unit| unit.surface.as_str()).collect();
+        if joined == self.composed_text() {
+            self.override_units(remaining);
+            self.sync_units();
+        }
         true
     }
 
@@ -2544,6 +2759,8 @@ impl Session {
     pub(super) fn clear_composition(&mut self) {
         self.ja_run = false;
         self.restore_literal_ascii = false;
+        self.restored.clear();
+        self.pending_commit_keeps_composition = false;
         self.ja_lane_grace = false;
         self.ja_run_keys.clear();
         self.ja_delete_surface = None;
@@ -2701,6 +2918,11 @@ impl Session {
         {
             return None;
         }
+        // restore 放回的字沒有原始 keys，不能和其他 unit 的 keys 串成
+        // 「已釘住」的按鍵流；否則重建會把字面再插一次。
+        if units.iter().any(|unit| unit.keys.is_empty()) {
+            return None;
+        }
         let keys: String = units.iter().map(|unit| unit.keys.as_str()).collect();
         if keys.is_empty() {
             return None;
@@ -2729,7 +2951,13 @@ impl Session {
     /// `unit_override` 只涵蓋已完成的字面；游標移動或新輸入讓它失效後，
     /// 所有權仍要留在 `Composition` 的 User 標記裡，否則日文後端會把釘住
     /// 的字重轉成別的讀音。
-    fn rebuild_pinned_composition(&mut self, display: &str, keys: &str, tail: &str) {
+    fn rebuild_pinned_composition(
+        &mut self,
+        display: &str,
+        keys: &str,
+        tail: &str,
+        tail_keys: &str,
+    ) {
         let reading = Self::ja_keys_kana(keys).unwrap_or_else(|| display.to_string());
         let display_runes = display.chars().count();
         let tail_runes = tail.chars().count();
@@ -2739,15 +2967,19 @@ impl Session {
             reading.chars().count(),
             Lang::Ja,
             crate::composition::Owner::Auto,
-        )];
+        )
+        .with_keys(keys)];
         if tail_runes > 0 {
-            segments.push(crate::composition::CompSegment::new(
-                display_runes..display_runes + tail_runes,
-                tail.to_string(),
-                tail_runes,
-                Lang::Ja,
-                crate::composition::Owner::Auto,
-            ));
+            segments.push(
+                crate::composition::CompSegment::new(
+                    display_runes..display_runes + tail_runes,
+                    tail.to_string(),
+                    tail_runes,
+                    Lang::Ja,
+                    crate::composition::Owner::Auto,
+                )
+                .with_keys(tail_keys),
+            );
         }
         self.composition.clear();
         self.composition
@@ -2816,6 +3048,8 @@ impl Session {
     pub(super) fn rebuild(&mut self) {
         #[cfg(test)]
         crate::engine::probe::note_rebuild();
+        // 候選範圍只跟著這一次重建產生的清單；早退或換清單時先失效。
+        self.candidate_spans = None;
         // 中間插入開始後，畫面由 units 模型持有；重建只同步 provenance，
         // 不再讓 live draft 重解既有 unit。模型推導的顯示等於 `base` 時，
         // 這次按鍵已經處理完，重建不必再從讀音重算一次。
@@ -2859,9 +3093,9 @@ impl Session {
         // 只留釘住字面。
         let pinned_parts = self.pinned_display_and_keys().and_then(|(display, keys)| {
             let current = self.romaji.raw_keys();
-            current.strip_prefix(keys.as_str())?;
+            let tail_keys = current.strip_prefix(keys.as_str())?;
             let tail = self.ja_tail_surface_after(keys.len())?;
-            Some((display, keys, tail))
+            Some((display, keys, tail, tail_keys.to_string()))
         });
         let preserve_ja_base = manual_ja;
         if !preserve_ja_base {
@@ -2885,7 +3119,7 @@ impl Session {
             self.literal_offset = 0;
         }
         if self.in_ja_lane() {
-            if let Some((display, keys, tail)) = pinned_parts {
+            if let Some((display, keys, tail, tail_keys)) = pinned_parts {
                 // 日文後端可能還留著舊的 draft（`わtaし`），不能拿它覆蓋
                 // `わたし`。釘住字面加上之後打進來的讀音才是完整畫面；
                 // 片段從同一份字串重切，byte 位移才不會對到別的內容。
@@ -2893,7 +3127,7 @@ impl Session {
                 self.segments = crate::segment::split(&self.base);
                 self.pending = self.romaji.pending().to_string();
                 if self.composition.text() != self.base {
-                    self.rebuild_pinned_composition(&display, &keys, &tail);
+                    self.rebuild_pinned_composition(&display, &keys, &tail, &tail_keys);
                 }
                 // 控制器只快取讀音；seq 要對齊目前的 romaji，否則下一次
                 // Idle 會拿刪除前的讀音把剛刪掉的かな轉回來。
@@ -3009,6 +3243,35 @@ impl Session {
             let display = hypotheses.remove(index);
             hypotheses.insert(0, display);
         }
+    }
+
+    /// 注音候選範圍：游標 .. 組字結尾（Model A、I-7）。
+    ///
+    /// 範圍從游標涵蓋到組字結尾，不切在片段邊界；每個候選自帶的 span 由修剪
+    /// 區塊決定。游標在組字結尾時右邊沒有東西，取最後一個已完成片段（剛打完
+    /// 的詞）。回傳音節索引 `start..end`；注音 lane 的 unit 與音節一一對應，
+    /// 同一組索引就是 `CandidateAction.unit_span`。
+    fn zh_candidate_range(
+        &self,
+        display_segments: &[crate::decode::Seg],
+    ) -> Option<(usize, usize)> {
+        let syllables = self.syllables.len();
+        if syllables == 0 {
+            return None;
+        }
+        let cell = self.zh_cell();
+        if cell < syllables {
+            // Model A：游標 .. 組字結尾，不切在片段邊界。
+            return Some((cell.min(syllables), syllables));
+        }
+        // 游標在組字結尾：右邊沒東西，取最後一個已完成片段。
+        let mut last: Option<(usize, usize)> = None;
+        for segment in display_segments {
+            if segment.end > segment.start {
+                last = Some((segment.start, segment.end.min(syllables)));
+            }
+        }
+        last
     }
 
     /// 游標附近要重解的音節範圍；尾巴打字時取尾巴 N 個。
@@ -3552,6 +3815,89 @@ impl Session {
         if let Some(edit) = self.edit {
             if edit.len > 0 && edit.start.saturating_add(edit.len) <= syllables.len() {
                 self.candidates = self.window_candidates(edit);
+            }
+        } else if !self.candidate_window && self.pending.is_empty() {
+            // Model A 候選範圍（I-7）：整段顯示仍由上面的解碼決定，但未開窗的
+            // 清單只涵蓋游標 .. 組字結尾。整段候選已在本鍵解碼好，這裡只把前後
+            // 片段的字面剝掉，不重跑一次解碼（避免每鍵雙倍成本）。
+            if let Some((start, end)) = self.zh_candidate_range(&display_segments) {
+                let count = syllables.len();
+                if start > 0 || end < count {
+                    let mut prefix = String::new();
+                    let mut suffix = String::new();
+                    let mut aligned = true;
+                    for segment in &display_segments {
+                        if segment.end <= start {
+                            prefix.push_str(&segment.word);
+                        } else if segment.start >= end {
+                            suffix.push_str(&segment.word);
+                        } else if segment.start < start || segment.end > end {
+                            // 游標落在詞中間：畫面前段是半個詞，剝不準；
+                            // 保留整段清單，不猜。
+                            aligned = false;
+                        }
+                    }
+                    if aligned {
+                        let mut list: Vec<Candidate> = Vec::new();
+                        let mut spans: Vec<Option<(usize, usize)>> = Vec::new();
+                        for candidate in &self.candidates {
+                            let Some(surface) =
+                                strip_range_surface(&candidate.surface, &prefix, &suffix)
+                            else {
+                                // 剝不準：字面／原始輸入候選跳過（範圍的原始輸入
+                                // 另行插入）。其餘是涵蓋游標左側、需要整串讀音才成立
+                                // 的整詞候選（讀音容錯的成詞、別種分段），保留原字面、
+                                // 範圍記成 `None`（整段送出），不因游標範圍縮小而消失。
+                                if candidate.source == CandidateSource::Literal {
+                                    continue;
+                                }
+                                if list.iter().any(|item| item.surface == candidate.surface) {
+                                    continue;
+                                }
+                                list.push(candidate.clone());
+                                spans.push(None);
+                                continue;
+                            };
+                            if surface.is_empty() || list.iter().any(|item| item.surface == surface)
+                            {
+                                continue;
+                            }
+                            let mut item = candidate.clone();
+                            item.surface = surface;
+                            list.push(item);
+                            spans.push(Some((start, end)));
+                        }
+                        // 原始輸入固定排第二項，和整段清單的規則一致。
+                        let raw = self.zh_keys_for_range(start, end - start);
+                        if !raw.is_empty() && !list.iter().any(|item| item.surface == raw) {
+                            let reading = self.zh_readings(&self.syllables[start..end]).join(" ");
+                            let at = list.len().min(1);
+                            list.insert(
+                                at,
+                                Candidate::new(raw, reading, 0, CandidateSource::Literal),
+                            );
+                            spans.insert(at, Some((start, end)));
+                        }
+                        // 整段尾巴差一個符號的完整詞是既有行為（`phoneticWindow`）；
+                        // 它涵蓋整段組字，逐項範圍記成 `None`（整段送出），不因
+                        // 游標範圍縮小而消失。
+                        for candidate in self.phonetic_candidates(&display_segments) {
+                            if list.iter().any(|item| item.surface == candidate.surface) {
+                                continue;
+                            }
+                            let len = candidate.reading.split_whitespace().count();
+                            let from = count.saturating_sub(len);
+                            spans.push((from > start).then_some((from, count)));
+                            list.push(candidate);
+                        }
+                        list.truncate(self.max_candidates());
+                        spans.truncate(list.len());
+                        if !list.is_empty() {
+                            self.candidates = list;
+                            self.candidate_spans = Some(spans);
+                        }
+                    }
+                }
             }
         }
         // 尚未完成的注音也是組字的一部分；片段要覆蓋整個 preedit。
@@ -4252,6 +4598,24 @@ pub(super) fn zh_decoder<'a>(
         decoder.beam = crate::decode::DEFAULT_BEAM;
     }
     decoder
+}
+
+/// 把整段候選的字面剝成游標片段的字面。
+///
+/// `prefix`／`suffix` 是游標片段前後已解碼的顯示字；候選字面必須同時帶有
+/// 這兩段才算是同一個切分路徑。剝不準時回 `None`，呼叫端不把它放進局部清單。
+fn strip_range_surface(surface: &str, prefix: &str, suffix: &str) -> Option<String> {
+    let rest = if prefix.is_empty() {
+        surface
+    } else {
+        surface.strip_prefix(prefix)?
+    };
+    let rest = if suffix.is_empty() {
+        rest
+    } else {
+        rest.strip_suffix(suffix)?
+    };
+    Some(rest.to_string())
 }
 
 #[cfg(test)]

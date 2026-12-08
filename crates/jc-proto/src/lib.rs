@@ -29,10 +29,23 @@ pub use message::{read_message, read_payload, write_message, FrameReader};
 /// 空快照（仍是 [`Response::State`]，保留 `rows`／`columns`，不帶組字與候選）。
 /// 因此握手必須明確拒絕版本 3 的舊引擎／舊 wrapper。
 ///
-/// 0c adapter 的擴充 op（見 [`Request`]）自版本 3 起提供，v4 仍沿用：新 op
+/// 版本 5 把「這一鍵有沒有被吃掉」與「這次送出什麼」變成權威欄位：
+/// [`Response::State`] 新增 `committed`（沒有送出時省略），`handled` 由引擎
+/// 一律明確填 `Some(true)`／`Some(false)`，不再留給外殼用 preedit 推斷；
+/// [`Response::Committed`] 新增 `post_state`，直接帶 commit 後的完整 `State`。
+/// 舊 wrapper 忽略未知欄位即可解析，但握手仍只接受版本 5。
+///
+/// 版本 6 把「逾時」與「斷線」解耦：請求與回應多了 `id`（見
+/// [`RequestEnvelope`]／[`ResponseEnvelope`]）。外殼幫每個請求配一個單調遞增的
+/// `id`，引擎在所有回應（含 Error、Acknowledged、Ready、State、Committed）
+/// 原樣回傳同一個 `id`；外殼據此丟棄遲到的回應，不再把舊回應當成新請求的
+/// 答案。逾時於是只需要放棄等這一鍵，不必關連線重開 session。握手只接受
+/// 版本 6：舊引擎不會回傳 `id`，新外殼無法比對回應。
+///
+/// 0c adapter 的擴充 op（見 [`Request`]）自版本 3 起提供，v6 仍沿用：新 op
 /// 都是獨立 variant，既有 hello／key／toggle／snapshot／commit 的 JSON 形狀
 /// 完全不變；不認識新 op 的舊引擎由 [`Request::Unknown`] 收下並回 `UnknownOp`。
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// `literal` op 一次最多附加的位元組數；超過由引擎回 `ok=false`。
 pub const MAX_LITERAL_BYTES: usize = 256;
@@ -453,6 +466,13 @@ pub enum Response {
     ///
     /// `cursor` 只為相容而留，權威值是 `cursor_rune`。
     State {
+        /// 這次回覆送出的文字；沒有送出時省略。
+        ///
+        /// 一般按鍵、候選開窗、Idle 都是空字串；直接 commit 的請求（例如
+        /// 一次插入的候選）會把送出的文字放在這裡，並搭配 `handled =
+        /// Some(true)`。外殼不得再用 preedit 的變化猜有沒有送出。
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        committed: String,
         preedit: String,
         cursor: usize,
         /// 候選字面，順序即顯示順序。
@@ -488,10 +508,12 @@ pub enum Response {
         /// 舊引擎沒有這個欄位，外殼預設單欄。
         #[serde(default, skip_serializing_if = "is_zero")]
         columns: usize,
-        /// 引擎是否真的處理了這次請求；`None` 表示由外殼依內容推斷。
+        /// 引擎是否真的處理了這次請求。
         ///
-        /// 目前只有候選 index 越界的 `select` 會明確設成 `false`，讓外殼
-        /// 忽略這次點選而不要清掉組字。
+        /// `Some(true)` 表示引擎吃掉這個請求（包含刪到空組字、Enter、Idle
+        /// 有套用等）；`Some(false)` 表示請外殼把請求轉送給應用程式（例如
+        /// 候選 index 越界、Alt 快捷鍵沒命中）；`None` 只保留給版本 5 以前
+        /// 的舊引擎，新引擎的每個 `State` 都必須明確填值。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         handled: Option<bool>,
         /// 開啟中的符號／表情選單；沒有開選單時省略。
@@ -505,7 +527,16 @@ pub enum Response {
         output_simplified: Option<bool>,
     },
     /// 一次提交的結果。
-    Committed { text: String },
+    Committed {
+        /// 這次送出的文字。
+        text: String,
+        /// commit 之後的完整 [`Response::State`]。
+        ///
+        /// 版本 5 起由引擎直接填好；外殼不得自己從舊畫面推導 post_state。
+        /// 舊引擎沒有這個欄位時是 `None`，外殼只能退回舊行為。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post_state: Option<Box<Response>>,
+    },
     /// 請求被拒絕或處理失敗。
     Error { code: ErrorCode, message: String },
 
@@ -533,6 +564,41 @@ pub enum Response {
         #[serde(default)]
         vocab: VocabInfo,
     },
+}
+
+/// 請求訊框：請求 `id` ＋請求本體。
+///
+/// 版本 6 起外殼幫每個請求配一個單調遞增的 `id`（從 1 開始），引擎在
+/// [`ResponseEnvelope`] 原樣回傳。`Request` 是 `op` tag 的列舉，共用欄位
+/// 無法直接加在每個 variant 上，所以用 envelope 承載 `id`；`#[serde(flatten)]`
+/// 讓線格式與裸 [`Request`] 相同，只多一個 `id` 鍵。
+///
+/// 沒有 `id` 的舊訊框反序列化時 `id` 為 0；`id` 為 0 時不寫進 JSON，裸
+/// [`Request`] 的線格式逐字不變。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RequestEnvelope {
+    /// 請求 id：外殼配發、單調遞增的正整數；引擎原樣回傳。舊訊框為 0。
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub id: u64,
+    /// 請求本體。
+    #[serde(flatten)]
+    pub request: Request,
+}
+
+/// 回應訊框：請求 `id` ＋回應本體。
+///
+/// `id` 是引擎從 [`RequestEnvelope`] 原樣回帶的請求 id；外殼用它判斷這則
+/// 回應是不是目前等待中的請求，遲到的舊回應依 `id` 丟棄。舊訊框或沒有請求
+/// 背景的協定錯誤（[`ErrorCode::BadFrame`]、[`ErrorCode::FrameTooLarge`]）
+/// 沒有 `id`，反序列化時為 0。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResponseEnvelope {
+    /// 對應請求的 `id`；外殼原樣送來的值。沒有對應請求時為 0。
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub id: u64,
+    /// 回應本體。
+    #[serde(flatten)]
+    pub response: Response,
 }
 
 /// serde 的 `skip_serializing_if`：值為 0 時省略。
@@ -573,9 +639,22 @@ impl Response {
 
     /// 由核心快照建立 [`Response::State`]，並指定 `handled`。
     ///
-    /// `None` 保留舊行為，由外殼依 `preedit`／`candidates` 推斷；`Some(false)`
-    /// 用在候選越界這類「請求成功但沒有套用」的情況。
+    /// 新引擎一律傳 `Some(true)`／`Some(false)`；`None` 只保留給版本 5 以前
+    /// 的舊引擎，新的外殼不再用 `preedit`／`candidates` 推斷。
     pub fn state_with_handled(snapshot: jc_core::Snapshot, handled: Option<bool>) -> Self {
+        Self::state_with_committed(snapshot, handled, "")
+    }
+
+    /// 由核心快照建立 [`Response::State`]，並指定 `handled` 與這次送出的文字。
+    ///
+    /// `committed` 是空字串時不寫進 JSON；非空時代表這個 State 本身就是
+    /// 一次直接送出（例如一次插入的候選），外殼要把它當 commit 處理。
+    pub fn state_with_committed(
+        snapshot: jc_core::Snapshot,
+        handled: Option<bool>,
+        committed: impl Into<String>,
+    ) -> Self {
+        let committed = committed.into();
         let jc_core::Snapshot {
             preedit,
             cursor_rune,
@@ -620,6 +699,7 @@ impl Response {
             })
             .collect();
         Self::State {
+            committed,
             cursor,
             candidates: candidates
                 .into_iter()
@@ -647,18 +727,42 @@ impl Response {
         }
     }
 
+    /// 建立一次提交的回應，並附上 commit 後的完整 State。
+    ///
+    /// `snapshot` 必須是呼叫 `commit()` 之後取得的快照；`post_state` 的
+    /// `committed` 與 `handled` 也由這裡一起填好，外殼不需要自己推導。
+    pub fn committed(text: impl Into<String>, snapshot: jc_core::Snapshot) -> Self {
+        let text = text.into();
+        let post_state = Self::state_with_committed(snapshot, Some(true), text.clone());
+        Self::Committed {
+            text,
+            post_state: Some(Box::new(post_state)),
+        }
+    }
+
     /// 補上這條 session 目前的字形開關。
     ///
-    /// 只影響 [`Response::State`]；其他回應原樣返回。`None` 保留「舊引擎
-    /// 沒回報」的語意，所以呼叫端只在確定有能力時才設定。
+    /// 影響 [`Response::State`] 與 [`Response::Committed::post_state`]；其他
+    /// 回應原樣返回。`None` 保留「舊引擎沒回報」的語意，所以呼叫端只在確定
+    /// 有能力時才設定。
     pub fn with_output_simplified(mut self, on: bool) -> Self {
-        if let Self::State {
-            output_simplified, ..
-        } = &mut self
-        {
-            *output_simplified = Some(on);
-        }
+        self.set_output_simplified(on);
         self
+    }
+
+    /// [`Self::with_output_simplified`] 的遞迴實作；`Committed.post_state`
+    /// 也是外殼要直接套用的 State，字形開關必須一致。
+    fn set_output_simplified(&mut self, on: bool) {
+        match self {
+            Self::State {
+                output_simplified, ..
+            } => *output_simplified = Some(on),
+            Self::Committed {
+                post_state: Some(post_state),
+                ..
+            } => post_state.set_output_simplified(on),
+            _ => {}
+        }
     }
 }
 
@@ -676,7 +780,7 @@ mod tests {
             client: "test".into(),
         };
         let text = serde_json::to_string(&hello).unwrap();
-        assert_eq!(text, r#"{"op":"hello","protocol":4,"client":"test"}"#);
+        assert_eq!(text, r#"{"op":"hello","protocol":6,"client":"test"}"#);
         assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), hello);
     }
 
@@ -735,10 +839,10 @@ mod tests {
     }
 
     #[test]
-    fn protocol_version_is_four() {
+    fn protocol_version_is_six() {
         assert_eq!(
-            PROTOCOL_VERSION, 4,
-            "版本 4 才認得新錯誤碼與 Shutdown 空快照"
+            PROTOCOL_VERSION, 6,
+            "版本 6 起請求與回應帶 id，逾時不再造成斷線；舊引擎不回 id，握手須拒絕"
         );
     }
 
@@ -795,6 +899,39 @@ mod tests {
             let parsed: Response = serde_json::from_str(&text).unwrap();
             assert_eq!(parsed, Response::error(code, "x"));
         }
+    }
+
+    #[test]
+    fn state_carries_committed_and_explicit_handled() {
+        let filled =
+            Response::state_with_committed(jc_core::Snapshot::from_preedit(""), Some(true), "我");
+        let value = serde_json::to_value(&filled).unwrap();
+        assert_eq!(value["committed"], "我");
+        assert_eq!(value["handled"], true);
+
+        let empty = Response::state_with_handled(jc_core::Snapshot::from_preedit("a"), Some(false));
+        let value = serde_json::to_value(&empty).unwrap();
+        assert!(
+            value.get("committed").is_none(),
+            "沒有送出時省略 committed：{value}"
+        );
+        assert_eq!(value["handled"], false, "handled 要明確回報");
+    }
+
+    #[test]
+    fn committed_carries_post_state_with_committed_text() {
+        let response = Response::committed("我", jc_core::Snapshot::from_preedit(""));
+        let value = serde_json::to_value(&response).unwrap();
+        assert_eq!(value["text"], "我");
+        assert_eq!(value["post_state"]["op"], "state");
+        assert_eq!(value["post_state"]["preedit"], "");
+        assert_eq!(value["post_state"]["committed"], "我");
+        assert_eq!(value["post_state"]["handled"], true);
+        assert_eq!(
+            serde_json::from_value::<Response>(value).unwrap(),
+            response,
+            "post_state 要能完整往返"
+        );
     }
 
     #[test]
@@ -855,6 +992,7 @@ mod tests {
         assert_eq!(
             resp,
             Response::State {
+                committed: String::new(),
                 preedit: "我".into(),
                 cursor: 1,
                 candidates: vec!["我".into()],
@@ -1220,7 +1358,8 @@ mod tests {
 
     #[test]
     fn old_request_shapes_are_byte_identical() {
-        // 平行建置時舊 DLL 送的訊框必須逐字不變。
+        // 平行建置時舊 DLL 送的訊框必須逐字不變；版本 6 的 id 只在非 0 時出現，
+        // 不帶 id 的舊請求序列化後與版本 5 完全相同。
         assert_eq!(
             serde_json::to_string(&Request::Snapshot).unwrap(),
             r#"{"op":"snapshot"}"#
@@ -1239,7 +1378,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_string(&hello).unwrap(),
-            r#"{"op":"hello","protocol":4,"client":"old"}"#
+            r#"{"op":"hello","protocol":6,"client":"old"}"#
         );
     }
 
@@ -1399,7 +1538,7 @@ mod tests {
         let text = serde_json::to_string(&ready).unwrap();
         assert_eq!(
             text,
-            r#"{"op":"ready","protocol":4,"engine":"jc-engine 0.1.0","session":7}"#
+            r#"{"op":"ready","protocol":6,"engine":"jc-engine 0.1.0","session":7}"#
         );
         assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), ready);
     }
@@ -1481,5 +1620,96 @@ mod tests {
         let unknown = Response::error(ErrorCode::UnknownOp, "未知的操作");
         assert_ne!(unsupported, unknown);
         assert!(text.contains("unsupported"));
+    }
+
+    // ---- 版本 6 請求／回應 id（envelope）的線格式測試 ----
+
+    #[test]
+    fn request_envelope_carries_id_beside_op() {
+        let envelope = RequestEnvelope {
+            id: 7,
+            request: Request::Key {
+                key: Key::char('ㄇ', false),
+            },
+        };
+        let text = serde_json::to_string(&envelope).unwrap();
+        assert!(text.starts_with(r#"{"id":7,"op":"key""#), "{text}");
+        assert_eq!(
+            serde_json::from_str::<RequestEnvelope>(&text).unwrap(),
+            envelope
+        );
+    }
+
+    #[test]
+    fn request_envelope_defaults_id_to_zero_and_omits_it() {
+        // 舊訊框沒有 id：反序列化補 0，序列化時不寫入，線格式與裸 Request 相同。
+        let old: RequestEnvelope = serde_json::from_str(r#"{"op":"snapshot"}"#).unwrap();
+        assert_eq!(old.id, 0);
+        assert_eq!(old.request, Request::Snapshot);
+        assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"op":"snapshot"}"#);
+    }
+
+    #[test]
+    fn request_envelope_captures_unknown_op_with_id() {
+        // 不認識的 op 連同 id 一起收下，引擎才能回 UnknownOp 並讓外殼對上號。
+        let envelope: RequestEnvelope =
+            serde_json::from_str(r#"{"id":3,"op":"teleport"}"#).unwrap();
+        assert_eq!(envelope.id, 3);
+        assert_eq!(envelope.request, Request::Unknown);
+    }
+
+    #[test]
+    fn response_envelope_echoes_request_id() {
+        let envelope = ResponseEnvelope {
+            id: 9,
+            response: Response::State {
+                committed: String::new(),
+                preedit: "ㄇ".into(),
+                cursor: 1,
+                candidates: vec![],
+                details: vec![],
+                segments: vec![],
+                highlighted: 0,
+                cursor_rune: 1,
+                suggestion: None,
+                label: None,
+                navigating: false,
+                rows: 0,
+                columns: 0,
+                handled: Some(true),
+                menu: None,
+                output_simplified: None,
+            },
+        };
+        let text = serde_json::to_string(&envelope).unwrap();
+        assert!(text.starts_with(r#"{"id":9,"op":"state""#), "{text}");
+        let parsed: ResponseEnvelope = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed, envelope);
+        assert_eq!(parsed.id, 9, "id 要原樣回帶");
+    }
+
+    #[test]
+    fn response_envelope_accepts_old_idless_shape() {
+        // 沒有請求背景的協定錯誤（BadFrame 等）與舊訊框沒有 id：補 0。
+        let envelope: ResponseEnvelope =
+            serde_json::from_str(r#"{"op":"error","code":"bad_frame","message":"x"}"#).unwrap();
+        assert_eq!(envelope.id, 0);
+        assert!(matches!(envelope.response, Response::Error { .. }));
+        assert_eq!(
+            serde_json::to_string(&envelope).unwrap(),
+            r#"{"op":"error","code":"bad_frame","message":"x"}"#
+        );
+    }
+
+    #[test]
+    fn bare_response_still_parses_envelope_wire() {
+        // 引擎送帶 id 的訊框時，只認 Response 的舊呼叫端（jc-transport、smoke）
+        // 忽略 id 照常解析；反之裸 Response 的訊框也能解成 envelope。
+        let wire = r#"{"id":5,"op":"ready","protocol":6,"engine":"jc-engine","session":1}"#;
+        let bare: Response = serde_json::from_str(wire).unwrap();
+        assert!(matches!(bare, Response::Ready { protocol: 6, .. }));
+        let envelope: ResponseEnvelope = serde_json::from_str(wire).unwrap();
+        assert_eq!(envelope.id, 5);
+        assert_eq!(envelope.response, bare);
     }
 }

@@ -31,6 +31,11 @@ pub enum DisplayUnitMeta {
     /// 英數、標點與其他字面。
     #[default]
     Literal,
+    /// 由 `restore` 放回的顯示字：沒有原始按鍵流，`keys` 留空。
+    ///
+    /// 這是唯一允許沒有 raw keys 的來源；候選、重播與刪除都不得把它當成
+    /// 實際按過的鍵。
+    Rebuilt,
     /// 無法判定來源；`keys` 等於字面本身。
     Unknown,
 }
@@ -248,6 +253,13 @@ impl Session {
 
     pub(super) fn compute_units(&self) -> (Vec<DisplayUnit>, Vec<(usize, usize)>) {
         let text = self.composed_text();
+        let (mut units, spans) = self.compute_units_raw(&text);
+        let restored = restored_prefix_runes(&self.restored, &text);
+        mark_restored(&mut units, restored);
+        (units, spans)
+    }
+
+    fn compute_units_raw(&self, text: &str) -> (Vec<DisplayUnit>, Vec<(usize, usize)>) {
         if let Some((units, spans)) = self.applied_unit_override() {
             let joined: String = units.iter().map(|unit| unit.surface.as_str()).collect();
             if joined == text {
@@ -443,13 +455,24 @@ impl Session {
             } else {
                 raw.to_string()
             };
+            // 片段自己帶的 keys 是最後保險：只有原本推導拿不到 ASCII
+            // 按鍵時才用它拆 unit；`raw` 仍保留原本的 typed 切片，span 才
+            // 不會從 byte 位移變成按鍵位移。
+            let split_raw = if (raw.is_empty() || !raw.is_ascii())
+                && !segment.keys.is_empty()
+                && segment.keys.is_ascii()
+            {
+                segment.keys.clone()
+            } else {
+                raw.clone()
+            };
             if segment.is_ja() {
                 ja_unit_at = ja_unit_at.saturating_add(segment.units);
             }
             if segment.is_zh() {
                 zh_unit_at = zh_unit_at.saturating_add(segment.units);
             }
-            let units = split_segment_units(&surface, segment, &raw);
+            let units = split_segment_units(&surface, segment, &split_raw);
             // かな與漢字的 unit 比顯示 rune 寬：keys 串接等於 raw 時直接依
             // keys 長度切按鍵範圍。用顯示字元比例切會把 `ko-bi-` 的
             // `ー` 算成 `4..6`，刪到下一個 unit 就切在 UTF-8 中間。
@@ -896,6 +919,48 @@ fn unknown_unit(ch: char, owner: Owner) -> DisplayUnit {
     )
 }
 
+/// 沒有原始按鍵流的顯示字；`keys` 留空，不假裝是使用者按過的鍵。
+fn rebuilt_unit(ch: char, owner: Owner) -> DisplayUnit {
+    DisplayUnit::new(
+        ch.to_string(),
+        String::new(),
+        None,
+        Lang::Mixed,
+        owner,
+        DisplayUnitMeta::Rebuilt,
+    )
+}
+
+/// `restore` 放回的 preedit 和目前畫面開頭相同的 rune 數。
+///
+/// restore 沒有按鍵流，這些字元不能假裝有 keys；之後才打的字元接在後面，
+/// 仍保有自己的按鍵。
+fn restored_prefix_runes(restored: &str, text: &str) -> usize {
+    if restored.is_empty() {
+        return 0;
+    }
+    restored
+        .chars()
+        .zip(text.chars())
+        .take_while(|(left, right)| left == right)
+        .count()
+}
+
+/// 把 restore 前綴的 unit 標成 [`DisplayUnitMeta::Rebuilt`]，keys 清空。
+fn mark_restored(units: &mut [DisplayUnit], restored_runes: usize) {
+    if restored_runes == 0 {
+        return;
+    }
+    let mut at = 0usize;
+    for unit in units {
+        if at < restored_runes {
+            unit.keys.clear();
+            unit.meta = DisplayUnitMeta::Rebuilt;
+        }
+        at += unit.surface.chars().count();
+    }
+}
+
 fn literal_unit(ch: char, owner: Owner) -> DisplayUnit {
     DisplayUnit::new(
         ch.to_string(),
@@ -909,36 +974,37 @@ fn literal_unit(ch: char, owner: Owner) -> DisplayUnit {
 
 fn split_zh_units(chars: &[char], segment: &CompSegment, raw: &str) -> Vec<DisplayUnit> {
     let readings: Vec<&str> = segment.reading.split_whitespace().collect();
-    let surface_reading: String = chars.iter().collect();
-    let canonical = zh_keys_for(&surface_reading)
-        .or_else(|| zh_keys_for(&segment.reading))
-        .unwrap_or_default();
-    // 有原始按鍵就用它，即使順序不是正規的（`ij3`）；沒有才退回正規按鍵。
-    let keys = if !raw.is_empty() && raw.is_ascii() {
-        raw.to_string()
-    } else {
-        canonical.clone()
-    };
+    // 沒有原始按鍵（restore、或片段真的拿不到按鍵流）時不反推：整段標
+    // Rebuilt，keys 留空，讓呼叫端知道這不是使用者按過的鍵。
+    if raw.is_empty() || !raw.is_ascii() {
+        return chars
+            .iter()
+            .map(|ch| rebuilt_unit(*ch, segment.owner))
+            .collect();
+    }
+    let keys = raw.to_string();
     // 未轉換的注音符號：每個符號記住自己的按鍵（`ㄨㄛˇ` → `ㄨ:j`、
     // `ㄛ:i`、`ˇ:3`）。畫面是正規順序，不能拿按鍵流逐位硬對。
     if !chars.is_empty() && chars.iter().all(|ch| class_of(*ch) != Class::None) {
-        if let Some(units) = split_zhuyin_units(chars, &readings, raw, &keys, &canonical, segment) {
+        if let Some(units) = split_zhuyin_units(chars, &readings, raw, &keys, segment) {
             return units;
         }
     }
     // 一個音節一個字（`我` → `ij3`）。
     if readings.len() == chars.len() && !readings.is_empty() {
         let key_parts = split_zh_keys(raw, &keys, chars.len());
+        if key_parts.len() != chars.len() {
+            return chars
+                .iter()
+                .map(|ch| rebuilt_unit(*ch, segment.owner))
+                .collect();
+        }
         return chars
             .iter()
             .enumerate()
             .map(|(index, ch)| {
                 let reading = readings[index];
-                let keys = key_parts
-                    .get(index)
-                    .cloned()
-                    .filter(|keys| !keys.is_empty())
-                    .unwrap_or_else(|| zh_keys_for(reading).unwrap_or_else(|| ch.to_string()));
+                let keys = key_parts[index].clone();
                 let meta = if crate::zh::han::is_han(*ch) {
                     DisplayUnitMeta::Han
                 } else {
@@ -958,11 +1024,6 @@ fn split_zh_units(chars: &[char], segment: &CompSegment, raw: &str) -> Vec<Displ
     if chars.len() == 1 {
         let ch = chars[0];
         let reading = (!segment.reading.is_empty()).then(|| segment.reading.clone());
-        let keys = if segment.reading.is_empty() {
-            ch.to_string()
-        } else {
-            keys
-        };
         return vec![DisplayUnit::new(
             ch.to_string(),
             keys,
@@ -1037,7 +1098,6 @@ fn split_zhuyin_units(
     readings: &[&str],
     raw: &str,
     keys: &str,
-    canonical: &str,
     segment: &CompSegment,
 ) -> Option<Vec<DisplayUnit>> {
     let displays: Vec<String> = if readings.is_empty() {
@@ -1058,20 +1118,76 @@ fn split_zhuyin_units(
     let key_parts: Vec<String> = if displays.len() == 1 {
         vec![keys.to_string()]
     } else if !raw.is_empty() {
-        let parts = split_zh_keys(raw, canonical, displays.len());
-        if parts.len() == displays.len() {
-            parts
-        } else {
-            readings
+        // 用實際按鍵的音節切點對回顯示符號：一個按鍵流音節可能被讀音
+        // 切成多段（`ni3` → `ㄙ`＋`ㄛˇ`），但符號串接一定對得上。
+        let keyboard = Keyboard::standard();
+        let chunks = zh_key_chunks(raw);
+        let mut parts: Vec<String> = Vec::new();
+        let mut index = 0usize;
+        for chunk in &chunks {
+            let chunk_symbols: String = chunk
+                .chars()
+                .filter_map(|key| keyboard.symbol(key))
+                .filter(|symbol| *symbol != TONE1 && *symbol != UNTONED_MARK)
+                .collect();
+            let by_class = class_key_map(chunk);
+            let mut consumed = String::new();
+            let mut chunk_displays: Vec<&String> = Vec::new();
+            let mut chunk_parts: Vec<String> = Vec::new();
+            let mut matched = false;
+            while index < displays.len() {
+                let display = &displays[index];
+                consumed.push_str(display);
+                index += 1;
+                chunk_displays.push(display);
+                let part: String = display
+                    .chars()
+                    .map(|symbol| {
+                        let class = class_of(symbol);
+                        match class {
+                            Class::Initial | Class::Medial | Class::Final | Class::Tone => by_class
+                                [class as usize - 1]
+                                .map(|key| key.to_string())
+                                .unwrap_or_else(|| symbol.to_string()),
+                            Class::None => symbol.to_string(),
+                        }
+                    })
+                    .collect();
+                chunk_parts.push(part);
+                if consumed == chunk_symbols {
+                    matched = true;
+                    break;
+                }
+                if !chunk_symbols.starts_with(&consumed) {
+                    return None;
+                }
+            }
+            if !matched {
+                return None;
+            }
+            // 同一類別重複的按鍵（`hao3` 的 h／a 都是聲母）用類別對照
+            // 會把前面的鍵吃掉；按鍵數與符號數相同時照原順序一鍵一符號，
+            // 才是真正的原始按鍵流。
+            let joined: String = chunk_parts.concat();
+            let symbols: usize = chunk_displays
                 .iter()
-                .map(|reading| zh_keys_for(reading).unwrap_or_default())
-                .collect()
+                .map(|display| display.chars().count())
+                .sum();
+            if joined != *chunk && symbols == chunk.chars().count() {
+                let mut keys = chunk.chars();
+                chunk_parts = chunk_displays
+                    .iter()
+                    .map(|display| display.chars().map(|_| keys.next().unwrap()).collect())
+                    .collect();
+            }
+            parts.extend(chunk_parts);
         }
+        if index != displays.len() {
+            return None;
+        }
+        parts
     } else {
-        readings
-            .iter()
-            .map(|reading| zh_keys_for(reading).unwrap_or_default())
-            .collect()
+        return None;
     };
     let mut out = Vec::new();
     for (display, part) in displays.iter().zip(key_parts) {
@@ -1159,7 +1275,7 @@ fn split_zh_keys(raw: &str, keys: &str, count: usize) -> Vec<String> {
 }
 
 /// 把按鍵流切成音節：每個聲調鍵都結束一個音節。
-fn zh_key_chunks(raw: &str) -> Vec<String> {
+pub(super) fn zh_key_chunks(raw: &str) -> Vec<String> {
     let keyboard = Keyboard::standard();
     let mut out = Vec::new();
     let mut start = 0usize;
@@ -1179,17 +1295,25 @@ fn zh_key_chunks(raw: &str) -> Vec<String> {
     out
 }
 
-fn zh_keys_for(reading: &str) -> Option<String> {
+/// 模糊音候選的按鍵：候選自己的讀音對應的正規按鍵。
+///
+/// `raw` 只用來確認 target 真的有原始按鍵流；候選的讀音和使用者打的讀音
+/// 不同，重播必須用能解回候選讀音的正規鍵序。這個結果直接存在
+/// [`crate::Candidate::keys`]，套用端不得再從 `reading`／`surface` 重算。
+pub(super) fn fuzzy_candidate_keys(raw: &str, reading: &str) -> Option<String> {
+    if raw.is_empty() || !raw.is_ascii() {
+        return None;
+    }
     let syllables = parse_reading(reading);
     if syllables.is_empty() {
         return None;
     }
     let keyboard = Keyboard::standard();
-    let mut keys = String::new();
+    let mut out = String::new();
     for syllable in syllables {
-        keys.push_str(&keyboard.keys(&syllable).ok()?);
+        out.push_str(&keyboard.keys(&syllable).ok()?);
     }
-    Some(keys)
+    Some(out)
 }
 
 fn zh_key_spans(raw: &str) -> Vec<(usize, usize)> {

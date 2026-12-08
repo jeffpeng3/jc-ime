@@ -154,7 +154,8 @@ pub struct Client {
     may_start: bool,
     /// spawn 用的執行檔與 argv；`None` 代表只連已在執行的引擎。
     engine: Option<EngineCommand>,
-    /// idle 逾時但對方還活著：連線留著，下一請求先讀掉這則遲到的回應。
+    /// 已送出、還沒讀到回應的請求（按鍵與 idle 都算）：版本 6 起逾時保留
+    /// 連線，遲到的回應依請求 id 丟棄。
     pending_idle: PendingIdle,
 }
 
@@ -240,6 +241,10 @@ impl Client {
     }
 
     /// 逾時或 I/O 失敗後放手：對方關掉才記成重啟，還活著就只是這次請求失敗。
+    ///
+    /// 版本 6 起**讀取逾時不走這裡**：對方還活著時保留連線與 session，只放棄
+    /// 等這一鍵（[`Client::call_with`] 的 `Exchange::Kept`）。會進到這裡的是
+    /// 寫入失敗、訊框長度錯誤與對端關線，這些仍然關線重連。
     fn give_up(&mut self, op: &str, started: Instant, what: &str) {
         let closed = self.peer_closed();
         self.state.set_peer_closed_failure(closed);
@@ -260,6 +265,9 @@ impl Client {
 
     /// 連線是否還在：不送請求、不等待，只看管道另一端關了沒有。斷了，或有不該有的
     /// 殘留資料（訊框會錯位），就關掉連線，下一次呼叫照常重連。
+    ///
+    /// 有請求已送出、回應還沒讀完時，管線裡有資料是正常的：那是逾時保留的
+    /// 遲到回應或非同步 idle 的回應，不算錯位，連線留著。
     pub fn alive(&mut self) -> bool {
         let Some(h) = self.handle else {
             return false;
@@ -271,9 +279,9 @@ impl Client {
             self.close();
             return false;
         }
-        // 有還在等回應的請求時，管道裡有資料是正常的（遲到的 idle／按鍵
+        // 有還在等回應的請求時，管道裡有資料是正常的（遲到的按鍵／idle
         // 回應），不能當成訊框錯位而斷線。
-        if available != 0 && !self.pending_idle.active() {
+        if available != 0 && !self.pending_idle.has_pending_request() {
             self.close();
             return false;
         }
@@ -310,7 +318,8 @@ impl Client {
                 let _ = CloseHandle(h);
             }
         }
-        // 遲到的 idle 回應跟著舊連線一起丟掉；新連線不會有它。
+        // 遲到的回應跟著舊連線一起丟掉；新連線不會有它。請求 id 計數器不歸零：
+        // 它是單調遞增的，重連後新請求的 id 一定更大。
         self.pending_idle.clear();
     }
 
@@ -462,23 +471,25 @@ impl Client {
     }
 
     /// 送出一個 Envelope 並讀回 Reply。連線失敗回傳 None，並關閉連線（下次呼叫會重連）。
+    ///
+    /// 版本 6：每個請求帶單調遞增的 `id`，引擎原樣回帶；讀取逾時只放棄等
+    /// 這一鍵，**不關連線**，session 保留，遲到的回應由下一次讀取依 `id` 丟棄。
     pub fn call(&mut self, envelope: &Value) -> Option<Value> {
-        self.call_with(envelope, false)
+        self.call_with(envelope)
     }
 
-    /// 停頓重繪專用：逾時只保留畫面與連線，不關線。
+    /// 停頓重繪專用：與 [`Client::call`] 同一條路徑。
     ///
-    /// 引擎的 `idle` 是同步重繪，neural 最壞接近 1.6 秒；外殼不能因為計時器
-    /// 等不到就斷線，否則下一個 Enter 要重連、重開 session，反而跟著逾時。
-    /// 遲到的回應在下一個請求前由 [`crate::pending::drain_pending`] 讀掉。
+    /// 版本 6 起所有請求的逾時都保留連線與 session，這個方法只保留語意標記；
+    /// 遲到的回應依請求 `id` 丟棄，不會被當成後續請求的答案。
     pub fn call_idle(&mut self, envelope: &Value) -> Option<Value> {
-        self.call_with(envelope, true)
+        self.call_with(envelope)
     }
 
     /// 非同步 idle：只把請求寫出去就返回，回應由 [`Client::poll_idle`] 收。
     ///
     /// UI 執行緒不必等引擎算完，按鍵手感不受停頓重繪影響。管線裡已經到齊的
-    /// 舊回應先讀掉；還沒到的直接排在自己的回應前面，之後讀按鍵答案時跳過。
+    /// 舊回應先依 id 讀掉；還沒到的直接排在自己的回應前面，之後讀按鍵答案時跳過。
     pub fn send_idle(&mut self, envelope: &Value) -> bool {
         self.state.set_request_not_sent(false);
         if !self.connect() {
@@ -487,23 +498,27 @@ impl Client {
         let Some(h) = self.handle else {
             return false;
         };
-        if self.pending_idle.active() {
-            let mut io = PipeIo(h);
-            if !drain_pending(&mut io, &mut self.pending_idle) {
-                self.state.set_peer_closed_failure(false);
-                self.close();
-                return false;
-            }
-        }
-        let payload = ipc_budget::strip_hints(envelope);
+        let budget = request_budget_ms(envelope);
+        let mut payload = ipc_budget::strip_hints(envelope).into_owned();
+        self.assign_request_id(&mut payload);
         let Some(bytes) = frame(&payload) else {
             self.state.set_peer_closed_failure(false);
             return false;
         };
         let op = envelope["op"].as_str().unwrap_or("?");
         let started = Instant::now();
-        let deadline = started + Duration::from_millis(request_budget_ms(envelope) as u64);
+        let deadline = started + Duration::from_millis(budget as u64);
         let peer_alive = || !peer_closed(h);
+        let mut io = PipeIo(h);
+        // 先前請求的遲到回應若已經到了，先依 id 讀掉；還沒到的不等待，
+        // 直接送這個請求。
+        if self.pending_idle.has_pending_request()
+            && !drain_pending(&mut io, &mut self.pending_idle)
+        {
+            self.state.set_peer_closed_failure(false);
+            self.close();
+            return false;
+        }
         if !write_all_until(h, &bytes, deadline, &peer_alive) {
             self.give_up(op, started, "寫入");
             return false;
@@ -515,7 +530,7 @@ impl Client {
 
     /// 非阻塞收 idle 回應；每次呼叫最多讀目前管道裡已到的位元組。
     pub fn poll_idle(&mut self) -> IdlePoll {
-        if !self.pending_idle.active() {
+        if !self.pending_idle.has_pending_request() {
             return IdlePoll::Gone;
         }
         let Some(h) = self.handle else {
@@ -544,7 +559,15 @@ impl Client {
         }
     }
 
-    fn call_with(&mut self, envelope: &Value, keep_on_timeout: bool) -> Option<Value> {
+    /// 配一個單調遞增的請求 id 寫進 payload，並記進 pending。
+    ///
+    /// 引擎在回應原樣回帶；外殼讀回應時與 `expect_id` 相符才處理，遲到的
+    /// 舊回應依 id 丟棄。每個送出的請求都要有 id，否則遲到回應無從辨認。
+    fn assign_request_id(&mut self, payload: &mut Value) -> u64 {
+        crate::pending::assign_request_id(payload, &mut self.pending_idle)
+    }
+
+    fn call_with(&mut self, envelope: &Value) -> Option<Value> {
         self.state.set_request_not_sent(false);
         if !self.connect() {
             // 對端已經關掉連線（引擎退出／重啟）時，連不上的這一次就要記下重啟期限；
@@ -557,13 +580,14 @@ impl Client {
         // 按鍵／互動請求最多等 150 ms，收尾用 1 秒，idle 用 2 秒，未帶按鍵
         // 標記的啟動／診斷才有 10 秒；內部標記只在本行程使用，送訊框前拿掉。
         let budget = request_budget_ms(envelope);
-        let payload = ipc_budget::strip_hints(envelope);
+        // 版本 6：每個請求配一個單調遞增的 id 並記進 pending；引擎原樣回帶，
+        // 遲到的回應依 id 丟棄。
+        let mut payload = ipc_budget::strip_hints(envelope).into_owned();
+        let id = self.assign_request_id(&mut payload);
         let Some(bytes) = frame(&payload) else {
             // 本機編碼失敗，不是對方關線；讓 session 走「傳輸失敗」而不是重啟。
             self.state.set_peer_closed_failure(false);
-            if !keep_on_timeout {
-                self.state.after_call_failure(false, false);
-            }
+            self.state.after_call_failure(false, false);
             self.close();
             return None;
         };
@@ -573,16 +597,14 @@ impl Client {
         let deadline = started + Duration::from_millis(budget as u64);
         let peer_alive = || !peer_closed(h);
         let mut io = PipeIo(h);
-        // 上一個 idle 的回應若已經到了，先讀掉；還沒到的話不等待，直接送
-        // 這個請求，讓按鍵預算用在按鍵自己的答案上。
-        if self.pending_idle.active() && !drain_pending(&mut io, &mut self.pending_idle) {
+        // 上一個請求的遲到回應若已經到了，先依 id 讀掉；還沒到的話不等待，
+        // 直接送這個請求，讓按鍵預算用在按鍵自己的答案上。
+        if self.pending_idle.has_pending_request()
+            && !drain_pending(&mut io, &mut self.pending_idle)
+        {
             // 連新請求都還沒寫出去：呼叫端可以安全地在重連後重送同一個按鍵。
             self.state.set_peer_closed_failure(false);
-            if !keep_on_timeout {
-                self.state.after_call_failure(false, true);
-            } else {
-                self.state.set_request_not_sent(false);
-            }
+            self.state.after_call_failure(false, true);
             self.close();
             return None;
         }
@@ -591,7 +613,6 @@ impl Client {
             &mut self.pending_idle,
             &bytes,
             deadline,
-            keep_on_timeout,
             &peer_alive,
         ) {
             Exchange::Frame(buf) => match serde_json::from_slice::<Value>(&buf) {
@@ -601,38 +622,31 @@ impl Client {
                 }
                 Err(_) => {
                     self.state.set_peer_closed_failure(false);
-                    if !keep_on_timeout {
-                        self.state.after_call_failure(false, false);
-                    }
+                    self.state.after_call_failure(false, false);
                     self.close();
                     None
                 }
             },
             Exchange::Kept => {
-                // 引擎還在算 idle：連線與 session 都留著，下一請求前再收遲到的回應。
+                // 引擎還在算：版本 6 逾時不斷線。連線與 session 保留，這一次
+                // 呼叫回 None（外殼放行按鍵）；遲到的回應在之後的讀取依 id 丟棄。
                 self.state.set_peer_closed_failure(false);
                 zlog_always!(
-                    "call: idle 讀取逾時 op={op} 已等待={}ms，保留連線",
+                    "call: 讀取逾時 op={op} id={id} 已等待={}ms，保留連線與 session",
                     started.elapsed().as_millis()
                 );
                 None
             }
             Exchange::NotSent => {
                 self.state.set_peer_closed_failure(false);
-                if !keep_on_timeout {
-                    self.state.after_call_failure(false, true);
-                } else {
-                    self.state.set_request_not_sent(false);
-                }
+                self.state.after_call_failure(false, true);
                 self.close();
                 None
             }
             Exchange::Failed => {
                 self.give_up(&op, started, "讀取");
-                if !keep_on_timeout {
-                    let peer_closed = self.state.peer_closed_failure();
-                    self.state.after_call_failure(peer_closed, false);
-                }
+                let peer_closed = self.state.peer_closed_failure();
+                self.state.after_call_failure(peer_closed, false);
                 self.close();
                 None
             }

@@ -1,4 +1,4 @@
-//! 線格式凍結測試：用手寫 JSON fixture 鎖住 v3 協定的欄位名稱、型別與預設值。
+//! 線格式凍結測試：用手寫 JSON fixture 鎖住 v6 協定的欄位名稱、型別與預設值。
 //!
 //! 每個 fixture 都先反序列化成對應型別，再序列化回去，與原 fixture 做語意比較
 //! （`serde_json::Value` 相等，因此鍵順序與空白不計）。這樣欄位被改名、換型別
@@ -9,7 +9,10 @@
 use std::fs;
 use std::path::PathBuf;
 
-use jc_proto::{CandidateSource, ErrorCode, Key, KeyCode, Request, Response, PROTOCOL_VERSION};
+use jc_proto::{
+    CandidateSource, ErrorCode, Key, KeyCode, Request, RequestEnvelope, Response, ResponseEnvelope,
+    PROTOCOL_VERSION,
+};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
@@ -157,6 +160,7 @@ fn response_state_minimal_accepts_version_one_shape() {
     assert_eq!(
         response,
         Response::State {
+            committed: String::new(),
             preedit: "我".into(),
             cursor: 1,
             candidates: vec!["我".into()],
@@ -183,6 +187,7 @@ fn response_state_v2_round_trips_all_new_fields() {
     assert_eq!(
         response,
         Response::State {
+            committed: String::new(),
             preedit: "ㄨㄛˇ".into(),
             cursor: 3,
             candidates: vec!["我".into(), "窩".into()],
@@ -271,7 +276,88 @@ fn response_state_v3_pos_round_trips() {
 #[test]
 fn response_committed_round_trips() {
     let response: Response = round_trip("response_committed.json");
-    assert_eq!(response, Response::Committed { text: "我".into() });
+    assert_eq!(
+        response,
+        Response::Committed {
+            text: "我".into(),
+            post_state: None,
+        }
+    );
+}
+
+#[test]
+fn response_state_v5_round_trips_committed_and_handled() {
+    let response: Response = round_trip("response_state_v5.json");
+    match response {
+        Response::State {
+            committed,
+            preedit,
+            handled,
+            ..
+        } => {
+            assert_eq!(committed, "我");
+            assert_eq!(preedit, "");
+            assert_eq!(handled, Some(true));
+        }
+        other => panic!("應是 State，得到 {other:?}"),
+    }
+}
+
+/// v6 請求訊框：`id` 與 `op` 並存，往返後 id 不變。
+#[test]
+fn request_key_v6_round_trips_with_id() {
+    let envelope: RequestEnvelope = round_trip("request_key_v6.json");
+    assert_eq!(envelope.id, 7);
+    assert_eq!(
+        envelope.request,
+        Request::Key {
+            key: Key::new(KeyCode::Char('ㄇ'), Some('ㄇ'), false),
+        }
+    );
+}
+
+/// v6 回應訊框：引擎原樣回帶請求的 `id`。
+#[test]
+fn response_state_v6_round_trips_with_echoed_id() {
+    let envelope: ResponseEnvelope = round_trip("response_state_v6.json");
+    assert_eq!(envelope.id, 7, "回應的 id 要與請求相同");
+    match envelope.response {
+        Response::State {
+            preedit,
+            candidates,
+            handled,
+            ..
+        } => {
+            assert_eq!(preedit, "ㄨㄛˇ");
+            assert_eq!(candidates, ["我", "窩"]);
+            assert_eq!(handled, Some(true));
+        }
+        other => panic!("應是 State，得到 {other:?}"),
+    }
+}
+
+#[test]
+fn response_committed_v5_round_trips_post_state() {
+    let response: Response = round_trip("response_committed_v5.json");
+    let Response::Committed { text, post_state } = response else {
+        panic!("應是 Committed");
+    };
+    assert_eq!(text, "我");
+    let Some(post_state) = post_state else {
+        panic!("v5 的 Committed 一定要帶 post_state");
+    };
+    let Response::State {
+        committed,
+        preedit,
+        handled,
+        ..
+    } = *post_state
+    else {
+        panic!("post_state 應是 State");
+    };
+    assert_eq!(committed, "我");
+    assert_eq!(preedit, "");
+    assert_eq!(handled, Some(true));
 }
 
 #[test]

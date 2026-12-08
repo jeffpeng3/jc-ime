@@ -217,7 +217,7 @@ fn enter_with_composition_is_handled() {
     type_keys(&mut child, &mut output, "kyouhaii");
     let reply = key(&mut child, &mut output, KeyCode::Enter);
     match reply {
-        Response::Committed { text } => assert_eq!(text, "今日はいい"),
+        Response::Committed { text, .. } => assert_eq!(text, "今日はいい"),
         Response::State { handled, .. } => {
             assert_eq!(handled, Some(true), "Enter 要明確標成已處理")
         }
@@ -272,7 +272,7 @@ fn paused_idle_keeps_sentence(neural: &str) {
         "neural {neural}：整句要接得起來：{preedit:?}"
     );
     match key(&mut child, &mut output, KeyCode::Enter) {
-        Response::Committed { text } => assert!(
+        Response::Committed { text, .. } => assert!(
             text.contains("今日は") && text.contains("天気"),
             "neural {neural}：Enter 要送出完整句子：{text:?}"
         ),
@@ -409,7 +409,7 @@ fn restore_mixed_tone_and_space_are_literal() {
 
     restore(&mut child, &mut output);
     let reply = key(&mut child, &mut output, KeyCode::Space);
-    let Response::Committed { text } = reply else {
+    let Response::Committed { text, .. } = reply else {
         panic!("空白要結束組字並提交，得到 {reply:?}");
     };
     assert_eq!(text, "你k", "提交不得含前導空白");

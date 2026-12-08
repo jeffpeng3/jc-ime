@@ -278,9 +278,11 @@ pub struct MenuState {
 pub struct Snapshot {
     /// 由 jc `Response` 是否為 State 決定。
     pub ok: bool,
-    /// jc 尚無對應；由 preedit／candidates／suggestion 推導。
+    /// jc `State::handled`：`true` 表示引擎吃掉這個請求，`false` 表示要轉送。
+    ///
+    /// 版本 5 起直接讀引擎欄位；舊引擎沒帶時一律當 `false`，不再用 preedit 推斷。
     pub handled: bool,
-    /// jc `Response::Committed` 的文字；State 沒有這一欄，空字串。
+    /// 這次回覆送出的文字：`State::committed` 或 `Committed::text`；沒有時空字串。
     pub commit: String,
     /// jc `State::preedit` 依 `segments` 切段；沒有 segments 時整段一段。
     pub preedit: Vec<Segment>,
@@ -370,6 +372,7 @@ fn utf16_at_rune(text: &str, rune: usize) -> usize {
 /// 缺的欄位給預設值並在 [`Snapshot`] 的註解標「jc 尚無對應」。
 pub fn state_to_snapshot_value(response: &Response) -> Value {
     let Response::State {
+        committed,
         preedit,
         candidates,
         details,
@@ -445,12 +448,10 @@ pub fn state_to_snapshot_value(response: &Response) -> Value {
         (start, end.saturating_sub(start))
     };
 
-    let pending = suggestion.is_some();
-    // 引擎可以明確說「這次沒處理」（例如候選 index 越界）；有值時尊重它。
-    // 組字中或選單開著時的 Backspace／Delete，即使把 preedit 或候選刪空，
-    // 引擎也會明確回 `handled = true`；這裡不能改用 preedit 猜，否則那一鍵
-    // 會被放行給應用程式。只有舊引擎沒帶 `handled` 時才退回內容推斷。
-    let handled = handled.unwrap_or(!preedit.is_empty() || !candidates.is_empty() || pending);
+    // 版本 5 起引擎對每個 State 都明確填 handled，外殼直接讀，不再用
+    // preedit／candidates 推斷。`None` 只會出現在版本 5 以前的舊引擎；那時
+    // 沒有可靠資訊，寧可當成「沒處理」讓外殼轉送，也不要吞掉使用者的按鍵。
+    let handled = handled.unwrap_or(false);
 
     let items: Vec<Value> = candidates
         .iter()
@@ -470,6 +471,7 @@ pub fn state_to_snapshot_value(response: &Response) -> Value {
 
     json!({
         "handled": handled,
+        "commit": committed,
         "japanese": segments.iter().any(|segment| segment.mode == "japanese"),
         "preedit": preedit_segments,
         "cursor": {"rune": cursor_rune, "utf16": utf16_at_rune(preedit, cursor_rune)},
@@ -510,9 +512,20 @@ pub fn response_to_reply(response: &Response) -> Value {
         Response::State { .. } => json!({
             "ok": true, "snapshot": state_to_snapshot_value(response),
         }),
-        Response::Committed { text } => json!({
-            "ok": true, "snapshot": {"handled": true, "commit": text},
-        }),
+        Response::Committed { text, post_state } => match post_state.as_deref() {
+            // 版本 5：post_state 是 commit 後的完整 State，外殼直接套用，
+            // 不要自己把舊畫面清空或猜候選窗。
+            Some(post @ Response::State { .. }) => {
+                let mut snapshot = state_to_snapshot_value(post);
+                snapshot["handled"] = Value::Bool(true);
+                snapshot["commit"] = Value::String(text.clone());
+                json!({"ok": true, "snapshot": snapshot})
+            }
+            // 舊引擎只帶文字：維持舊形狀，至少讓 commit 文字送進文件。
+            _ => json!({
+                "ok": true, "snapshot": {"handled": true, "commit": text},
+            }),
+        },
         Response::Error { code, message } => {
             json!({"ok": false, "code": code, "error": message})
         }
@@ -2350,6 +2363,7 @@ mod parse_tests {
     #[test]
     fn suggestion_source_separates_zhuyin_from_english() {
         let state = |mode: &str, suggestion: Option<&str>| Response::State {
+            committed: String::new(),
             preedit: "su".into(),
             cursor: 2,
             candidates: Vec::new(),
@@ -2367,7 +2381,7 @@ mod parse_tests {
             navigating: false,
             rows: 0,
             columns: 0,
-            handled: None,
+            handled: Some(true),
             menu: None,
             output_simplified: None,
         };
@@ -2396,7 +2410,7 @@ mod parse_tests {
         let open = open_request();
         assert_eq!(open["op"], "hello", "adapter 改點一：0c open 改成 jc hello");
         assert_eq!(open["protocol"], PROTOCOL_VERSION);
-        assert_eq!(open["protocol"], 4);
+        assert_eq!(open["protocol"], 6, "版本 6 起外殼幫請求配 id，握手只收 6");
         assert_eq!(open["client"], CLIENT_NAME);
         assert!(open.get("version").is_none());
         assert!(open.get("language").is_none(), "open 不能帶語言：{open}");
@@ -2464,6 +2478,7 @@ mod parse_tests {
     #[test]
     fn english_candidates_keep_core_keys_and_notes() {
         let response = Response::State {
+            committed: String::new(),
             preedit: "hel".into(),
             cursor: 3,
             candidates: vec!["hello".into(), "help".into()],
@@ -2500,7 +2515,7 @@ mod parse_tests {
             navigating: true,
             rows: 10,
             columns: 1,
-            handled: None,
+            handled: Some(true),
             menu: None,
             output_simplified: None,
         };
@@ -2542,6 +2557,49 @@ mod parse_tests {
         assert!(parse(&json!({"snapshot": {"handled": true}}))
             .preedit
             .is_empty());
+    }
+
+    #[test]
+    fn handled_is_read_from_the_field_not_inferred_from_preedit() {
+        let response = Response::state_with_handled(jc_proto::Snapshot::from_preedit("a"), None);
+        let wire = state_to_snapshot_value(&response);
+        assert_eq!(
+            wire["handled"], false,
+            "沒有 handled 的舊引擎不能再用 preedit 推斷"
+        );
+
+        let response =
+            Response::state_with_handled(jc_proto::Snapshot::from_preedit(""), Some(true));
+        let wire = state_to_snapshot_value(&response);
+        assert_eq!(wire["handled"], true, "preedit 空也可以是 handled");
+    }
+
+    #[test]
+    fn state_committed_becomes_snapshot_commit() {
+        let response =
+            Response::state_with_committed(jc_proto::Snapshot::from_preedit(""), Some(true), "我");
+        let snapshot = parse(&response_to_reply(&response));
+        assert_eq!(snapshot.commit, "我");
+        assert!(snapshot.handled);
+        assert!(!snapshot.composing());
+    }
+
+    #[test]
+    fn committed_post_state_is_applied_whole() {
+        let response = Response::committed(
+            "我",
+            jc_proto::Snapshot {
+                rows: 10,
+                columns: 1,
+                ..jc_proto::Snapshot::from_preedit("")
+            },
+        );
+        let snapshot = parse(&response_to_reply(&response));
+        assert_eq!(snapshot.commit, "我");
+        assert!(snapshot.handled);
+        assert_eq!(snapshot.text(), "", "post_state 的 preedit 直接套用");
+        assert_eq!(snapshot.rows, 10);
+        assert_eq!(snapshot.columns, 1);
     }
 
     #[test]
@@ -2603,6 +2661,7 @@ mod parse_tests {
     #[test]
     fn english_suggestion_is_plain_text_without_pending() {
         let state = Response::State {
+            committed: String::new(),
             preedit: "hel".into(),
             cursor: 3,
             candidates: vec!["hello".into()],
@@ -2628,7 +2687,7 @@ mod parse_tests {
             navigating: false,
             rows: 0,
             columns: 0,
-            handled: None,
+            handled: Some(true),
             menu: None,
             output_simplified: None,
         };
@@ -2641,6 +2700,7 @@ mod parse_tests {
         assert_eq!(s.candidate_keys, vec!["1"]);
 
         let no_suggestion = Response::State {
+            committed: String::new(),
             preedit: "hel".into(),
             cursor: 3,
             candidates: Vec::new(),
@@ -2653,7 +2713,7 @@ mod parse_tests {
             navigating: false,
             rows: 0,
             columns: 0,
-            handled: None,
+            handled: Some(true),
             menu: None,
             output_simplified: None,
         };
@@ -3002,6 +3062,7 @@ mod tests {
         let (client, st) = mock_client(|request, _st| match request["op"].as_str() {
             Some("hello") => Some(json!({"ok": true, "session": 1, "info": {}})),
             Some("select") => Some(json!(Response::State {
+                committed: String::new(),
                 preedit: "窩".into(),
                 cursor: 1,
                 candidates: vec!["窩".into(), "我".into()],
@@ -3019,7 +3080,7 @@ mod tests {
                 navigating: true,
                 rows: 0,
                 columns: 0,
-                handled: None,
+                handled: Some(true),
                 menu: None,
                 output_simplified: None,
             })),
@@ -3047,6 +3108,7 @@ mod tests {
         let (client, _st) = mock_client(|request, _st| match request["op"].as_str() {
             Some("hello") => Some(json!({"ok": true, "session": 1, "info": {}})),
             Some("select") => Some(json!(Response::State {
+                committed: String::new(),
                 preedit: "ㄨㄛ".into(),
                 cursor: 2,
                 candidates: vec!["我".into()],
@@ -3140,6 +3202,7 @@ mod tests {
                 .unwrap(),
             ),
             Some("key") => Some(json!(Response::State {
+                committed: String::new(),
                 preedit: String::new(),
                 cursor: 0,
                 candidates: Vec::new(),
@@ -3224,7 +3287,11 @@ mod tests {
         connects: usize,
         hang: bool,
         /// 下一次請求失敗時模擬「對端還活著、只是慢」的逾時，不是關線。
+        /// 版本 6：逾時保留連線與 session，不觸發 restore。
         timeout: bool,
+        /// 接下來幾個請求回傳無法解析的回應：關線並記傳輸失敗，重連後走
+        /// restore 重建。逾時不再觸發這條路，傳輸失敗的覆蓋改由這裡模擬。
+        corrupt_left: usize,
         /// 接下來幾個請求直接不回應。
         fail_left: usize,
         reject_left: usize,
@@ -3276,6 +3343,7 @@ mod tests {
                 connects: 0,
                 hang: false,
                 timeout: false,
+                corrupt_left: 0,
                 fail_left: 0,
                 reject_left: 0,
                 keys: Vec::new(),
@@ -3327,6 +3395,14 @@ mod tests {
                 return None;
             }
             st.requests.push(request.clone());
+            // 無法解析的回應：串流已錯位，關線並記傳輸失敗；重連後走 restore。
+            if st.corrupt_left > 0 {
+                st.corrupt_left -= 1;
+                drop(st);
+                self.conn.after_call_failure(false, false);
+                self.close();
+                return None;
+            }
             let reply = (self.respond)(request, &mut st);
             // hang／timeout 模擬對方還活著只是慢；其餘失敗照舊當成關線。
             let peer_closed = !(st.hang || st.timeout);
@@ -3337,8 +3413,14 @@ mod tests {
                     Some(reply)
                 }
                 None => {
-                    self.conn.after_call_failure(peer_closed, false);
-                    self.close();
+                    if peer_closed {
+                        self.conn.after_call_failure(true, false);
+                        self.close();
+                    } else {
+                        // 版本 6：對方還活著只是慢——逾時不關線，連線與 session
+                        // 保留，也不記傳輸失敗；restore 不再被逾時觸發。
+                        self.conn.set_peer_closed_failure(false);
+                    }
                     None
                 }
             }
@@ -3499,10 +3581,16 @@ mod tests {
                 }
                 if st.commit_keys {
                     st.keys.push(key.clone()); // 假引擎照 Go 的 RestartServer 記下收到的鍵
-                    return Some(json!(Response::Committed { text: key }));
+                    return Some(json!(Response::Committed {
+                        text: key,
+                        post_state: None
+                    }));
                 }
                 if let Some(text) = st.handoff_commit.clone() {
-                    return Some(json!(Response::Committed { text }));
+                    return Some(json!(Response::Committed {
+                        text,
+                        post_state: None
+                    }));
                 }
                 st.keys.push(key);
                 Some(json!(toy_state(st)))
@@ -3571,6 +3659,7 @@ mod tests {
             }]
         };
         Response::State {
+            committed: String::new(),
             preedit: text.to_string(),
             cursor,
             cursor_rune: cursor,
@@ -3583,7 +3672,7 @@ mod tests {
             navigating: false,
             rows: 0,
             columns: 0,
-            handled: None,
+            handled: Some(true),
             menu: None,
             output_simplified: None,
         }
@@ -3592,6 +3681,7 @@ mod tests {
     /// 空組字的 State；模擬引擎換到新 session 或重繪後沒有結果。
     fn empty_toy_state() -> Response {
         Response::State {
+            committed: String::new(),
             preedit: String::new(),
             cursor: 0,
             candidates: Vec::new(),
@@ -3604,7 +3694,7 @@ mod tests {
             navigating: false,
             rows: 0,
             columns: 0,
-            handled: None,
+            handled: Some(true),
             menu: None,
             output_simplified: None,
         }
@@ -3684,7 +3774,10 @@ mod tests {
         }
         if !commit.is_empty() {
             st.keys.clear(); // 提交後清空組字緩衝
-            return Response::Committed { text: commit };
+            return Response::Committed {
+                text: commit,
+                post_state: None,
+            };
         }
 
         let candidates = if joined == "=" || !st.candidates.is_empty() {
@@ -3718,7 +3811,10 @@ mod tests {
                 script: "han".to_string(),
             }]
         };
+        // 假引擎仍依內容模擬新引擎的 handled：有組字或候選才算吃掉。
+        let handled = Some(!preedit.is_empty() || !candidates.is_empty());
         Response::State {
+            committed: String::new(),
             preedit,
             cursor,
             cursor_rune: cursor,
@@ -3731,7 +3827,7 @@ mod tests {
             navigating: false,
             rows: 0,
             columns: 0,
-            handled: None,
+            handled,
             menu: None,
             // 假引擎預設像新版：每次 State 都帶目前值；`omit_state_simplified`
             // 模擬舊引擎，讓外殼退回 health。
@@ -5228,7 +5324,7 @@ mod tests {
         assert_eq!(st.lock().unwrap().connects, 1, "一次按鍵只開一條連線");
     }
 
-    /// 按鍵失敗把連線收掉後，idle 計時器要能自己恢復並重新握手。
+    /// 按鍵逾時保留連線後，idle 計時器要能沿用同一條連線直接送出去。
     #[test]
     fn idle_timer_recovers_after_a_failed_key() {
         let (mut s, st) = toy_session();
@@ -5244,12 +5340,13 @@ mod tests {
         }
         let failed = s.key("c");
         assert!(failed.ok && failed.composing(), "先保留畫面：{failed:?}");
-        assert!(!s.client.connected(), "逾時後連線已收掉");
+        // 版本 6：逾時不關線，連線與 session 都留著。
+        assert!(s.client.connected(), "逾時後連線保留");
         assert!(s.client.last_failure().is_some());
 
         let snap = s.idle();
-        assert!(snap.ok, "計時器要恢復：{snap:?}");
-        assert_eq!(st.lock().unwrap().connects, 1, "只重連一次");
+        assert!(snap.ok, "計時器要能送出去：{snap:?}");
+        assert_eq!(st.lock().unwrap().connects, 0, "連線還在，不必重連");
         let ops: Vec<String> = st
             .lock()
             .unwrap()
@@ -5258,12 +5355,12 @@ mod tests {
             .filter_map(|request| request["op"].as_str().map(str::to_string))
             .collect();
         assert!(
-            ops.iter().any(|op| op == "hello"),
-            "恢復後要重新握手：{ops:?}"
+            !ops.iter().any(|op| op == "hello"),
+            "session 沒重開，不必重新握手：{ops:?}"
         );
         assert!(
             ops.iter().any(|op| op == "idle"),
-            "恢復後要送 idle：{ops:?}"
+            "idle 要真的送出：{ops:?}"
         );
     }
 
@@ -5315,8 +5412,7 @@ mod tests {
         s.log = vec![json!({"type": "key", "key": "k"})];
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         let failed = s.key("n");
         assert!(failed.ok && failed.composing(), "先保留畫面：{failed:?}");
@@ -5324,8 +5420,7 @@ mod tests {
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.requests.clear();
         }
         let snap = s.key("ka");
@@ -5351,15 +5446,13 @@ mod tests {
         s.log = vec![json!({"type": "key", "key": "k"})];
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         assert!(s.key("n").composing());
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.restore_fail_left = 1;
             state.requests.clear();
         }
@@ -5391,15 +5484,13 @@ mod tests {
         s.log.clear();
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         assert!(s.key("n").composing());
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.restore_fail_left = 10;
             state.requests.clear();
         }
@@ -5445,15 +5536,13 @@ mod tests {
         s.log.clear();
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         assert!(s.key("n").composing());
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.restore_unknown = true;
             state.requests.clear();
         }
@@ -5495,15 +5584,13 @@ mod tests {
         s.log.clear();
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         assert!(s.key("n").composing());
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
         }
         let typed = s.key("ka");
         assert_eq!(typed.text(), "今日はいいか");
@@ -5537,15 +5624,13 @@ mod tests {
         s.log.clear();
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         assert!(s.key("n").composing());
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.requests.clear();
         }
         let snap = s.key("k");
@@ -5567,15 +5652,13 @@ mod tests {
         s.log.clear();
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         assert!(s.key("n").composing());
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.requests.clear();
         }
         let snap = s.key("a");
@@ -5608,8 +5691,7 @@ mod tests {
         s.log.clear();
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         let writes_before = crate::log::test_write_count();
         let kept = s.key("k");
@@ -5622,8 +5704,7 @@ mod tests {
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.requests.clear();
         }
         let snap = s.key("k");
@@ -5707,13 +5788,16 @@ mod tests {
         assert!(!ops.contains(&"restore"), "不再重試 restore：{ops:?}");
     }
 
+    /// 版本 6：按鍵逾時不再斷線——連線、session 與重播紀錄都保留，下一鍵
+    /// 直接送出，沒有 hello／restore／重播。逾時只放棄等這一鍵。
     #[test]
-    fn transport_timeout_restores_instead_of_replaying() {
+    fn transport_timeout_keeps_connection_and_session() {
         let (mut s, st) = toy_session();
         for k in ["s", "u", "3"] {
             assert!(s.key(k).handled, "{k}");
         }
         assert_eq!(s.log.len(), 3);
+        let generation = s.client.generation();
         {
             let mut state = st.lock().unwrap();
             state.fail_left = 1;
@@ -5729,12 +5813,108 @@ mod tests {
         assert!(failed.handled, "引擎忙時按鍵仍要吃掉，不能交給宿主");
         assert!(
             failed.commit.is_empty() && failed.text() == "你",
-            "傳輸失敗不得提交，且要保留組字：{failed:?}"
+            "逾時不得提交，且要保留組字：{failed:?}"
         );
-        assert!(s.log.is_empty(), "逾時後不得保留重播按鍵");
+        assert!(s.client.connected(), "逾時後連線保留");
+        assert_eq!(s.client.generation(), generation, "連線世代不變");
+        assert_eq!(s.log.len(), 3, "逾時後重播紀錄保留");
         {
             let mut state = st.lock().unwrap();
             state.timeout = false;
+            state.requests.clear();
+        }
+        let snap = s.key("c");
+        assert!(
+            snap.ok && !snap.reconnected,
+            "下一鍵直接送出，不重連：{snap:?}"
+        );
+        assert_eq!(snap.text(), "你ㄏ", "同一個 session 繼續組字");
+        let requests = st.lock().unwrap().requests.clone();
+        let ops: Vec<&str> = requests
+            .iter()
+            .filter_map(|request| request["op"].as_str())
+            .collect();
+        assert_eq!(
+            ops,
+            vec!["key"],
+            "只送按鍵，沒有 hello／restore／重播：{ops:?}"
+        );
+        let keys = st.lock().unwrap().keys.clone();
+        assert_eq!(
+            keys,
+            vec![
+                "s".to_string(),
+                "u".to_string(),
+                "3".to_string(),
+                "c".to_string()
+            ],
+            "session 延續，逾時的鍵不重播：{keys:?}"
+        );
+    }
+
+    /// 沒有組字時按鍵逾時：handled=false 放行給宿主，連線與 session 保留，
+    /// 下一鍵直接可用。
+    #[test]
+    fn timed_out_key_passes_through_and_connection_survives() {
+        let (mut s, st) = toy_session();
+        // 先用一次 Enter 開 session（不組字），讓逾時發生在按鍵請求上。
+        assert!(s.key("Enter").ok);
+        let generation = s.client.generation();
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 1;
+            state.timeout = true;
+            state.requests.clear();
+        }
+        let snap = s.key("a");
+        assert!(!snap.ok, "沒有組字時逾時就放行：{snap:?}");
+        assert!(!snap.handled, "這一鍵交還宿主");
+        assert!(s.client.connected(), "逾時後連線保留");
+        assert_eq!(s.client.generation(), generation, "session 不變");
+        {
+            let mut state = st.lock().unwrap();
+            state.timeout = false;
+            state.requests.clear();
+        }
+        let next = s.key("b");
+        assert!(next.ok, "下一鍵直接可用：{next:?}");
+        assert!(!next.reconnected, "不必重連");
+        let requests = st.lock().unwrap().requests.clone();
+        let ops: Vec<&str> = requests
+            .iter()
+            .filter_map(|request| request["op"].as_str())
+            .collect();
+        assert_eq!(ops, vec!["key"], "下一鍵只送按鍵：{ops:?}");
+    }
+
+    /// 傳輸失敗（引擎回了無法解析的回應，引擎還活著）：丟棄重播紀錄，重連後
+    /// 用 restore 重建畫面。逾時不再觸發這條路，這是剩餘的觸發情境。
+    #[test]
+    fn corrupt_reply_restores_instead_of_replaying() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).handled, "{k}");
+        }
+        assert_eq!(s.log.len(), 3);
+        {
+            let mut state = st.lock().unwrap();
+            state.corrupt_left = 1;
+        }
+        let writes_before = crate::log::test_write_count();
+        let failed = s.key("c");
+        assert!(failed.ok, "失敗仍要回可套用的畫面：{failed:?}");
+        assert!(
+            crate::log::test_write_count() > writes_before,
+            "傳輸失敗要被 zlog_always 記進 tsf.log"
+        );
+        assert!(failed.handled, "引擎忙時按鍵仍要吃掉，不能交給宿主");
+        assert!(
+            failed.commit.is_empty() && failed.text() == "你",
+            "傳輸失敗不得提交，且要保留組字：{failed:?}"
+        );
+        assert!(s.log.is_empty(), "傳輸失敗後不得保留重播按鍵");
+        {
+            let mut state = st.lock().unwrap();
             state.requests.clear();
         }
         let snap = s.key("c");
@@ -5760,7 +5940,7 @@ mod tests {
         assert_eq!(
             keys,
             vec!["c".to_string()],
-            "不得重播逾時前的按鍵：{keys:?}"
+            "不得重播失敗前的按鍵：{keys:?}"
         );
     }
 

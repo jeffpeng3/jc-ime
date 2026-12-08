@@ -128,8 +128,15 @@ fn zhuyin_long_sentence_matches_real_data() {
     );
 
     let list = surfaces(&s);
-    assert_eq!(list[0], "我愛你我愛你你好", "[0] 目前值：{list:?}");
-    assert_eq!(list[1], keys, "[1] 原始輸入：{list:?}");
+    assert_eq!(
+        list[0], "好",
+        "游標在最後一個音節，[0] 是該音節目前值：{list:?}"
+    );
+    assert_eq!(list[1], "cl3", "[1] 是該音節的原始輸入：{list:?}");
+    assert!(
+        !list.iter().any(|surface| surface == "我愛你我愛你你好"),
+        "未開窗清單只涵蓋游標所在音節，不再列整段：{list:?}"
+    );
 
     assert_eq!(s.commit(), "我愛你我愛你你好", "commit 送出畫面上的長句");
 }

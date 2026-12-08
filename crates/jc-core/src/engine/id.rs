@@ -49,7 +49,6 @@ pub enum Interest {
 
 impl Interest {
     /// 是否參與這次按鍵。
-    #[allow(dead_code)] // P2 的 router 診斷會用。
     pub fn participates(self) -> bool {
         !matches!(self, Self::No)
     }

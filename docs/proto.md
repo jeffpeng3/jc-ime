@@ -1,6 +1,6 @@
-# jc-proto 協定規格（v4，凍結）
+# jc-proto 協定規格（v6，凍結）
 
-本文件是 wrapper 與 `jc-engine` 之間的介面契約。**v4 已凍結**：新增欄位必須是
+本文件是 wrapper 與 `jc-engine` 之間的介面契約。**v6 已凍結**：新增欄位必須是
 可忽略的（`Option` 或 `default`），不得改變既有欄位語意；不相容的變更要升到
 下一個版本，並同步更新本文件與 `PROTOCOL_VERSION`。
 
@@ -42,18 +42,30 @@ Windows 的 `--socket` 只取最後一段，掛到 `\\.\pipe\`；`--supervise` �
 
 ## 3. 版本
 
-`PROTOCOL_VERSION = 4`。
+`PROTOCOL_VERSION = 6`。
 
-版本 4 是不相容變更：`ErrorCode` 新增 `not_handshaked` 與 `ownership`，舊 TSF
-的 serde 沒有 catch-all，收到新錯誤碼會解析失敗；`Shutdown` 改回空快照（仍是
-`State`，保留 `rows`／`columns`，不帶組字與候選）。因此版本 3 的舊引擎／舊
-wrapper 必須在握手階段被明確拒絕，不能靜默接受。
+版本 6 把「逾時」與「斷線」解耦：請求與回應多了 `id`（見 §4 的
+`RequestEnvelope`／`ResponseEnvelope`）。外殼幫每個請求配一個單調遞增的
+`id`（從 1 開始），引擎在所有回應（含 `error`、`acknowledged`、`ready`、
+`state`、`committed`）原樣回帶同一個 `id`。外殼讀回應時依 `id` 比對：與目前
+等待中的請求相符才處理；較舊的回應是逾時後遲到的，依 `id` 丟棄並記 log，
+不再當成後續請求的答案。因此請求逾時只需要放棄等這一鍵，**不必關連線**，
+session 保留，下一鍵直接可用。沒有請求背景的協定錯誤（`bad_frame`、
+`frame_too_large`）沒有 `id`。舊訊框沒有 `id` 時預設為 0；握手只接受版本 6，
+舊引擎不會回帶 `id`，新外殼無法比對回應，必須明確拒絕。
+
+版本 5 起 `State` 一律帶 `committed`（沒有送出時省略）與明確的 `handled`；
+`committed` 回應新增 `post_state`，直接帶 commit 後的完整 `State`。舊 wrapper
+可以忽略未知欄位，但 `handled = null` 只保留給版本 5 以前的引擎；握手仍只
+接受目前版本。版本 4 是不相容變更：`ErrorCode` 新增 `not_handshaked` 與
+`ownership`，舊 TSF 的 serde 沒有 catch-all，收到新錯誤碼會解析失敗；
+`Shutdown` 改回空快照（仍是 `State`，保留 `rows`／`columns`，不帶組字與候選）。
 
 握手規則：
 
-1. wrapper 先送 `Hello { protocol: 4, client: "<name/version>" }`
+1. wrapper 先送 `Hello { protocol: 6, client: "<name/version>" }`
 2. 引擎比對版本，不同就回 `Error { code: "version_mismatch" }` 並關閉連線
-3. 相同則回 `Ready { protocol: 4, engine: "<name/version>", session: <id> }`
+3. 相同則回 `Ready { protocol: 6, engine: "<name/version>", session: <id> }`
 
 `Ready.session` 是這條連線的 session id，第一條連線從 1 開始；舊引擎沒有這個
 欄位時，反序列化預設為 1。外殼後續送 `close` 時要帶自己的 id，不能共用別條
@@ -72,9 +84,12 @@ wrapper 必須在握手階段被明確拒絕，不能靜默接受。
 
 ### Request
 
+版本 6 起每個請求可以帶 `id`：外殼配發的單調遞增正整數，引擎在回應原樣回帶。
+`id` 與 `op` 並存（`RequestEnvelope`），不帶 `id` 的舊訊框預設為 0。
+
 ```json
-{ "op": "hello", "protocol": 4, "client": "jc-tsf/<version>" }
-{ "op": "key", "key": { ... } }
+{ "id": 7, "op": "hello", "protocol": 6, "client": "jc-tsf/<version>" }
+{ "id": 8, "op": "key", "key": { ... } }
 { "op": "restore", "preedit": "今日はいい", "lane": "ja" }
 { "op": "snapshot" }
 { "op": "commit" }
@@ -90,7 +105,7 @@ wrapper 必須在握手階段被明確拒絕，不能靜默接受。
 舊的 `{"op":"toggle"}` 已移除，會由 `unknown` 接住並回 `UnknownOp`。
 未定義的 `op` 由 `unknown` 接住並回 `UnknownOp`，不會斷線。
 
-以下是 0c adapter 的擴充 op，自協定版本 3 起提供，v4 仍沿用；每個都是獨立
+以下是 0c adapter 的擴充 op，自協定版本 3 起提供，v6 仍沿用；每個都是獨立
 variant，不改變既有請求的 JSON 形狀。
 
 | `op` | 狀態 | 回應 | 程式 |
@@ -111,7 +126,7 @@ variant，不改變既有請求的 JSON 形狀。
 
 ### restore 的 lane 與上限
 
-`restore` 自協定版本 3 起提供，v4 仍沿用，只新增 `lane` 欄位。省略 `lane` 代表
+`restore` 自協定版本 3 起提供，v6 仍沿用，只新增 `lane` 欄位。省略 `lane` 代表
 未指定：引擎依 `preedit` 判斷，純 ASCII 走英文字面（`en`），其餘照舊走注音（`zh`）。
 0.1.43 以前的舊外殼只送 `japanese`：`true` 當成 `lane: "ja"`，`false` 當成
 `lane: "zh"`；`lane` 有值時以 `lane` 為準。`lane` 的值：
@@ -139,9 +154,13 @@ variant，不改變既有請求的 JSON 形狀。
 
 ### Response
 
+版本 6 起每個回應帶 `id`：引擎從請求原樣回帶（`ResponseEnvelope`）。外殼讀到
+`id` 與目前等待中的請求不符的回應時，代表那是先前逾時請求的遲到回應，直接
+丟棄並記 log。沒有請求背景的協定錯誤沒有 `id`。
+
 ```json
-{ "op": "ready", "protocol": 4, "engine": "jc-engine/<version>", "session": 1 }
-{ "op": "state", "preedit": "ㄨㄛˇ", "cursor": 3, "candidates": ["我", "窩"],
+{ "id": 7, "op": "ready", "protocol": 6, "engine": "jc-engine/<version>", "session": 1 }
+{ "id": 8, "op": "state", "preedit": "ㄨㄛˇ", "cursor": 3, "candidates": ["我", "窩"],
   "details": [
     { "reading": "ㄨㄛˇ", "source": "lexicon", "cost": 12 },
     { "reading": "ㄨㄛ", "source": "personal", "cost": -3, "learned": true }
@@ -151,7 +170,7 @@ variant，不改變既有請求的 JSON 形狀。
   ],
   "highlighted": 1,
   "cursor_rune": 3, "suggestion": null, "label": null, "navigating": false }
-{ "op": "committed", "text": "我" }
+{ "id": 9, "op": "committed", "text": "我", "post_state": { "op": "state", "preedit": "", "cursor": 0, "candidates": [], "handled": true, "committed": "我" } }
 { "op": "error", "code": "bad_frame", "message": "..." }
 { "op": "health", "info": { "connections": 1, "sessions": 1, "pid": 1234,
   "capabilities": { "personal_persist": true, "output_simplified_live": true } } }
@@ -176,6 +195,8 @@ variant，不改變既有請求的 JSON 形狀。
 | `columns` | usize | 候選窗一列最多幾項；0 時省略，舊引擎視為單欄 |
 | `menu` | MenuState? | 開啟中的符號／表情選單；沒有開選單時省略 |
 | `output_simplified` | bool? | 這條 session 目前是否輸出簡體字；舊引擎沒有這個欄位時省略，外殼退回 `health` 的值 |
+| `committed` | string | 這次回覆送出的文字；沒有送出時省略 |
+| `handled` | bool? | `true` = 引擎吃掉請求；`false` = 請外殼轉送。版本 5 起引擎一律填值，`null` 只保留給舊引擎 |
 
 **游標**：`cursor_rune` 是權威值，單位是 Unicode scalar value（rune）。`cursor`
 沿用版本 1 的定義，值是 `preedit` 的字元數，只為舊 wrapper 相容而保留。需要
@@ -185,6 +206,13 @@ UTF-16 位移的外殼請自己從 `cursor_rune` 換算，不要假設 `cursor` 
 **候選對齊**：`details` 與 `candidates` 由同一個候選向量產生，長度與順序必然
 一致；`details[i]` 描述的就是 `candidates[i]`。這是 wrapper 唯一的假設，wrapper
 不應自行重排候選。
+
+### committed
+
+`Committed` 表示這次請求真的送出了文字。版本 5 起一定帶 `post_state`，它是
+commit 之後的完整 `State`（同樣有 `committed`、`handled` 與清空後的 preedit）；
+外殼直接套用，不得自己從舊畫面推導。舊引擎沒有 `post_state` 時，外殼只能
+退回舊的「文字 + handled=true」行為。
 
 ### MenuState
 
@@ -313,7 +341,7 @@ UTF-16 位移的外殼請自己從 `cursor_rune` 換算，不要假設 `cursor` 
 | 神經模型觸發時 | 目標 p50 < 60 ms、互動硬上限 60 ms（批次 180 ms） |
 | 逾時行為 | 回退統計結果，回應不延遲 |
 
-## 7. 已知限制（v4）
+## 7. 已知限制（v6）
 
 1. `Ready` 沒有 `max_frame` 與 `features`。訊框上限只能靠雙方 command line
    一致；能力旗標只能另外送 `health` 讀 `capabilities`。
@@ -358,3 +386,5 @@ UTF-16 位移的外殼請自己從 `cursor_rune` 換算，不要假設 `cursor` 
 | 3 擴充 | 2026-11-27 | `State` 新增選填 `menu`（`kind`、`title`、`tabs`、`tab`），選單開著時帶分頁列；沒有選單時省略 |
 | 4 | 2026-12-05 | 不相容：`ErrorCode` 新增 `not_handshaked`、`ownership`（舊 TSF 的 serde 無 catch-all 會解析失敗，握手須拒絕 v3）；`Shutdown` 回應改為空快照（仍是 `State`，保留 `rows`／`columns`） |
 | 4 擴充 | 2026-12-05 | `State` 新增選填 `output_simplified`：這條 session 目前的字形開關。舊引擎沒有時外殼退回 `health`；沿用版本 4 |
+| 5 | 2026-12-06 | `State` 新增 `committed`；`handled` 改為引擎必填的權威欄位（`null` 只留給舊引擎）；`Committed` 新增 `post_state`（commit 後的完整 `State`） |
+| 6 | 2026-12-08 | 不相容：請求與回應新增 `id`（`RequestEnvelope`／`ResponseEnvelope`，外殼配發、引擎原樣回帶）；外殼依 `id` 丟棄遲到回應，請求逾時不再關連線，session 保留。握手只接受版本 6 |

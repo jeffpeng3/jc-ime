@@ -798,11 +798,7 @@ impl Session {
     /// 混合字面片段在刪除後仍要留成字面，避免剩下的字母被重新判成注音。
     pub(super) fn mixed_literal_spans_after(&self, start: usize, end: usize) -> Vec<LiteralSpan> {
         let removed = end.saturating_sub(start);
-        let mut spans: Vec<(usize, usize)> = self
-            .literal_spans
-            .iter()
-            .map(|span| (span.start, span.end))
-            .collect();
+        let mut spans: Vec<LiteralSpan> = self.literal_spans.clone();
         let segments = self.segments();
         let typed_spans = self.mixed_typed_spans();
         for (index, segment) in segments.iter().enumerate() {
@@ -811,14 +807,15 @@ impl Session {
             }
             if let Some(&(from, to)) = typed_spans.get(index) {
                 if from < to {
-                    spans.push((from, to));
+                    spans.push(LiteralSpan::new(from, to));
                 }
             }
         }
-        spans.sort_unstable();
-        spans.dedup();
+        spans.sort_by_key(|span| (span.start, span.end));
+        spans.dedup_by(|left, right| left.start == right.start && left.end == right.end);
         let mut out = Vec::new();
-        for (from, to) in spans {
+        for mut span in spans {
+            let (from, to) = (span.start, span.end);
             let (from, to) = if to <= start {
                 (from, to)
             } else if from >= end {
@@ -833,9 +830,14 @@ impl Session {
                     },
                 )
             };
-            if from < to {
-                out.push(LiteralSpan::new(from, to));
+            if from >= to {
+                continue;
             }
+            // 刪到字面尾巴時，按鍵也要跟著縮短；注音字面一符號一鍵，
+            // 刪掉幾個顯示字元就從尾端去掉幾個鍵。
+            span.start = from;
+            span.end = to;
+            out.push(span);
         }
         out
     }

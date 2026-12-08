@@ -1,10 +1,13 @@
 //! 引擎註冊表。
 //!
 //! 排序一律用 [`LanguageId`] 的字串，不用註冊順序。P1 只註冊 owned adapter：
-//! `Box<dyn LanguageEngine + 'static>`，不存 `&'session mut Session`。
+//! `Box<dyn LanguageEngine + Send + 'static>`，不存 `&'session mut Session`。
 //!
 //! P1.5 的前導引擎是控制引擎，型別固定、只有一個，放在獨立欄位；路由時
 //! 先問它，回 `Claim` 就直接獨佔這一鍵。
+//!
+//! Phase 3a 起語言引擎的儲存委派給 [`Router`]；註冊表只負責 id 索引與前導
+//! 控制引擎。
 
 use std::collections::BTreeMap;
 
@@ -14,10 +17,9 @@ use super::{InputContext, LanguageEngine, LanguageId, PrefixEngine, Route, Route
 
 /// 已註冊的語言引擎集合。
 pub struct EngineRegistry {
-    engines: Vec<Box<dyn LanguageEngine + 'static>>,
+    router: Router,
     index: BTreeMap<LanguageId, usize>,
     prefix: PrefixEngine,
-    router: Router,
 }
 
 impl Default for EngineRegistry {
@@ -31,25 +33,24 @@ impl EngineRegistry {
     /// 建立空註冊表；前導控制引擎一定存在。
     pub fn new() -> Self {
         Self {
-            engines: Vec::new(),
+            router: Router::new(),
             index: BTreeMap::new(),
             prefix: PrefixEngine::new(),
-            router: Router,
         }
     }
 
     /// 註冊一個引擎；重複 id 直接 panic。
     ///
     /// 重複註冊是程式設定錯誤，不是使用者輸入；P1 不在執行期降級。
-    pub fn register(&mut self, engine: Box<dyn LanguageEngine + 'static>) {
+    pub fn register(&mut self, engine: Box<dyn LanguageEngine + Send + 'static>) {
         let id = engine.id();
         assert_ne!(id, LanguageId::PREFIX, "前導引擎由註冊表自己持有");
         assert!(
             !self.index.contains_key(&id),
             "duplicate language engine id: {id}"
         );
-        self.index.insert(id, self.engines.len());
-        self.engines.push(engine);
+        self.index.insert(id, self.router.len());
+        self.router.push(engine);
     }
 
     /// 取得引擎。
@@ -57,10 +58,8 @@ impl EngineRegistry {
         if id == LanguageId::PREFIX {
             return Some(&self.prefix);
         }
-        self.index
-            .get(&id)
-            .and_then(|at| self.engines.get(*at))
-            .map(|engine| engine.as_ref())
+        let at = *self.index.get(&id)?;
+        self.router.get(at)
     }
 
     /// 取得可變引擎；P2 的 `feed()` 會用到。
@@ -69,7 +68,9 @@ impl EngineRegistry {
             return Some(&mut self.prefix);
         }
         let at = *self.index.get(&id)?;
-        self.engines.get_mut(at).map(|engine| engine.as_mut())
+        self.router
+            .get_mut(at)
+            .map(|engine| -> &mut (dyn LanguageEngine + 'static) { engine })
     }
 
     /// 前導控制引擎。
@@ -92,7 +93,7 @@ impl EngineRegistry {
 
     /// 註冊數量；含前導引擎。
     pub fn len(&self) -> usize {
-        self.engines.len() + 1
+        self.router.len() + 1
     }
 
     /// 是否沒有任何引擎。
@@ -102,7 +103,6 @@ impl EngineRegistry {
 
     /// 對一鍵做 P1 快速路由。
     pub fn route(&mut self, key: &Key, ctx: &InputContext<'_>) -> Route {
-        self.router
-            .route(&mut self.prefix, &mut self.engines, key, ctx)
+        self.router.route(&mut self.prefix, key, ctx)
     }
 }

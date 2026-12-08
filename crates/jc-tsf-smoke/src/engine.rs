@@ -295,7 +295,7 @@ fn describe(response: &Response) -> String {
             candidates,
             ..
         } => format!("State（組字 {preedit:?}、候選 {} 個）", candidates.len()),
-        Response::Committed { text } => format!("Committed（{text:?}）"),
+        Response::Committed { text, .. } => format!("Committed（{text:?}）"),
         Response::Error { code, message } => format!("Error（{code:?}：{message}）"),
         Response::Health { info } => format!(
             "Health（連線 {}、session {}、組字中 {}）",
@@ -319,6 +319,7 @@ mod tests {
     #[test]
     fn describe_summarizes_each_response() {
         let state = Response::State {
+            committed: String::new(),
             preedit: "ㄨ".to_string(),
             cursor: 1,
             candidates: vec!["我".to_string(), "五".to_string()],
@@ -338,7 +339,8 @@ mod tests {
         assert_eq!(describe(&state), "State（組字 \"ㄨ\"、候選 2 個）");
         assert_eq!(
             describe(&Response::Committed {
-                text: "我".to_string()
+                text: "我".to_string(),
+                post_state: None,
             }),
             "Committed（\"我\"）"
         );

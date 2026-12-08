@@ -918,7 +918,7 @@ fn pinned_down_after_left_keeps_last_unit_only() {
 fn commit(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> String {
     let reply = press(child, output, KeyCode::Enter);
     match reply {
-        Response::Committed { text } => text,
+        Response::Committed { text, .. } => text,
         other => panic!("Enter 應回 Committed，得到 {other:?}"),
     }
 }
@@ -1429,7 +1429,8 @@ fn spawn_clean(root: &std::path::Path, name: &str) -> Child {
         .expect("啟動 jc-engine")
 }
 
-/// Select 的一次插入在該請求就送出，下一個按鍵不能把 pending 一起清掉。
+/// Select 的一次插入在該請求就送出；只送出候選涵蓋的音節，其他組字留在
+/// preedit，下一個按鍵再接在剩下的組字後面。
 #[test]
 fn select_insert_commits_immediately_and_next_key_starts_composition() {
     let Some(root) = data() else {
@@ -1444,17 +1445,44 @@ fn select_insert_commits_immediately_and_next_key_starts_composition() {
     assert_eq!(list[2], "躂", "第三項要是躂：{list:?}");
 
     let response = select(&mut child, &mut out, 2);
+    let Response::Committed { text, post_state } = &response else {
+        panic!("Select 應回 Committed，得到 {response:?}");
+    };
+    assert_eq!(text, "躂", "Select 的一次插入要直接回 Committed");
+    let Some(post_state) = post_state else {
+        panic!("v5 的 Committed 一定要帶 post_state");
+    };
+    let Response::State {
+        committed,
+        preedit,
+        handled,
+        ..
+    } = post_state.as_ref()
+    else {
+        panic!("post_state 應是 State");
+    };
+    assert_eq!(committed, "躂", "post_state 要帶送出的文字");
     assert_eq!(
-        response,
-        Response::Committed { text: "躂".into() },
-        "Select 的一次插入要直接回 Committed"
+        preedit, ";ㄓ",
+        "選字只送出被選的音節，其他已完成的組字留在 preedit"
     );
-    let seen = type_text(&mut child, &mut out, "9");
-    assert_eq!(
-        seen.last().map(|(_, text)| text.as_str()),
-        Some("ㄞ"),
-        "下一個按鍵要建立新的注音組字，不能被 pending 清掉"
-    );
+    assert_eq!(*handled, Some(true), "Select 要明確標成 handled");
+
+    // IPC 層的 regression：select 之後的 9 必須接在剩下的組字後面建立新的
+    // 注音，不能被 select 的 pending 吃掉，也不能被外殼當成沒處理而放行。
+    let reply = key(&mut child, &mut out, Key::char('9', false));
+    let Response::State {
+        committed,
+        preedit,
+        handled,
+        ..
+    } = reply
+    else {
+        panic!("select 後按 9 應回 State，得到 {reply:?}");
+    };
+    assert_eq!(preedit, ";ㄓㄞ", "9 要接在剩下的組字後面，不能被吃掉");
+    assert_eq!(committed, "", "一般按鍵沒有送出文字");
+    assert_eq!(handled, Some(true), "select 後的 9 要明確標成 handled");
     shutdown(child, out);
 }
 
