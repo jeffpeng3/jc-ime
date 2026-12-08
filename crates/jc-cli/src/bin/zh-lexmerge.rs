@@ -13,6 +13,11 @@
 //!   --out /mnt/work/jc/jc-ime-data/build-zh-merged
 //! ```
 //!
+//! B+ 模式：`--score-from-lm`（預設輸出 `build-zh-merged-b`）。新詞 `prw`
+//! 以我們的 lm unigram 為準；lm 沒登錄且同讀音已有 jc 候選時，詞條成本被
+//! 墊到既有第一名 + epsilon 之後，並用與引擎同式的 Viterbi 補一次路徑級
+//! 墊高（避免多詞路徑被新詞擠掉）。不加這個旗標時維持舊 A 行為。
+//!
 //! 合併規則、softmax、簡轉繁、衝突報告都在 `jc_data::zh::merge`（有測試）；
 //! 這裡只做讀檔、寫檔與 LM 重建的接線。LM 重建用「抽出既有 unigram／bigram
 //! → 加新詞偽計數 → `Compact::build` → `encode`」，`jc_core::lm` 的
@@ -23,9 +28,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use jc_cli::cli::CliError;
+use jc_cli::data;
 use jc_core::lm::Compact;
 use jc_data::zh::encode::{encode_lexicon, Sample};
-use jc_data::zh::merge::{build_s2t, merge, parse_bopo_tsv, parse_mcbpmf, JcEntry, MergeParams};
+use jc_data::zh::merge::{
+    build_s2t, merge, parse_bopo_tsv, parse_mcbpmf, JcEntry, MergeParams, MergedEntry, ScoreMode,
+    DEFAULT_DISPLACE_EPSILON, DEFAULT_PSEUDO_UNI,
+};
 use jc_data::zh::{Lexicon, Lm};
 
 /// 新詞的偽計數 unigram：固定 1e-6。
@@ -33,7 +42,7 @@ use jc_data::zh::{Lexicon, Lm};
 /// 界限：落在既有分佈 [min 3.56e-8, max 0.0427] 內、約 p85。理由：低於常用
 /// 詞（我=0.005）不擠掉既有 top1，高於 UNSEEN（1e-8）讓新詞仍可被選取。
 /// 所有合成值在報告裡可追溯。
-const PSEUDO_COUNT: f64 = 1e-6;
+const PSEUDO_COUNT: f64 = DEFAULT_PSEUDO_UNI;
 
 /// overlay-add 要排除的標籤（CC BY-ND 3.0 TW，不可改作）。
 const OVERLAY_EXCLUDE: &[&str] = &["萌典補詞"];
@@ -90,34 +99,57 @@ fn run() -> Result<(), CliError> {
     eprintln!("BopoMola 詞條 {} 筆。", bopo.len());
 
     // 4. 合併。
-    //    uni_lookup：既有詞查 Lm，新詞回傳偽計數。
+    //    uni_lookup：既有詞查 Lm，新詞回傳偽計數（由呼叫端決定）。
     let lm_path = options.data.join("build-zh-bigram").join("lm.bin");
     let lm = Lm::open(&lm_path).map_err(|err| CliError::data(format!("{lm_path:?}：{err}")))?;
     let existing_surfaces: BTreeSet<&str> = existing
         .iter()
         .map(|entry| entry.surface.as_str())
         .collect();
+    // 我們的 lm 有哪些詞面：用來區分「有真頻率」與「完全未登錄」。
+    let lm_surfaces: std::collections::HashSet<&str> =
+        lm.unigrams().map(|(surface, _)| surface).collect();
     let params = MergeParams {
         char_table: &char_table,
         s2t: &s2t,
-    };
-    let result = merge(&existing, &bopo, &params, &|surface| {
-        if existing_surfaces.contains(surface) {
-            lm.uni(surface)
+        score_mode: if options.score_from_lm {
+            ScoreMode::FromLm
         } else {
-            PSEUDO_COUNT
-        }
+            ScoreMode::Upstream
+        },
+        pseudo_uni: PSEUDO_COUNT,
+        displace_epsilon: DEFAULT_DISPLACE_EPSILON,
+    };
+    let mut result = merge(&existing, &bopo, &params, &|surface| {
+        lm_surfaces.contains(surface).then(|| lm.uni(surface))
     })
     .map_err(|err| CliError::data(format!("合併失敗：{err}")))?;
     eprintln!(
-        "合并後詞條 {}，新詞詞面 {}，補讀音 {}，丟棄 {}，簡轉繁 {}，擠掉 {}。",
+        "合并後詞條 {}，新詞詞面 {}，補讀音 {}，丟棄 {}，簡轉繁 {}，擠掉 {}，墊高 {}。",
         result.entries.len(),
         result.report.counts.new_surfaces,
         result.report.counts.added_readings,
         result.report.counts.dropped,
         result.report.counts.converted,
         result.report.counts.displaced,
+        result.report.counts.clamped,
     );
+
+    // 4b. 路徑級 displacement：merge 只看單一詞條，但引擎候選是整條讀音的
+    //     路徑。對 lm 沒登錄的新詞，用舊詞庫跑一次與引擎同式的 Viterbi，
+    //     取得同讀音既有候選第一名的成本上界，再把新詞墊到它之後。
+    let path_clamps = if options.score_from_lm {
+        path_clamp_entries(
+            &options.data,
+            &existing,
+            &mut result.entries,
+            &lm_surfaces,
+            &lm,
+        )?
+    } else {
+        Vec::new()
+    };
+    eprintln!("路徑級墊高 {} 筆。", path_clamps.len());
 
     // 5. 寫 shadow lexicon.bin。
     std::fs::create_dir_all(&options.out)
@@ -144,12 +176,223 @@ fn run() -> Result<(), CliError> {
     eprintln!("shadow lm.bin：{} 位元組。", lm_bytes.len());
 
     // 7. manifest.json。
-    write_manifest(&options, &lexicon_bytes, &lm_bytes, &result, bigram_count)?;
+    write_manifest(
+        &options,
+        &lexicon_bytes,
+        &lm_bytes,
+        &result,
+        bigram_count,
+        path_clamps.len(),
+    )?;
 
     // 8. 衝突報告。
-    write_report(&options, &result)?;
+    write_report(&options, &result, &path_clamps)?;
 
     Ok(())
+}
+
+/// 一筆路徑級墊高。
+struct PathClamp {
+    /// 讀音（空白分隔）。
+    reading: String,
+    /// 新詞詞面。
+    surface: String,
+    /// 既有第一名成本（引擎單位）。
+    old_cost: i64,
+    /// 墊高前的新詞成本（引擎單位）。
+    natural_cost: i64,
+    /// 墊高後的目標成本下限。
+    floor: i64,
+    /// 調整前的 `prw`。
+    prw_before: f32,
+    /// 調整後的 `prw`。
+    prw_after: f32,
+}
+
+/// 路徑級 displacement 檢查。
+///
+/// 引擎的候選是整條讀音的路徑，可能由多個既有詞條接起來（例如「那些月繳」
+/// 是「那些」＋「月」＋「繳」）。merge 只看單一詞條的 (詞面, 讀音)，抓不到
+/// 這種情形，所以這裡用既有詞庫跑一次與引擎同式的 Viterbi，取得同讀音既有
+/// 候選第一名的成本，再把 lm 沒登錄的新詞墊到它之後。
+fn path_clamp_entries(
+    data_root: &Path,
+    existing: &[JcEntry],
+    entries: &mut [MergedEntry],
+    lm_surfaces: &std::collections::HashSet<&str>,
+    lm: &Lm,
+) -> Result<Vec<PathClamp>, CliError> {
+    let resources = data::load_zh_bin_from_root(data_root)?
+        .ok_or_else(|| CliError::data(format!("找不到 {:?}/build-zh", data_root)))?;
+    let ctx = resources.ctx;
+    let index = PathIndex::build(existing, lm);
+    let mut cache: std::collections::HashMap<String, Option<i64>> =
+        std::collections::HashMap::new();
+    let mut clamps = Vec::new();
+    let mut checked = 0usize;
+    for entry in entries.iter_mut() {
+        if entry.origin == "jc" || lm_surfaces.contains(entry.surface.as_str()) {
+            continue;
+        }
+        let reading_str = entry.reading.join(" ");
+        let best = *cache
+            .entry(reading_str.clone())
+            .or_insert_with(|| index.best_path(&entry.reading, lm, &ctx));
+        checked += 1;
+        let Some(old_cost) = best else {
+            continue;
+        };
+
+        let units = entry.reading.len();
+        let len_adj = ctx.length_adjustment(units) as i64;
+        let uni = PSEUDO_COUNT;
+        let interp = (1.0 - ctx.bigram_mu) * uni;
+        let lm_adj = jc_core::score::probability_cost(interp) as i64
+            - jc_core::score::probability_cost(uni) as i64;
+        let base = jc_core::score::probability_cost(uni) as i64 + len_adj + lm_adj;
+        let natural_cost = jc_core::score::probability_cost(entry.prw as f64) as i64 + base;
+        let floor = old_cost + DEFAULT_DISPLACE_EPSILON;
+        if natural_cost >= floor {
+            continue;
+        }
+        let target_delta = floor - base;
+        let prw_before = entry.prw;
+        entry.prw = prw_for_cost(target_delta);
+        let final_cost = jc_core::score::probability_cost(entry.prw as f64) as i64 + base;
+        clamps.push(PathClamp {
+            reading: reading_str,
+            surface: entry.surface.clone(),
+            old_cost,
+            natural_cost,
+            floor,
+            prw_before,
+            prw_after: entry.prw,
+        });
+        if final_cost < floor {
+            eprintln!(
+                "警告：{} 墊高後仍低於下限（{} < {}）",
+                clamps.last().unwrap().surface,
+                final_cost,
+                floor
+            );
+        }
+    }
+    eprintln!("路徑級檢查 {} 筆新詞。", checked);
+    Ok(clamps)
+}
+
+/// 既有詞庫的讀音索引；`best_path` 用它跑與引擎同式的 Viterbi。
+struct PathIndex {
+    by_reading: std::collections::HashMap<String, Vec<PathEntry>>,
+}
+
+/// 一個既有詞條在 Viterbi 裡的一步。
+struct PathEntry {
+    surface: String,
+    dict_cost: i64,
+    penalty: i64,
+}
+
+impl PathIndex {
+    fn build(existing: &[JcEntry], lm: &Lm) -> PathIndex {
+        // 單字詞條：非主要讀音要加引擎的 3000 懲罰。
+        let mut cheapest: std::collections::HashMap<&str, i64> = std::collections::HashMap::new();
+        for entry in existing {
+            let dict_cost = jc_core::score::probability_cost(entry.prw as f64) as i64
+                + jc_core::score::probability_cost(lm.uni(&entry.surface)) as i64;
+            let slot = cheapest.entry(entry.surface.as_str()).or_insert(dict_cost);
+            *slot = (*slot).min(dict_cost);
+        }
+        let mut by_reading: std::collections::HashMap<String, Vec<PathEntry>> =
+            std::collections::HashMap::new();
+        for entry in existing {
+            let dict_cost = jc_core::score::probability_cost(entry.prw as f64) as i64
+                + jc_core::score::probability_cost(lm.uni(&entry.surface)) as i64;
+            let is_single_char = entry.reading.len() == 1 && entry.surface.chars().count() == 1;
+            let penalty = if is_single_char
+                && cheapest
+                    .get(entry.surface.as_str())
+                    .is_some_and(|cheapest| dict_cost > *cheapest)
+            {
+                3000
+            } else {
+                0
+            };
+            by_reading
+                .entry(entry.reading.join(" "))
+                .or_default()
+                .push(PathEntry {
+                    surface: entry.surface.clone(),
+                    dict_cost,
+                    penalty,
+                });
+        }
+        PathIndex { by_reading }
+    }
+
+    /// 用既有詞庫拼出整條讀音的最小成本；沒有完整詞庫路徑回傳 `None`。
+    ///
+    /// 不含 bigram（一律用 `(1-μ)·uni` 的內插下限）。bigram 只會讓實際成本
+    /// 更低，所以這個值是既有路徑成本的**上界**；拿它當新詞下界是保守做法，
+    /// 保證新詞不會擠到既有候選前面，代價是可能墊得比實際需要更高。
+    fn best_path(
+        &self,
+        reading: &[String],
+        lm: &Lm,
+        ctx: &jc_core::score::ScoreContext,
+    ) -> Option<i64> {
+        let n = reading.len();
+        let mut costs: Vec<Option<i64>> = vec![None; n + 1];
+        costs[0] = Some(0);
+        let max_units = if ctx.max_word_units == 0 {
+            n
+        } else {
+            ctx.max_word_units.min(n)
+        };
+        for start in 0..n {
+            let Some(cost) = costs[start] else {
+                continue;
+            };
+            for len in 1..=max_units.min(n - start) {
+                let key = reading[start..start + len].join(" ");
+                let Some(candidates) = self.by_reading.get(&key) else {
+                    continue;
+                };
+                let connection = if start == 0 { 0 } else { 1 };
+                let length_adj = ctx.length_adjustment(len) as i64;
+                for candidate in candidates {
+                    let uni = lm.uni(&candidate.surface);
+                    let interp = (1.0 - ctx.bigram_mu) * uni;
+                    let lm_adj = jc_core::score::probability_cost(interp) as i64
+                        - jc_core::score::probability_cost(uni) as i64;
+                    let total = cost
+                        + candidate.dict_cost
+                        + candidate.penalty
+                        + length_adj
+                        + connection
+                        + lm_adj;
+                    let slot = &mut costs[start + len];
+                    if slot.is_none_or(|best| total < best) {
+                        *slot = Some(total);
+                    }
+                }
+            }
+        }
+        costs[n]
+    }
+}
+
+/// 回傳 `probability_cost(prw) >= delta` 的最大 `prw`（成本剛好跨過門檻）。
+fn prw_for_cost(delta: i64) -> f32 {
+    let mut d = delta.max(1);
+    while d <= 100_000 {
+        let prw = (-(d as f64) / 1000.0).exp() as f32;
+        if prw > 0.0 && prw <= 1.0 && jc_core::score::probability_cost(prw as f64) as i64 >= delta {
+            return prw;
+        }
+        d += 1;
+    }
+    f32::from_bits(1)
 }
 
 /// 讀 BopoMola 各檔。
@@ -247,6 +490,7 @@ fn write_manifest(
     lm_bytes: &[u8],
     result: &jc_data::zh::merge::MergeResult,
     bigram_count: usize,
+    path_clamped: usize,
 ) -> Result<(), CliError> {
     // 既有 manifest 的 options 沿用，加 merge 註記。
     let existing_manifest_path = options.data.join("build-zh-bigram").join("manifest.json");
@@ -262,6 +506,20 @@ fn write_manifest(
             "MergedFrom".to_string(),
             serde_json::json!("bopomola@b310201（shadow，開發階段）"),
         );
+        obj.insert(
+            "ScoreMode".to_string(),
+            serde_json::json!(if options.score_from_lm {
+                "from-lm"
+            } else {
+                "upstream"
+            }),
+        );
+        obj.insert("PseudoUnigram".to_string(), serde_json::json!(PSEUDO_COUNT));
+        obj.insert(
+            "DisplaceEpsilon".to_string(),
+            serde_json::json!(DEFAULT_DISPLACE_EPSILON),
+        );
+        obj.insert("PathClamped".to_string(), serde_json::json!(path_clamped));
     }
 
     let words: BTreeSet<&str> = result
@@ -301,11 +559,12 @@ fn write_manifest(
 fn write_report(
     options: &Options,
     result: &jc_data::zh::merge::MergeResult,
+    path_clamps: &[PathClamp],
 ) -> Result<(), CliError> {
     let mut text = String::new();
     let counts = &result.report.counts;
     text.push_str(&format!(
-        "BopoMola 合併報告\n\
+        "BopoMola 合併報告（評分模式：{}）\n\
          \n\
          既有詞條：{}\n\
          BopoMola 輸入：{}\n\
@@ -314,7 +573,16 @@ fn write_report(
          補給既有詞面的讀音：{}\n\
          丟棄的詞：{}\n\
          簡轉繁觸發：{}\n\
-         新詞擠掉舊第一名：{}\n",
+         新詞擠掉舊第一名：{}\n\
+         墊到既有第一名之後：{}\n\
+         路徑級墊高（引擎候選）：{}\n\
+         偽計數 unigram：{}\n\
+         墊高 epsilon（毫成本）：{}\n",
+        if options.score_from_lm {
+            "from-lm（B+）"
+        } else {
+            "upstream（A）"
+        },
         counts.existing,
         counts.bopo_total,
         result.entries.len(),
@@ -323,6 +591,10 @@ fn write_report(
         counts.dropped,
         counts.converted,
         counts.displaced,
+        counts.clamped,
+        path_clamps.len(),
+        PSEUDO_COUNT,
+        DEFAULT_DISPLACE_EPSILON,
     ));
 
     text.push_str("\n== 詞面同名不同讀音（前 50）==\n");
@@ -359,6 +631,38 @@ fn write_report(
         ));
     }
 
+    text.push_str("\n== B+ 墊到既有第一名之後（前 50）==\n");
+    for clamp in result.report.clamped.iter().take(50) {
+        text.push_str(&format!(
+            "  {}：新「{}」{} prw {}→{} cost {}→≥{}\n",
+            clamp.reading,
+            clamp.surface,
+            if clamp.in_lm {
+                "lm 有詞但頻率沒比較高"
+            } else {
+                "lm 未登錄"
+            },
+            clamp.prw_before,
+            clamp.prw_after,
+            clamp.natural_cost,
+            clamp.floor
+        ));
+    }
+
+    text.push_str("\n== 路徑級墊高（前 50）==\n");
+    for clamp in path_clamps.iter().take(50) {
+        text.push_str(&format!(
+            "  {}：新「{}」cost {}→≥{}（舊第一名 cost {}）prw {}→{}\n",
+            clamp.reading,
+            clamp.surface,
+            clamp.natural_cost,
+            clamp.floor,
+            clamp.old_cost,
+            clamp.prw_before,
+            clamp.prw_after
+        ));
+    }
+
     let report_path = options.out.join("report.txt");
     std::fs::write(&report_path, &text)
         .map_err(|err| CliError::data(format!("寫入 {report_path:?}：{err}")))?;
@@ -370,13 +674,16 @@ struct Options {
     bopomola: PathBuf,
     data: PathBuf,
     out: PathBuf,
+    /// 使用 B+ 模式：新詞分數以我們的 lm unigram 為準（預設關，維持 A）。
+    score_from_lm: bool,
 }
 
 impl Options {
     fn parse(args: Vec<String>) -> Result<Self, CliError> {
         let mut bopomola = PathBuf::from("/mnt/work/jc/ref/bopomola");
         let mut data = PathBuf::from("/mnt/work/jc/jc-ime-data");
-        let mut out = PathBuf::from("/mnt/work/jc/jc-ime-data/build-zh-merged");
+        let mut out: Option<PathBuf> = None;
+        let mut score_from_lm = false;
         let mut iter = args.into_iter();
         while let Some(arg) = iter.next() {
             match arg.as_str() {
@@ -396,17 +703,28 @@ impl Options {
                     let v = iter
                         .next()
                         .ok_or_else(|| CliError::Usage("--out 需要一個值".into()))?;
-                    out = PathBuf::from(v);
+                    out = Some(PathBuf::from(v));
+                }
+                "--score-from-lm" => {
+                    score_from_lm = true;
                 }
                 other => {
                     return Err(CliError::Usage(format!("不認得的參數 {other}")));
                 }
             }
         }
+        let out = out.unwrap_or_else(|| {
+            data.join(if score_from_lm {
+                "build-zh-merged-b"
+            } else {
+                "build-zh-merged"
+            })
+        });
         Ok(Options {
             bopomola,
             data,
             out,
+            score_from_lm,
         })
     }
 }

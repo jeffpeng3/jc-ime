@@ -896,3 +896,176 @@ Section 8 – Interpretation.
 Creative Commons is not a party to its public licenses. Notwithstanding, Creative Commons may elect to apply one of its public licenses to material it publishes and in those instances will be considered the “Licensor.” Except for the limited purpose of indicating that material is shared under a Creative Commons public license or as otherwise permitted by the Creative Commons policies published at creativecommons.org/policies, Creative Commons does not authorize the use of the trademark “Creative Commons” or any other trademark or logo of Creative Commons without its prior written consent including, without limitation, in connection with any unauthorized modifications to any of its public licenses or any other arrangements, understandings, or agreements concerning use of licensed material. For the avoidance of doubt, this paragraph does not form part of the public licenses.
 
 Creative Commons may be contacted at creativecommons.org.
+
+== BopoMola 合併詞庫層（注音 B+：小麥基底差分、疊加層、變調、名單層、主題包；上游 Nanako0129/BopoMola）（bopomola）==
+授權：逐檔見下（CC-BY-SA-4.0、MIT、BSD-3-Clause、政府資料開放授權條款第 1 版、CC0）
+版本：上游 commit b310201fa2c3395e9a5d63eb7ac32b8faf3c872b（2026-12-06）
+網址：https://github.com/Nanako0129/BopoMola
+姓名標示：小麥注音（McBopomofo）、libtabe、Wikipedia 貢獻者、Wiktionary 貢獻者、CC-CEDICT 貢獻者（MDBG）、name-suggestion-index contributors、國家教育研究院、政府開放資料資料集提供機關（30 個，清單見下）
+
+注音 B+ 詞庫（`build-zh/lexicon.bin`、`build-zh-bigram/lm.bin`）是小麥注音基底併入
+BopoMola 可散布詞庫層的結果。本節記錄合併時各檔的授權、署名與修改內容；上游授權
+清單為 BopoMola `LICENSES/data.md`。法務結論待法務確認，本節不做法律判斷。
+
+修改內容（CC BY-SA 4.0 要求標示修改）：
+- 格式轉換：BopoMola 的 4 欄 TSV（讀音以 `-` 相接、詞面、log10 分數、標籤）
+  轉成 jc-ime 的 `lexicon.bin`（音節 ID 序列 + `P(r|w)`）與 `lm.bin`。
+- 去重：鍵 `(詞面, 讀音)` 重複保留最高分；同詞不同讀音全留。
+- 排除 BY-ND：`overlay-add.tsv` 的 `萌典補詞` 19,607 列（CC BY-ND 3.0 TW，
+  不可改作）排除；`eval/*`（BY-ND）只用於評測、不進詞庫。
+- 分數重算：BopoMola 的 log10 相對頻率不照抄。B+ 以自家 LM unigram 計分
+  （`ScoreMode=from-lm`：unigram 權重 `mcbopomofo=2`、`0c_collect=1`，
+  `UnigramAlpha=0.5`），lm 沒登錄的新詞給固定偽計數 unigram 1e-6，並用墊高規則
+  （`DisplaceEpsilon=100` 毫成本、路徑級墊高）避免新詞擠掉既有第一名。
+- 重新編譯：用 `jc-data` 的寫入器（`encode_lexicon`／`encode_lm`）與 `jc-core`
+  的 `lm::Compact`（`build`／`encode`）編出 `lexicon.bin`／`lm.bin`。
+
+逐檔授權與署名：
+
+1. `data/lexicon/mcbpmf-data.txt`（小麥注音基底，差分併入）
+   授權：MIT（McBopomofo 3.1.1；片語源自 libtabe `tsi.src`，libtabe 為 BSD）
+   署名：小麥注音（McBopomofo）、libtabe
+   處理：jc 已有 mcbopomofo 基底；差分（不在 jc 的詞面）併入，控制列
+     （`_ctrl_`／`_punctuation_`／`_kana_`／`_letter_`／`_number_`／`_numpad_`）
+     跳過。
+   MIT 全文見本檔「小麥注音輸入法詞庫資料（BPMFBase、BPMFMappings、phrase.occ、
+   破音字優先表）（mcbopomofo）」一節。
+
+2. `data/lexicon/overlay-add.tsv`（疊加層）
+   授權：CC BY-SA 4.0
+   署名：Wikipedia 貢獻者、Wiktionary 貢獻者、CC-CEDICT 貢獻者（MDBG）
+   處理：排除 `萌典補詞` 19,607 列（該列另依 CC BY-ND 3.0 TW，不可改作）；
+     收 `wikt`／`zhwiki`／`補詞`／`slang`／`manual`／`colloq`。
+   CC BY-SA 4.0 連結：https://creativecommons.org/licenses/by-sa/4.0/
+   全文見本目錄 `CC-BY-SA-4.0.txt`（隨安裝包散布）。
+
+3. `data/lexicon/sandhi-add.tsv`（變調）
+   授權：MIT（小麥基底的衍生）
+   署名：小麥注音（McBopomofo）
+   處理：全收（3,021 列）。`colloq` 列的詞依據教育部《重編國語辭典修訂本》
+     （CC BY-ND 3.0 TW，只用於決定哪些詞的哪個位置有口語讀音，資料本身
+     不散布）。
+   MIT 全文見本檔 mcbopomofo 一節。
+
+4. `data/lexicon/names-add.tsv`（名單層）
+   授權：CC BY-SA 4.0，三方標示：
+   (a) name-suggestion-index（NSI）：BSD-3-Clause
+       https://github.com/osmlab/name-suggestion-index
+       commit ac22bfd445b729b567070c1b0900be6d0c6ef924
+       全文見下方「name-suggestion-index BSD-3-Clause 全文」，另見本目錄
+       `name-suggestion-index-BSD-3-Clause.txt`（隨安裝包散布）。
+   (b) Wikipedia 貢獻者（CC BY-SA 4.0；Wikidata 結構化資料為 CC0）
+   (c) 政府資料開放授權條款第 1 版（Open Government Data License）
+       https://data.gov.tw/license
+   署名：name-suggestion-index contributors、Wikipedia contributors、
+     政府資料開放資料集提供機關（清單見下）。
+   處理：全收（8,554 列）。
+
+5. `data/packs/acg-add.tsv`（ACG 主題包）
+   授權：CC BY-SA 4.0
+   署名：Wikipedia 貢獻者
+   處理：全收（45,016 列），分開標記（origin=bopomola-acg-oov）。
+   CC BY-SA 4.0 連結：https://creativecommons.org/licenses/by-sa/4.0/
+
+6. `data/packs/it-add.tsv`（資訊＋AI 主題包）
+   授權：CC BY-SA 4.0；國家教育研究院「電子計算機學術名詞」等資料依
+     政府資料開放授權條款第 1 版（OGL v1）
+   署名：Wikipedia 貢獻者；國家教育研究院（https://data.gov.tw/license）
+   處理：全收（1,021 列），分開標記（origin=bopomola-it）。
+   CC BY-SA 4.0 連結：https://creativecommons.org/licenses/by-sa/4.0/
+   OGL v1 連結：https://data.gov.tw/license
+
+7. `data/packs/beauty-add.tsv`（美妝主題包）
+   授權：CC0（名稱清單與用量判定，沒有第三方著作權內容）
+   處理：全收（539 列），分開標記（origin=bopomola-beauty）。
+
+不納入：
+- `萌典補詞` 列（CC BY-ND 3.0 TW，不可改作）
+- `eval/*`（BY-ND，只能評測）
+- `tw-conv.tsv`（授權未列）
+- `quotes-add.tsv`（台詞權利屬原作者）
+- `meme-add.tsv`（含 offensive 類別，另案）
+- `*-sources.tsv`／`*-manual.tsv`／`*-exclude.tsv` 等建置輸入
+- `data/lm/*`（模型檔不在 git，授權鏈不清）
+- `variant-order.tsv`、`demote.tsv`、`std-exempt.tsv`、`word-boost.tsv`、
+  `rerank-protect.tsv`、`mixed-words.tsv`（BopoMola 的執行期機制：異體排序／
+  降權／加分／重排保護／中英混合；jc-ime 沒有對應機制，留待另案）
+
+簡轉繁（OpenCC）：
+合并用 OpenCC 的 `TSCharacters.txt`（正體→簡體，反向後簡→繁，只收唯一且
+簡≠繁的映射）做簡轉繁，本次實際觸發 4 次。OpenCC 為 Apache-2.0，全文見本目錄
+`Apache-2.0.txt`（隨安裝包散布）。
+
+政府開放資料：提供機關與資料集清單（names-add.tsv）
+
+以下 47 份資料集依政府資料開放授權條款第 1 版（OGL v1，
+https://data.gov.tw/license）發布，提供機關共 30 個：
+
+- 教育部統計處：〈大專校院名錄〉（6091）、〈一般高級中等學校名錄〉（6089）
+- 國營臺灣鐵路股份有限公司：〈TRA official station registry／臺鐵車站基本資料〉（33425）
+- 內政部國土測繪中心：〈THSR stations／高鐵車站地標〉（73225）、
+  〈TRA + Alishan Forest Railway stations／鐵路車站地標〉（73226）、
+  〈Danhai LRT + Ankeng LRT + Kaohsiung Circular LRT／輕軌捷運車站地標〉（73230）、
+  〈TRTC/NTMC/TYMetro/TMRT/KRTC/Maokong stations and exits／捷運車站地標〉（73233）
+- 臺北大眾捷運股份有限公司：〈Taipei Metro BR/R/G/O/BL stations／臺北捷運車站基本資料〉（131734）
+- 臺北市政府捷運工程局：〈Taipei Metro network point GeoJSON／臺北捷運路網車站點位〉（121140）
+- 桃園市政府桃園捷運公司：〈Taoyuan Airport MRT stations／桃園機場捷運車站資料〉（128394）
+- 臺中捷運股份有限公司：〈Taichung Metro Green Line stations／臺中捷運綠線車站資料〉（144164）
+- 高雄市政府捷運工程局：〈Kaohsiung Metro Red/Orange Line stations／高雄捷運紅橘線車站資料〉（88233）、
+  〈Kaohsiung Circular LRT stations／高雄環狀輕軌車站資料〉（102184）
+- 衛生福利部中央健康保險署：〈NHI contracted medical centers／醫學中心〉（39280）、
+  〈NHI contracted regional hospitals／區域醫院〉（39281）、
+  〈NHI contracted district hospitals／地區醫院〉（39282）
+- 勞動部勞工保險局：〈衛生福利部評鑑合格之醫院名單〉（6271）
+- 國防部軍醫局：〈國軍醫院基本資料／Military hospitals directory〉（136354）
+- 金融監督管理委員會：〈All FSC financial institutions／金融機構基本資料（總機構）〉（6041）
+- 金融監督管理委員會證券期貨局：〈TWSE listed companies／上市公司基本資料〉（18419）、
+  〈TPEx OTC companies／上櫃公司基本資料〉（25036）、
+  〈TPEx emerging (興櫃) companies／興櫃公司基本資料〉（28568）、
+  〈FSC public reporting (公開發行) companies／公開發行公司基本資料〉（28567）、
+  〈64 securities firms with short names／證券商基本資料〉（20765）、
+  〈64 securities firm HQs／證券商總公司基本資料〉（11545）
+- 金融監督管理委員會銀行局：〈14 unique FHCs／金融控股公司及直接投資之子公司〉（28775）
+- 金融監督管理委員會保險局：〈52 insurers／保險公司基本資料〉（7186）
+- 文化部：〈全國博物館名錄〉（6242）、〈全國地方文化館名錄〉（6244）
+- 文化部影視及流行音樂產業局：〈2025年全國電影院位置資料〉（22213）
+- 原住民族委員會：〈臺灣原住民族地方文化館〉（164242）、〈原住民族相關博物館〉（164266）
+- 交通部觀光署：〈民營遊樂園基本資料〉（38257）、〈觀光資訊資料庫-景點〉（7777）
+- 經濟部產業發展署：〈全國觀光工廠名錄〉（6848）
+- 農業部林業及自然保育署：〈自然步道基本資料〉（71520）、〈所轄森林遊樂區基本資料〉（37675）
+- 內政部國家公園署：〈國家公園內遊憩資訊-步道簡介〉（9963）、〈國家公園景點-遊憩據點〉（9968）
+- 臺北市市場處：〈臺北市攤販集中場〉（121594）
+- 桃園市政府經濟發展局：〈桃園市內觀光夜市〉（25965）
+- 桃園市政府地政局：〈桃園市公辦市地重劃區〉（46397）
+- 臺中市政府經濟發展局：〈臺中市列管夜市〉（85028）
+- 臺南市政府：〈臺南市地名舊稱對照〉（140066）
+- 臺南市政府經濟發展局：〈臺南市已取得設置許可夜市名冊〉（53634）
+- 臺南市政府地政局：〈臺南市政府公辦市地重劃執行情形〉（53421）
+- 高雄市政府經濟發展局：〈高雄市攤集場名冊〉（47005）
+- 新北市政府地政局：〈新北市公辦市地重劃成果〉（125432）、〈新北市自辦市地重劃成果〉（123714）
+
+各檔雜湊與列數見 BopoMola `data/lexicon/names.json` 的 `opendata` 欄。
+
+此開放資料依「政府資料開放授權條款－第1版」進行公眾釋出，使用者於遵守該條款
+各項規定之前提下，得利用之。
+授權條款：https://data.gov.tw/license
+
+name-suggestion-index BSD-3-Clause 全文
+
+name-suggestion-index (NSI), https://github.com/osmlab/name-suggestion-index
+Licence of the whole repository including its data: BSD-3-Clause.
+Copied verbatim from LICENSE.md at commit ac22bfd445b729b567070c1b0900be6d0c6ef924 (the nsi_commit recorded in data/lexicon/names.json).
+
+## BSD 3-Clause
+
+Copyright 2026, name-suggestion-index contributors
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

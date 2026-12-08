@@ -19,7 +19,8 @@
 | `MIT.txt` | L-10 | `jeffpeng3/0c-ja-punct` 的 `LICENSE`（含訓練資料另行授權的說明） | `a034ae51fb309440f3f3ff7989b41bc12e5f9d0208fb66277d90e1e95272cdd8` |
 | `MIT-Funmula.txt` | L-11、L-12 | `Funmula/0c-sequence-d512` 的 `LICENSE` | `ab1525e5aba48f95223228d1fcd045820783e6b3846972fbec67970314177e4f` |
 | `ESDB-SCOWL-LICENSE.txt` | L-08 | ESDB／SCOWL 上游 `LICENSE.txt` | `090575a131b4260926c7a6b30a90aca0f5db5fbb5c46778e0c5855227bf6ebc3` |
-| `ZH-DATA-NOTICE.txt` | L-04～L-06、L-13～L-17 | 注音詞典資料包的逐來源 NOTICE | `f13836fd611f8c0e93d70cd38ef6091d636606a3e79caab7c35bfc7971fe6411` |
+| `ZH-DATA-NOTICE.txt` | L-04～L-06、L-13～L-17、L-28 | 注音詞典資料包的逐來源 NOTICE | `98087bb8cf20307d45b5225167f025feae20c552603a89d0b68865e964d4e808` |
+| `name-suggestion-index-BSD-3-Clause.txt` | L-28 | BopoMola 上游 `LICENSES/name-suggestion-index-BSD-3-Clause.txt`（NSI `LICENSE.md`，commit `ac22bfd445b729b567070c1b0900be6d0c6ef924`） | `686c0f5d11d2a292583e25816e584c594e268b7dd03f0d2786e8d3973c20228c` |
 | `ENGLISH-DATA-NOTICE.txt` | L-08 | 英文詞表資料包 NOTICE | `d2a70e41fbbb03c6946c15bf22465f50de796a482d35ce52aeb159ea6920190f` |
 
 `ZH-DATA-NOTICE.txt` 與 `ENGLISH-DATA-NOTICE.txt` 是資料包建置時產生的完整

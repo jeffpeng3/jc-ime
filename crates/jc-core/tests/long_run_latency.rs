@@ -2,13 +2,16 @@
 //!
 //! 資料包不在時整組跳過；`JC_TESTDATA` 可覆寫資料根目錄。
 //!
-//! 預算在 release 是每鍵 5ms；debug 建置的常數與最佳化都慢一個量級，
-//! 放寬到 50ms，實際驗收數字以 release 為準。
+//! 預算量**CPU time**（共用 helper `jc_testdata::cpu`）；wall-clock 一併記錄
+//! 與印出，但不當門檻，平行負載下才不會偽失敗。預算在 release 是每鍵 5ms；
+//! debug 建置的常數與最佳化都慢一個量級，放寬到 50ms，實際驗收數字以
+//! release 為準。
 
 use std::time::{Duration, Instant};
 
 use jc_core::session::Session;
 use jc_core::{Key, Mode};
+use jc_testdata::cpu;
 
 mod support;
 
@@ -32,17 +35,28 @@ fn press(session: &mut Session, keys: &str) -> String {
     preedit
 }
 
-/// 逐鍵量 `press`；回傳（最後一鍵, 後半段 p50）。
-fn measure_typing(n: usize) -> Option<(Duration, Duration)> {
+/// 單鍵量測：`cpu` 是斷言門檻，`wall` 只記錄供對照。
+#[derive(Clone, Copy, Default)]
+struct Sample {
+    cpu: Duration,
+    wall: Duration,
+}
+
+/// 逐鍵量 `press`；回傳（最後一鍵, 後半段 p50）。p50 以 CPU time 排序取中位。
+fn measure_typing(n: usize) -> Option<(Sample, Sample)> {
     let mut session = real_session(Mode::Mixed)?;
-    let mut last = Duration::ZERO;
+    let mut last = Sample::default();
     let mut tail = Vec::with_capacity(n / 2 + 1);
     for index in 0..n {
-        let started = Instant::now();
+        let wall = Instant::now();
+        let cpu_start = cpu::now();
         let snapshot = session.press(Key::char('z', false));
-        let elapsed = started.elapsed();
+        let sample = Sample {
+            cpu: cpu::elapsed(&cpu_start),
+            wall: wall.elapsed(),
+        };
         if index + 1 == n {
-            last = elapsed;
+            last = sample;
             assert_eq!(
                 snapshot.preedit.chars().count(),
                 n,
@@ -51,10 +65,10 @@ fn measure_typing(n: usize) -> Option<(Duration, Duration)> {
             );
         }
         if index >= n / 2 {
-            tail.push(elapsed);
+            tail.push(sample);
         }
     }
-    tail.sort_unstable();
+    tail.sort_unstable_by_key(|sample| sample.cpu);
     Some((last, tail[tail.len() / 2]))
 }
 
@@ -63,14 +77,22 @@ fn assert_typing_budget(n: usize) {
         jc_testdata::report_missing("缺少 build-zh-bigram，跳過長串延遲測試");
         return;
     };
+    eprintln!(
+        "{n} 鍵：最後一鍵 CPU {:?}（wall {:?}），後半段 p50 CPU {:?}（wall {:?}）",
+        last.cpu, last.wall, p50.cpu, p50.wall
+    );
     let budget = key_budget();
     assert!(
-        last < budget,
-        "{n} 個 z 的最後一鍵花了 {last:?}，超過 {budget:?}"
+        last.cpu < budget,
+        "{n} 個 z 的最後一鍵 CPU time {:?}（wall {:?}），超過 {budget:?}",
+        last.cpu,
+        last.wall
     );
     assert!(
-        p50 < budget,
-        "{n} 個 z 的後半段 p50 是 {p50:?}，超過 {budget:?}"
+        p50.cpu < budget,
+        "{n} 個 z 的後半段 p50 CPU time {:?}（wall {:?}），超過 {budget:?}",
+        p50.cpu,
+        p50.wall
     );
 }
 

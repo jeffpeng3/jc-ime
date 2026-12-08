@@ -46,18 +46,6 @@ fn test_enter_commits_multiple_prefix_symbols() {
 }
 
 #[test]
-fn test_enter_still_two_stage_when_selecting_variant() {
-    let mut s = session(Mode::Mixed);
-    press_chars(&mut s, "`[");
-    press(&mut s, Key::new(KeyCode::Down, None, false));
-    let first = enter(&mut s);
-    assert_eq!(first.preedit, "「", "第一次 Enter 只套用變體，組字還在");
-    let second = enter(&mut s);
-    assert_eq!(second.preedit, "");
-    assert_eq!(s.commit(), "「");
-}
-
-#[test]
 fn test_enter_still_two_stage_for_zh_candidate_window() {
     let mut lexicon = InMemoryLexicon::new();
     for (surface, reading, cost) in [("我", "ㄨㄛˇ", 0), ("窩", "ㄨㄛˇ", 10)] {

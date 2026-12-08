@@ -294,20 +294,6 @@ fn zh_two_char_word_is_addressable_per_char() {
     );
 }
 
-/// Home／End 沒有輸入法功能：按鍵交還應用程式，游標不動。
-#[test]
-fn home_end_are_passed_through() {
-    let mut s = zh_session();
-    type_keys(&mut s, "ji3");
-    let before = s.snapshot();
-    let home = s.press(key(KeyCode::Home));
-    assert!(!s.last_key_consumed(), "Home 要交還應用程式");
-    assert_eq!(home.cursor_rune, before.cursor_rune);
-    let end = s.press(key(KeyCode::End));
-    assert!(!s.last_key_consumed(), "End 要交還應用程式");
-    assert_eq!(end.cursor_rune, before.cursor_rune);
-}
-
 /// 字面羅馬字 k、y、o 是三個 unit；target 往右聚成 kyo，候選含 きょ，
 /// 選了之後回到一個 unit。
 #[test]

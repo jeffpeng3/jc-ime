@@ -14,8 +14,8 @@ team:
   brief: "{report_dir}/task-{name}.md"
   result: "{report_dir}/{name}-result.md"
   gate:
-    - flock /tmp/opencode/cargo-test.lock cargo nextest run --workspace
-    - flock /tmp/opencode/cargo-test.lock cargo test --workspace --doc
+    - cargo nextest run --workspace
+    - cargo test --workspace --doc
     - installer/validate-linux.sh
     - python3 scripts/gen-rust-notices.py --check
   lint:
@@ -64,17 +64,37 @@ Get-Content "$env:LOCALAPPDATA\jc-ime\tsf.log" -Tail 120 -Encoding UTF8
 & "C:\Program Files\jc-ime\jc-tsf-smoke.exe" --json | Out-File -Encoding UTF8 "$env:TEMP\doctor.json"
 ```
 
-## 長任務用 background
+## 長指令一律前景
 
-`cargo nextest run --workspace`、`cargo test --workspace --doc`、`gh run watch` 等長時間任務一律用 `background: true`，不要佔前景。通知會自動進來，不要 sleep / poll。
+`cargo nextest`、`cargo test`、`scripts/check.sh`、`gh run watch` 等長指令一律前景跑完再回報。不要丟背景後結束回合：背景結果不會回到對話，agent 會卡在 idle。
 
 管理 agent 時，`team.prompt` 只負責送出；完成訊號是 task 自己呼叫 `team.done`。brief 一定要寫「最後呼叫 `team.done({ path: <result> })`，只回 `done: <path>`」；沒收到完成通知就是還沒完成，不要用 sleep 輪詢。
 
-## 內圈測試只跑受影響範圍
+## 內圈測試與並行度
 
-task agent 自己驗證時用 `scripts/test-plan.sh --run`：它從 `git diff main` 推出受影響的 crate 與模組，底層用 nextest，最後補 `cargo test --doc`（nextest 不跑 doctest）。預設不加 `--run` 只印建議指令。
+task agent（含自己驗證）**只能**用：
+
+```sh
+scripts/test-plan.sh --run
+```
+
+它從 `git diff main` 推出受影響的 crate 與模組，底層用 nextest，最後補 `cargo test --doc`（nextest 不跑 doctest）。預設不加 `--run` 只印建議指令。
+
+**禁止**在 task 內直接跑 `cargo nextest run --workspace`、`cargo test --workspace`，或自行拼多個 `-p` 的全量測試。需要更大範圍時，在回報寫明原因，由 orchestrator 決定是否另開 checker——多 agent 同時全量測試曾把 load 推到 110（20 核）。
 
 這不是 gate。checker 與 Linux CI 一律 `cargo nextest run --workspace` 加 `cargo test --workspace --doc`，不准用 test-plan 取代或縮小 gate 範圍。Windows 的兩個測試 job 仍用 `cargo test --workspace`（尚未實機驗證 nextest 能跑同一批）。詳細規則看 `docs/port/testing.md`。
+
+checker 跑完整 gate 時遵守並行度，走 `scripts/test-run.sh`（動態槽位＋背壓，自動決定執行緒數）：
+
+```sh
+scripts/test-run.sh workspace
+scripts/test-run.sh core
+scripts/test-run.sh engine
+```
+
+槽位預設 4 個（`JC_TEST_SLOTS` 可改），等槽位上限 `JC_TEST_WAIT` 秒（預設 600），逾時不跑；執行緒公式 `max(1, cores / slots)`，engine 模式再除以 2（引擎子行程翻倍），`JC_TEST_THREADS` 可覆寫。細節與理由見 `docs/port/testing.md`。
+
+理由：`jc-engine` 的整合測試每個會 spawn 一個引擎子行程，`-j` 等於兩倍 runnable；20 核上跑 `-j 20` 再加多個 agent 會超賣到 load 100 以上，context switch 反而更慢。同時跑 gate 的 agent 不要超過 3 個。
 
 clippy／check 統一走 `scripts/check.sh`：
 
@@ -110,7 +130,7 @@ export JC_TESTDATA="$(git rev-parse --path-format=absolute --git-common-dir)/../
 - 驗的是「疊在最新 main 上」的狀態，不是分支自己的 base。在 repo 上一層的 `../wt/check-<name>` 開 scratch worktree，`git worktree add --detach` 到最新 `main`，再依序 cherry-pick 要驗的 commit；驗完 `git worktree remove --force`。
 - 分支落後 main 就回報落後，不要自己 rebase。
 - 建置產物一律留在 worktree 的 `target/`（mbx 會接管），不要設 `CARGO_TARGET_DIR` 到 `/tmp`。曾經有 31 個 checker 把 `CARGO_TARGET_DIR=/tmp/opencode/*-head-target` 留在 `/tmp`，每個 17–20 GB，累積 420 GB 把 root 塞滿（`/` 與 `/tmp` 同一顆 NVMe）。真的要另一個產物目錄，用 `/mnt/work/targets/<name>`，驗完自己 `rm -rf`。
-- 重測試前先拿鎖：`flock /tmp/opencode/cargo-test.lock cargo nextest run --workspace`。同時跑多個 nextest 會讓時間斷言偽失敗。
+- 重測試不用拿鎖：延遲預算測試自 2026-12-07 改量 CPU time（共用 helper `jc_testdata::cpu`），同時跑多個 nextest 不會再讓時間斷言偽失敗，gate 已移除 `flock /tmp/opencode/cargo-test.lock`。綁固定資源的測試一律用 per-process 唯一路徑（pid＋時間戳）；2026-12-07 稽核沒有需要序列化的測試。剩下的 wall-clock 斷言只有 `jc-engine` 的 `prewarm`（載入＋預熱 < 5s／首鍵中位 < 500ms，IO-bound，門檻寬）；若因平行負載偽失敗，重跑該測試即可，不要把鎖加回 gate。
 - 有動 Windows 專屬程式時，`x86_64-pc-windows-msvc` 與 `i686-pc-windows-msvc` 都要 `cargo check` 與 `cargo clippy -D warnings`。Windows target 的 clippy 一律跑整個 workspace：
 
   ```sh

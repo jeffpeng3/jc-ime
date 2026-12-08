@@ -1167,6 +1167,8 @@ mod tests {
         type_syllable(&mut s, "ㄨㄛˇ");
         type_syllable(&mut s, "ㄒㄧㄤˇ");
         type_syllable(&mut s, "ㄔ");
+        assert_eq!(s.preedit(), "我想吃");
+        assert_eq!(s.snapshot().cursor_utf16, 3);
         let segments = s.segments();
         assert_eq!(segments.len(), 3);
         assert_eq!(s.cursor(), 3);

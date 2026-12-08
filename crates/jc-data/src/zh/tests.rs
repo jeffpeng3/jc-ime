@@ -20,13 +20,32 @@ fn real_bigram_pack_matches_manifest() {
     // 缺資料時跳過；資料在但格式不對時這裡的 unwrap 會讓測試紅。
     jc_testdata::require_data!("build-zh-bigram");
     let bundle = shipped_pack().expect("shipped 注音資料包要能載入");
-    assert_eq!(bundle.lexicon.len(), 271_170);
+    // size 與 SHA-256 已由 open_split 對 manifest 驗證過；這裡比對「解析出的
+    // 計數」與「manifest counts」兩邊一致。數字不寫死：資料版本更新時
+    // manifest 隨包重新產生，測試自動跟著新值走。
+    let entries = bundle
+        .manifest
+        .count("entries")
+        .expect("manifest counts 要有 entries");
+    let words = bundle
+        .manifest
+        .count("words")
+        .expect("manifest counts 要有 words");
+    let bigrams = bundle
+        .manifest
+        .count("bigrams")
+        .expect("manifest counts 要有 bigrams");
+    assert!(
+        entries > 0 && words > 0 && bigrams > 0,
+        "manifest counts 必須是非零實值：entries={entries} words={words} bigrams={bigrams}"
+    );
+    assert_eq!(bundle.lexicon.len() as u64, entries);
+    assert_eq!(bundle.lm.words() as u64, words);
+    assert_eq!(bundle.lm.bigrams() as u64, bigrams);
+    // longest_word 不在 manifest counts 裡，是這份資料版本的快照斷言
+    // （來源：build-zh-bigram/manifest.json 的 options.MergedFrom
+    // bopomola@b310201）。資料版本更新時要同步這個值。
     assert_eq!(bundle.lexicon.longest_word(), 16);
-    assert_eq!(bundle.lm.words(), 238_021);
-    assert_eq!(bundle.lm.bigrams(), 7_028_326);
-    assert_eq!(bundle.manifest.count("entries"), Some(271_170));
-    assert_eq!(bundle.manifest.count("words"), Some(238_021));
-    assert_eq!(bundle.manifest.count("bigrams"), Some(7_028_326));
 }
 
 #[test]
@@ -97,8 +116,21 @@ fn real_lm_unigram_matches_known_words() {
 fn real_bigram_pack_exposes_bigrams() {
     jc_testdata::require_data!("build-zh-bigram");
     let bundle = shipped_pack().expect("shipped 注音資料包要能載入");
-    assert_eq!(bundle.lm.words(), 238_021);
-    assert_eq!(bundle.lm.bigrams(), 7_028_326);
+    // 計數對 manifest counts 驗證，不寫死；資料版本更新時自動跟著新值走。
+    assert_eq!(
+        bundle.lm.words() as u64,
+        bundle
+            .manifest
+            .count("words")
+            .expect("manifest counts 要有 words")
+    );
+    assert_eq!(
+        bundle.lm.bigrams() as u64,
+        bundle
+            .manifest
+            .count("bigrams")
+            .expect("manifest counts 要有 bigrams")
+    );
     assert!(bundle.lm.bi("我", "愛") > 0.0);
     assert_eq!(bundle.lm.bi("我", "這個詞不存在"), 0.0);
     assert!(bundle.lm.has_left("我"));

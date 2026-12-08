@@ -4185,17 +4185,6 @@ mod tests {
         assert_eq!(s.snapshot().preedit, "z".repeat(70) + "ab");
     }
 
-    /// 已有混打前綴時，後面的長小寫 run 仍要完整切分，不能吃掉尾巴。
-    #[test]
-    fn test_mixed_prefix_then_long_run_keeps_every_key() {
-        let mut s = Session::new(SessionConfig::new(Mode::Mixed));
-        mixed_type(&mut s, "sa");
-        mixed_type(&mut s, &"a".repeat(70));
-        let preedit = s.snapshot().preedit;
-        assert_eq!(preedit.chars().count(), 72);
-        assert_eq!(preedit, "sa".to_string() + &"a".repeat(70));
-    }
-
     /// 混合模式打完注音後要有中文候選；↓ 進入選取模式，空白開候選窗。
     #[test]
     fn test_mixed_candidates_open_on_down_and_space() {

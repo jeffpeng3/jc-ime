@@ -4304,7 +4304,6 @@ dependencies = [
  "jc-ja",
  "jc-testdata",
  "jc-zh",
- "libc",
  "log",
  "serde",
  "serde_json",
@@ -4312,7 +4311,6 @@ dependencies = [
  "thiserror 2.0.21",
  "unicode-script",
  "unicode_categories",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4460,6 +4458,10 @@ dependencies = [
 [[package]]
 name = "jc-testdata"
 version = "0.2.3"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "jc-transport"

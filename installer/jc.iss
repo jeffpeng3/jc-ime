@@ -151,6 +151,7 @@ Source: "{#PayloadDir}\legal\licenses\MIT.txt"; DestDir: "{app}\legal\licenses";
 Source: "{#PayloadDir}\legal\licenses\MIT-Funmula.txt"; DestDir: "{app}\legal\licenses"; Flags: ignoreversion
 Source: "{#PayloadDir}\legal\licenses\Mozc-LICENSE.txt"; DestDir: "{app}\legal\licenses"; Flags: ignoreversion
 Source: "{#PayloadDir}\legal\licenses\Mozc-README.txt"; DestDir: "{app}\legal\licenses"; Flags: ignoreversion
+Source: "{#PayloadDir}\legal\licenses\name-suggestion-index-BSD-3-Clause.txt"; DestDir: "{app}\legal\licenses"; Flags: ignoreversion
 Source: "{#PayloadDir}\legal\licenses\UNIDIC-AUTHORS.md"; DestDir: "{app}\legal\licenses"; Flags: ignoreversion
 Source: "{#PayloadDir}\legal\licenses\UNIDIC-BSD-2025.12-artifact.txt"; DestDir: "{app}\legal\licenses"; Flags: ignoreversion
 Source: "{#PayloadDir}\legal\licenses\UNIDIC-BSD-consortium.txt"; DestDir: "{app}\legal\licenses"; Flags: ignoreversion
