@@ -71,6 +71,7 @@ pub(crate) mod probe {
     thread_local! {
         static REBUILDS: Cell<usize> = const { Cell::new(0) };
         static PLANS: Cell<usize> = const { Cell::new(0) };
+        static ZH_DECODES: Cell<usize> = const { Cell::new(0) };
     }
 
     pub(crate) fn note_rebuild() {
@@ -81,9 +82,18 @@ pub(crate) mod probe {
         PLANS.with(|count| count.set(count.get() + 1));
     }
 
+    /// 注音視窗整段重新解碼（`rebuild_zh` 的 Lattice／nbest）。
+    ///
+    /// 游標移動只重新修剪已解碼的清單，不呼叫這裡；單音節候選的逐音節解碼
+    /// 有快取，也不重複呼叫。用它證明方向鍵沒有每鍵重新解碼。
+    pub(crate) fn note_zh_decode() {
+        ZH_DECODES.with(|count| count.set(count.get() + 1));
+    }
+
     pub(crate) fn reset() {
         REBUILDS.with(|count| count.set(0));
         PLANS.with(|count| count.set(0));
+        ZH_DECODES.with(|count| count.set(0));
     }
 
     pub(crate) fn rebuild_count() -> usize {
@@ -92,6 +102,10 @@ pub(crate) mod probe {
 
     pub(crate) fn plan_input_count() -> usize {
         PLANS.with(Cell::get)
+    }
+
+    pub(crate) fn zh_decode_count() -> usize {
+        ZH_DECODES.with(Cell::get)
     }
 }
 

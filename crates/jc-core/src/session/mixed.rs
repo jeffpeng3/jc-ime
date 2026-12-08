@@ -2170,7 +2170,7 @@ impl Session {
     }
 
     /// 一個注音讀音的詞典候選；不改動工作階段。
-    fn zh_syllable_candidates(&self, reading: &str) -> Vec<Candidate> {
+    pub(super) fn zh_syllable_candidates(&self, reading: &str) -> Vec<Candidate> {
         let units = [reading];
         let Ok(lattice) = Lattice::build(&units, &self.lexicon, &self.ctx) else {
             return Vec::new();
