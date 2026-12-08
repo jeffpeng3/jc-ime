@@ -64,7 +64,7 @@
 | 首尾截斷 | 比統計結果短且是其前綴或後綴 | `truncated` |
 
 每次拒絕寫 `log::debug!` 並記進 `NeuralStatsSnapshot`。CLI 評測結束印出
-`neural：calls … accepted … skipped … timeout … rejected […]`。
+`neural：calls … accepted … unchanged … skipped … timeout … cancelled … unavailable … rejected […]`。
 
 ## 逐字変換
 
@@ -92,6 +92,25 @@ GB10、release build、8 threads、small Q5_K_M 的參考數字：
 逐字変換 `modern-500`：`--live` off 48.8%，`--live` auto 54.4%，quality 54.8%。
 每題累積 p95 約 313 ms；每鍵 p50 1.2 ms、p95 31 ms。逐字路徑呼叫次數是一般路徑
 的約 27 倍；互動路徑少數呼叫會吃滿 60 ms，批次則是 180 ms。
+
+## 合作式取消
+
+推論跑在 `NeuralRuntime` 的單一 worker 上；`Session::press` 入口每次遞增 epoch，
+送出請求時把當下的 epoch 寫進 `latest_epoch`。worker 在每次 forward 前（含
+prefill 之前）比對 `latest_epoch` 與 job 的 epoch，不同就清 KV cache、回
+`ModelError::Cancelled`，不再把整段生成跑完。
+
+| 項目 | 行為 |
+|---|---|
+| 取消粒度 | 每次 forward 前（含 prefill 之前） |
+| mid-prefill | 不檢查；overshoot ≤ 一次 prefill（p50 40.6 ms／max 48 ms） |
+| 實測 | 15 ms 推進 epoch → 1.2 ms 內停；prefill 中推進 → 14 ms（等 prefill 跑完） |
+| 統計 | `cancelled` 是省下的白工次數，與 `timeouts` 分開，不進 `calls()` |
+| 限制 | 跨 Session epoch 從 0 起算，新舊同值時不會取消（只多花 CPU，輸出仍正確） |
+
+取消後沿用統計結果，不替換也不報錯；`cancelled` 只由 worker 記一次，
+`maybe_convert` 不重複計數。同一筆請求先逾時、之後才被取消時，`timeouts` 記
+一次、`cancelled` 記一次，但 `calls()` 只算一次呼叫。
 
 ## 注意
 

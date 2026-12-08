@@ -591,6 +591,9 @@ pub struct NeuralStatsSnapshot {
     /// 逾時。
     pub timeouts: u64,
     /// 被較新請求取代、合作式取消的推論次數。
+    ///
+    /// 語意是「省下的白工次數」，不是「第 N 次呼叫」：同一筆請求若先逾時、
+    /// 之後才被取消，逾時記在 `timeouts`，這裡只記省下的那次推論。
     pub cancelled: u64,
     /// 輸出等於統計結果。
     pub unchanged: u64,
@@ -606,10 +609,12 @@ pub struct NeuralStatsSnapshot {
 
 impl NeuralStatsSnapshot {
     /// 模型實際被呼叫的次數（含逾時與失敗）。
+    ///
+    /// `cancelled` 不算在內：它是被較新請求省下的白工，屬於同一筆呼叫，
+    /// 記進去會讓逾時後又被取消的請求被算兩次。
     pub fn calls(&self) -> u64 {
         self.unavailable
             + self.timeouts
-            + self.cancelled
             + self.unchanged
             + self.accepted
             + self.rejected.values().sum::<u64>()
@@ -1035,6 +1040,73 @@ mod tests {
         assert_eq!(decision, NeuralDecision::Cancelled);
         assert_eq!(decision.accepted_surface(), None);
         assert_eq!(runtime.stats().cancelled, 1, "不要重複計數");
+        assert_eq!(runtime.stats().calls(), 0, "取消是省下的白工，不是一次呼叫");
+    }
+
+    /// 逾時之後下一鍵推進 epoch：在飛的推論被合作式取消，但這是同一個
+    /// 使用者請求，`calls()` 只能算一次（逾時那次），取消不另外算。
+    #[test]
+    fn test_timeout_then_cancel_counts_once() {
+        struct Spin {
+            processed: Arc<AtomicUsize>,
+        }
+        impl NeuralEngine for Spin {
+            fn convert(
+                &mut self,
+                _request: &NeuralRequest,
+                cancel: &AtomicU64,
+                epoch: u64,
+            ) -> Result<String, NeuralError> {
+                for _ in 0..50_000_000 {
+                    if cancel.load(Ordering::SeqCst) != epoch {
+                        return Err(NeuralError::Cancelled);
+                    }
+                    self.processed.fetch_add(1, Ordering::SeqCst);
+                    std::thread::yield_now();
+                }
+                Ok("京".to_string())
+            }
+        }
+        let processed = Arc::new(AtomicUsize::new(0));
+        let runtime = Arc::new(NeuralRuntime::spawn(Box::new(Spin {
+            processed: Arc::clone(&processed),
+        })));
+        let config = NeuralConfig {
+            timeout_ms: 10,
+            runtime: Some(Arc::clone(&runtime)),
+            ..NeuralConfig::default()
+        };
+        // 使用者送出請求、呼叫端等不到結果：記一次逾時。
+        assert_eq!(
+            maybe_convert(&config, &input("きょう", "", "今日")),
+            NeuralDecision::Timeout
+        );
+        assert_eq!(runtime.stats().timeouts, 1);
+
+        // 下一鍵推進 epoch（`Session::press` 入口遞增）；worker 在下一次
+        // forward 前看到新值，丟掉在飛的舊推論。
+        runtime.latest_epoch.store(1, Ordering::SeqCst);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while runtime.stats().cancelled == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "舊推論沒有在時限內被取消"
+            );
+            std::thread::yield_now();
+        }
+
+        let stats = runtime.stats();
+        assert_eq!(stats.timeouts, 1);
+        assert_eq!(stats.cancelled, 1);
+        assert_eq!(
+            stats.calls(),
+            1,
+            "逾時與取消是同一個請求，只能算一次呼叫：{}",
+            stats.summary()
+        );
+        let summary = stats.summary();
+        assert!(summary.contains("calls 1"), "summary：{summary}");
+        assert!(summary.contains("cancelled 1"), "summary：{summary}");
     }
 
     /// 預設是低呼叫版：gap 472.5 與平均候選數 5.98。
