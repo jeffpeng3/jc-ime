@@ -3,7 +3,7 @@
 //! 對照前身 `core/lattice/candidate.go`。Rust 契約沒有語言標籤與 JSON，
 //! 位置改成音節索引；`reading` 是音節以空格分隔的字串。
 
-use crate::candidate::{Candidate, CandidateSource};
+use crate::candidate::{Candidate, CandidateSource, LanguageId};
 
 /// 詞格上的一條邊：從 `start` 走到 `end` 的一個候選詞。
 ///
@@ -58,6 +58,9 @@ impl Edge {
     }
 
     /// 轉成對外候選；路徑輸出與候選窗共用同一種資料形狀。
+    ///
+    /// 邊的音節範圍就是候選要覆蓋的 unit 範圍：`span = end - start`、
+    /// `start` 照邊的起點。詞格只服務注音，所以語言是 [`LanguageId::Zh`]。
     pub fn to_candidate(&self) -> Candidate {
         Candidate::new(
             self.surface.clone(),
@@ -65,6 +68,9 @@ impl Edge {
             self.cost,
             self.source,
         )
+        .with_span(self.len())
+        .with_start(self.start)
+        .with_language(LanguageId::Zh)
     }
 }
 

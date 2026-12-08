@@ -2219,7 +2219,12 @@ impl Session {
         let items = self.menu_items(menu);
         self.candidates = items
             .into_iter()
-            .map(|text| Candidate::new(text, "", 0, CandidateSource::Literal))
+            .map(|text| {
+                // 選單項目不是 unit 範圍：送出時走 `ApplyKind::Menu` 的字面
+                // 插入（`apply_commit_action`），不讀 `span`/`start`，語言也
+                // 不分。刻意留 `Candidate::new` 的預設 0／`Und`。
+                Candidate::new(text, "", 0, CandidateSource::Literal)
+            })
             .collect();
         self.candidate_window = true;
         if self.highlighted >= self.candidates.len() {
@@ -3203,7 +3208,74 @@ impl Session {
             self.clear_candidate_highlight();
         }
         self.sync_units();
+        self.stamp_candidate_ranges();
         self.remember_zh_window_units();
+    }
+
+    /// 依讀音對回組字尾端的 unit 範圍；對不上時回 `None`。
+    ///
+    /// 這是舊 `insert_unit_span` 的規則（讀音忽略空白逐字比對尾端 units 的
+    /// `reading`）。候選建立時用它填 `span`/`start`，兩者就與舊的「只送出
+    /// 候選自己的範圍」同一套算法。
+    fn reading_unit_match(&self, reading: &str) -> Option<(usize, usize)> {
+        let whole = self.units.len();
+        let want: String = reading.chars().filter(|ch| !ch.is_whitespace()).collect();
+        if want.is_empty() {
+            return None;
+        }
+        let mut acc = String::new();
+        for start in (0..whole).rev() {
+            let Some(piece) = self.units[start].reading.as_deref() else {
+                break;
+            };
+            let piece: String = piece.chars().filter(|ch| !ch.is_whitespace()).collect();
+            acc.insert_str(0, &piece);
+            if acc == want {
+                return Some((start, whole));
+            }
+            if !want.ends_with(acc.as_str()) {
+                break;
+            }
+        }
+        None
+    }
+
+    /// [`Self::reading_unit_match`]，對不上時當成整段 `0..units.len()`。
+    pub(super) fn reading_unit_range(&self, reading: &str) -> (usize, usize) {
+        self.reading_unit_match(reading)
+            .unwrap_or((0, self.units.len()))
+    }
+
+    /// 把候選的 `span`/`start` 對齊舊的「只送出候選自己的範圍」。
+    ///
+    /// 注音 lane 的舊規則有兩份實作：清單建立時記好的 `candidate_spans`，與
+    /// 依讀音從尾端反推的 `insert_unit_span`；其他 lane 只有讀音可反推。
+    /// 三者都只在 units 同步後才有意義（注音的 unit 可能是一個音節，也可能是
+    /// 還沒轉換的單一符號；日文則是かな而不是羅馬字），所以在重建結束、
+    /// `sync_units()` 之後用同一份規則蓋一次。對不上（整段）記成
+    /// `0..units.len()`。
+    fn stamp_candidate_ranges(&mut self) {
+        let whole = self.units.len();
+        let zh_lane = self.zh_lane;
+        for index in 0..self.candidates.len() {
+            let (start, end) = if zh_lane {
+                let range = match &self.candidate_spans {
+                    Some(spans) => spans.get(index).copied().flatten(),
+                    None => self.insert_unit_span(index),
+                };
+                range.unwrap_or((0, whole))
+            } else {
+                // 其他 lane 只有讀音可反推；對不上時與舊路徑一樣當整段。
+                let reading = self.candidates[index].reading.clone();
+                self.reading_unit_range(&reading)
+            };
+            let candidate = &mut self.candidates[index];
+            candidate.start = start;
+            candidate.span = end.saturating_sub(start);
+            if zh_lane {
+                candidate.language = crate::candidate::LanguageId::Zh;
+            }
+        }
     }
 
     /// 把這次重建完成的 unit 存進視窗快取，供下一個同音節按鍵沿用。
@@ -3710,6 +3782,7 @@ impl Session {
         });
         self.last_hypotheses = hypotheses.clone();
         let mixed_lane = self.zh_lane;
+        let run_units = readings.len();
         let hypotheses: Vec<Candidate> = hypotheses
             .into_iter()
             .map(|hypothesis| {
@@ -3719,6 +3792,11 @@ impl Session {
                     CandidateSource::Lexicon
                 };
                 Candidate::new(hypothesis.text, reading.clone(), hypothesis.cost, source)
+                    // 整段重解的候選覆蓋整個 run；注音 lane 的 unit 與音節
+                    // 一一對應，所以 unit 數就是讀音數。
+                    .with_span(run_units)
+                    .with_start(0)
+                    .with_language(crate::candidate::LanguageId::Zh)
             })
             .collect();
         let mut set = CandidateSet::from_hypotheses(
@@ -3764,6 +3842,11 @@ impl Session {
                 candidate.surface = format!("{fuzzy_prefix}{}{fuzzy_suffix}", candidate.surface);
             }
             candidate.reading = reading.clone();
+            // 模糊音候選接回整段 run 後，範圍就是整段：前面補了 prefix、
+            // 讀音換成整段讀音，`span`/`start` 也一起換。
+            candidate.span = run_units;
+            candidate.start = 0;
+            candidate.language = crate::candidate::LanguageId::Zh;
             candidate
         };
         let near: Vec<Candidate> = words.into_iter().map(decorate).collect();
@@ -3974,6 +4057,14 @@ impl Session {
             self.candidates = list;
             if !spans.is_empty() {
                 spans.truncate(self.candidates.len());
+                // 修剪後的範圍才是真正要送出的 unit 範圍：`None` 代表整段。
+                // 候選自己的 `span`/`start` 一起補成這份範圍，兩者永遠一致。
+                for (candidate, span) in self.candidates.iter_mut().zip(&spans) {
+                    let (start, span) = span.unwrap_or((0, count));
+                    candidate.start = start;
+                    candidate.span = span.saturating_sub(start);
+                    candidate.language = crate::candidate::LanguageId::Zh;
+                }
                 self.candidate_spans = Some(spans);
             }
             // 原始輸入候選：游標所在音節的按鍵，位置照分數。
@@ -4005,7 +4096,11 @@ impl Session {
             return;
         }
         let reading = self.zh_readings(&self.syllables[at..at + 1]).join(" ");
-        let candidate = Candidate::new(raw, reading, 0, CandidateSource::Literal);
+        let candidate = Candidate::new(raw, reading, 0, CandidateSource::Literal)
+            // 原始輸入只送出游標所在的那一個音節。
+            .with_span(1)
+            .with_start(at)
+            .with_language(crate::candidate::LanguageId::Zh);
         let position = self
             .candidates
             .iter()
@@ -4070,7 +4165,9 @@ impl Session {
             inserts.extend(
                 candidates
                     .into_iter()
-                    .map(|candidate| (candidate, (index, index + 1))),
+                    // `zh_syllable_candidates` 只知道自己解一個音節；起點由這裡
+                    // 依音節索引補上，span 保持 1。
+                    .map(|candidate| (candidate.with_start(index), (index, index + 1))),
             );
         }
         inserts.sort_by_key(|(candidate, _)| candidate.cost);
@@ -4462,6 +4559,7 @@ impl Session {
             best.conversion().segments
         };
         let pos_table = decoder.pos_table();
+        let run_units = units.len();
         let mut hypotheses: Vec<Candidate> = results
             .iter()
             .map(|result| {
@@ -4471,7 +4569,11 @@ impl Session {
                     reading.clone(),
                     conversion.cost,
                     CandidateSource::Lexicon,
-                );
+                )
+                // 整段日文轉換的候選覆蓋整個 run。
+                .with_span(run_units)
+                .with_start(0)
+                .with_language(crate::candidate::LanguageId::Ja);
                 if let (Some(id), Some(table)) = (result.pos_id(), pos_table.clone()) {
                     candidate = candidate.with_pos(id, table);
                 }
@@ -4504,7 +4606,7 @@ impl Session {
     /// 讀音單位（`今日` → `kyou`、`私詩` 的 `詩` → `shi`），不是整串 run。
     /// 該單位的按鍵拿不到（Rebuilt 等）時不插這一項，不退回整段。
     fn insert_ja_raw_candidate(&mut self) {
-        let Some((raw, reading)) = self.ja_cursor_raw_candidate() else {
+        let Some((index, raw, reading)) = self.ja_cursor_raw_unit() else {
             return;
         };
         if raw.is_empty() || raw == self.base {
@@ -4515,8 +4617,14 @@ impl Session {
             .get(1)
             .map(|candidate| candidate.surface.as_str());
         if second != Some(raw.as_str()) {
-            self.candidates
-                .insert(1, Candidate::new(raw, reading, 0, CandidateSource::Literal));
+            self.candidates.insert(
+                1,
+                Candidate::new(raw, reading, 0, CandidateSource::Literal)
+                    // 原始羅馬字只送出遊標所在的那一個讀音 unit。
+                    .with_span(1)
+                    .with_start(index)
+                    .with_language(crate::candidate::LanguageId::Ja),
+            );
         }
         if self.candidates.len() > self.max_candidates() {
             self.candidates.truncate(self.max_candidates());
@@ -4535,6 +4643,14 @@ impl Session {
     /// unit 沒有按鍵（Rebuilt）、不是日文或 reading 為空時回 `None`，
     /// 讓呼叫端直接略過原始輸入候選。
     pub(super) fn ja_cursor_raw_candidate(&self) -> Option<(String, String)> {
+        self.ja_cursor_raw_unit()
+            .map(|(_, raw, reading)| (raw, reading))
+    }
+
+    /// [`Self::ja_cursor_raw_candidate`] 加上該讀音單位在 run 內的 unit 索引。
+    ///
+    /// `span`/`start` 要填真正的範圍；索引與游標判定共用同一份 provenance 掃描。
+    fn ja_cursor_raw_unit(&self) -> Option<(usize, String, String)> {
         let computed = self.compute_units().0;
         let units = if computed.is_empty() {
             &self.units
@@ -4546,21 +4662,22 @@ impl Session {
         }
         let rune = self.cursor_runes();
         let mut at = 0usize;
-        let mut chosen: Option<&DisplayUnit> = None;
-        for unit in units.iter() {
+        let mut chosen: Option<usize> = None;
+        for (index, unit) in units.iter().enumerate() {
             let width = unit.surface.chars().count();
             if rune < at + width {
-                chosen = Some(unit);
+                chosen = Some(index);
                 break;
             }
             at += width;
         }
-        let unit = chosen.or_else(|| units.last())?;
+        let index = chosen.unwrap_or(units.len().saturating_sub(1));
+        let unit = units.get(index)?;
         if unit.lang != Lang::Ja || unit.meta == DisplayUnitMeta::Rebuilt || unit.keys.is_empty() {
             return None;
         }
         let reading = unit.reading.clone().unwrap_or_else(|| unit.surface.clone());
-        Some((unit.keys.clone(), reading))
+        Some((index, unit.keys.clone(), reading))
     }
 
     /// 弱負向訊號：選了非學習候選時，對前面被跳過的學習詞記一次跳過。
@@ -4716,6 +4833,7 @@ impl Session {
                     }
                 }
                 let pos_table = decoder.pos_table();
+                let run_units = units.len();
                 candidates = results
                     .iter()
                     .map(|result| {
@@ -4725,7 +4843,11 @@ impl Session {
                             reading.to_string(),
                             conversion.cost,
                             CandidateSource::Lexicon,
-                        );
+                        )
+                        // 逐字変換結果覆蓋整個 run。
+                        .with_span(run_units)
+                        .with_start(0)
+                        .with_language(crate::candidate::LanguageId::Ja);
                         if let (Some(id), Some(table)) = (result.pos_id(), pos_table.clone()) {
                             candidate = candidate.with_pos(id, table);
                         }
@@ -4749,7 +4871,11 @@ impl Session {
             {
                 candidates.insert(
                     0,
-                    Candidate::new(display, reading.to_string(), 0, CandidateSource::Lexicon),
+                    Candidate::new(display, reading.to_string(), 0, CandidateSource::Lexicon)
+                        // 顯示字就是整段結果。
+                        .with_span(units.len())
+                        .with_start(0)
+                        .with_language(crate::candidate::LanguageId::Ja),
                 );
             }
             self.candidates = candidates;
@@ -4925,6 +5051,95 @@ mod tests {
                 session.press(Key::char(ch, false));
             }
         }
+    }
+
+    /// 舊的「選字只 commit 候選自己的 span」算法：有 `candidate_spans` 就用它，
+    /// 否則依讀音反推（`insert_unit_span`）；`None` 代表整段送出。
+    ///
+    /// 座標與新欄位相同：注音 lane 的音節索引（`candidate_spans` 與
+    /// `commit_zh_unit_range` 都用這個座標），其他 lane 是 unit 索引。
+    /// 「整段」的長度因此也分 lane：注音用音節數，其餘用 unit 數。
+    fn old_commit_range(session: &Session, index: usize) -> (usize, usize) {
+        let range = match &session.candidate_spans {
+            Some(spans) => spans.get(index).copied().flatten(),
+            None => session.insert_unit_span(index),
+        };
+        // `None` 代表整段送出，長度是目前的 unit 數。
+        let whole = session.units.len();
+        range
+            .map(|(start, end)| (start, end - start))
+            .unwrap_or((0, whole))
+    }
+
+    fn assert_span_matches_old_commit(session: &Session, label: &str) {
+        assert!(
+            !session.candidates.is_empty(),
+            "{label}：語料沒有候選，無法比對"
+        );
+        for index in 0..session.candidates.len() {
+            let candidate = &session.candidates[index];
+            let expected = old_commit_range(session, index);
+            assert_eq!(
+                (candidate.start, candidate.span),
+                expected,
+                "{label} 第 {index} 項 {:?}（reading {:?}）的新 span 與舊 commit 範圍不同",
+                candidate.surface,
+                candidate.reading
+            );
+        }
+    }
+
+    /// 硬性要求：候選新填的 `span`/`start` 必須等於舊程式實際 commit 的 unit
+    /// 範圍。舊實作是 `insert_unit_span`（依讀音從尾端反推）或
+    /// `candidate_spans`（建立清單時就記好）；兩者都在 `apply_insert` 決定
+    /// 要移除幾個 unit。
+    #[test]
+    fn candidate_span_matches_old_commit_range() {
+        // 注音：`ji3su3` 整段、`su3` 單音節。
+        for input in ["ji3su3", "su3"] {
+            let mut s = session();
+            for ch in input.chars() {
+                s.press(Key::char(ch, false));
+            }
+            assert_span_matches_old_commit(&s, input);
+        }
+
+        // 注音 + 標點 + 空白（`;528 <space>`）：空白只開候選窗，不改組字。
+        let mut s = session();
+        for ch in ";528".chars() {
+            s.press(Key::char(ch, false));
+        }
+        s.press(Key::new(KeyCode::Space, None, false));
+        assert_span_matches_old_commit(&s, ";528 <space>");
+
+        // 模糊音：`ㄙˋ` 會多列 `ㄕˋ` 的詞（預設模糊音對包含ㄙ／ㄕ）。
+        let mut s = session();
+        type_syllable(&mut s, "ㄙˋ");
+        assert!(
+            s.candidates
+                .iter()
+                .any(|candidate| candidate.surface == "甲"),
+            "模糊音語料要真的產生近音候選，實際 {:?}",
+            s.candidates
+                .iter()
+                .map(|candidate| candidate.surface.as_str())
+                .collect::<Vec<_>>()
+        );
+        assert_span_matches_old_commit(&s, "模糊音 ㄙˋ");
+
+        // 日文：整段かな轉換。
+        let mut s = session();
+        for ch in "watashi".chars() {
+            s.press(Key::char(ch, false));
+        }
+        assert_span_matches_old_commit(&s, "watashi");
+
+        // 英數：整段待定詞的補完候選。
+        let mut s = session();
+        for ch in "hello".chars() {
+            s.press(Key::char(ch, false));
+        }
+        assert_span_matches_old_commit(&s, "hello");
     }
 
     /// 模糊音變體固定走 pool；輸出必須與序列版逐項相同。

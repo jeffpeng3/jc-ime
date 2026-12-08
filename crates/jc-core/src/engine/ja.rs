@@ -279,6 +279,7 @@ impl LanguageEngine for JaEngine {
             right: String::new(),
         };
         let pos_table = decoder.pos_table();
+        let span = end - start;
         if start == 0 && end == self.unit_readings.len() {
             decoder
                 .results(&chars, &ja_ctx, DEFAULT_MAX_CANDIDATES)
@@ -290,7 +291,10 @@ impl LanguageEngine for JaEngine {
                         reading.clone(),
                         conversion.cost,
                         CandidateSource::Lexicon,
-                    );
+                    )
+                    .with_span(span)
+                    .with_start(start)
+                    .with_language(crate::candidate::LanguageId::Ja);
                     if let (Some(id), Some(table)) = (result.pos_id(), pos_table.clone()) {
                         candidate = candidate.with_pos(id, table);
                     }
@@ -314,6 +318,9 @@ impl LanguageEngine for JaEngine {
                             | JaCandidateSource::HalfwidthKana => CandidateSource::Literal,
                         },
                     )
+                    .with_span(span)
+                    .with_start(start)
+                    .with_language(crate::candidate::LanguageId::Ja)
                 })
                 .collect()
         }

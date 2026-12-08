@@ -331,12 +331,14 @@ pub(super) fn decode_variant_with(
         .surface_reading(&text)
         .map(str::to_string)
         .unwrap_or_else(|| format!("{original}?"));
-    Some(Candidate::new(
-        text,
-        reading,
-        cost,
-        CandidateSource::Lexicon,
-    ))
+    Some(
+        Candidate::new(text, reading, cost, CandidateSource::Lexicon)
+            // 變體涵蓋整個視窗的讀音；`start` 相對這個視窗，呼叫端接回
+            // 整段 run 時會再蓋成整段範圍。
+            .with_span(variant.len())
+            .with_start(0)
+            .with_language(crate::candidate::LanguageId::Zh),
+    )
 }
 
 fn worker_count() -> usize {

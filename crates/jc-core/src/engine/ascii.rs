@@ -231,6 +231,13 @@ impl LanguageEngine for AsciiEngine {
                 out.push(candidate);
             }
         }
+        // 每個候選都覆蓋整個 `range`；英數的學習 namespace 是 `En`。
+        let span = end - start;
+        for candidate in &mut out {
+            candidate.span = span;
+            candidate.start = start;
+            candidate.language = crate::candidate::LanguageId::En;
+        }
         out
     }
 

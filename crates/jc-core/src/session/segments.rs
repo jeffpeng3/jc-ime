@@ -739,12 +739,18 @@ impl Session {
                         {
                             continue;
                         }
-                        out.push(Candidate::new(
-                            entry.surface.clone(),
-                            key.clone(),
-                            entry.cost,
-                            CandidateSource::Lexicon,
-                        ));
+                        // 近音候選取代整段尾端讀音：`length` 個音節、從 `start` 起。
+                        out.push(
+                            Candidate::new(
+                                entry.surface.clone(),
+                                key.clone(),
+                                entry.cost,
+                                CandidateSource::Lexicon,
+                            )
+                            .with_span(length)
+                            .with_start(start)
+                            .with_language(crate::candidate::LanguageId::Zh),
+                        );
                     }
                 }
             }
