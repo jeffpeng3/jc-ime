@@ -557,6 +557,8 @@ fn backspace_at_end_then_delete_stays(session: &mut Session, case: &Case) {
 
 #[test]
 fn missing_data_directory_reports_path() {
+    // 短命的啟動失敗也是一顆 jc-engine 行程，一樣要拿令牌。
+    let _token = jc_testdata::token::acquire_engine_token();
     let output = Command::new(env!("CARGO_BIN_EXE_jc-engine"))
         .args(["--data", "/no/such/jc-engine-data"])
         .stdin(Stdio::null())
@@ -574,6 +576,7 @@ fn missing_data_directory_reports_path() {
 
 #[test]
 fn missing_data_flag_and_environment_fails() {
+    let _token = jc_testdata::token::acquire_engine_token();
     let output = Command::new(env!("CARGO_BIN_EXE_jc-engine"))
         .env_remove("JC_DATA")
         .stdin(Stdio::null())

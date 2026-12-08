@@ -39,11 +39,12 @@ flaky，用 nextest 的 test group 把 `jc-tsf` 限成同時一支，而不是�
 `cargo test`。實測若仍超過 15 分鐘，再用
 `cargo nextest run --workspace --partition count:N/idx:M` 切成 2～3 個 job。
 
-## 動態並行度：`scripts/test-run.sh`（槽位＋背壓）
+## 動態並行度：`scripts/test-run.sh`（槽位＋背壓＋引擎令牌）
 
 `AGENTS.md` 的 checker 並行度原本是寫死的 `NEXTEST_TEST_THREADS=8/3/6`，
-現在改走 `scripts/test-run.sh`：執行緒數由核心數與槽位數決定，槽位限制
-同時跑的重測試數量，跑之前對 `/proc/loadavg` 做一次背壓。
+現在改走 `scripts/test-run.sh`：`-j` 用 `max(1, 0.9 × cores)`，槽位限制同時跑
+的重測試數量，跑之前對 `/proc/loadavg` 做一次背壓；同時活著的
+`jc-engine` 子行程數另外由全域令牌池限制（見下節「引擎令牌池」）。
 
 ### 介面
 
@@ -75,34 +76,61 @@ scripts/test-run.sh -- -p jc-core -E 'test(/session::mixed/)'
 ### 執行緒公式
 
 ```
-threads = max(1, cores / slots)      # 無條件捨去
-engine 模式：threads = max(1, threads / 2)
+threads         = max(1, 0.9 × cores)      # 單一 run 的執行緒上限，20 核 → 18
+JC_TEST_TOKENS  = max(2, 1.5 × cores)      # 所有 run 共用的引擎總量，20 核 → 30
 ```
 
-- `jc-engine` 的整合測試每支 spawn 一個引擎子行程，`-j` 等於兩倍
-  runnable，所以 engine 模式再除以 2。
-- workspace 內含 jc-engine 的子行程測試，但那是全部測試的少數，用 base
-  公式；嫌重就用 `JC_TEST_THREADS` 調低。
-- `JC_TEST_THREADS` 直接覆寫公式結果。
+- `jc-engine` 的整合測試每支 spawn 一個引擎子行程，但同時引擎數由令牌池
+  限制，不再靠把 `-j` 折半：一個被分到 2 threads 的 run 會變成長尾，改成
+  資源層令牌後，測試結束令牌立刻釋放、等待中的測試馬上接手。
+- `JC_TEST_THREADS` 直接覆寫執行緒數；`JC_TEST_TOKENS` 已設定時沿用，
+  不覆寫。
 - `CARGO_BUILD_JOBS` 一律 6：編譯並行與測試並行分開，避免多 agent 同時
   編譯時互相超車。
 - 診斷訊息一律走 stderr，cargo 的輸出原樣轉發，格式不變。
+
+### 引擎令牌池（`jc_testdata::token`）
+
+`jc-engine` 的整合測試在 spawn 前呼叫 `jc_testdata::token::acquire_engine_token()`，
+拿到的 `EngineToken` 跟著測試／handle 活到結束，drop 時釋放。
+
+- 鎖檔 `<tmp>/opencode/jc-test-tokens`（`JC_TEST_TOKEN_FILE` 可覆寫），長度
+  至少等於令牌數（只增不減，Rust 對 EOF 之後的 byte 一樣能加鎖）；每個令牌
+  是檔案裡的一個 byte。
+- 令牌數 `JC_TEST_TOKENS`，預設 `max(2, 1.5 × cores)`（20 核 → 30）；這是
+  所有 run 共用的總量。單一 run 的執行緒另有 `0.9 × cores` 上限（20 核 →
+  18），所以單 run 最多 18 顆引擎、兩個 run 並行才逼近 30 顆。
+- Linux 優先 `F_OFD_SETLK`（鎖屬於 open file description），核心／檔案系統
+  不支援時退回 `F_SETLK`；其他 unix 用 `F_SETLK`；Windows 用 `LockFileEx`；
+  其他平台不限制，只求編譯。鎖檔每個程序只開一次（`OnceLock`），同程序
+  兩個執行緒靠 `Mutex`＋已持有清單避免拿到同一個 byte。
+- crash 安全：byte lock 由作業系統在行程結束時釋放（含 `kill -9`），
+  不需要清理殘鎖，鎖檔本身可以重複使用。
+- 沒有接令牌的 `jc-engine` spawn 等於繞過上限；新增子行程測試一律走
+  `tests/support/engine.rs` 的 `spawn_engine`。
+- 行為測試在 `crates/jc-testdata/tests/tokens.rs`：同程序兩個執行緒不得
+  拿到同一個 byte；4 個子行程搶 2 個令牌時同時持有數不得超過 2。
+- `JC_TEST_TOKEN_TRACE=<path>` 會把 acquire／release（含負責的引擎 pid、
+  release 時引擎是否還活著）追加到檔案；量「同時引擎數」與查交接空窗用。
 
 ### 為什麼不用 load 動態縮 `-j`（會震盪）
 
 回授迴路：load 升高 → 縮 `−j` → 吞吐下降 → load 回落 → 放大 `-j` →
 load 又升高……在門檻附近反覆震盪。而且 `loadavg` 是過去 1 分鐘的平均，
 落後的訊號，照它決策永遠慢半拍。所以改成「固定預算＋起跑前一次背壓」：
-執行緒數在起跑時由 `cores / slots` 決定一次，load 太高就等；跑期間不
-動態調整，沒有震盪。
+執行緒數在起跑時由 `max(1, 0.9 × cores)` 決定一次，load 太高就等；跑期間不
+動態調整，沒有震盪。真正的資源上限放在令牌池：引擎數由 byte-range 鎖
+決定，比用執行緒數猜引擎數準確得多。
 
 ### 環境變數
 
 | 變數 | 預設 | 用途 |
 |---|---|---|
-| `JC_TEST_SLOTS` | 4 | 槽位數；也參與執行緒公式 |
+| `JC_TEST_SLOTS` | 4 | 槽位數（同時跑的重測試數） |
 | `JC_TEST_WAIT` | 600 | 等槽位上限秒數；逾時不跑，exit 1 |
-| `JC_TEST_THREADS` | 公式值 | 覆寫執行緒數 |
+| `JC_TEST_THREADS` | `max(1, 0.9 × cores)` | 覆寫執行緒數（單 run 上限） |
+| `JC_TEST_TOKENS` | `max(2, 1.5 × cores)` | 所有 run 共用的同時引擎數；已設定則沿用 |
+| `JC_TEST_TOKEN_FILE` | `<tmp>/opencode/jc-test-tokens` | 覆寫令牌鎖檔（測試隔離用） |
 
 ### 與 `test-plan.sh` 的分工
 

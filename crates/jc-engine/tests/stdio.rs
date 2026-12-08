@@ -7,29 +7,35 @@ use jc_proto::{
     read_message, write_message, ErrorCode, Key, KeyCode, Request, Response, DEFAULT_MAX_FRAME,
     PROTOCOL_VERSION,
 };
+use jc_testdata::token::EngineToken;
+
+mod support;
 
 struct EngineProcess {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
+    /// 引擎令牌：持有到這個 handle drop，限制同時活著的引擎數。
+    _token: EngineToken,
 }
 
 impl EngineProcess {
     fn spawn() -> Self {
         // 這些協定測試拿單一注音鍵當組字輸入；引擎只有混打模式。
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jc-engine"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_jc-engine"));
+        command
             .arg("--allow-empty-data")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("jc-engine 應該可以啟動");
+            .stderr(Stdio::null());
+        let (mut child, token) = support::engine::spawn_engine(&mut command);
         let stdin = child.stdin.take().expect("應該有 stdin");
         let stdout = child.stdout.take().expect("應該有 stdout");
         Self {
             child,
             stdin,
             stdout: BufReader::new(stdout),
+            _token: token,
         }
     }
 

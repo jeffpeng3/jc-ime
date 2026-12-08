@@ -12,27 +12,37 @@ use interprocess::local_socket::{ConnectOptions, Stream};
 use jc_proto::{
     read_message, write_message, Key, Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION,
 };
+use jc_testdata::token::EngineToken;
+
+mod support;
 
 struct SocketEngine {
     child: Child,
     path: PathBuf,
     name: String,
+    /// 引擎令牌：持有到這個 handle drop，限制同時活著的引擎數。
+    _token: EngineToken,
 }
 
 impl SocketEngine {
     fn spawn(path: PathBuf) -> Self {
         // 這筆用單一注音鍵驗證 session 隔離；引擎只有混打模式。
-        let child = Command::new(env!("CARGO_BIN_EXE_jc-engine"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_jc-engine"));
+        command
             .arg("--allow-empty-data")
             .arg("--socket")
             .arg(&path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("jc-engine 應該可以啟動");
+            .stderr(Stdio::null());
+        let (child, token) = support::engine::spawn_engine(&mut command);
         let name = jc_transport::socket_name(&path).expect("socket 名稱");
-        let engine = Self { child, path, name };
+        let engine = Self {
+            child,
+            path,
+            name,
+            _token: token,
+        };
         engine.wait_until_listening();
         engine
     }

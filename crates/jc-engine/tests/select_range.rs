@@ -10,19 +10,22 @@ use std::process::{Child, Command, Stdio};
 use jc_core::{Key, KeyCode};
 use jc_proto::message::{read_message, write_message};
 use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
+use jc_testdata::token::EngineToken;
+
+mod support;
 
 fn data() -> Option<std::path::PathBuf> {
     jc_testdata::root()
 }
 
-fn spawn(root: &std::path::Path) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_jc-engine"))
+fn spawn(root: &std::path::Path) -> (Child, EngineToken) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_jc-engine"));
+    command
         .args(["--data", &root.to_string_lossy()])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("啟動 jc-engine")
+        .stderr(Stdio::null());
+    support::engine::spawn_engine(&mut command)
 }
 
 fn hello(child: &mut Child) -> BufReader<std::process::ChildStdout> {
@@ -112,7 +115,7 @@ fn select_commits_only_the_candidate_range() {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let mut child = spawn(&root);
+    let (mut child, _token) = spawn(&root);
     let mut out = hello(&mut child);
     type_text(&mut child, &mut out, ";528");
     key(&mut child, &mut out, Key::new(KeyCode::Space, None, false));
@@ -156,7 +159,7 @@ fn select_single_syllable_commits_it() {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let mut child = spawn(&root);
+    let (mut child, _token) = spawn(&root);
     let mut out = hello(&mut child);
     type_text(&mut child, &mut out, "su3");
     let response = select(&mut child, &mut out, 0);

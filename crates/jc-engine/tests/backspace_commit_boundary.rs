@@ -14,29 +14,35 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use jc_core::{Key, KeyCode};
 use jc_proto::message::{read_message, write_message};
 use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
+use jc_testdata::token::EngineToken;
+
+mod support;
 
 struct Engine {
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
+    /// 引擎令牌：持有到這個 handle drop，限制同時活著的引擎數。
+    _token: EngineToken,
 }
 
 impl Engine {
     fn spawn(root: &std::path::Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jc-engine"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_jc-engine"));
+        command
             .arg("--data")
             .arg(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("啟動 jc-engine");
+            .stderr(Stdio::null());
+        let (mut child, token) = support::engine::spawn_engine(&mut command);
         let input = child.stdin.take().expect("stdin");
         let output = BufReader::new(child.stdout.take().expect("stdout"));
         let mut engine = Self {
             child,
             input,
             output,
+            _token: token,
         };
         let reply = engine.call(Request::Hello {
             protocol: PROTOCOL_VERSION,

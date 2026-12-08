@@ -84,7 +84,7 @@ scripts/test-plan.sh --run
 
 這不是 gate。checker 與 Linux CI 一律 `cargo nextest run --workspace` 加 `cargo test --workspace --doc`，不准用 test-plan 取代或縮小 gate 範圍。Windows 的兩個測試 job 仍用 `cargo test --workspace`（尚未實機驗證 nextest 能跑同一批）。詳細規則看 `docs/port/testing.md`。
 
-checker 跑完整 gate 時遵守並行度，走 `scripts/test-run.sh`（動態槽位＋背壓，自動決定執行緒數）：
+checker 跑完整 gate 時遵守並行度，走 `scripts/test-run.sh`（槽位＋背壓＋引擎令牌，自動決定執行緒數）：
 
 ```sh
 scripts/test-run.sh workspace
@@ -92,9 +92,9 @@ scripts/test-run.sh core
 scripts/test-run.sh engine
 ```
 
-槽位預設 4 個（`JC_TEST_SLOTS` 可改），等槽位上限 `JC_TEST_WAIT` 秒（預設 600），逾時不跑；執行緒公式 `max(1, cores / slots)`，engine 模式再除以 2（引擎子行程翻倍），`JC_TEST_THREADS` 可覆寫。細節與理由見 `docs/port/testing.md`。
+槽位預設 4 個（`JC_TEST_SLOTS` 可改），等槽位上限 `JC_TEST_WAIT` 秒（預設 600），逾時不跑；單一 run 的執行緒上限 `max(1, 0.9 × cores)`（`JC_TEST_THREADS` 可覆寫），引擎數另外由 token 上限限制（見下）。細節與理由見 `docs/port/testing.md`。
 
-理由：`jc-engine` 的整合測試每個會 spawn 一個引擎子行程，`-j` 等於兩倍 runnable；20 核上跑 `-j 20` 再加多個 agent 會超賣到 load 100 以上，context switch 反而更慢。同時跑 gate 的 agent 不要超過 3 個。
+理由：`jc-engine` 的整合測試每個會 spawn 一個引擎子行程；同時引擎數由 `jc_testdata::token` 的 byte-range 令牌池限制——鎖檔 `<tmp>/opencode/jc-test-tokens`，令牌數 `JC_TEST_TOKENS`（腳本預設 `max(2, 1.5 × cores)`，20 核 → 30；所有 run 共用，單 run 上限 0.9 × cores）。測試在 spawn 前取令牌、引擎結束立刻釋放，等待中的測試馬上接手；行程被 `kill -9` 時鎖由作業系統釋放，不會留殘鎖。所以 `-j` 不必再為引擎折半。20 核上跑滿載再加多個 agent 會超賣到 load 100 以上，同時跑 gate 的 agent 不要超過 3 個。
 
 clippy／check 統一走 `scripts/check.sh`：
 

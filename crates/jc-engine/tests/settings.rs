@@ -15,6 +15,8 @@ fn settings_dir(name: &str, body: &[u8]) -> PathBuf {
 }
 
 fn print_settings(args: &[&std::ffi::OsStr]) -> std::process::Output {
+    // `--print-settings` 也是 jc-engine 行程；拿令牌再跑，結束立刻釋放。
+    let _token = jc_testdata::token::acquire_engine_token();
     Command::new(env!("CARGO_BIN_EXE_jc-engine"))
         .arg("--print-settings")
         .arg("--allow-empty-data")

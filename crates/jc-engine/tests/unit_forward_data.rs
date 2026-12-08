@@ -39,6 +39,8 @@ fn engine_live_off(root: &Path) -> &'static EngineHandle {
             r#"{"schema":2,"primary_language":"ja","ja_conversion":"sentence"}"#,
         )
         .expect("寫入暫存設定");
+        // `--print-settings` 也是 jc-engine 行程；拿令牌再跑，結束立刻釋放。
+        let _token = jc_testdata::token::acquire_engine_token();
         let printed = Command::new(env!("CARGO_BIN_EXE_jc-engine"))
             .arg("--print-settings")
             .arg("--allow-empty-data")
