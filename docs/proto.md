@@ -9,7 +9,7 @@
 | 平台 | 傳輸 | 狀態 | 程式 |
 |---|---|---|---|
 | 全部 | stdio | 已實作 | `crates/jc-engine/src/main.rs` |
-| Linux／macOS | Unix domain socket（`--socket <path>`） | 已實作 | `crates/jc-engine/src/main.rs` |
+| Linux／macOS | AF_UNIX local socket（Linux abstract namespace；macOS／其他 Unix 是 `/tmp/` 路徑；`--socket <path>`） | 已實作 | `crates/jc-engine/src/main.rs` |
 | Windows | named pipe（`--socket` 或 `--supervise`） | 已實作 | `crates/jc-engine/src/pipe_listener.rs` |
 
 Windows 的 `--socket` 只取最後一段，掛到 `\\.\pipe\`；`--supervise` 沒給
@@ -330,7 +330,7 @@ commit 之後的完整 `State`（同樣有 `committed`、`handled` 與清空後�
    `caps_lock` 回 `unsupported`。
 7. 一條連線內的請求序列處理；多條連線已可並行，但組字狀態按 session 隔離，
    跨應用程式共用時仍要由 wrapper 決定焦點切換的行為。
-8. 沒有 Linux／macOS adapter crate：`jc-transport` 已支援 Unix domain socket；
+8. 沒有 Linux／macOS adapter crate：`jc-transport` 已支援 AF_UNIX local socket（Linux abstract namespace／macOS `/tmp/` 路徑）；
    adapter 尚未實作，未來用 `jc-fcitx5`／`jc-ibus`／`jc-macos`。
 
 ### 尚未提供

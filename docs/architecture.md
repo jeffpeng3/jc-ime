@@ -38,7 +38,7 @@ jc-platform ── wrapper 契約                    （引擎尚未依賴它）
 - `jc-tsf` → `jc-proto`、`jc-tsf-register`；`jc-tsf-smoke` → `jc-proto`、`jc-transport`。
 - `jc-settings-ui` → `jc-data`、`jc-settings`，不經過 client crate。
 
-Linux／macOS adapter 尚未實作；`jc-transport` 已支援 Unix domain socket，未來分別建立 `jc-fcitx5`、`jc-ibus`、`jc-macos`，不建 `jc-linux`／`jc-mac`。
+Linux／macOS adapter 尚未實作；`jc-transport` 已支援 AF_UNIX local socket（Linux abstract namespace／macOS `/tmp/` 路徑），未來分別建立 `jc-fcitx5`、`jc-ibus`、`jc-macos`，不建 `jc-linux`／`jc-mac`。
 
 workspace 目前 20 個成員：`jc-core`、`jc-testdata`、`jc-data`、`jc-infer`、
 `jc-ja`、`jc-zh`、`jc-proto`、`jc-platform`、`jc-eval`、`jc-engine`、
@@ -55,7 +55,7 @@ workspace 目前 20 個成員：`jc-core`、`jc-testdata`、`jc-data`、`jc-infe
 | `jc-infer` | 共用推論 primitive：錯誤型別、量化矩陣乘法、GGUF／safetensors 載入、張量 helper | 語言特定的 prompt、tokenizer 與輸出解碼 |
 | `jc-ja` | 日文 reranker、Jinen、SentencePiece tokenizer、模型 manifest | 解碼排序、個人化、session |
 | `jc-zh` | 中文注音選字模型的 forward、權重載入與量化匯出 | 解碼排序、個人化、session |
-| `jc-proto` | v4 訊框、請求／回應列舉、版本握手、錯誤碼、候選明細 | 組字狀態 |
+| `jc-proto` | v7 訊框、請求／回應列舉、版本握手、錯誤碼、候選明細 | 組字狀態 |
 | `jc-platform` | `InputHost`、`HostEvent`、`Clock`、`Scheduler` 的語意契約 | 任何視窗或 OS handle |
 | `jc-engine` | 每條連線的請求迴圈、握手、資料與模型載入、把按鍵交給 `Session`、個人學習檔載入與 flush | 轉換邏輯 |
 | `jc-eval` | 題庫 loader、top-1／top-5／邊界／延遲指標、`Report`、gate | 引擎與資料載入 |
@@ -63,7 +63,7 @@ workspace 目前 20 個成員：`jc-core`、`jc-testdata`、`jc-data`、`jc-infe
 | `jc-cli` | 評測、轉換、bench 的開發入口 | 產品執行期 |
 | `jc-englishpack` | 英文詞表建置與打包 | 執行期轉換 |
 | `jc-settings` | 設定與模型包的資料模型、驗證、原子寫檔 | UI |
-| `jc-transport` | local socket client（Windows named pipe、Unix domain socket）、握手、逾時與重連、pipe 名稱規則 | 平台外殼 |
+| `jc-transport` | local socket client（Windows named pipe、AF_UNIX：Linux abstract namespace／macOS `/tmp/` 路徑）、握手、逾時與重連、pipe 名稱規則 | 平台外殼 |
 | `jc-tsf` | Windows TSF 文字服務、按鍵 sink、組字與候選窗、D2D／DComp 自繪、`ITfDisplayAttributeProvider` | 轉換決策 |
 | `jc-tsf-register` | 共用的 COM／TSF 註冊常式 | COM 匯出（由 `jc-tsf` 提供） |
 | `jc-tsf-smoke` | 安裝診斷（doctor）與 `jc-ime-doctor/1` JSON | 修改系統註冊狀態 |
@@ -106,16 +106,16 @@ runtime；沒有模型時 handle 是 `None`，轉換完全走統計，不報錯�
 
 - 傳輸：4-byte 小端長度前綴 + JSON（serde）；預設訊框上限 1 MiB，硬上限
   8 MiB；同時連線預設上限 64。
-- 版本：`jc_proto::PROTOCOL_VERSION`（目前 `4`），握手不一致即回
+- 版本：`jc_proto::PROTOCOL_VERSION`（目前 `7`），握手不一致即回
   `VersionMismatch` 並收線。
-- 請求：`Hello`、`Key`、`Toggle`、`Snapshot`、`Commit`、`Shutdown`，另有
+- 請求：`Hello`、`Key`、`Snapshot`、`Commit`、`Shutdown`，另有
   `Ping`、`Health`、`Close`、`ResetPersonal`、`OutputSimplified` 等 0c 擴充 op；
   狀態回應是完整快照，wrapper 不需要自己保存組字狀態。
 - 狀態回應的 `State` 另有 `cursor_rune`、`suggestion`、`label`、
   `navigating`、`details`、`segments`、`highlighted`；空值時省略。
 - 錯誤：`VersionMismatch`、`BadFrame`、`FrameTooLarge`、`UnknownOp`、
   `Unsupported`、`Internal`。
-- 傳輸方式：stdio、Unix domain socket，Windows 上 `--socket` 或 `--supervise`
+- 傳輸方式：stdio、AF_UNIX local socket（Linux abstract namespace／macOS `/tmp/` 路徑），Windows 上 `--socket` 或 `--supervise`
   走 named pipe；每條連線一個 worker thread，可並行。
 - `Ready` 只有 `protocol`、`engine`、`session`，沒有 `max_frame` 或 `features`。
 - wrapper 作者規格見 [`docs/wrapper.md`](wrapper.md)，契約本體見
@@ -153,8 +153,8 @@ runtime；沒有模型時 handle 是 `None`，轉換完全走統計，不報錯�
 
 - `jc-platform` 的契約與測試已完成，但 `jc-engine` 還沒有依賴它。Windows TSF
   外殼已實作（`jc-tsf`、`jc-tsf-register`）。
-- `jc-transport` 已是可用的 local socket client（Windows named pipe／Unix domain
-  socket）；Linux／macOS adapter 尚未實作，未來用 `jc-fcitx5`／`jc-ibus`／`jc-macos`。
+- `jc-transport` 已是可用的 local socket client（Windows named pipe／AF_UNIX
+  local socket：Linux abstract namespace、macOS／其他 Unix `/tmp/` 路徑）；Linux／macOS adapter 尚未實作，未來用 `jc-fcitx5`／`jc-ibus`／`jc-macos`。
 - `jc-infer`、`jc-ja`、`jc-zh` 已從舊 `jc-model` 拆出；`jc-core` 仍直接依賴
   `jc-ja`／`jc-zh`。`jc-engine` 啟動時若資料根目錄有 `models/` 就安裝，缺檔只
   警告並維持統計排序。
