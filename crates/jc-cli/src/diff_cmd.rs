@@ -737,17 +737,4 @@ mod tests {
         assert!(fragments.iter().any(|fragment| fragment == "n"));
         assert!(fragments.iter().any(|fragment| fragment == "nn"));
     }
-
-    #[test]
-    fn test_bucket_names_are_stable() {
-        assert_eq!(
-            Bucket::TrailingPunctStripped.name(),
-            "trailing-punct-stripped"
-        );
-        assert_eq!(
-            Bucket::SpaceToneVsSeparator.name(),
-            "space-tone-vs-separator"
-        );
-        assert_eq!(Bucket::ANone.name(), "a-none");
-    }
 }

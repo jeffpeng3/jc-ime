@@ -705,57 +705,10 @@ pub fn has_fullwidth_alnum(text: &str) -> bool {
     text.chars().any(is_fullwidth_alnum)
 }
 
-/// 回報 `text` 是否含 ASCII 英數字。
-pub fn has_ascii_alnum(text: &str) -> bool {
-    text.chars().any(|r| r.is_ascii_alphanumeric())
-}
-
 /// 回報 `text` 是否含拉丁英數字（ASCII 或全角）。
 pub fn has_latin_alnum(text: &str) -> bool {
     text.chars()
         .any(|r| r.is_ascii_alphanumeric() || is_fullwidth_alnum(r))
-}
-
-/// 把全角英數字轉成半角，其他字元保持原樣。
-pub fn to_halfwidth_latin(text: &str) -> String {
-    text.chars()
-        .map(|r| match r {
-            '０'..='９' => char::from(b'0' + (r as u32 - '０' as u32) as u8),
-            'Ａ'..='Ｚ' => char::from(b'A' + (r as u32 - 'Ａ' as u32) as u8),
-            'ａ'..='ｚ' => char::from(b'a' + (r as u32 - 'ａ' as u32) as u8),
-            _ => r,
-        })
-        .collect()
-}
-
-/// 把 ASCII 英數字轉成全角，其他字元保持原樣。
-pub fn to_fullwidth_latin(text: &str) -> String {
-    text.chars()
-        .map(|r| match r {
-            '0'..='9' => char::from_u32('０' as u32 + (r as u32 - '0' as u32)).unwrap_or(r),
-            'A'..='Z' => char::from_u32('Ａ' as u32 + (r as u32 - 'A' as u32)).unwrap_or(r),
-            'a'..='z' => char::from_u32('ａ' as u32 + (r as u32 - 'a' as u32)).unwrap_or(r),
-            _ => r,
-        })
-        .collect()
-}
-
-/// 回傳 `text` 的另一種英數字寬度；沒有英數字時回傳 `None`。
-///
-/// 全角與半角混用時回傳全角（與日文輸入的預設一致），全部全角時回傳半角。
-pub fn width_variant(text: &str) -> Option<String> {
-    let has_full = has_fullwidth_alnum(text);
-    let has_ascii = has_ascii_alnum(text);
-    if !has_full && !has_ascii {
-        return None;
-    }
-    if has_full && has_ascii {
-        return Some(to_fullwidth_latin(text));
-    }
-    if has_full {
-        return Some(to_halfwidth_latin(text));
-    }
-    Some(to_fullwidth_latin(text))
 }
 
 // ---------------------------------------------------------------------------
@@ -3628,59 +3581,6 @@ mod tests {
         assert_eq!(Spacing::default(), Spacing::None);
         assert_eq!(Spacing::None.as_str(), "none");
         assert_eq!(Spacing::Always.as_str(), "always");
-    }
-
-    #[test]
-    fn test_width_conversion() {
-        let cases: &[(&str, &str, &str)] = &[
-            ("ＡＢＣ１２３", "ABC123", "ＡＢＣ１２３"),
-            ("API123", "API123", "ＡＰＩ１２３"),
-            ("ＡＢc１２", "ABc12", "ＡＢｃ１２"),
-            ("今日はＡＰＩ", "今日はAPI", "今日はＡＰＩ"),
-        ];
-        for &(input, half, full) in cases {
-            assert_eq!(
-                to_halfwidth_latin(input),
-                half,
-                "to_halfwidth_latin({input:?})"
-            );
-            assert_eq!(
-                to_fullwidth_latin(input),
-                full,
-                "to_fullwidth_latin({input:?})"
-            );
-        }
-    }
-
-    #[test]
-    fn test_width_variant() {
-        let cases: &[(&str, Option<&str>)] = &[
-            ("API", Some("ＡＰＩ")),
-            ("ＡＰＩ", Some("API")),
-            ("API１２", Some("ＡＰＩ１２")),
-            ("今日は", None),
-            ("", None),
-        ];
-        for &(input, want) in cases {
-            assert_eq!(
-                width_variant(input).as_deref(),
-                want,
-                "width_variant({input:?})"
-            );
-        }
-    }
-
-    #[test]
-    fn test_width_detectors() {
-        assert!(has_ascii_alnum("abc"));
-        assert!(!has_ascii_alnum("今日"));
-        assert!(has_fullwidth_alnum("ＡＢＣ"));
-        assert!(!has_fullwidth_alnum("ABC"));
-        for r in "ＡＺａｚ０９".chars() {
-            assert!(is_fullwidth_alnum(r), "is_fullwidth_alnum({r:?})");
-        }
-        assert!(!is_fullwidth_alnum('A'));
-        assert!(!is_fullwidth_alnum('日'));
     }
 
     #[test]

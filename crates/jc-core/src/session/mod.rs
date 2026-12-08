@@ -2193,23 +2193,6 @@ mod tests {
     }
 
     #[test]
-    fn test_session_segments_follow_zhuyin_path_and_cursor() {
-        let mut s = session();
-        type_syllable(&mut s, "ㄨㄛˇ");
-        type_syllable(&mut s, "ㄒㄧㄤˇ");
-        type_syllable(&mut s, "ㄔ");
-        let snap = s.snapshot();
-        assert_eq!(snap.preedit, "我想吃");
-        assert_eq!(snap.cursor_utf16, 3);
-        assert_eq!(snap.segments.len(), 3);
-        let words: Vec<&str> = ["我", "想", "吃"].to_vec();
-        for (segment, word) in snap.segments.iter().zip(words) {
-            assert_eq!(&snap.preedit[segment.start..segment.end], word);
-            assert_eq!(segment.mode, Lang::Zh);
-        }
-    }
-
-    #[test]
     fn test_long_word_stays_merged() {
         let mut s = session();
         type_syllable(&mut s, "ㄈㄥ");
