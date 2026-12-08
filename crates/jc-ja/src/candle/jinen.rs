@@ -24,6 +24,7 @@
 //! 大部分張量 Q4_K，`ffn_down` 與少數 `attn_v` 是 Q6_K，norm 等其餘是 F32）。
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use candle_core::quantized::gguf_file;
 use candle_core::{DType, Device, Tensor};
@@ -45,6 +46,11 @@ pub const DEFAULT_MAX_NEW_TOKENS: usize = 256;
 const INPUT_START: char = '\u{ee00}';
 const OUTPUT_START: char = '\u{ee01}';
 const CONTEXT_START: char = '\u{ee02}';
+
+/// 這個錯誤是不是合作式取消（呼叫端被較新的請求取代）。
+pub fn is_cancelled(err: &ModelError) -> bool {
+    matches!(err, ModelError::Cancelled)
+}
 
 /// 一次轉換的結果。
 #[derive(Debug, Clone)]
@@ -160,6 +166,27 @@ impl Jinen {
         context: &str,
         max_new_tokens: usize,
     ) -> Result<(Generation, Vec<Step>)> {
+        self.generate_traced_cancellable(reading, context, max_new_tokens, None)
+    }
+
+    /// 與 [`Self::generate_traced`] 相同，但支援合作式取消。
+    ///
+    /// 取消粒度是「每一次 forward 之前」，第一次 forward（prefill，把整段
+    /// prompt 編進 KV cache）之前也算一次。`cancel` 與 `epoch` 同時給時，
+    /// 每次都讀 `cancel.load()`；值一旦不等於 `epoch` 就代表呼叫端已經送出
+    /// 較新的請求，立刻清掉 KV cache 並回 [`ModelError::Cancelled`]。
+    ///
+    /// **prefill 途中不會檢查**：單一 forward 是不可分割的，若 epoch 在
+    /// prefill 進行中才改變，最壞要等這段 prefill 跑完、回到迴圈頂端才偵測
+    /// 得到；overshoot 上限就是一次 prefill（jinen-v2-small Q4_K_M、8 threads
+    /// 量到 p50 約 40ms、max 約 48ms）。之後每個 token 之間約 4–5ms。
+    pub fn generate_traced_cancellable(
+        &mut self,
+        reading: &str,
+        context: &str,
+        max_new_tokens: usize,
+        cancel: Option<(&AtomicU64, u64)>,
+    ) -> Result<(Generation, Vec<Step>)> {
         let prompt = build_prompt(reading, context);
         let mut ids = self.encode(&prompt)?;
         let prompt_tokens = ids.len();
@@ -179,6 +206,14 @@ impl Jinen {
         let mut truncated = true;
 
         while generated.len() < max_new_tokens {
+            // 合作式取消：每次 forward 之前（含 prefill 之前）比對 epoch。
+            // 值不同＝呼叫端已送出更新的請求，這筆結果沒人要了。
+            if let Some((epochs, epoch)) = cancel {
+                if epochs.load(Ordering::SeqCst) != epoch {
+                    self.model.clear_kv_cache();
+                    return Err(ModelError::Cancelled);
+                }
+            }
             let logits = self.model.forward(&input, offset).map_err(candle_err)?;
             offset += ids.len();
             let (next, top, runner_up) = top_two(&logits)?;

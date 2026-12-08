@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
@@ -199,12 +200,24 @@ pub enum NeuralError {
     /// 超過推論預算。
     #[error("推論逾時")]
     Timeout,
+    /// 推論被較新的請求取代而提前結束；與逾時不同，是合作式取消。
+    #[error("推論已取消")]
+    Cancelled,
 }
 
 /// 模型後端；正式實作在 `jc-engine`，測試用替身。
 pub trait NeuralEngine: Send {
     /// 把讀音轉成候選字串。
-    fn convert(&mut self, request: &NeuralRequest) -> Result<String, NeuralError>;
+    ///
+    /// `cancel` 是 `NeuralRuntime` 記錄最新 epoch 的原子變數；實作若支援
+    /// 取消，應在生成迴圈每一步比對 `cancel.load()` 與 `epoch`，不同就回
+    /// [`NeuralError::Cancelled`]。不支援取消的實作可以忽略這兩個參數。
+    fn convert(
+        &mut self,
+        request: &NeuralRequest,
+        cancel: &AtomicU64,
+        epoch: u64,
+    ) -> Result<String, NeuralError>;
 }
 
 /// 驗證拒絕原因；字串形式直接寫進統計與日誌。
@@ -278,6 +291,10 @@ pub struct NeuralInput<'a> {
     ///
     /// 必須在統計轉換完成時算好，不能在等候模型的路徑上才算。
     pub mean_candidates: f32,
+    /// 建立這筆請求時的 Session epoch（§5 的唯一版本號）。
+    ///
+    /// 送給模型 worker 後，較新的 epoch 會讓這筆在飛的推論提前取消。
+    pub epoch: u64,
 }
 
 /// 一次轉換的決定。
@@ -289,6 +306,8 @@ pub enum NeuralDecision {
     Unavailable,
     /// 超過推論預算。
     Timeout,
+    /// 被較新的請求取代而提前結束。
+    Cancelled,
     /// 模型輸出沒有通過驗證。
     Rejected(RejectReason),
     /// 模型輸出等於統計結果。
@@ -441,15 +460,21 @@ fn is_emoji_modifier(ch: char) -> bool {
 struct Job {
     request: NeuralRequest,
     reply: mpsc::Sender<Result<String, NeuralError>>,
+    /// 送出這筆請求時的 Session epoch；worker 拿它跟最新 epoch 比對。
+    epoch: u64,
 }
 
 /// 模型 worker 與統計。
 ///
 /// 所有請求都由同一個執行緒處理；佇列中只保留最新的一筆，避免使用者快速
-/// 輸入時把過期讀音一個一個算完。呼叫端等超過預算就回 [`NeuralError::Timeout`]。
+/// 輸入時把過期讀音一個一個算完。正在跑的推論另外靠 `latest_epoch` 合作式
+/// 取消：epoch 一被較新的請求推進，生成迴圈下一步就提前結束。呼叫端等超過
+/// 預算就回 [`NeuralError::Timeout`]。
 pub struct NeuralRuntime {
     tx: Mutex<mpsc::Sender<Job>>,
     stats: Arc<Mutex<NeuralStatsSnapshot>>,
+    /// 目前最新的請求 epoch；submit 時寫入，生成迴圈每步讀取比對。
+    latest_epoch: Arc<AtomicU64>,
 }
 
 impl fmt::Debug for NeuralRuntime {
@@ -465,7 +490,9 @@ impl NeuralRuntime {
     pub fn spawn(engine: Box<dyn NeuralEngine>) -> Self {
         let (tx, rx) = mpsc::channel::<Job>();
         let stats = Arc::new(Mutex::new(NeuralStatsSnapshot::default()));
+        let latest_epoch = Arc::new(AtomicU64::new(0));
         let worker_stats = Arc::clone(&stats);
+        let worker_epoch = Arc::clone(&latest_epoch);
         let spawned = std::thread::Builder::new()
             .name("jc-jinen".to_string())
             .spawn(move || {
@@ -475,10 +502,14 @@ impl NeuralRuntime {
                         job = newer;
                     }
                     let started = std::time::Instant::now();
-                    let result = engine.convert(&job.request);
+                    let result = engine.convert(&job.request, &worker_epoch, job.epoch);
+                    let cancelled = matches!(result, Err(NeuralError::Cancelled));
                     if let Ok(mut stats) = worker_stats.lock() {
                         stats.inferences += 1;
                         stats.busy_ms += started.elapsed().as_millis() as u64;
+                        if cancelled {
+                            stats.cancelled += 1;
+                        }
                     }
                     let _ = job.reply.send(result);
                 }
@@ -489,19 +520,26 @@ impl NeuralRuntime {
         Self {
             tx: Mutex::new(tx),
             stats,
+            latest_epoch,
         }
     }
 
     /// 送一次請求，最多等 `timeout`。
+    ///
+    /// `epoch` 是這筆請求的 Session 版本號；送出時先寫進 `latest_epoch`，
+    /// 已在跑的舊請求會在下一次 forward 前比對到不同值而提前取消。
     pub fn convert(
         &self,
         request: &NeuralRequest,
         timeout: Duration,
+        epoch: u64,
     ) -> Result<String, NeuralError> {
+        self.latest_epoch.store(epoch, Ordering::SeqCst);
         let (reply, rx) = mpsc::channel();
         let job = Job {
             request: request.clone(),
             reply,
+            epoch,
         };
         self.tx
             .lock()
@@ -533,6 +571,7 @@ impl NeuralRuntime {
             NeuralDecision::Skipped => stats.skipped += 1,
             NeuralDecision::Unavailable => stats.unavailable += 1,
             NeuralDecision::Timeout => stats.timeouts += 1,
+            NeuralDecision::Cancelled => stats.cancelled += 1,
             NeuralDecision::Unchanged => stats.unchanged += 1,
             NeuralDecision::Accepted { .. } => stats.accepted += 1,
             NeuralDecision::Rejected(reason) => {
@@ -551,6 +590,8 @@ pub struct NeuralStatsSnapshot {
     pub unavailable: u64,
     /// 逾時。
     pub timeouts: u64,
+    /// 被較新請求取代、合作式取消的推論次數。
+    pub cancelled: u64,
     /// 輸出等於統計結果。
     pub unchanged: u64,
     /// 採用模型輸出。
@@ -568,6 +609,7 @@ impl NeuralStatsSnapshot {
     pub fn calls(&self) -> u64 {
         self.unavailable
             + self.timeouts
+            + self.cancelled
             + self.unchanged
             + self.accepted
             + self.rejected.values().sum::<u64>()
@@ -582,12 +624,13 @@ impl NeuralStatsSnapshot {
             .collect();
         format!(
             "neural：calls {}，accepted {}，unchanged {}，skipped {}，timeout {}，\
-             unavailable {}，rejected [{}]，inferences {}，busy {} ms",
+             cancelled {}，unavailable {}，rejected [{}]，inferences {}，busy {} ms",
             self.calls(),
             self.accepted,
             self.unchanged,
             self.skipped,
             self.timeouts,
+            self.cancelled,
             self.unavailable,
             rejected.join("、"),
             self.inferences,
@@ -637,7 +680,7 @@ pub fn maybe_convert(config: &NeuralConfig, input: &NeuralInput<'_>) -> NeuralDe
         right: head_chars(input.right, config.max_context_chars.right),
     };
     let timeout = Duration::from_millis(config.timeout_ms.max(1));
-    let decision = match runtime.convert(&request, timeout) {
+    let decision = match runtime.convert(&request, timeout, input.epoch) {
         Ok(candidate) => match validate(&candidate, input) {
             Ok(Validation::Unchanged) => NeuralDecision::Unchanged,
             Ok(Validation::Accepted) => NeuralDecision::Accepted { surface: candidate },
@@ -661,12 +704,17 @@ pub fn maybe_convert(config: &NeuralConfig, input: &NeuralInput<'_>) -> NeuralDe
             });
             NeuralDecision::Timeout
         }
+        // 取消是 worker 端觀察到更新的 epoch 才發生；`stats.cancelled` 已在
+        // worker 累加，這裡不再重複記錄，也不替換統計結果。
+        Err(NeuralError::Cancelled) => NeuralDecision::Cancelled,
         Err(err) => {
             log::debug!("Jinen 推論失敗，沿用統計結果：{err}");
             NeuralDecision::Unavailable
         }
     };
-    runtime.record(&decision);
+    if !matches!(decision, NeuralDecision::Cancelled) {
+        runtime.record(&decision);
+    }
     decision
 }
 
@@ -736,6 +784,7 @@ impl crate::ja::live::NeuralGate for LiveGate {
                 statistical_cost: request.statistical_cost,
                 runner_up_cost: request.runner_up_cost,
                 mean_candidates: request.mean_candidates,
+                epoch: request.epoch,
             },
         );
         decision.accepted_surface().map(str::to_string)
@@ -755,7 +804,7 @@ pub fn live_gate(config: &NeuralConfig) -> Option<std::rc::Rc<dyn crate::ja::liv
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
     fn input<'a>(reading: &'a str, left: &'a str, statistical: &'a str) -> NeuralInput<'a> {
         NeuralInput {
@@ -766,6 +815,7 @@ mod tests {
             statistical_cost: 1_000,
             runner_up_cost: Some(1_200),
             mean_candidates: 8.0,
+            epoch: 0,
         }
     }
 
@@ -890,7 +940,12 @@ mod tests {
     }
 
     impl NeuralEngine for Stub {
-        fn convert(&mut self, _request: &NeuralRequest) -> Result<String, NeuralError> {
+        fn convert(
+            &mut self,
+            _request: &NeuralRequest,
+            _cancel: &AtomicU64,
+            _epoch: u64,
+        ) -> Result<String, NeuralError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             Ok(self.reply.clone())
         }
@@ -903,6 +958,83 @@ mod tests {
             calls: calls.clone(),
         }));
         (Arc::new(runtime), calls)
+    }
+
+    /// 合作式取消：epoch 一被較新的請求推進，正在跑的推論在下一步就結束。
+    #[test]
+    fn test_cancellation_stops_running_job() {
+        struct Loop {
+            processed: Arc<AtomicUsize>,
+            cap: usize,
+        }
+        impl NeuralEngine for Loop {
+            fn convert(
+                &mut self,
+                _request: &NeuralRequest,
+                cancel: &AtomicU64,
+                epoch: u64,
+            ) -> Result<String, NeuralError> {
+                for _ in 0..self.cap {
+                    if cancel.load(Ordering::SeqCst) != epoch {
+                        return Err(NeuralError::Cancelled);
+                    }
+                    self.processed.fetch_add(1, Ordering::SeqCst);
+                    std::thread::yield_now();
+                }
+                Ok("done".to_string())
+            }
+        }
+        let processed = Arc::new(AtomicUsize::new(0));
+        let runtime = Arc::new(NeuralRuntime::spawn(Box::new(Loop {
+            processed: Arc::clone(&processed),
+            cap: 50_000_000,
+        })));
+        let request = NeuralRequest {
+            reading: "きょう".to_string(),
+            left: String::new(),
+            right: String::new(),
+        };
+        let worker = Arc::clone(&runtime);
+        let handle =
+            std::thread::spawn(move || worker.convert(&request, Duration::from_secs(5), 0));
+        // 等到 epoch 0 那筆真的開始跑，再推進 epoch（避免取消發生在送出前）。
+        while processed.load(Ordering::SeqCst) < 100 {
+            std::thread::yield_now();
+        }
+        runtime.latest_epoch.store(1, Ordering::SeqCst);
+
+        let result = handle.join().unwrap();
+        assert_eq!(result, Err(NeuralError::Cancelled), "舊 job 要以取消結束");
+        assert_eq!(runtime.stats().cancelled, 1, "取消要計入 stats.cancelled");
+        assert!(
+            processed.load(Ordering::SeqCst) < 50_000_000,
+            "取消要在下一步就停，不能把整段跑完"
+        );
+    }
+
+    /// 模型回取消時沿用統計結果，不會替換；cancelled 只由 worker 計一次。
+    #[test]
+    fn test_cancelled_engine_falls_back_to_statistical() {
+        struct AlwaysCancel;
+        impl NeuralEngine for AlwaysCancel {
+            fn convert(
+                &mut self,
+                _request: &NeuralRequest,
+                _cancel: &AtomicU64,
+                _epoch: u64,
+            ) -> Result<String, NeuralError> {
+                Err(NeuralError::Cancelled)
+            }
+        }
+        let runtime = Arc::new(NeuralRuntime::spawn(Box::new(AlwaysCancel)));
+        let config = NeuralConfig {
+            runtime: Some(Arc::clone(&runtime)),
+            ..NeuralConfig::default()
+        };
+        let decision = maybe_convert(&config, &input("きょう", "", "今日"));
+        assert_eq!(decision, NeuralDecision::Cancelled);
+        assert_eq!(decision.accepted_surface(), None);
+        assert_eq!(runtime.stats().cancelled, 1, "不要重複計數");
     }
 
     /// 預設是低呼叫版：gap 472.5 與平均候選數 5.98。
@@ -1012,7 +1144,12 @@ mod tests {
     fn test_engine_error_falls_back() {
         struct Failing;
         impl NeuralEngine for Failing {
-            fn convert(&mut self, _request: &NeuralRequest) -> Result<String, NeuralError> {
+            fn convert(
+                &mut self,
+                _request: &NeuralRequest,
+                _cancel: &AtomicU64,
+                _epoch: u64,
+            ) -> Result<String, NeuralError> {
                 Err(NeuralError::Inference("壞了".to_string()))
             }
         }
@@ -1030,7 +1167,12 @@ mod tests {
     fn test_timeout_falls_back() {
         struct Slow;
         impl NeuralEngine for Slow {
-            fn convert(&mut self, _request: &NeuralRequest) -> Result<String, NeuralError> {
+            fn convert(
+                &mut self,
+                _request: &NeuralRequest,
+                _cancel: &AtomicU64,
+                _epoch: u64,
+            ) -> Result<String, NeuralError> {
                 std::thread::sleep(Duration::from_millis(120));
                 Ok("京".to_string())
             }
@@ -1050,7 +1192,12 @@ mod tests {
     fn test_interactive_timeout_caps_live_wait() {
         struct Slow;
         impl NeuralEngine for Slow {
-            fn convert(&mut self, _request: &NeuralRequest) -> Result<String, NeuralError> {
+            fn convert(
+                &mut self,
+                _request: &NeuralRequest,
+                _cancel: &AtomicU64,
+                _epoch: u64,
+            ) -> Result<String, NeuralError> {
                 std::thread::sleep(Duration::from_millis(200));
                 Ok("京".to_string())
             }
