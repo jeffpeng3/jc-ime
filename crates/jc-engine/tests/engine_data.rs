@@ -1,13 +1,21 @@
 //! 引擎行程的端到端資料測試：真的起 `jc-engine`、送按鍵、收轉換結果。
 //!
 //! 需要 `JC_TESTDATA`（預設 `/mnt/work/jc/jc-ime-data`）；資料不存在時跳過。
+//!
+//! 子行程由共用 harness 常駐：預設設定與 `primary_language: ja` 設定各啟動
+//! 一次，每個測試開自己的 session、結束 `Close`。缺資料的啟動失敗案例需要
+//! 獨立行程，維持一過的 `Command::output()`。
 
-use std::io::{BufReader, Write};
-use std::process::{Child, Command, Stdio};
+mod support;
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+use support::engine::{EngineConfig, EngineHandle, Session};
 
 use jc_core::{Key, KeyCode};
-use jc_proto::message::{read_message, write_message};
-use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
+use jc_proto::Response;
 
 fn committed_reply(text: &str) -> Response {
     Response::committed(
@@ -21,106 +29,46 @@ fn committed_reply(text: &str) -> Response {
     .with_output_simplified(false)
 }
 
-fn spawn(args: &[&std::ffi::OsStr]) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_jc-engine"))
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("啟動 jc-engine")
+static ENGINE: OnceLock<EngineHandle> = OnceLock::new();
+static ENGINE_JA: OnceLock<EngineHandle> = OnceLock::new();
+
+/// 預設資料設定的常駐引擎。
+fn engine(root: &Path) -> &'static EngineHandle {
+    ENGINE.get_or_init(|| EngineHandle::spawn(&EngineConfig::data(root)))
 }
 
-fn hello(child: &mut Child) -> BufReader<std::process::ChildStdout> {
-    let mut input = child.stdin.take().expect("stdin");
-    let mut output = BufReader::new(child.stdout.take().expect("stdout"));
-    write_message(
-        &mut input,
-        &Request::Hello {
-            protocol: PROTOCOL_VERSION,
-            client: "integration".into(),
-        },
-        DEFAULT_MAX_FRAME,
-    )
-    .unwrap();
-    input.flush().unwrap();
-    let reply: Response = read_message(&mut output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有握手回應");
-    assert!(
-        matches!(reply, Response::Ready { .. }),
-        "握手失敗：{reply:?}"
-    );
-    // 後續測試直接重用這個 stdin handle。
-    child.stdin = Some(input);
-    output
-}
-
-fn press(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>, text: &str) {
-    let input = child.stdin.as_mut().expect("stdin");
-    for ch in text.chars() {
-        write_message(
-            input,
-            &Request::Key {
-                key: Key::char(ch, false),
-            },
-            DEFAULT_MAX_FRAME,
+/// `primary_language: ja` 設定的常駐引擎（逐鍵預覽與疊字回歸用）。
+fn engine_ja(root: &Path) -> &'static EngineHandle {
+    ENGINE_JA.get_or_init(|| {
+        EngineHandle::spawn(
+            &EngineConfig::data(root)
+                .with_settings(r#"{"schema":2,"primary_language":"ja"}"#)
+                .with_tag("ja-primary"),
         )
-        .unwrap();
-    }
-    input.flush().unwrap();
-    // 每個按鍵都有一個回應；先讀掉，避免下一次讀到上一個按鍵的 State。
-    for _ in text.chars() {
-        read_message::<_, Response>(output, DEFAULT_MAX_FRAME)
-            .unwrap()
-            .expect("要有按鍵回應");
+    })
+}
+
+fn press(session: &mut Session, text: &str) {
+    for ch in text.chars() {
+        session.key(Key::char(ch, false));
     }
 }
 
-fn send_key(
-    child: &mut Child,
-    output: &mut BufReader<std::process::ChildStdout>,
-    key: Key,
-) -> Response {
-    let input = child.stdin.as_mut().expect("stdin");
-    write_message(input, &Request::Key { key }, DEFAULT_MAX_FRAME).unwrap();
-    input.flush().unwrap();
-    read_message::<_, Response>(output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有按鍵回應")
+fn send_key(session: &mut Session, key: Key) -> Response {
+    session.key(key)
 }
 
-fn state(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> Response {
-    let input = child.stdin.as_mut().expect("stdin");
-    write_message(input, &Request::Snapshot, DEFAULT_MAX_FRAME).unwrap();
-    input.flush().unwrap();
-    read_message(output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有快照回應")
+fn state(session: &mut Session) -> Response {
+    session.state()
 }
 
-fn commit(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> Response {
-    let input = child.stdin.as_mut().expect("stdin");
-    write_message(input, &Request::Commit, DEFAULT_MAX_FRAME).unwrap();
-    input.flush().unwrap();
-    read_message(output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有提交回應")
+fn commit(session: &mut Session) -> Response {
+    session.commit()
 }
 
 /// 外殼在 Caps Lock 開著時送出的按鍵：文字仍是基礎小寫，Caps 只是一個旗標。
 fn caps_key(ch: char) -> Key {
     Key::char(ch, false).with_caps()
-}
-
-fn shutdown(mut child: Child) {
-    if let Some(input) = child.stdin.as_mut() {
-        write_message(input, &Request::Shutdown, DEFAULT_MAX_FRAME).unwrap();
-        input.flush().unwrap();
-    }
-    drop(child.stdin.take());
-    let status = child.wait().expect("等待引擎結束");
-    assert!(status.success(), "引擎應正常結束：{status}");
 }
 
 #[test]
@@ -129,12 +77,10 @@ fn engine_converts_zhuyin_with_data() {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let root = root.into_os_string();
     // 這筆驗證注音轉出的候選清單；引擎只有混打模式，直接驗證目前行為。
-    let mut child = spawn(&[std::ffi::OsStr::new("--data"), &root]);
-    let mut output = hello(&mut child);
-    press(&mut child, &mut output, "ji3");
-    let snapshot = state(&mut child, &mut output);
+    let mut session = engine(&root).session();
+    press(&mut session, "ji3");
+    let snapshot = state(&mut session);
     let Response::State {
         preedit,
         candidates,
@@ -150,14 +96,8 @@ fn engine_converts_zhuyin_with_data() {
     );
     assert_eq!(candidates.first().map(String::as_str), Some("我"));
 
-    let input = child.stdin.as_mut().expect("stdin");
-    write_message(input, &Request::Commit, DEFAULT_MAX_FRAME).unwrap();
-    input.flush().unwrap();
-    let reply: Response = read_message(&mut output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有提交回應");
+    let reply = commit(&mut session);
     assert_eq!(reply, committed_reply("我"), "注音應轉成實際漢字");
-    shutdown(child);
 }
 
 /// Caps Lock 只改最後字面大小寫：注音鍵仍走注音，轉出的漢字不受影響。
@@ -169,42 +109,38 @@ fn caps_lock_zhuyin_runs_stay_zhuyin_with_real_engine() {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let root = root.into_os_string();
-    let mut child = spawn(&[std::ffi::OsStr::new("--data"), &root]);
-    let mut output = hello(&mut child);
+    let mut session = engine(&root).session();
 
     for ch in "su3cl3".chars() {
-        let reply = send_key(&mut child, &mut output, caps_key(ch));
+        let reply = send_key(&mut session, caps_key(ch));
         assert!(
             matches!(reply, Response::State { .. }),
             "Caps + {ch:?} 應回 State，得到 {reply:?}"
         );
     }
-    let snapshot = state(&mut child, &mut output);
+    let snapshot = state(&mut session);
     let Response::State { preedit, .. } = snapshot else {
         panic!("Caps + su3cl3 應收到 State，得到 {snapshot:?}");
     };
     assert_eq!(preedit, "你好", "Caps 不能讓注音鍵失效");
-    assert_eq!(commit(&mut child, &mut output), committed_reply("你好"));
+    assert_eq!(commit(&mut session), committed_reply("你好"));
 
     for ch in "w96j0".chars() {
-        let reply = send_key(&mut child, &mut output, caps_key(ch));
+        let reply = send_key(&mut session, caps_key(ch));
         assert!(
             matches!(reply, Response::State { .. }),
             "Caps + {ch:?} 應回 State，得到 {reply:?}"
         );
     }
     let reply = send_key(
-        &mut child,
-        &mut output,
+        &mut session,
         Key::new(KeyCode::Space, None, false).with_caps(),
     );
     let Response::State { preedit, .. } = reply else {
         panic!("Caps + w96j0 + 空白應回 State，得到 {reply:?}");
     };
     assert_eq!(preedit, "台灣", "Caps 不能改變注音轉換結果");
-    assert_eq!(commit(&mut child, &mut output), committed_reply("台灣"));
-    shutdown(child);
+    assert_eq!(commit(&mut session), committed_reply("台灣"));
 }
 
 /// Caps 開著時英文 run 是大寫；Caps + Shift 依系統反轉成小寫。
@@ -214,27 +150,24 @@ fn caps_lock_english_run_and_shift_case_with_real_engine() {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let root = root.into_os_string();
-    let mut child = spawn(&[std::ffi::OsStr::new("--data"), &root]);
-    let mut output = hello(&mut child);
+    let mut session = engine(&root).session();
 
     for ch in "hello".chars() {
-        send_key(&mut child, &mut output, caps_key(ch));
+        send_key(&mut session, caps_key(ch));
     }
-    let snapshot = state(&mut child, &mut output);
+    let snapshot = state(&mut session);
     let Response::State { preedit, .. } = snapshot else {
         panic!("Caps + hello 應收到 State，得到 {snapshot:?}");
     };
     assert_eq!(preedit, "HELLO", "Caps 開著時英文 run 要大寫");
-    assert_eq!(commit(&mut child, &mut output), committed_reply("HELLO"));
+    assert_eq!(commit(&mut session), committed_reply("HELLO"));
 
-    let reply = send_key(&mut child, &mut output, Key::char('A', true).with_caps());
+    let reply = send_key(&mut session, Key::char('A', true).with_caps());
     let Response::State { preedit, .. } = reply else {
         panic!("Caps + Shift + A 應回 State，得到 {reply:?}");
     };
     assert_eq!(preedit, "a", "Caps + Shift 要依系統反轉成小寫");
-    assert_eq!(commit(&mut child, &mut output), committed_reply("a"));
-    shutdown(child);
+    assert_eq!(commit(&mut session), committed_reply("a"));
 }
 
 #[test]
@@ -243,11 +176,9 @@ fn engine_converts_japanese_with_data() {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let root = root.into_os_string();
-    let mut child = spawn(&[std::ffi::OsStr::new("--data"), &root]);
-    let mut output = hello(&mut child);
-    press(&mut child, &mut output, "nihongo");
-    let snapshot = state(&mut child, &mut output);
+    let mut session = engine(&root).session();
+    press(&mut session, "nihongo");
+    let snapshot = state(&mut session);
     let Response::State {
         preedit,
         candidates,
@@ -261,7 +192,6 @@ fn engine_converts_japanese_with_data() {
         candidates.first().is_some_and(|text| !text.is_empty()),
         "日文首選不該是空的：{candidates:?}"
     );
-    shutdown(child);
 }
 
 /// 日文逐鍵預覽的端到端驗證：用真實引擎與 ja pack 送 `watashi` 七個鍵，
@@ -272,38 +202,10 @@ fn japanese_live_preview_advances_on_every_key() {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let settings_dir =
-        std::env::temp_dir().join(format!("jc-ja-live-preview-{}", std::process::id()));
-    std::fs::create_dir_all(&settings_dir).expect("建立暫存設定目錄");
-    let settings_path = settings_dir.join("settings.json");
-    // 故意不寫 `ja_conversion`：舊設定檔也要預設逐字変換（live）。
-    std::fs::write(&settings_path, r#"{"schema":2,"primary_language":"ja"}"#)
-        .expect("寫入暫存設定");
-
-    let root = root.into_os_string();
-    let settings = settings_path.clone().into_os_string();
-    let mut child = spawn(&[
-        std::ffi::OsStr::new("--data"),
-        &root,
-        std::ffi::OsStr::new("--settings"),
-        &settings,
-    ]);
-    let mut output = hello(&mut child);
+    let mut session = engine_ja(&root).session();
     let mut seen = Vec::new();
     for ch in "watashi".chars() {
-        let input = child.stdin.as_mut().expect("stdin");
-        write_message(
-            input,
-            &Request::Key {
-                key: Key::char(ch, false),
-            },
-            DEFAULT_MAX_FRAME,
-        )
-        .unwrap();
-        input.flush().unwrap();
-        let reply: Response = read_message(&mut output, DEFAULT_MAX_FRAME)
-            .unwrap()
-            .expect("要有按鍵回應");
+        let reply = session.key(Key::char(ch, false));
         let Response::State { preedit, .. } = reply else {
             panic!("按鍵 {ch:?} 應回 State，得到 {reply:?}");
         };
@@ -327,8 +229,6 @@ fn japanese_live_preview_advances_on_every_key() {
         Some("watashi"),
         "最後一鍵應已進入轉換，而不是原樣羅馬字：{seen:?}"
     );
-    shutdown(child);
-    std::fs::remove_dir_all(&settings_dir).ok();
 }
 
 /// 實機疊字回歸：`watashi` → F6 → `a` → Tab → Enter 不得把「わたし」接兩次。
@@ -338,33 +238,10 @@ fn japanese_tab_enter_does_not_duplicate_prefix() {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let settings_dir =
-        std::env::temp_dir().join(format!("jc-ja-dup-prefix-{}", std::process::id()));
-    std::fs::create_dir_all(&settings_dir).expect("建立暫存設定目錄");
-    let settings_path = settings_dir.join("settings.json");
-    std::fs::write(&settings_path, r#"{"schema":2,"primary_language":"ja"}"#)
-        .expect("寫入暫存設定");
-
-    let root = root.into_os_string();
-    let settings = settings_path.clone().into_os_string();
-    let mut child = spawn(&[
-        std::ffi::OsStr::new("--data"),
-        &root,
-        std::ffi::OsStr::new("--settings"),
-        &settings,
-    ]);
-    let mut output = hello(&mut child);
+    let mut session = engine_ja(&root).session();
     let mut preedits = Vec::new();
-    let mut send = |key: Key, output: &mut BufReader<std::process::ChildStdout>| {
-        let input = child.stdin.as_mut().expect("stdin");
-        write_message(input, &Request::Key { key }, DEFAULT_MAX_FRAME).unwrap();
-        input.flush().unwrap();
-        read_message::<_, Response>(output, DEFAULT_MAX_FRAME)
-            .unwrap()
-            .expect("要有按鍵回應")
-    };
     for ch in "watashi".chars() {
-        let reply = send(Key::char(ch, false), &mut output);
+        let reply = session.key(Key::char(ch, false));
         let Response::State { preedit, .. } = reply else {
             panic!("按鍵 {ch:?} 應回 State，得到 {reply:?}");
         };
@@ -375,7 +252,7 @@ fn japanese_tab_enter_does_not_duplicate_prefix() {
         ("a", Key::char('a', false)),
         ("Tab", Key::new(KeyCode::Tab, None, false)),
     ] {
-        let reply = send(key, &mut output);
+        let reply = session.key(key);
         let Response::State { preedit, .. } = reply else {
             panic!("{label} 應回 State，得到 {reply:?}");
         };
@@ -403,14 +280,12 @@ fn japanese_tab_enter_does_not_duplicate_prefix() {
             "preedit 疊字：{preedit:?}；序列={preedits:?}"
         );
     }
-    let reply = send(Key::new(KeyCode::Enter, None, false), &mut output);
+    let reply = session.key(Key::new(KeyCode::Enter, None, false));
     assert_eq!(
         reply,
         committed_reply("わたしあ"),
         "Enter 應送出一次わたしあ；preedits={preedits:?}"
     );
-    shutdown(child);
-    std::fs::remove_dir_all(&settings_dir).ok();
 }
 
 /// 真實資料的游標回歸：`ji3`、`ji394su3`、日文 `watashi` 的左移、右移與
@@ -421,18 +296,16 @@ fn cursor_arrows_and_backspace_on_real_data() {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let root = root.into_os_string();
-    let mut child = spawn(&[std::ffi::OsStr::new("--data"), &root]);
-    let mut output = hello(&mut child);
+    let mut session = engine(&root).session();
     for phrase in ["ji3", "ji394su3", "watashi"] {
         for ch in phrase.chars() {
-            let reply = send_key(&mut child, &mut output, Key::char(ch, false));
+            let reply = send_key(&mut session, Key::char(ch, false));
             assert!(
                 matches!(reply, Response::State { .. }),
                 "{phrase:?} 的按鍵 {ch:?} 應回 State，得到 {reply:?}"
             );
         }
-        let snapshot = state(&mut child, &mut output);
+        let snapshot = state(&mut session);
         let Response::State {
             preedit: typed,
             cursor_rune: typed_cursor,
@@ -448,11 +321,7 @@ fn cursor_arrows_and_backspace_on_real_data() {
             "{phrase:?} 游標 {typed_cursor} 超出 rune 數 {typed_runes}：{typed:?}"
         );
 
-        let left = send_key(
-            &mut child,
-            &mut output,
-            Key::new(KeyCode::ArrowLeft, None, false),
-        );
+        let left = send_key(&mut session, Key::new(KeyCode::ArrowLeft, None, false));
         let Response::State {
             preedit: left_text,
             cursor_rune: left_cursor,
@@ -468,11 +337,7 @@ fn cursor_arrows_and_backspace_on_real_data() {
             "{phrase:?} 左移一格"
         );
 
-        let right = send_key(
-            &mut child,
-            &mut output,
-            Key::new(KeyCode::ArrowRight, None, false),
-        );
+        let right = send_key(&mut session, Key::new(KeyCode::ArrowRight, None, false));
         let Response::State {
             preedit: right_text,
             cursor_rune: right_cursor,
@@ -488,11 +353,7 @@ fn cursor_arrows_and_backspace_on_real_data() {
             "{phrase:?} 右移回到原位移"
         );
 
-        let back = send_key(
-            &mut child,
-            &mut output,
-            Key::new(KeyCode::Backspace, None, false),
-        );
+        let back = send_key(&mut session, Key::new(KeyCode::Backspace, None, false));
         let Response::State {
             preedit: back_text,
             cursor_rune: back_cursor,
@@ -511,13 +372,8 @@ fn cursor_arrows_and_backspace_on_real_data() {
         };
         assert_eq!(back_text, want_text, "{phrase:?} Backspace 後組字");
         assert_eq!(back_cursor, want_cursor, "{phrase:?} Backspace 後游標");
-        let _ = send_key(
-            &mut child,
-            &mut output,
-            Key::new(KeyCode::Escape, None, false),
-        );
+        let _ = send_key(&mut session, Key::new(KeyCode::Escape, None, false));
     }
-    shutdown(child);
 }
 
 /// 多音節結尾 Backspace 後游標要停在新的結尾，而不是退回舊的音節格。
@@ -530,18 +386,12 @@ fn backspace_at_end_then_delete_stays() {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let root = root.into_os_string();
-    let mut child = spawn(&[std::ffi::OsStr::new("--data"), &root]);
-    let mut output = hello(&mut child);
+    let mut session = engine(&root).session();
     for (phrase, want_text, want_cursor) in [("ji394su3", "我愛", 2), ("ji3su3", "我", 1)] {
         for ch in phrase.chars() {
-            let _ = send_key(&mut child, &mut output, Key::char(ch, false));
+            let _ = send_key(&mut session, Key::char(ch, false));
         }
-        let back = send_key(
-            &mut child,
-            &mut output,
-            Key::new(KeyCode::Backspace, None, false),
-        );
+        let back = send_key(&mut session, Key::new(KeyCode::Backspace, None, false));
         let Response::State {
             preedit,
             cursor_rune,
@@ -553,11 +403,7 @@ fn backspace_at_end_then_delete_stays() {
         assert_eq!(preedit, want_text, "{phrase:?} Backspace 後組字");
         assert_eq!(cursor_rune, want_cursor, "{phrase:?} Backspace 後游標");
 
-        let delete = send_key(
-            &mut child,
-            &mut output,
-            Key::new(KeyCode::Delete, None, false),
-        );
+        let delete = send_key(&mut session, Key::new(KeyCode::Delete, None, false));
         let Response::State {
             preedit: after_delete,
             cursor_rune: after_cursor,
@@ -568,13 +414,8 @@ fn backspace_at_end_then_delete_stays() {
         };
         assert_eq!(after_delete, want_text, "{phrase:?} 結尾 Delete 應 no-op");
         assert_eq!(after_cursor, want_cursor, "{phrase:?} 結尾 Delete 不改游標");
-        let _ = send_key(
-            &mut child,
-            &mut output,
-            Key::new(KeyCode::Escape, None, false),
-        );
+        let _ = send_key(&mut session, Key::new(KeyCode::Escape, None, false));
     }
-    shutdown(child);
 }
 
 #[test]

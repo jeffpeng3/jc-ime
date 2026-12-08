@@ -1,160 +1,81 @@
 //! 真實資料的顯示與提交一致性：三條長串都要做到「畫面看到什麼就送出什麼」。
 //!
 //! 需要 `JC_TESTDATA`（預設 `/mnt/work/jc/jc-ime-data`）；資料不存在時跳過。
+//!
+//! 子行程由共用 harness 常駐：同一個資料設定只啟動一次，三個案例各開自己的
+//! session 依序跑（原本是三個平行子行程，斷言語意不變）。
 
-use std::io::{BufReader, Write};
-use std::process::{Child, Command, Stdio};
+mod support;
 
-use jc_core::Key;
-use jc_proto::message::{read_message, write_message};
-use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
+use std::path::Path;
+use std::sync::OnceLock;
 
-fn spawn(root: &std::ffi::OsStr) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_jc-engine"))
-        .arg("--data")
-        .arg(root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("啟動 jc-engine")
+use support::engine::{EngineConfig, EngineHandle, Session};
+
+use jc_core::{Key, KeyCode};
+use jc_proto::Response;
+
+static ENGINE: OnceLock<EngineHandle> = OnceLock::new();
+
+/// 預設資料設定的常駐引擎；整個 test binary 只啟動一次。
+fn engine(root: &Path) -> &'static EngineHandle {
+    ENGINE.get_or_init(|| EngineHandle::spawn(&EngineConfig::data(root)))
 }
 
-fn hello(child: &mut Child) -> BufReader<std::process::ChildStdout> {
-    let mut input = child.stdin.take().expect("stdin");
-    let mut output = BufReader::new(child.stdout.take().expect("stdout"));
-    write_message(
-        &mut input,
-        &Request::Hello {
-            protocol: PROTOCOL_VERSION,
-            client: "display-commit".into(),
-        },
-        DEFAULT_MAX_FRAME,
-    )
-    .unwrap();
-    input.flush().unwrap();
-    let reply: Response = read_message(&mut output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有握手回應");
-    assert!(
-        matches!(reply, Response::Ready { .. }),
-        "握手失敗：{reply:?}"
-    );
-    child.stdin = Some(input);
-    output
-}
-
-fn type_keys(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>, text: &str) {
-    let input = child.stdin.as_mut().expect("stdin");
+fn type_keys(session: &mut Session, text: &str) {
     for ch in text.chars() {
-        write_message(
-            input,
-            &Request::Key {
-                key: Key::char(ch, false),
-            },
-            DEFAULT_MAX_FRAME,
-        )
-        .unwrap();
-    }
-    input.flush().unwrap();
-    for _ in text.chars() {
-        read_message::<_, Response>(output, DEFAULT_MAX_FRAME)
-            .unwrap()
-            .expect("要有按鍵回應");
+        let _reply = session.key(Key::char(ch, false));
     }
 }
 
-fn snapshot(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> String {
-    let input = child.stdin.as_mut().expect("stdin");
-    write_message(input, &Request::Snapshot, DEFAULT_MAX_FRAME).unwrap();
-    input.flush().unwrap();
-    let reply: Response = read_message(output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有快照回應");
+fn snapshot(session: &mut Session) -> String {
+    let reply = session.state();
     let Response::State { preedit, .. } = reply else {
         panic!("應收到 State，得到 {reply:?}");
     };
     preedit
 }
 
-fn send_key(
-    child: &mut Child,
-    output: &mut BufReader<std::process::ChildStdout>,
-    key: Key,
-) -> Response {
-    let input = child.stdin.as_mut().expect("stdin");
-    write_message(input, &Request::Key { key }, DEFAULT_MAX_FRAME).unwrap();
-    input.flush().unwrap();
-    read_message(output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有按鍵回應")
+fn send_key(session: &mut Session, key: Key) -> Response {
+    session.key(key)
 }
 
-fn idle(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> Response {
-    let input = child.stdin.as_mut().expect("stdin");
-    write_message(input, &Request::Idle { session: 0 }, DEFAULT_MAX_FRAME).unwrap();
-    input.flush().unwrap();
-    read_message(output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有停頓回應")
+fn idle(session: &mut Session) -> Response {
+    session.idle()
 }
 
-fn commit(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> String {
-    let input = child.stdin.as_mut().expect("stdin");
-    write_message(input, &Request::Commit, DEFAULT_MAX_FRAME).unwrap();
-    input.flush().unwrap();
-    let reply: Response = read_message(output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有提交回應");
+fn commit(session: &mut Session) -> String {
+    let reply = session.commit();
     let Response::Committed { text, .. } = reply else {
         panic!("應收到 Committed，得到 {reply:?}");
     };
     text
 }
 
-fn shutdown(mut child: Child) {
-    if let Some(input) = child.stdin.as_mut() {
-        write_message(input, &Request::Shutdown, DEFAULT_MAX_FRAME).unwrap();
-        input.flush().unwrap();
-    }
-    drop(child.stdin.take());
-    let status = child.wait().expect("等待引擎結束");
-    assert!(status.success(), "引擎應正常結束：{status}");
-}
-
 /// 三條長串：注音、混打英數字面、日文羅馬字。畫面與送出必須逐字相同。
 ///
-/// 三個 engine 子行程互不相依，用 `thread::scope` 同時跑；斷言各自留在
-/// 自己的執行緒裡，失敗會由 scope 往外傳。
+/// 三個案例共用同一個常駐引擎、各開自己的 session 依序跑；斷言各自獨立。
 #[test]
 fn long_real_input_display_matches_commit() {
     let Some(root) = jc_testdata::root() else {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let root = root.into_os_string();
-    std::thread::scope(|scope| {
-        for (label, keys) in [
-            ("zh", "ji394su3ji394su3su3cl3"),
-            ("mixed", "helloworldthisislongliteral"),
-            ("ja", "watashihanihongowotukatteimasu"),
-        ] {
-            let root = &root;
-            scope.spawn(move || {
-                let mut child = spawn(root);
-                let mut output = hello(&mut child);
-                type_keys(&mut child, &mut output, keys);
-                let shown = snapshot(&mut child, &mut output);
-                assert!(!shown.is_empty(), "{label} {keys:?} 的畫面不該是空的");
-                let committed = commit(&mut child, &mut output);
-                assert_eq!(
-                    committed, shown,
-                    "{label} {keys:?}：畫面與送出不一致；commit={committed:?}"
-                );
-                shutdown(child);
-            });
-        }
-    });
+    for (label, keys) in [
+        ("zh", "ji394su3ji394su3su3cl3"),
+        ("mixed", "helloworldthisislongliteral"),
+        ("ja", "watashihanihongowotukatteimasu"),
+    ] {
+        let mut session = engine(&root).session();
+        type_keys(&mut session, keys);
+        let shown = snapshot(&mut session);
+        assert!(!shown.is_empty(), "{label} {keys:?} 的畫面不該是空的");
+        let committed = commit(&mut session);
+        assert_eq!(
+            committed, shown,
+            "{label} {keys:?}：畫面與送出不一致；commit={committed:?}"
+        );
+    }
 }
 
 /// 真實資料的長串預覽：游標停在目標文節，移動候選時只有那一段變，
@@ -165,13 +86,11 @@ fn long_japanese_clause_preview_only_replaces_target() {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let root = root.into_os_string();
-    let mut child = spawn(&root);
-    let mut output = hello(&mut child);
-    type_keys(&mut child, &mut output, "watashihanihongowotukatteimasu");
+    let mut session = engine(&root).session();
+    type_keys(&mut session, "watashihanihongowotukatteimasu");
     let Response::State {
         preedit: before, ..
-    } = idle(&mut child, &mut output)
+    } = idle(&mut session)
     else {
         panic!("Idle 應回 State");
     };
@@ -182,11 +101,9 @@ fn long_japanese_clause_preview_only_replaces_target() {
     let target_rune = before[..target_byte].chars().count();
     // 游標一次移動一個 unit；一直按到目標 rune 為止。
     for _ in 0..before.chars().count() {
-        let Response::State { cursor_rune, .. } = send_key(
-            &mut child,
-            &mut output,
-            Key::new(jc_core::KeyCode::ArrowLeft, None, false),
-        ) else {
+        let Response::State { cursor_rune, .. } =
+            send_key(&mut session, Key::new(KeyCode::ArrowLeft, None, false))
+        else {
             panic!("← 應回 State");
         };
         if cursor_rune == target_rune {
@@ -194,11 +111,7 @@ fn long_japanese_clause_preview_only_replaces_target() {
         }
     }
 
-    let opened = send_key(
-        &mut child,
-        &mut output,
-        Key::new(jc_core::KeyCode::Down, None, false),
-    );
+    let opened = send_key(&mut session, Key::new(KeyCode::Down, None, false));
     let Response::State {
         preedit,
         navigating,
@@ -210,11 +123,7 @@ fn long_japanese_clause_preview_only_replaces_target() {
     assert!(navigating, "目標文節的 ↓ 要進入選取模式");
     assert_eq!(preedit, before, "開窗時顯示目前的詞面");
 
-    let stepped = send_key(
-        &mut child,
-        &mut output,
-        Key::new(jc_core::KeyCode::Down, None, false),
-    );
+    let stepped = send_key(&mut session, Key::new(KeyCode::Down, None, false));
     let Response::State {
         preedit,
         candidates,
@@ -236,7 +145,6 @@ fn long_japanese_clause_preview_only_replaces_target() {
     assert!(preedit.starts_with("私は日本語を"), "前文不變");
     assert!(preedit.ends_with("っています"), "後文不變");
 
-    let committed = commit(&mut child, &mut output);
+    let committed = commit(&mut session);
     assert_eq!(committed, preedit, "送出的是畫面上的預覽");
-    shutdown(child);
 }
