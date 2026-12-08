@@ -1,5 +1,5 @@
-//! Phase 4 安全網的公開介面：`SessionConfig::shadow_hypotheses` 與
-//! `Session::shadow_diffs()`。
+//! Phase 4 安全網的公開介面：`SessionConfig::shadow_hypotheses`、
+//! `Session::shadow_diffs()` 與 `Session::shadow_diff_counts()`。
 //!
 //! 這支只走 crate 外看得到的 API（不碰 `pub(crate) mod engine`），證明
 //! 外殼與 eval 也能開 shadow、讀差異。逐鍵比對的內部細節在
@@ -15,8 +15,19 @@ use jc_core::session::{Session, SessionConfig};
 use jc_core::{KeyCode, Mode};
 
 /// 語料：注音、混打、日文羅馬字與純英文各一輪。
-const CORPUS: [&str; 7] = [
-    "ji3su3", "su3", ";528 ", "nihon", "washi", "hello", "我hello",
+///
+/// 任務簡報「要做的事」#4 的九條。第三欄代表打完之後再補一個左方向鍵；
+/// 具名鍵不比對，只驗它不會記差異。
+const CORPUS: [(&str, &str, bool); 9] = [
+    ("ji3su3", "ji3su3", false),
+    ("su3", "su3", false),
+    (";528 ", ";528 ", false),
+    ("ji3su3 <left>", "ji3su3", true),
+    ("n", "n", false),
+    ("hello", "hello", false),
+    ("hello+su3", "hellosu3", false),
+    ("watashi", "watashi", false),
+    ("washi", "washi", false),
 ];
 
 fn lexicon() -> InMemoryLexicon {
@@ -76,36 +87,90 @@ fn type_into(session: &mut Session, input: &str) {
     }
 }
 
+fn run_case(session: &mut Session, input: &str, left: bool) {
+    type_into(session, input);
+    if left {
+        session.press(Key::new(KeyCode::ArrowLeft, None, false));
+    }
+}
+
 #[test]
 fn shadow_defaults_off() {
     assert!(!SessionConfig::default().shadow_hypotheses);
 }
 
+/// 驗收：語料九條，surface／units／candidates 三類差異全部為 0。
 #[test]
 fn corpus_has_no_shadow_diffs() {
-    for input in CORPUS {
+    for (label, input, left) in CORPUS {
         let mut session = Session::new(config(true));
-        type_into(&mut session, input);
-        let diffs = session.shadow_diffs();
+        run_case(&mut session, input, left);
+        let counts = session.shadow_diff_counts();
+        assert_eq!(
+            counts.surface,
+            0,
+            "{label:?} 有 surface 差異：{:#?}",
+            session.shadow_diffs()
+        );
+        assert_eq!(
+            counts.units,
+            0,
+            "{label:?} 有 units 差異：{:#?}",
+            session.shadow_diffs()
+        );
+        assert_eq!(
+            counts.candidates,
+            0,
+            "{label:?} 有 candidates 差異：{:#?}",
+            session.shadow_diffs()
+        );
+        assert_eq!(counts.total(), 0, "{label:?} 三類差異合計不是 0");
         assert!(
-            diffs.is_empty(),
-            "{input:?} 有 {} 筆 shadow 差異：{diffs:?}",
-            diffs.len()
+            session.shadow_diffs().is_empty(),
+            "{label:?} 有差異：{:#?}",
+            session.shadow_diffs()
         );
     }
 }
 
+/// 比對真的跑過：注音與日文 lane 都有比到按鍵，不是空測試。
+#[test]
+fn corpus_actually_compares_keys() {
+    let mut total = 0;
+    for (_, input, left) in CORPUS {
+        let mut session = Session::new(config(true));
+        run_case(&mut session, input, left);
+        total += session.shadow_compared();
+    }
+    assert!(total > 0, "語料一條都沒比到，測試是空的");
+
+    // `ji3su3` 六鍵全部在注音 lane，每鍵都比對。
+    let mut session = Session::new(config(true));
+    type_into(&mut session, "ji3su3");
+    assert_eq!(session.shadow_compared(), 6);
+
+    // 日文 lane 的語料也真的比到按鍵。
+    let mut session = Session::new(config(true));
+    type_into(&mut session, "washi");
+    assert!(session.shadow_compared() >= 1);
+}
+
 #[test]
 fn shadow_off_changes_nothing() {
-    for input in CORPUS {
+    for (label, input, left) in CORPUS {
         let mut off = Session::new(config(false));
-        type_into(&mut off, input);
-        assert!(off.shadow_diffs().is_empty());
-        assert_eq!(off.shadow_compared(), 0, "關閉時不得比對任何按鍵");
+        run_case(&mut off, input, left);
+        assert!(off.shadow_diffs().is_empty(), "{label:?}");
+        assert_eq!(
+            off.shadow_diff_counts().total(),
+            0,
+            "{label:?} 關閉時不得記任何差異"
+        );
+        assert_eq!(off.shadow_compared(), 0, "{label:?} 關閉時不得比對任何按鍵");
 
         let mut on = Session::new(config(true));
-        type_into(&mut on, input);
-        assert_eq!(off.preedit(), on.preedit(), "{input:?} 的 preedit 不同");
-        assert_eq!(off.commit(), on.commit(), "{input:?} 的 commit 不同");
+        run_case(&mut on, input, left);
+        assert_eq!(off.preedit(), on.preedit(), "{label:?} 的 preedit 不同");
+        assert_eq!(off.commit(), on.commit(), "{label:?} 的 commit 不同");
     }
 }

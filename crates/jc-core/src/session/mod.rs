@@ -46,7 +46,10 @@ pub use neural::{
     DEFAULT_RIGHT_CONTEXT_CHARS, DEFAULT_TIMEOUT_MS, QUALITY_GAP_THRESHOLD,
 };
 pub use segments::tone_mark_keys;
-pub use shadow::{ShadowDiff, ShadowHypothesis, ShadowSide, SHADOW_DIFF_LIMIT};
+pub use shadow::{
+    CandidatesDiff, ShadowDiff, ShadowDiffCounts, ShadowHypothesis, ShadowProvenance, ShadowScript,
+    ShadowSide, ShadowUnit, SurfaceDiff, UnitsDiff, SHADOW_DIFF_LIMIT,
+};
 pub use units::{DisplayUnit, DisplayUnitMeta};
 
 use key_policy::KeyOutcome;
@@ -221,9 +224,11 @@ pub struct SessionConfig {
     ///
     /// **預設關閉，production 不開。** 開啟時 [`Session::press`] 在既有處理
     /// 之後對目前 lane 的引擎多跑一次 hypothesis，把結果與 rebuild 的組字
-    /// 對照，不一致記入 [`ShadowDiff`] 環形緩衝；新路徑只計算，不採用，
-    /// [`Snapshot`] 與 [`Session::commit`] 完全不變。關閉時 `press()` 第一行
-    /// 就跳開，不碰引擎、不複製字串。
+    /// 對照；`surface`／`reading`、unit 串與候選集合三類不一致分別記入
+    /// [`ShadowDiff`] 環形緩衝（[`SurfaceDiff`]、[`UnitsDiff`]、
+    /// [`CandidatesDiff`]）。新路徑只計算，不採用，[`Snapshot`] 與
+    /// [`Session::commit`] 完全不變。關閉時 `press()` 第一行就跳開，不碰
+    /// 引擎、不複製字串。
     pub shadow_hypotheses: bool,
 }
 
@@ -703,6 +708,11 @@ pub struct Session {
     /// Phase 4 安全網：不一致的環形緩衝（[`shadow::SHADOW_DIFF_LIMIT`] 筆，
     /// 超過就丟最舊的）。
     pub(super) shadow_diffs: Vec<shadow::ShadowDiff>,
+    /// 測試專用：真的比對過 units／候選的按鍵數（證明比對不是永遠跳過）。
+    #[cfg(test)]
+    pub(super) shadow_units_checked: usize,
+    #[cfg(test)]
+    pub(super) shadow_candidates_checked: usize,
     /// 測試專用：注音視窗快取命中／未命中次數。
     #[cfg(test)]
     pub(super) zh_window_hits: usize,
@@ -945,6 +955,10 @@ impl Session {
             shadow_last_preedit: String::new(),
             shadow_key_index: 0,
             shadow_diffs: Vec::new(),
+            #[cfg(test)]
+            shadow_units_checked: 0,
+            #[cfg(test)]
+            shadow_candidates_checked: 0,
             #[cfg(test)]
             zh_window_hits: 0,
             #[cfg(test)]

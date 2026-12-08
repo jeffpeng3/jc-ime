@@ -4533,7 +4533,7 @@ impl Session {
     /// 在 `romaji.units()` 涵蓋的かな。游標在結尾時取最後一個 unit。
     /// unit 沒有按鍵（Rebuilt）、不是日文或 reading 為空時回 `None`，
     /// 讓呼叫端直接略過原始輸入候選。
-    fn ja_cursor_raw_candidate(&self) -> Option<(String, String)> {
+    pub(super) fn ja_cursor_raw_candidate(&self) -> Option<(String, String)> {
         let computed = self.compute_units().0;
         let units = if computed.is_empty() {
             &self.units
