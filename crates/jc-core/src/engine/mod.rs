@@ -72,6 +72,7 @@ pub(crate) mod probe {
         static REBUILDS: Cell<usize> = const { Cell::new(0) };
         static PLANS: Cell<usize> = const { Cell::new(0) };
         static ZH_DECODES: Cell<usize> = const { Cell::new(0) };
+        static HYPOTHESIZES: Cell<usize> = const { Cell::new(0) };
     }
 
     pub(crate) fn note_rebuild() {
@@ -90,10 +91,19 @@ pub(crate) mod probe {
         ZH_DECODES.with(|count| count.set(count.get() + 1));
     }
 
+    /// `EngineRegistry::hypothesize()` 被呼叫几次。
+    ///
+    /// Phase 4 安全網用：證明 `shadow_hypotheses` 關閉時每鍵完全不會跑
+    /// hypothesis，開啟時才跑。
+    pub(crate) fn note_hypothesize() {
+        HYPOTHESIZES.with(|count| count.set(count.get() + 1));
+    }
+
     pub(crate) fn reset() {
         REBUILDS.with(|count| count.set(0));
         PLANS.with(|count| count.set(0));
         ZH_DECODES.with(|count| count.set(0));
+        HYPOTHESIZES.with(|count| count.set(0));
     }
 
     pub(crate) fn rebuild_count() -> usize {
@@ -106,6 +116,10 @@ pub(crate) mod probe {
 
     pub(crate) fn zh_decode_count() -> usize {
         ZH_DECODES.with(Cell::get)
+    }
+
+    pub(crate) fn hypothesize_count() -> usize {
+        HYPOTHESIZES.with(Cell::get)
     }
 }
 
