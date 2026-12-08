@@ -326,9 +326,12 @@ impl JaConverter {
         let mut question_sync = 0.0f64;
         let mut idle_events = 0usize;
         let mut key_latencies = Vec::with_capacity(units.len());
+        // 無 session 的評測路徑：每鍵模擬一次 §5 epoch 遞增，送進控制器蓋章。
+        let mut epoch = 0u64;
         for end in 1..=units.len() {
+            epoch += 1;
             let started = Instant::now();
-            plan = controller.input(&units[..end], &ctx);
+            plan = controller.input(&units[..end], &ctx, epoch);
             let key_ms = started.elapsed().as_secs_f64() * 1000.0;
             key_latencies.push(key_ms);
             question_sync += key_ms;
@@ -336,14 +339,14 @@ impl JaConverter {
             if last {
                 // 使用者停止輸入：先補齊統計結果，再讓停頓補正有機會套用。
                 let started = Instant::now();
-                let (flush_plan, changed) = controller.flush();
+                let (flush_plan, changed) = controller.flush(epoch);
                 question_sync += started.elapsed().as_secs_f64() * 1000.0;
                 if changed {
                     plan = flush_plan;
                 }
                 idle_events += 1;
                 let started = Instant::now();
-                let (idle_plan, changed) = controller.idle();
+                let (idle_plan, changed) = controller.idle(epoch);
                 let idle_ms = started.elapsed().as_secs_f64() * 1000.0;
                 if changed {
                     plan = idle_plan;
@@ -352,7 +355,7 @@ impl JaConverter {
             } else if needs_idle && is_punctuation(units[end - 1].as_str()) {
                 idle_events += 1;
                 let started = Instant::now();
-                let (idle_plan, changed) = controller.idle();
+                let (idle_plan, changed) = controller.idle(epoch);
                 let idle_ms = started.elapsed().as_secs_f64() * 1000.0;
                 if changed {
                     plan = idle_plan;

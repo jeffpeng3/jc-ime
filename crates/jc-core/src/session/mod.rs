@@ -1850,7 +1850,9 @@ impl Session {
         self.flush_ja_pending();
         let plan = match &mut self.live {
             Some(live) => {
-                let (plan, changed) = live.idle();
+                // §5：idle 把目前的 epoch 回報給控制器；不改讀音的鍵已讓
+                // epoch 前進，在飛補正在 poll_neural 過期。
+                let (plan, changed) = live.idle(self.epoch);
                 changed.then_some(plan)
             }
             None => None,
@@ -1872,7 +1874,7 @@ impl Session {
         self.flush_ja_pending();
         let plan = match self.live.as_mut() {
             Some(live) => {
-                let (plan, converted) = live.flush();
+                let (plan, converted) = live.flush(self.epoch);
                 converted.then_some(plan)
             }
             None => None,
@@ -6767,6 +6769,25 @@ mod tests {
         Session::new(config)
     }
 
+    /// 逐字変換＋延遲補正＋神經轉換的 session 設定。
+    ///
+    /// 統計結果先顯示，補正請求留在控制器裡等停頓；`ja_live_idle()` 才送
+    /// 模型。成本差要小到通過補正的嚴格門檻（`correction_gap_ratio`）。
+    fn ja_live_deferred_session(
+        second_cost: i32,
+        runtime: Option<Arc<neural::NeuralRuntime>>,
+    ) -> Session {
+        let mut config = ja_neural_config(second_cost, runtime, 180);
+        config.ja_live = live::Config {
+            enabled: true,
+            debounce: std::time::Duration::ZERO,
+            deferred_sentence: false,
+            neural_timing: live::NeuralTiming::Deferred,
+            ..live::Config::default()
+        };
+        Session::new(config)
+    }
+
     /// 逐字路徑只在完整讀音時呼叫模型，結果與一般路徑一致。
     #[test]
     fn test_ja_live_neural_adopts_complete_reading_only() {
@@ -6858,6 +6879,51 @@ mod tests {
         type_ja(&mut s, "kyou");
         assert_eq!(s.snapshot().preedit, "今日");
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// 延遲補正的 golden：epoch 沒有前進時，停頓照常採用補正。
+    ///
+    /// `ja_live_idle()` 不是按鍵入口，不推進 §5 epoch；補正請求的 epoch
+    /// 與目前相同，模型呼叫與採用都不變。
+    #[test]
+    fn test_ja_live_deferred_correction_applies_on_idle() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let runtime = stub_runtime("京", std::time::Duration::ZERO, &calls);
+        let mut s = ja_live_deferred_session(1_100, Some(runtime));
+        type_ja(&mut s, "kyou");
+        assert_eq!(s.snapshot().preedit, "今日", "前置：畫面先顯示統計結果");
+        s.ja_live_idle();
+        assert_eq!(s.snapshot().preedit, "京", "epoch 沒有前進時停頓要採用補正");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    /// 行為收緊：不改讀音的鍵也丟在飛補正。
+    ///
+    /// ↓ 開候選窗、§5 epoch +1，但讀音不變、控制器不會收到新的 `input()`；
+    /// 補正請求的 epoch 落後，下一次 `ja_live_idle()` 直接丟棄，不呼叫模型。
+    /// 已顯示的統計結果不受影響（丟棄只針對尚未套用的背景結果）。
+    #[test]
+    fn test_ja_live_deferred_correction_dropped_after_navigation_key() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let runtime = stub_runtime("京", std::time::Duration::ZERO, &calls);
+        let mut s = ja_live_deferred_session(1_100, Some(runtime));
+        type_ja(&mut s, "kyou");
+        assert_eq!(s.snapshot().preedit, "今日", "前置：畫面先顯示統計結果");
+        s.press(Key::new(KeyCode::Down, None, false));
+        assert!(s.candidate_window, "前置：↓ 要開候選窗");
+        s.ja_live_idle();
+        assert_eq!(
+            s.snapshot().preedit,
+            "今日",
+            "不改讀音的鍵讓 epoch 前進後，在飛補正要被丟棄"
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "epoch 不符時不得呼叫模型"
+        );
+        let stats = s.ja_live_stats().expect("要能取得統計");
+        assert_eq!(stats.stale_discards, 1, "丟棄要計進 stale_discards");
     }
 
     /// 逐字変換只是快取：關掉之後重建，選過的字與新打的かな都要留著。

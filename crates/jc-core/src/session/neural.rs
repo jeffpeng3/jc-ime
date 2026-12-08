@@ -1114,7 +1114,7 @@ mod tests {
             runner_up_cost: Some(1_100),
             mean_candidates: 8.0,
             phase: crate::ja::live::GatePhase::Live,
-            generation: 0,
+            epoch: 0,
         };
         assert_eq!(gate.adopt(&half), None);
         assert_eq!(calls.load(Ordering::SeqCst), 0);

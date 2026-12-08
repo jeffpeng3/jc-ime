@@ -4427,7 +4427,7 @@ impl Session {
             right: String::new(),
         };
         let plan = match &mut self.live {
-            Some(live) => live.input(units, &ctx),
+            Some(live) => live.input(units, &ctx, self.epoch),
             None => return,
         };
         let reading_changed = previous != reading;
