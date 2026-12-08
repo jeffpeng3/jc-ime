@@ -3,316 +3,224 @@
 //! `kyouhaiite` 送出後 `AsciiInput` 已清空；下一個 `n` 不能因為空白組字
 //! 就被注音引擎當成 `ㄙ`。這裡用協定層重現，不直接呼叫 `Session::press`。
 //! 需要 `JC_TESTDATA`；資料不存在時跳過。
+//!
+//! Table-driven：原本 10 個測試函式合併成一個；子行程由共用 harness 常駐，
+//! 同一個資料設定只啟動一次，每個案例開自己的 session、結束 `Close`。失敗
+//! 訊息一律帶案例名（`case {name}`）。
 
-use std::io::{BufReader, Write};
-use std::process::{Child, Command, Stdio};
+mod support;
+
+use std::path::Path;
+use std::sync::OnceLock;
+
+use support::engine::{EngineConfig, EngineHandle, Session};
 
 use jc_core::{Key, KeyCode};
-use jc_proto::message::{read_message, write_message};
-use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
+use jc_proto::{Request, Response};
 
-fn spawn(root: &std::path::Path) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_jc-engine"))
-        .args(["--data", &root.to_string_lossy()])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("啟動 jc-engine")
+static ENGINE: OnceLock<EngineHandle> = OnceLock::new();
+
+/// 預設資料設定的常駐引擎；整個 test binary 只啟動一次。
+fn engine(root: &Path) -> &'static EngineHandle {
+    ENGINE.get_or_init(|| EngineHandle::spawn(&EngineConfig::data(root)))
 }
 
-fn hello(child: &mut Child) -> BufReader<std::process::ChildStdout> {
-    let mut input = child.stdin.take().expect("stdin");
-    let mut output = BufReader::new(child.stdout.take().expect("stdout"));
-    write_message(
-        &mut input,
-        &Request::Hello {
-            protocol: PROTOCOL_VERSION,
-            client: "ja-lane-switch".into(),
-        },
-        DEFAULT_MAX_FRAME,
-    )
-    .unwrap();
-    input.flush().unwrap();
-    let reply: Response = read_message(&mut output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有握手回應");
-    assert!(
-        matches!(reply, Response::Ready { .. }),
-        "握手失敗：{reply:?}"
-    );
-    child.stdin = Some(input);
-    output
+fn press(session: &mut Session, code: KeyCode) -> Response {
+    session.press(code)
 }
 
-fn request(
-    child: &mut Child,
-    output: &mut BufReader<std::process::ChildStdout>,
-    request: Request,
-) -> Response {
-    let input = child.stdin.as_mut().expect("stdin");
-    write_message(input, &request, DEFAULT_MAX_FRAME).unwrap();
-    input.flush().unwrap();
-    read_message(output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有回應")
+fn press_alt(session: &mut Session, ch: char) -> Response {
+    session.key(Key::char(ch, false).with_alt())
 }
 
-fn press(
-    child: &mut Child,
-    output: &mut BufReader<std::process::ChildStdout>,
-    code: KeyCode,
-) -> Response {
-    request(
-        child,
-        output,
-        Request::Key {
-            key: Key::new(code, None, false),
-        },
-    )
-}
-
-fn press_alt(
-    child: &mut Child,
-    output: &mut BufReader<std::process::ChildStdout>,
-    ch: char,
-) -> Response {
-    request(
-        child,
-        output,
-        Request::Key {
-            key: Key::char(ch, false).with_alt(),
-        },
-    )
-}
-
-fn type_text(
-    child: &mut Child,
-    output: &mut BufReader<std::process::ChildStdout>,
-    text: &str,
-) -> String {
+fn type_text(session: &mut Session, text: &str, case: &Case) -> String {
     let mut preedit = String::new();
     for ch in text.chars() {
-        let reply = request(
-            child,
-            output,
-            Request::Key {
-                key: Key::char(ch, false),
-            },
-        );
+        let reply = session.key(Key::char(ch, false));
         let Response::State { preedit: now, .. } = reply else {
-            panic!("按鍵 {ch:?} 應回 State，得到 {reply:?}");
+            panic!("case {}: 按鍵 {ch:?} 應回 State，得到 {reply:?}", case.name);
         };
         preedit = now;
     }
     preedit
 }
 
-fn commit_japanese(
-    child: &mut Child,
-    output: &mut BufReader<std::process::ChildStdout>,
-    keys: &str,
-    want: &str,
-) {
-    assert_eq!(type_text(child, output, keys), want);
-    let reply = press(child, output, KeyCode::Enter);
+fn commit_japanese(session: &mut Session, keys: &str, want: &str, case: &Case) {
+    assert_eq!(type_text(session, keys, case), want, "case {}", case.name);
+    let reply = session.press(KeyCode::Enter);
     let Response::Committed { text, .. } = reply else {
-        panic!("Enter 應送出 {want:?}，得到 {reply:?}");
+        panic!("case {}: Enter 應送出 {want:?}，得到 {reply:?}", case.name);
     };
-    assert_eq!(text, want);
+    assert_eq!(text, want, "case {}", case.name);
 }
 
-fn idle(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> Response {
-    request(child, output, Request::Idle { session: 0 })
-}
-
-fn shutdown(mut child: Child, mut output: BufReader<std::process::ChildStdout>) {
-    if let Some(input) = child.stdin.as_mut() {
-        let _ = write_message(input, &Request::Shutdown, DEFAULT_MAX_FRAME);
-        let _ = input.flush();
-        let _ = read_message::<_, Response>(&mut output, DEFAULT_MAX_FRAME);
-    }
-    drop(child.stdin.take());
-    let _ = child.wait();
+fn idle(session: &mut Session) -> Response {
+    session.idle()
 }
 
 fn data() -> Option<std::path::PathBuf> {
     jc_testdata::root()
 }
 
-/// `kyouhaiite` 送出後按 `n`：留在日文 lane，完成 `ん`，不是注音 `ㄙ`。
+/// 一個案例：名稱＋在獨立 session 上跑的動作。失敗訊息一律帶 `name`。
+struct Case {
+    name: &'static str,
+    run: fn(&mut Session, &Case),
+}
+
+/// 全部案例；每個案例開自己的 session，學習與 lane 狀態不跨案例。
+const CASES: &[Case] = &[
+    Case {
+        name: "committed_japanese_keeps_romaji_lane",
+        run: committed_japanese_keeps_romaji_lane,
+    },
+    Case {
+        name: "committed_short_kana_then_n_stays_japanese",
+        run: committed_short_kana_then_n_stays_japanese,
+    },
+    Case {
+        name: "committed_japanese_then_tone_digit_clears_grace",
+        run: committed_japanese_then_tone_digit_clears_grace,
+    },
+    Case {
+        name: "committed_japanese_then_idle_clears_grace",
+        run: committed_japanese_then_idle_clears_grace,
+    },
+    Case {
+        name: "committed_japanese_then_alt_n_clears_grace",
+        run: committed_japanese_then_alt_n_clears_grace,
+    },
+    Case {
+        name: "committed_japanese_then_empty_commit_clears_grace",
+        run: committed_japanese_then_empty_commit_clears_grace,
+    },
+    Case {
+        name: "committed_kanji_only_japanese_keeps_romaji_lane",
+        run: committed_kanji_only_japanese_keeps_romaji_lane,
+    },
+    Case {
+        name: "committed_full_sentence_then_n_stays_japanese",
+        run: committed_full_sentence_then_n_stays_japanese,
+    },
+    Case {
+        name: "committed_japanese_does_not_break_zhuyin",
+        run: committed_japanese_does_not_break_zhuyin,
+    },
+    Case {
+        name: "committed_japanese_does_not_break_english",
+        run: committed_japanese_does_not_break_english,
+    },
+];
+
+/// 全部案例：同一個常駐引擎、每個案例獨立 session，依序跑完。
 #[test]
-fn committed_japanese_keeps_romaji_lane() {
+fn ja_lane_switch_data_cases() {
     let Some(root) = data() else {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
+    for case in CASES {
+        let mut session = engine(&root).session();
+        (case.run)(&mut session, case);
+    }
+}
 
-    let mut child = spawn(&root);
-    let mut out = hello(&mut child);
-    commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
-    assert_eq!(type_text(&mut child, &mut out, "n"), "ん");
-    assert_eq!(type_text(&mut child, &mut out, "a"), "な");
-    shutdown(child, out);
+/// `kyouhaiite` 送出後按 `n`：留在日文 lane，完成 `ん`，不是注音 `ㄙ`。
+fn committed_japanese_keeps_romaji_lane(session: &mut Session, case: &Case) {
+    commit_japanese(session, "kyouhaiite", "今日はいいて", case);
+    assert_eq!(type_text(session, "n", case), "ん", "case {}", case.name);
+    assert_eq!(type_text(session, "a", case), "な", "case {}", case.name);
 }
 
 /// 送出短かな `ん` 後再打 `n`：第二段仍留在日文，不回到注音。
-#[test]
-fn committed_short_kana_then_n_stays_japanese() {
-    let Some(root) = data() else {
-        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-        return;
-    };
-
-    let mut child = spawn(&root);
-    let mut out = hello(&mut child);
-    commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
-    assert_eq!(type_text(&mut child, &mut out, "n"), "ん");
-    let reply = press(&mut child, &mut out, KeyCode::Enter);
+fn committed_short_kana_then_n_stays_japanese(session: &mut Session, case: &Case) {
+    commit_japanese(session, "kyouhaiite", "今日はいいて", case);
+    assert_eq!(type_text(session, "n", case), "ん", "case {}", case.name);
+    let reply = press(session, KeyCode::Enter);
     assert!(
         matches!(reply, Response::Committed { ref text, .. } if text == "ん"),
-        "Enter 應送出 ん，得到 {reply:?}"
+        "case {}: Enter 應送出 ん，得到 {reply:?}",
+        case.name
     );
-    assert_eq!(type_text(&mut child, &mut out, "n"), "ん");
-    shutdown(child, out);
+    assert_eq!(type_text(session, "n", case), "ん", "case {}", case.name);
 }
 
 /// 送出日文後打孤立聲調鍵 `4`：grace 要在 `segments_press()` 前就清掉。
-#[test]
-fn committed_japanese_then_tone_digit_clears_grace() {
-    let Some(root) = data() else {
-        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-        return;
-    };
-
-    let mut child = spawn(&root);
-    let mut out = hello(&mut child);
-    commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
-    assert_eq!(type_text(&mut child, &mut out, "4"), "4");
-    assert_eq!(type_text(&mut child, &mut out, "n"), "4ㄙ");
-    shutdown(child, out);
+fn committed_japanese_then_tone_digit_clears_grace(session: &mut Session, case: &Case) {
+    commit_japanese(session, "kyouhaiite", "今日はいいて", case);
+    assert_eq!(type_text(session, "4", case), "4", "case {}", case.name);
+    assert_eq!(type_text(session, "n", case), "4ㄙ", "case {}", case.name);
 }
 
 /// 送出日文後 Idle：grace 不跨停頓，下一個 `n` 與 base 一樣走注音。
-#[test]
-fn committed_japanese_then_idle_clears_grace() {
-    let Some(root) = data() else {
-        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-        return;
-    };
-
-    let mut child = spawn(&root);
-    let mut out = hello(&mut child);
-    commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
-    let reply = idle(&mut child, &mut out);
-    assert!(matches!(reply, Response::State { .. }), "Idle 應回 State");
-    assert_eq!(type_text(&mut child, &mut out, "n"), "ㄙ");
-    shutdown(child, out);
+fn committed_japanese_then_idle_clears_grace(session: &mut Session, case: &Case) {
+    commit_japanese(session, "kyouhaiite", "今日はいいて", case);
+    let reply = idle(session);
+    assert!(
+        matches!(reply, Response::State { .. }),
+        "case {}: Idle 應回 State",
+        case.name
+    );
+    assert_eq!(type_text(session, "n", case), "ㄙ", "case {}", case.name);
 }
 
 /// 送出日文後 Alt+n：引擎不進 `press()`，但 grace 仍要清掉。
-#[test]
-fn committed_japanese_then_alt_n_clears_grace() {
-    let Some(root) = data() else {
-        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-        return;
-    };
-
-    let mut child = spawn(&root);
-    let mut out = hello(&mut child);
-    commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
-    let reply = press_alt(&mut child, &mut out, 'n');
+fn committed_japanese_then_alt_n_clears_grace(session: &mut Session, case: &Case) {
+    commit_japanese(session, "kyouhaiite", "今日はいいて", case);
+    let reply = press_alt(session, 'n');
     let Response::State { handled, .. } = reply else {
-        panic!("Alt+n 應回 State，得到 {reply:?}");
+        panic!("case {}: Alt+n 應回 State，得到 {reply:?}", case.name);
     };
-    assert_eq!(handled, Some(false), "Alt+n 應交還外殼");
-    assert_eq!(type_text(&mut child, &mut out, "n"), "ㄙ");
-    shutdown(child, out);
+    assert_eq!(handled, Some(false), "case {}: Alt+n 應交還外殼", case.name);
+    assert_eq!(type_text(session, "n", case), "ㄙ", "case {}", case.name);
 }
 
 /// 送出日文後再呼叫空 Commit：grace 不跨過沒有組字的 commit。
-#[test]
-fn committed_japanese_then_empty_commit_clears_grace() {
-    let Some(root) = data() else {
-        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-        return;
-    };
-
-    let mut child = spawn(&root);
-    let mut out = hello(&mut child);
-    commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
-    let reply = request(&mut child, &mut out, Request::Commit);
+fn committed_japanese_then_empty_commit_clears_grace(session: &mut Session, case: &Case) {
+    commit_japanese(session, "kyouhaiite", "今日はいいて", case);
+    let reply = session.request(Request::Commit);
     let Response::Committed { text, .. } = reply else {
-        panic!("空 Commit 應回 Committed，得到 {reply:?}");
+        panic!(
+            "case {}: 空 Commit 應回 Committed，得到 {reply:?}",
+            case.name
+        );
     };
-    assert!(text.is_empty(), "空 Commit 不應送出文字：{text:?}");
-    assert_eq!(type_text(&mut child, &mut out, "n"), "ㄙ");
-    shutdown(child, out);
+    assert!(
+        text.is_empty(),
+        "case {}: 空 Commit 不應送出文字：{text:?}",
+        case.name
+    );
+    assert_eq!(type_text(session, "n", case), "ㄙ", "case {}", case.name);
 }
 
 /// 漢字-only 的日文（`立花`）靠 segments 判定，送出後 `n` 仍是日文。
-#[test]
-fn committed_kanji_only_japanese_keeps_romaji_lane() {
-    let Some(root) = data() else {
-        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-        return;
-    };
-
-    let mut child = spawn(&root);
-    let mut out = hello(&mut child);
-    commit_japanese(&mut child, &mut out, "tachibana", "立花");
-    assert_eq!(type_text(&mut child, &mut out, "n"), "ん");
-    shutdown(child, out);
+fn committed_kanji_only_japanese_keeps_romaji_lane(session: &mut Session, case: &Case) {
+    commit_japanese(session, "tachibana", "立花", case);
+    assert_eq!(type_text(session, "n", case), "ん", "case {}", case.name);
 }
 
 /// 完整句 `kyouhaiitenki` 送出後也一樣，`n` 不會退回注音。
-#[test]
-fn committed_full_sentence_then_n_stays_japanese() {
-    let Some(root) = data() else {
-        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-        return;
-    };
-
-    let mut child = spawn(&root);
-    let mut out = hello(&mut child);
-    commit_japanese(&mut child, &mut out, "kyouhaiitenki", "今日は良い天気");
-    assert_eq!(type_text(&mut child, &mut out, "n"), "ん");
-    shutdown(child, out);
+fn committed_full_sentence_then_n_stays_japanese(session: &mut Session, case: &Case) {
+    commit_japanese(session, "kyouhaiitenki", "今日は良い天気", case);
+    assert_eq!(type_text(session, "n", case), "ん", "case {}", case.name);
 }
 
 /// 送出日文後仍可打注音：`ji3` 是 `我`，不是日文 `じ`。
-#[test]
-fn committed_japanese_does_not_break_zhuyin() {
-    let Some(root) = data() else {
-        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-        return;
-    };
-
-    let mut child = spawn(&root);
-    let mut out = hello(&mut child);
-    commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
-    assert_eq!(type_text(&mut child, &mut out, "ji3"), "我");
-    shutdown(child, out);
+fn committed_japanese_does_not_break_zhuyin(session: &mut Session, case: &Case) {
+    commit_japanese(session, "kyouhaiite", "今日はいいて", case);
+    assert_eq!(type_text(session, "ji3", case), "我", "case {}", case.name);
 }
 
 /// 送出日文後仍可打英文：混打管線會用英文詞前綴判斷，不強制轉日文。
-#[test]
-fn committed_japanese_does_not_break_english() {
-    let Some(root) = data() else {
-        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-        return;
-    };
-
-    let mut child = spawn(&root);
-    let mut out = hello(&mut child);
+fn committed_japanese_does_not_break_english(session: &mut Session, case: &Case) {
     for word in ["hello", "this", "case", "hellp"] {
-        commit_japanese(&mut child, &mut out, "kyouhaiite", "今日はいいて");
-        assert_eq!(type_text(&mut child, &mut out, word), word);
-        let reply = press(&mut child, &mut out, KeyCode::Enter);
+        commit_japanese(session, "kyouhaiite", "今日はいいて", case);
+        assert_eq!(type_text(session, word, case), word, "case {}", case.name);
+        let reply = press(session, KeyCode::Enter);
         assert!(
             matches!(reply, Response::Committed { .. }),
-            "送出英文 {word:?} 失敗：{reply:?}"
+            "case {}: 送出英文 {word:?} 失敗：{reply:?}",
+            case.name
         );
     }
-    shutdown(child, out);
 }

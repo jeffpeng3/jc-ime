@@ -2,173 +2,178 @@
 //!
 //! 全部走真正的 `jc-engine` 子行程（TSF 外殼的等價路徑），不是只呼叫
 //! `Session::press`。需要 `JC_TESTDATA`；資料不存在時跳過。
+//!
+//! Table-driven：原本 3 個測試函式合併成一個，每個 raw 尾巴一個案例；子行程
+//! 由共用 harness 常駐，同一個資料設定只啟動一次，每個案例開自己的 session、
+//! 結束 `Close`，學習資料不跨案例殘留。失敗訊息一律帶案例名（`case {name}`）。
 
-use std::io::{BufReader, Write};
-use std::process::{Child, Command, Stdio};
+mod support;
+
+use std::path::Path;
+use std::sync::OnceLock;
+
+use support::engine::{EngineConfig, EngineHandle, Session};
 
 use jc_core::{Key, KeyCode};
-use jc_proto::message::{read_message, write_message};
-use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
+use jc_proto::Response;
 
-fn spawn(root: &std::path::Path) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_jc-engine"))
-        .args(["--data", &root.to_string_lossy()])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("啟動 jc-engine")
+static ENGINE: OnceLock<EngineHandle> = OnceLock::new();
+
+/// 預設資料設定的常駐引擎；整個 test binary 只啟動一次。
+fn engine(root: &Path) -> &'static EngineHandle {
+    ENGINE.get_or_init(|| EngineHandle::spawn(&EngineConfig::data(root)))
 }
 
-fn hello(child: &mut Child) -> BufReader<std::process::ChildStdout> {
-    let mut input = child.stdin.take().expect("stdin");
-    let mut output = BufReader::new(child.stdout.take().expect("stdout"));
-    write_message(
-        &mut input,
-        &Request::Hello {
-            protocol: PROTOCOL_VERSION,
-            client: "zh-tail-delete".into(),
-        },
-        DEFAULT_MAX_FRAME,
-    )
-    .unwrap();
-    input.flush().unwrap();
-    let reply: Response = read_message(&mut output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有握手回應");
-    assert!(
-        matches!(reply, Response::Ready { .. }),
-        "握手失敗：{reply:?}"
-    );
-    child.stdin = Some(input);
-    output
-}
-
-fn request(
-    child: &mut Child,
-    output: &mut BufReader<std::process::ChildStdout>,
-    request: Request,
-) -> Response {
-    let input = child.stdin.as_mut().expect("stdin");
-    write_message(input, &request, DEFAULT_MAX_FRAME).unwrap();
-    input.flush().unwrap();
-    read_message(output, DEFAULT_MAX_FRAME)
-        .unwrap()
-        .expect("要有回應")
-}
-
-fn key(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>, key: Key) -> Response {
-    request(child, output, Request::Key { key })
-}
-
-fn press(
-    child: &mut Child,
-    output: &mut BufReader<std::process::ChildStdout>,
-    code: KeyCode,
-) -> Response {
-    key(child, output, Key::new(code, None, false))
-}
-
-fn type_text(
-    child: &mut Child,
-    output: &mut BufReader<std::process::ChildStdout>,
-    text: &str,
-) -> String {
+fn type_text(session: &mut Session, text: &str, case: &Case) -> String {
     let mut last = String::new();
     for ch in text.chars() {
-        let reply = key(child, output, Key::char(ch, false));
+        let reply = session.key(Key::char(ch, false));
         let Response::State { preedit, .. } = reply else {
-            panic!("按鍵 {ch:?} 應回 State，得到 {reply:?}");
+            panic!("case {}: 按鍵 {ch:?} 應回 State，得到 {reply:?}", case.name);
         };
         last = preedit;
     }
     last
 }
 
-fn backspace(child: &mut Child, output: &mut BufReader<std::process::ChildStdout>) -> String {
-    match press(child, output, KeyCode::Backspace) {
+fn backspace(session: &mut Session, case: &Case) -> String {
+    match session.press(KeyCode::Backspace) {
         Response::State { preedit, .. } => preedit,
-        other => panic!("Backspace 應回 State，得到 {other:?}"),
+        other => panic!("case {}: Backspace 應回 State，得到 {other:?}", case.name),
     }
 }
 
-fn shutdown(mut child: Child, mut output: BufReader<std::process::ChildStdout>) {
-    let input = child.stdin.as_mut().expect("stdin");
-    let _ = write_message(input, &Request::Shutdown, DEFAULT_MAX_FRAME);
-    let _ = input.flush();
-    let _ = read_message::<_, Response>(&mut output, DEFAULT_MAX_FRAME);
-    drop(child.stdin.take());
-    let _ = child.wait();
+/// 一個案例：名稱＋接在注音後的 raw 尾巴（`tail`）與它畫面上顯示的字
+/// （`shown`）＋跑的動作。失敗訊息一律帶 `name`。
+struct Case {
+    name: &'static str,
+    /// 接在 `5k4ek7`（這個）之後送出的 raw 字元。
+    tail: &'static str,
+    /// 尾巴完成後預編輯裡顯示的字。
+    shown: &'static str,
+    run: fn(&mut Session, &Case),
 }
 
-fn run_tail_case(tail: &str, shown: &str) {
+/// 全部案例；每個案例開自己的 session。
+const CASES: &[Case] = &[
+    Case {
+        name: "digit_after_zhuyin_is_deletable",
+        tail: "4",
+        shown: "4",
+        run: tail_case,
+    },
+    Case {
+        name: "punctuation_bang",
+        tail: "!",
+        shown: "!",
+        run: tail_case,
+    },
+    // `-` 在注音鍵盤是 ㄦ，刪除規則仍是一次一個未完成符號。
+    Case {
+        name: "punctuation_minus_er",
+        tail: "-",
+        shown: "ㄦ",
+        run: tail_case,
+    },
+    Case {
+        name: "punctuation_dot",
+        tail: ".",
+        shown: ".",
+        run: tail_case,
+    },
+    Case {
+        name: "space_tail",
+        tail: " ",
+        shown: " ",
+        run: tail_case,
+    },
+    // 空白後再打字：刪除順序是字元→空白→注音。
+    Case {
+        name: "space_then_char_after_zhuyin",
+        tail: " 4",
+        shown: " 4",
+        run: space_then_char_after_zhuyin,
+    },
+];
+
+/// 全部案例：同一個常駐引擎、每個案例獨立 session，依序跑完。
+#[test]
+fn zh_tail_delete_cases() {
     let Some(root) = jc_testdata::root() else {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let mut child = spawn(&root);
-    let mut output = hello(&mut child);
+    for case in CASES {
+        let mut session = engine(&root).session();
+        (case.run)(&mut session, case);
+    }
+}
 
-    assert_eq!(type_text(&mut child, &mut output, "5k4ek7"), "這個");
+/// 重現原始症狀的通用尾巴案例：`5k4ek7` → `這個`，raw 尾巴接在後面後
+/// 逐字刪得掉，且不會動到前面的注音。
+fn tail_case(session: &mut Session, case: &Case) {
     assert_eq!(
-        type_text(&mut child, &mut output, tail),
-        format!("這個{shown}"),
-        "raw 尾巴 {tail:?} 要接在注音後面"
+        type_text(session, "5k4ek7", case),
+        "這個",
+        "case {}",
+        case.name
+    );
+    assert_eq!(
+        type_text(session, case.tail, case),
+        format!("這個{}", case.shown),
+        "case {}: raw 尾巴 {:?} 要接在注音後面",
+        case.name,
+        case.tail
     );
 
     // 一次 Backspace 只能刪掉尾巴那一個字元。
     assert_eq!(
-        backspace(&mut child, &mut output),
+        backspace(session, case),
         "這個",
-        "Backspace 要刪掉尾巴 {tail:?}，不能動到前面的注音"
+        "case {}: Backspace 要刪掉尾巴 {:?}，不能動到前面的注音",
+        case.name,
+        case.tail
     );
 
     // 再按一次才開始刪注音；與 0.1.40 一致，一次一個音節。
     assert_eq!(
-        backspace(&mut child, &mut output),
+        backspace(session, case),
         "這",
-        "刪完 raw 尾巴後，下一次 Backspace 才刪最後一個注音音節"
+        "case {}: 刪完 raw 尾巴後，下一次 Backspace 才刪最後一個注音音節",
+        case.name
     );
-
-    shutdown(child, output);
 }
 
-/// 重現原始症狀：`5k4ek7` → `這個`，`4` 卡在組字尾巴刪不掉。
-#[test]
-fn digit_after_zhuyin_is_deletable() {
-    run_tail_case("4", "4");
-}
-
-/// 其他 raw 字元也要走同一條路徑。
-#[test]
-fn punctuation_after_zhuyin_is_deletable() {
-    run_tail_case("!", "!");
-    // `-` 在注音鍵盤是 ㄦ，刪除規則仍是一次一個未完成符號。
-    run_tail_case("-", "ㄦ");
-    run_tail_case(".", ".");
-}
-
-/// 空白本身與空白後接上的字元都要能刪。
-#[test]
-fn space_and_char_after_space_are_deletable() {
-    run_tail_case(" ", " ");
-
-    let Some(root) = jc_testdata::root() else {
-        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-        return;
-    };
-    let mut child = spawn(&root);
-    let mut output = hello(&mut child);
-
-    assert_eq!(type_text(&mut child, &mut output, "5k4ek7"), "這個");
-    assert_eq!(type_text(&mut child, &mut output, " 4"), "這個 4");
+/// 空白本身與空白後接上的字元都要能刪；刪除順序是字元→空白→注音。
+fn space_then_char_after_zhuyin(session: &mut Session, case: &Case) {
     assert_eq!(
-        backspace(&mut child, &mut output),
-        "這個 ",
-        "先刪空白後的字元"
+        type_text(session, "5k4ek7", case),
+        "這個",
+        "case {}",
+        case.name
     );
-    assert_eq!(backspace(&mut child, &mut output), "這個", "再刪空白本身");
-    assert_eq!(backspace(&mut child, &mut output), "這", "最後才刪注音");
-
-    shutdown(child, output);
+    assert_eq!(
+        type_text(session, case.tail, case),
+        "這個 4",
+        "case {}",
+        case.name
+    );
+    assert_eq!(
+        backspace(session, case),
+        "這個 ",
+        "case {}: 先刪空白後的字元",
+        case.name
+    );
+    assert_eq!(
+        backspace(session, case),
+        "這個",
+        "case {}: 再刪空白本身",
+        case.name
+    );
+    assert_eq!(
+        backspace(session, case),
+        "這",
+        "case {}: 最後才刪注音",
+        case.name
+    );
 }
