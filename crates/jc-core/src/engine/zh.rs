@@ -1,17 +1,38 @@
-//! 注音引擎 adapter。
+//! 注音引擎 adapter（Phase 3b shadow）。
 //!
-//! P1 只把路由需要的狀態 owned 在引擎裡；`ZhInput`、音節與候選仍留在
-//! `Session`，由既有 `press_zh_char()`／`rebuild_zh()` 執行。`feed()` 目前是
-//! shadow：不驅動畫面，P2 才接上真正的假設產生。
+//! 引擎自己能夠從按鍵算出讀音、產生假設與候選，但**還沒有接進 [`Session`]**：
+//! `Session` 的按鍵路徑、組字畫面與候選窗仍走既有 `press_zh_char()`／
+//! `rebuild_zh()`／`CandidateSet`。這一包不改任何既有行為；`interest()` 仍由
+//! [`Router`] 用於選 lane，其餘方法只在 shadow 比對與單元測試中被呼叫。
+//!
+//! 兩條不變（任務簡報重點）：
+//!
+//! - **reading 不進 [`Unit`]**：[`Unit`] 只有 `keys` 與 `surface`；讀音由 `keys`
+//!   經注音鍵盤映射即時算出（[`replay`]），只在 `feed` 與 `candidates` 內部使用，
+//!   永不寫回 unit（§3、I-3）。
+//! - **候選不進 snapshot**：[`LanguageSnapshot`] 是狀態快照
+//!   （keys／preedit／cursor／units），候選是「計算結果」，由 `candidates(range)`
+//!   按需產生。把候選塞進 snapshot 會讓它變成第二套真相，違反
+//!   `docs/core-invariants.md` §4（裁決：快照只描述狀態）。
 
+use std::sync::Arc;
+
+use crate::candidate::{Candidate, CandidateSource};
+use crate::decode::{Decoder, Hypothesis as DecodeHypothesis, Locks};
 use crate::key::{Key, KeyCode};
+use crate::lattice::{InMemoryLexicon, Lattice};
+use crate::score::ScoreContext;
 use crate::zh::keyboard::Keyboard;
-use crate::zh::syllable::{class_of, Class};
+use crate::zh::syllable::{class_of, Class, Composer, Syllable, TONE1};
 
 use super::{
-    CommitUnit, Hypothesis, InputContext, Interest, LaneView, LanguageEngine, LanguageId, Span,
-    StateToken, StyleHint,
+    CommitUnit, Cursor, Dir, Hypothesis, InputContext, Interest, LaneView, LangScript,
+    LanguageEngine, LanguageId, LanguageSnapshot, Provenance, Span, StateToken, StyleHint, Unit,
+    UnitRange,
 };
+
+/// `candidates()` 預設回報的候選數上限；對齊 Session 候選窗的預設上限。
+const MAX_CANDIDATES: usize = 20;
 
 /// Mixed 從空白開始打注音鍵時，這一鍵會不會開啟注音 lane。
 ///
@@ -43,16 +64,114 @@ pub(crate) fn key_is_zh(keyboard: Keyboard, ch: char) -> bool {
     class_of(ch) != Class::None || keyboard.symbol(ch).is_some()
 }
 
+/// 重播一次按鍵流的結果。
+///
+/// 全部由 [`replay`] 從原始按鍵即時算出；[`Unit`] 不帶 reading，讀音只在
+/// [`ZhRun::syllables`] 與 [`ZhRun::pending`] 裡，供 `feed`／`candidates` 使用。
+#[derive(Debug, Default)]
+struct ZhRun {
+    /// 已完成的音節（含聲調），依輸入順序。
+    syllables: Vec<Syllable>,
+    /// 一個注音符號一個 [`Unit`]（含顯示的聲調），依輸入順序。
+    units: Vec<Unit>,
+    /// 尚未完成的注音（正規順序：聲母 介音 韻母）；沒有時為空字串。
+    pending: String,
+    /// 每個已完成音節的 unit 索引範圍（半開），與 `syllables` 一一對應。
+    syllable_spans: Vec<(usize, usize)>,
+}
+
+/// 建一個注音符號 unit；`keys` 是打出該符號的原始按鍵，`surface` 是符號本身。
+fn symbol_unit(sym: char, keys: &str) -> Unit {
+    Unit {
+        keys: Arc::from(keys),
+        surface: Arc::from(sym.to_string()),
+        lang_script: LangScript::ZhBopomofo,
+        provenance: Provenance::Auto,
+    }
+}
+
+/// 把原始按鍵經鍵盤映射重播成音節與 unit。
+///
+/// 這是讀音的**唯一**產生點：reading 從 `keys` 即時算出，不寫回 [`Unit`]
+/// （重點 #1）。同類別符號後者取代前者（`Composer` 的慣例），按鍵記錄保留
+/// 最後一個；一聲（空白鍵 [`TONE1`]）不顯示，不產生 unit。
+fn replay(keys: &str, keyboard: Keyboard) -> ZhRun {
+    let mut composer = Composer::new();
+    let mut run = ZhRun::default();
+    // 聲母／介音／韻母三個 slot 各自的（符號, 按鍵）；同類別取代時覆寫。
+    let mut slot: [(Option<char>, String); 3] = [
+        (None, String::new()),
+        (None, String::new()),
+        (None, String::new()),
+    ];
+
+    for ch in keys.chars() {
+        let Some(sym) = keyboard.symbol(ch) else {
+            // 非注音鍵：`interest()` 應已過濾；防御性跳過。
+            continue;
+        };
+        match class_of(sym) {
+            Class::Tone => {
+                if composer.empty() {
+                    // 空組音器不接受聲調。
+                    continue;
+                }
+                let start = run.units.len();
+                // 先把目前符號（聲母 介音 韻母，正規順序）寫成 unit。
+                for (sym, keys) in &slot {
+                    if let Some(sym) = sym {
+                        run.units.push(symbol_unit(*sym, keys));
+                    }
+                }
+                // 顯示的聲調（ˊ ˇ ˋ ˙）也是一個 unit；一聲不顯示，不產 unit。
+                if sym != TONE1 {
+                    run.units.push(symbol_unit(sym, &ch.to_string()));
+                }
+                if let Some(syl) = composer.add(sym) {
+                    run.syllable_spans.push((start, run.units.len()));
+                    run.syllables.push(syl);
+                }
+                slot = [
+                    (None, String::new()),
+                    (None, String::new()),
+                    (None, String::new()),
+                ];
+            }
+            Class::None => {}
+            class => {
+                let idx = class as usize - 1;
+                slot[idx] = (Some(sym), ch.to_string());
+                composer.add(sym);
+            }
+        }
+    }
+
+    // 尚未完成的符號也寫成 unit（接在已完成音節之後）。
+    for (sym, keys) in &slot {
+        if let Some(sym) = sym {
+            run.units.push(symbol_unit(*sym, keys));
+        }
+    }
+    run.pending = composer.string();
+    run
+}
+
 /// owned 注音 adapter。
 #[derive(Debug)]
-#[allow(dead_code)] // P1 shadow 欄位；feed() 在 P2 才會讀。
 pub struct ZhEngine {
     id: LanguageId,
     lanes: LaneView,
     epoch: u64,
     revision: u64,
-    /// P1 shadow：這次 run 看過的按鍵。`Session` 不讀它。
+    /// 這次 run 吃過的原始按鍵（如 `ji3su3`）；reading 由它即時算出，不進 [`Unit`]。
     run_keys: String,
+    /// 重播 [`Self::run_keys`] 的結果；`feed`／`observe` 後刷新，供各方法讀取。
+    run: ZhRun,
+    /// shadow 詞典：測試用 [`ZhEngine::with_lexicon`] 注入，Phase 4 接 production。
+    /// `None` 時 `feed` 的 surface 退回注音預編輯、`candidates` 回空。
+    lexicon: Option<Arc<InMemoryLexicon>>,
+    /// 建詞格與解碼的成本設定；與 Session 的 `zh_ctx` 同源，未注入時用預設。
+    ctx: ScoreContext,
 }
 
 impl Default for ZhEngine {
@@ -70,16 +189,109 @@ impl ZhEngine {
             epoch: 0,
             revision: 0,
             run_keys: String::new(),
+            run: ZhRun::default(),
+            lexicon: None,
+            ctx: ScoreContext::default(),
         }
     }
 
-    #[allow(dead_code)] // P1 shadow token；P2 的 feed() 才會回傳。
+    /// 注入詞典；`new()` 簽名不變，`Session`／[`EngineRegistry`] 不受影響。
+    ///
+    /// shadow 階段只有測試使用；Phase 4 才由 production 接上同一份詞典。
+    #[allow(dead_code)] // shadow 測試才會呼叫；Phase 4 接 production。
+    pub fn with_lexicon(mut self, lexicon: Arc<InMemoryLexicon>) -> Self {
+        self.lexicon = Some(lexicon);
+        self
+    }
+
+    /// 每個已完成音節的 unit 範圍（半開），與 [`LanguageEngine::units`] 的符號對應。
+    ///
+    /// 音節是 [`UnitRange`]，不是 [`Unit`]（§3）；給候選與刪除流程把
+    /// 「游標所在的音節」換算成符號範圍。
+    #[allow(dead_code)] // Phase 3b shadow；Phase 4 的候選／刪除流程才會呼叫。
+    pub fn syllable_ranges(&self) -> Vec<UnitRange> {
+        self.run
+            .syllable_spans
+            .iter()
+            .map(|(start, end)| UnitRange::new(*start, *end))
+            .collect()
+    }
+
     fn token(&self) -> StateToken {
         StateToken {
             engine: self.id,
             epoch: self.epoch,
             revision: self.revision,
         }
+    }
+
+    /// 從 [`Self::run_keys`] 與目前鍵盤重算 [`Self::run`]。
+    fn refresh(&mut self) {
+        let run = replay(&self.run_keys, self.lanes.keyboard);
+        self.run = run;
+    }
+
+    /// 讀音：已完成音節加上未完成注音，空白分隔。
+    ///
+    /// 由 keys 即時算出（重點 #1），只供 `feed` 的 [`Hypothesis::reading`]；
+    /// 不寫回任何 [`Unit`]。
+    fn reading_of(&self) -> String {
+        let mut parts: Vec<String> = self
+            .run
+            .syllables
+            .iter()
+            .map(|s| s.as_str().to_string())
+            .collect();
+        if !self.run.pending.is_empty() {
+            parts.push(self.run.pending.clone());
+        }
+        parts.join(" ")
+    }
+
+    /// 預編輯字面：已完成音節的注音加上未完成注音。
+    fn preedit_of(&self) -> String {
+        let mut out = String::new();
+        for s in &self.run.syllables {
+            out.push_str(s.as_str());
+        }
+        out.push_str(&self.run.pending);
+        out
+    }
+
+    /// 用詞典把讀音音節序列解碼成 n-best；沒有詞典或沒有音節時回 `None`。
+    fn decode(
+        &self,
+        readings: &[&str],
+        lexicon: &InMemoryLexicon,
+        k: usize,
+    ) -> Option<Vec<DecodeHypothesis>> {
+        if readings.is_empty() {
+            return None;
+        }
+        let lattice = Lattice::build(readings, lexicon, &self.ctx).ok()?;
+        let decoder = Decoder::new(lexicon, &self.ctx);
+        let (found, _) = decoder.nbest(&lattice, &Locks::new(), false, k);
+        Some(found)
+    }
+
+    /// `feed` 的顯示字面：有詞典時解碼成漢字（未完成注音保留注音符號），
+    /// 沒有詞典或解碼失敗時退回注音預編輯。
+    fn surface_of(&self) -> String {
+        if let Some(lexicon) = self.lexicon.as_ref() {
+            if !self.run.syllables.is_empty() {
+                let readings: Vec<&str> = self.run.syllables.iter().map(|s| s.as_str()).collect();
+                if let Some(found) = self.decode(&readings, lexicon, 1) {
+                    if let Some(best) = found.first() {
+                        let mut surface = best.text.clone();
+                        if !self.run.pending.is_empty() {
+                            surface.push_str(&self.run.pending);
+                        }
+                        return surface;
+                    }
+                }
+            }
+        }
+        self.preedit_of()
     }
 }
 
@@ -91,6 +303,8 @@ impl LanguageEngine for ZhEngine {
     fn observe(&mut self, ctx: &InputContext<'_>) {
         self.lanes = ctx.lanes;
         self.epoch = self.epoch.wrapping_add(1);
+        // 鍵盤可能隨 lane 改變；重算一次讓 `units()`／`snapshot()` 保持最新。
+        self.refresh();
     }
 
     fn interest(&self, key: &Key, ctx: &InputContext<'_>) -> Interest {
@@ -126,21 +340,109 @@ impl LanguageEngine for ZhEngine {
             return None;
         };
         // transaction：先確認所有條件，再提交 shadow 狀態。
-        let mut shadow = self.run_keys.clone();
-        shadow.push(ch);
-        self.run_keys = shadow;
+        self.run_keys.push(ch);
         self.revision = self.revision.wrapping_add(1);
+        self.refresh();
         Some(Hypothesis {
             span: Span::new(0, self.run_keys.len()),
-            surface: ctx.preedit.to_string(),
-            reading: String::new(),
+            surface: self.surface_of(),
+            reading: self.reading_of(),
             score: 0,
             state_token: self.token(),
         })
     }
 
-    // `candidates()`／`apply()` 用 trait 的 Phase 3a 骨架預設：候選仍由
-    // `Session::rebuild_zh()` 與 `CandidateSet` 產生，選字尚未接引擎。
+    /// 目前引擎手上的 unit：一個注音符號一個 [`Unit`]（§3、重點 #3）。
+    ///
+    /// 音節不是 unit，是連續符號構成的 [`UnitRange`]（見 [`Self::syllable_ranges`]）。
+    fn units(&self) -> &[Unit] {
+        &self.run.units
+    }
+
+    /// `at` 落在哪個 unit；不在任何 unit（例如游標在結尾）就回 `None`。
+    fn cursor_unit(&self, at: Cursor) -> Option<usize> {
+        if at.unit < self.run.units.len() {
+            Some(at.unit)
+        } else {
+            None
+        }
+    }
+
+    /// 注音的邊界是**符號邊界**：一個符號一個 unit、不可拆，游標只能停在
+    /// unit 邊界，不會切在半個音節（重點 #3、§3「ZhBopomofo 的符號是最小
+    /// 可刪單位」）。`Dir::Right` 永遠往後一個 unit 邊界；`Dir::Left` 在
+    /// unit 中間時先 snap 回該 unit 起點。core 負責 clamp 到合法範圍（I-1）。
+    fn boundary(&self, at: Cursor, dir: Dir) -> Cursor {
+        match dir {
+            Dir::Left => {
+                if at.offset > 0 {
+                    Cursor::new(at.unit, 0)
+                } else {
+                    Cursor::new(at.unit.saturating_sub(1), 0)
+                }
+            }
+            Dir::Right => Cursor::new(at.unit + 1, 0),
+        }
+    }
+
+    /// owned 狀態快照（§4）。
+    ///
+    /// **候選不在這裡**：[`LanguageSnapshot`] 只描述狀態（keys／preedit／cursor／
+    /// units），候選是計算結果，由 [`LanguageEngine::candidates`] 按需產生。
+    /// 把候選塞進快照會讓它變成第二套真相（`docs/core-invariants.md` §4、裁決 B）。
+    fn snapshot(&self) -> LanguageSnapshot {
+        LanguageSnapshot {
+            keys: Arc::from(self.run_keys.as_str()),
+            preedit: Arc::from(self.preedit_of()),
+            // 打字時游標一律回到結尾（插入點）。
+            cursor: Cursor::new(self.run.units.len(), 0),
+            units: self.run.units.clone().into(),
+            left_context: Arc::from(""),
+            deadline: None,
+        }
+    }
+
+    /// 對 core 給的 [`UnitRange`] 產生候選，順序即建議順序（§4、I-7）。
+    ///
+    /// 讀音由 keys 即時算出（重點 #1）：把 range 映射到它涵蓋的**已完成**音節，
+    /// 經 [`Lattice`] + [`Decoder::nbest`] 解碼。尚未完成的注音不產生候選；
+    /// 不得放大 range。沒有詞典時回空（production 候選仍由 `Session` 產生）。
+    fn candidates(&mut self, range: UnitRange, _ctx: &InputContext<'_>) -> Vec<Candidate> {
+        let Some(lexicon) = self.lexicon.clone() else {
+            return Vec::new();
+        };
+        self.refresh();
+        // range 是 unit 索引；映射到與它重疊的已完成音節。
+        let mut readings: Vec<String> = Vec::new();
+        for (i, (start, end)) in self.run.syllable_spans.iter().enumerate() {
+            if *start < range.end && range.start < *end {
+                readings.push(self.run.syllables[i].as_str().to_string());
+            }
+        }
+        if readings.is_empty() {
+            return Vec::new();
+        }
+        let reading_refs: Vec<&str> = readings.iter().map(String::as_str).collect();
+        let Some(found) = self.decode(&reading_refs, &lexicon, MAX_CANDIDATES) else {
+            return Vec::new();
+        };
+        let reading_key = reading_refs.join(" ");
+        found
+            .into_iter()
+            .map(|h| {
+                Candidate::new(
+                    h.text,
+                    reading_key.clone(),
+                    h.cost,
+                    CandidateSource::Lexicon,
+                )
+            })
+            .collect()
+    }
+
+    // `apply()`／`delete()`／`on_idle()` 用 trait 的預設骨架：Unit 不可變、
+    // apply 是 delete + insert，但選字與刪除的接線留到 Phase 4（重點 #2）。
+    // 注音候選目前仍由 `Session::rebuild_zh()` 與 `CandidateSet` 驅動。
 
     fn commit_unit(&self) -> CommitUnit {
         CommitUnit::Syllable
@@ -153,6 +455,7 @@ impl LanguageEngine for ZhEngine {
     fn reset(&mut self) {
         self.run_keys.clear();
         self.revision = 0;
+        self.refresh();
     }
 }
 
@@ -160,9 +463,29 @@ impl LanguageEngine for ZhEngine {
 mod tests {
     use super::*;
     use crate::lang::Mode;
+    use crate::lattice::LexEntry;
 
     fn ctx(active: Option<LanguageId>, lanes: LaneView) -> InputContext<'static> {
         InputContext::routing(Mode::Mixed, active, lanes)
+    }
+
+    /// 我／你加上「你」的同音字，用來驗解碼與候選。
+    fn test_lexicon() -> Arc<InMemoryLexicon> {
+        let mut lex = InMemoryLexicon::new();
+        lex.push(LexEntry::new("我", "ㄨㄛˇ", 0, 0));
+        lex.push(LexEntry::new("你", "ㄋㄧˇ", 0, 0));
+        lex.push(LexEntry::new("尼", "ㄋㄧˇ", 10, 0));
+        lex.push(LexEntry::new("泥", "ㄋㄧˇ", 10, 0));
+        Arc::new(lex)
+    }
+
+    fn empty_lanes() -> LaneView {
+        LaneView {
+            ascii_empty: true,
+            ascii_pieces_empty: true,
+            syllables_empty: true,
+            ..LaneView::default()
+        }
     }
 
     #[test]
@@ -190,12 +513,7 @@ mod tests {
     #[test]
     fn starting_key_is_a_claim_only_on_an_empty_run() {
         let engine = ZhEngine::new();
-        let empty = LaneView {
-            ascii_empty: true,
-            ascii_pieces_empty: true,
-            syllables_empty: true,
-            ..LaneView::default()
-        };
+        let empty = empty_lanes();
         assert_eq!(
             engine.interest(&Key::char('j', false), &ctx(None, empty)),
             Interest::Claim
@@ -240,5 +558,142 @@ mod tests {
             .expect("未過期時要產生 shadow 假設");
         assert_eq!(hypothesis.span, Span::new(0, 1));
         assert_eq!(hypothesis.state_token.engine, LanguageId::ZH);
+    }
+
+    // ── Phase 3b：真引擎、固定按鍵序列 ────────────────────────────────
+
+    /// 驗收 #1：`ji3su3`（ㄨㄛˇ ㄋㄧˇ）解碼出「我」「你」。
+    #[test]
+    fn feed_decodes_ji3su3_to_ni_wo() {
+        let mut engine = ZhEngine::new().with_lexicon(test_lexicon());
+        let context = ctx(None, empty_lanes());
+        let mut last = None;
+        for ch in "ji3su3".chars() {
+            last = engine.feed(&Key::char(ch, false), &context);
+        }
+        let hypothesis = last.expect("最後一鍵要產生假設");
+        assert!(
+            hypothesis.surface.contains('我') && hypothesis.surface.contains('你'),
+            "surface 應含「我」「你」，實際 {:?}",
+            hypothesis.surface
+        );
+        // reading 由 keys 即時算出：兩個已完成音節。
+        assert_eq!(hypothesis.reading, "ㄨㄛˇ ㄋㄧˇ");
+        assert_eq!(hypothesis.state_token.engine, LanguageId::ZH);
+    }
+
+    /// 驗收 #2：ㄋ（ㄋㄧˇ 的中途）interest = Claim，且 feed 有 reading。
+    #[test]
+    fn partial_syllable_claims_and_has_reading() {
+        let engine = ZhEngine::new();
+        let context = ctx(None, empty_lanes());
+        // ㄋ（s）是注音聲母鍵，從空白 run 開啟注音 lane。
+        assert_eq!(
+            engine.interest(&Key::char('s', false), &context),
+            Interest::Claim
+        );
+
+        let mut engine = ZhEngine::new();
+        let hypothesis = engine
+            .feed(&Key::char('s', false), &context)
+            .expect("中途按鍵也要產生假設");
+        // reading 由 keys 即時算出：尚未完成的 ㄋ 也要有 reading。
+        assert_eq!(hypothesis.reading, "ㄋ");
+        assert!(!hypothesis.reading.is_empty());
+    }
+
+    /// reading 由 keys 算、不進 Unit 的證據（重點 #1）：
+    /// unit 只有 keys／surface（型別沒有 reading 欄位），reading 只出現在
+    /// [`Hypothesis`]，且每次從 keys 重算。
+    #[test]
+    fn reading_is_derived_from_keys_not_stored_in_units() {
+        let mut engine = ZhEngine::new();
+        let context = ctx(None, empty_lanes());
+        let mut last = None;
+        for ch in "su3".chars() {
+            last = engine.feed(&Key::char(ch, false), &context);
+        }
+        let hypothesis = last.expect("最後一鍵要產生假設");
+        // reading 在 Hypothesis 上，由 keys「su3」即時算出。
+        assert_eq!(hypothesis.reading, "ㄋㄧˇ");
+        // Unit 只有 keys 與 surface：一個符號一個 unit，沒有 reading 欄位。
+        let units = engine.units();
+        assert_eq!(units.len(), 3, "ㄋㄧˇ = 三個符號 unit");
+        assert_eq!(units[0].keys, "s".into());
+        assert_eq!(units[0].surface, "ㄋ".into());
+        assert_eq!(units[1].keys, "u".into());
+        assert_eq!(units[1].surface, "ㄧ".into());
+        assert_eq!(units[2].keys, "3".into());
+        assert_eq!(units[2].surface, "ˇ".into());
+        // 同一串 keys 重算兩次，reading 相同（純函式，不靠儲存狀態）。
+        assert_eq!(engine.reading_of(), hypothesis.reading);
+    }
+
+    /// 驗收 #3：給 `su3` 的 range，候選含「你」與其他同音字。
+    #[test]
+    fn su3_candidates_include_ni_and_homophones() {
+        let mut engine = ZhEngine::new().with_lexicon(test_lexicon());
+        let context = ctx(None, empty_lanes());
+        for ch in "su3".chars() {
+            engine.feed(&Key::char(ch, false), &context);
+        }
+        // su3 = ㄋㄧˇ = units [ㄋ, ㄧ, ˇ]；range (0, 3)。
+        let candidates = engine.candidates(UnitRange::new(0, 3), &context);
+        let surfaces: Vec<&str> = candidates.iter().map(|c| c.surface.as_str()).collect();
+        assert!(surfaces.contains(&"你"), "候選應含「你」：{surfaces:?}");
+        assert!(
+            candidates.len() >= 2,
+            "應有其他同音字（尼／泥）：{surfaces:?}"
+        );
+        // 沒有詞典的引擎不產生候選（production 候選仍由 Session 產生）。
+        let mut bare = ZhEngine::new();
+        for ch in "su3".chars() {
+            bare.feed(&Key::char(ch, false), &context);
+        }
+        assert!(bare.candidates(UnitRange::new(0, 3), &context).is_empty());
+    }
+
+    /// 驗收 #4：boundary 切在符號邊界（ㄋ|ㄧ），不是半個音節。
+    #[test]
+    fn boundary_cuts_at_symbol_boundaries() {
+        let mut engine = ZhEngine::new();
+        let context = ctx(None, empty_lanes());
+        for ch in "su".chars() {
+            // ㄋㄧ，還沒打聲調。
+            engine.feed(&Key::char(ch, false), &context);
+        }
+        // 一個符號一個 unit：ㄋ、ㄧ。
+        assert_eq!(engine.units().len(), 2);
+        // ㄋ|ㄧ 的切點是 unit 邊界，不是半個音節。
+        let between = engine.boundary(Cursor::new(0, 0), Dir::Right);
+        assert_eq!(between, Cursor::new(1, 0));
+        assert!(between.at_boundary());
+        // 往左：已在最前面的 unit，邊界停在起點。
+        assert_eq!(
+            engine.boundary(Cursor::new(0, 0), Dir::Left),
+            Cursor::new(0, 0)
+        );
+        // 游標落在哪個 unit。
+        assert_eq!(engine.cursor_unit(Cursor::new(1, 0)), Some(1));
+        assert_eq!(engine.cursor_unit(Cursor::new(2, 0)), None);
+    }
+
+    /// snapshot 表達 units + cursor + 預編輯，但**不含候選**（裁決 B）。
+    #[test]
+    fn snapshot_describes_state_without_candidates() {
+        let mut engine = ZhEngine::new().with_lexicon(test_lexicon());
+        let context = ctx(None, empty_lanes());
+        for ch in "su3".chars() {
+            engine.feed(&Key::char(ch, false), &context);
+        }
+        let snapshot = engine.snapshot();
+        assert_eq!(snapshot.keys, "su3".into());
+        assert_eq!(snapshot.preedit, "ㄋㄧˇ".into());
+        assert_eq!(snapshot.units.len(), 3);
+        // 游標在結尾（插入點）。
+        assert_eq!(snapshot.cursor, Cursor::new(3, 0));
+        // 候選不在快照裡；要由 candidates() 按需取。
+        let candidates = engine.candidates(UnitRange::new(0, 3), &context);
+        assert!(!candidates.is_empty());
     }
 }
