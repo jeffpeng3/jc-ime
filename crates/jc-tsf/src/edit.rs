@@ -1,6 +1,7 @@
 //! Edit session：在 TSF 的寫入權限內，依快照更新組字區、提交文字、放置游標。
 //!
-//! 移植自 0c `platforms/windows/tsf/src/edit.rs`（main `8f443af`）的生產碼。
+//! 起始自 0c `platforms/windows/tsf/src/edit.rs`（main `8f443af`）生產碼的移植，
+//! 之後大幅改寫；本檔現況與上游不同，僅保留行為契約的來源說明。
 //! 提交語意是「所見即所得」：提交時送出的就是畫面上的組字（0c CLAUDE.md）。
 //!
 //! 與 jc-tsf 舊 `composition.rs` 的關鍵差異（Enter double-commit 根因）：
@@ -552,7 +553,8 @@ pub(crate) mod tests {
     //! 以假的 ITfContext／ITfRange／ITfComposition 模擬宿主，注入「同步 edit session 被拒」
     //! 「結束組字失敗」「跑完卻回報失敗」「SetText 寫入後回報失敗」等情況，檢查提交文字只寫進文件一次（#88）。
     //! 假的 ITfContextView 模擬 Chromium 版面還沒回來（TS_E_NOLAYOUT）與空矩形（#144）。
-    //! 移植自 0c `edit.rs:500-1265`；依 T0 把 `Ref<'_, T>` 改成 Windows 0.62 的 `Ref<T>`。
+    //! 起始移植自 0c `edit.rs:500-1265`，之後已改寫，本段現況與上游不同；依 T0 把
+    //! `Ref<'_, T>` 改成 Windows 0.62 的 `Ref<T>`。
     use super::*;
     use std::collections::VecDeque;
 

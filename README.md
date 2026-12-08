@@ -179,9 +179,9 @@ Hugging Face 下載後記下 revision 與 SHA-256。每個檔案都要能對回�
 
 - **[0c-ime](https://github.com/0c-biggo/0c-ime)**（AGPL-3.0，同一著作權人）：本專案的
   前身。核心行為、注音與日文題庫、資料流程由它帶入；`jc-tsf` 的 service、候選窗、
-  edit、uielement、keys、session、IPC、privacy、langbar、DLL 註冊等模組是它的
-  `platforms/windows/tsf` 移植，原始檔註解逐檔標出來源。repo 的 `testdata/golden/`
-  也由它帶入。
+  edit、uielement、keys、session、IPC、privacy、langbar、DLL 註冊等模組**起始自**它的
+  `platforms/windows/tsf` 移植，之後大幅改寫、現況可能與上游不同，原始檔註解逐檔標出
+  起始來源。repo 的 `testdata/golden/` 也由它帶入。
 - **Mozc OSS `dictionary_oss` 3.35.6354**（BSD-3-Clause AND NAIST-IPAdic AND
   ICOT；沖繩辭書 Public Domain）：日文詞典。用了 `dictionary00`～`dictionary09`
   共 1,289,076 列、`id.def` 與連接成本表，去重後是 1,220,427 詞條、983,412 詞面、

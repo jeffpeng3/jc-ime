@@ -1,6 +1,7 @@
 //! 系統相容層（CUAS）的操作，收在可替換的介面後面（#66）。
 //!
-//! 移植自 0c `platforms/windows/tsf/src/cuas.rs`（main `8f443af`）的生產碼。
+//! 起始自 0c `platforms/windows/tsf/src/cuas.rs`（main `8f443af`）生產碼的移植，
+//! 之後大幅改寫；本檔現況與上游不同，註解只標示起始來源，比較以上游 commit 為準。
 //!
 //! IMM32 程式（系統 EDIT、IMM32 模式的 RichEdit、自繪文字框）經 CUAS 接 TSF：外殼要請 CUAS 完成組字
 //! （ImmNotifyIME CPS_COMPLETE）、偷看程式的訊息佇列有沒有結果字串的 WM_CHAR、把快捷鍵重送回程式、

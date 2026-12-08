@@ -62,7 +62,7 @@ pub mod render_fallback;
 /// 診斷紀錄、COM 邊界 `guarded`、物件計數。T7a 的過渡實作在 T6 改接這裡。
 pub mod log;
 
-// 讓移植自 0c 的模組維持 `crate::guarded()` / `crate::object_created()` 的寫法。
+// 讓起始自 0c 移植、之後大幅改寫的模組維持 `crate::guarded()` / `crate::object_created()` 的寫法。
 #[cfg(windows)]
 #[allow(unused_imports)]
 pub(crate) use log::{guarded, object_created, object_destroyed};

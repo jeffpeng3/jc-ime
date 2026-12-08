@@ -1,4 +1,5 @@
-//! TextService：TSF 的 text input processor。移植自 0c `service.rs`（main `8f443af`）。
+//! TextService：TSF 的 text input processor。起始自 0c `service.rs`（main `8f443af`）的移植，
+//! 之後大幅改寫；本檔現況與上游不同，註解只標示起始來源，比較以上游 commit 為準。
 //!
 //! 只接事件、送協定、依快照更新組字區；狀態集中在 [`State`]，所有 COM 回呼都包在
 //! [`crate::guarded`] 裡，可能重入的位置用 `try_borrow_mut` 回錯而非 panic。
@@ -209,7 +210,7 @@ struct Shown {
     message: UiMessage,
 }
 
-/// 執行緒的焦點文件改變時，進行中的組字怎麼辦（移植自 0c `service.rs`）。
+/// 執行緒的焦點文件改變時，進行中的組字怎麼辦（改寫自 0c `service.rs` 的做法）。
 #[derive(Debug, PartialEq, Eq)]
 enum FocusChange {
     /// 焦點落在組字所在的文件（Excel 的儲存格從「就緒」進入編輯），繼續組字。
