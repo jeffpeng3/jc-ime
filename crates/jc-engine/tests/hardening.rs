@@ -17,6 +17,9 @@ use jc_proto::{
     read_message, write_message, ErrorCode, Key, Request, Response, DEFAULT_MAX_FRAME,
     PROTOCOL_VERSION,
 };
+use jc_testdata::token::EngineToken;
+
+mod support;
 
 /// 與引擎的 `MAX_FRAME_LIMIT` 相同；測試刻意寫死，讓這條測試在舊版也能編譯。
 const HARD_MAX_FRAME: usize = 8 * 1024 * 1024;
@@ -26,6 +29,8 @@ struct EngineProcess {
     child: Child,
     path: PathBuf,
     name: String,
+    /// 引擎令牌：持有到這個 handle drop，限制同時活著的引擎數。
+    _token: EngineToken,
 }
 
 impl EngineProcess {
@@ -40,9 +45,14 @@ impl EngineProcess {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let child = command.spawn().expect("jc-engine 應該可以啟動");
+        let (child, token) = support::engine::spawn_engine(&mut command);
         let name = jc_transport::socket_name(&path).expect("socket 名稱");
-        let engine = Self { child, path, name };
+        let engine = Self {
+            child,
+            path,
+            name,
+            _token: token,
+        };
         engine.wait_until_listening();
         engine
     }
@@ -322,7 +332,8 @@ fn connections_over_the_limit_are_closed_without_touching_existing() {
 #[test]
 fn max_frame_over_hard_limit_refuses_to_start() {
     let path = temp_socket("max-frame.sock");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_jc-engine"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_jc-engine"));
+    command
         .arg("--allow-empty-data")
         .arg("--max-frame")
         .arg((HARD_MAX_FRAME + 1).to_string())
@@ -330,9 +341,8 @@ fn max_frame_over_hard_limit_refuses_to_start() {
         .arg(&path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("jc-engine 應該可以啟動");
+        .stderr(Stdio::null());
+    let (mut child, _token) = support::engine::spawn_engine(&mut command);
     let deadline = Instant::now() + Duration::from_secs(5);
     let status = loop {
         if let Some(status) = child.try_wait().expect("等待 jc-engine") {

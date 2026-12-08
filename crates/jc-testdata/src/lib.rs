@@ -14,6 +14,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 pub mod cpu;
+pub mod token;
 
 /// 測試資料的預設根目錄。
 pub const DEFAULT_ROOT: &str = "/mnt/work/jc/jc-ime-data";

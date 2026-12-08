@@ -19,6 +19,11 @@
 //! request/response 是一對一的往返；[`Session`] 的每個方法送一個請求、讀一個
 //! 回應，不會殘留未讀回應。
 //!
+//! 引擎令牌：[`EngineHandle::spawn`] 與 [`spawn_engine`] 都在 spawn 前取得
+//! `jc_testdata::token` 的引擎令牌，令牌與引擎生命週期綁定（drop 時確認引擎
+//! 真的結束），同時活著的引擎數因此不會超過 `JC_TEST_TOKENS`；行程被
+//! `kill -9` 時鎖由作業系統釋放。細節見 `docs/port/testing.md`。
+//!
 //! 這個模組會被所有 `mod support;` 的測試 binary 編譯；沒用到它的測試檔會
 //! 留下未使用了項，所以整體 allow(dead_code)。
 
@@ -26,13 +31,27 @@
 
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use jc_core::{Key, KeyCode};
 use jc_proto::message::{read_message, write_message};
 use jc_proto::{Request, Response, DEFAULT_MAX_FRAME, PROTOCOL_VERSION};
+use jc_testdata::token::{acquire_engine_token, EngineToken};
+
+/// 先取得全域引擎令牌，再啟動 `jc-engine`。
+///
+/// 給自帶 spawn helper 的測試檔用（沒走 [`EngineHandle`] 的）：`command` 由
+/// 呼叫端組好（參數、stdin／stdout 設定）；回傳的子行程與令牌要一起活到測試
+/// 結束。[`EngineHandle::spawn`] 已自帶令牌，不用這個函式。
+pub fn spawn_engine(command: &mut Command) -> (Child, EngineToken) {
+    let mut token = acquire_engine_token();
+    let child = command.spawn().expect("啟動 jc-engine");
+    // 令牌 drop 時會等這顆引擎真的結束才放手，交接空窗不會多算一顆。
+    token.watch(child.id());
+    (child, token)
+}
 
 /// 子行程啟動次數；量測用。每個 test binary 是獨立行程，各自計數。
 static SPAWNS: AtomicUsize = AtomicUsize::new(0);
@@ -122,12 +141,16 @@ pub struct EngineHandle {
     #[allow(dead_code)]
     // 保留暫存目錄路徑，除錯時可以查；不主動清掉（session 結束才 Close）。
     personal_dir: PathBuf,
+    /// 引擎令牌：持有到這個 handle drop，限制同時活著的引擎數。
+    _token: EngineToken,
 }
 
 impl EngineHandle {
     /// 啟動子行程。
     ///
     /// personal 目錄建在暫存目錄且保持空白；`settings_json` 有值時寫成暫存檔。
+    /// spawn 前先取得引擎令牌；令牌放進 [`EngineHandle`](Self) 持有到 drop，
+    /// drop 時確認引擎真的結束才釋放。
     pub fn spawn(config: &EngineConfig) -> Self {
         let dir = std::env::temp_dir().join(format!(
             "jc-engine-harness-{}-{}-{}",
@@ -150,6 +173,9 @@ impl EngineHandle {
         args.push("--personal-dir".to_string());
         args.push(personal_dir.to_string_lossy().into_owned());
 
+        // spawn 前取令牌：令牌綁定引擎 pid，drop 時確認引擎真的結束才釋放，
+        // 同時活著的引擎數不會超過 JC_TEST_TOKENS；kill -9 由 OS 釋放鎖。
+        let mut token = acquire_engine_token();
         let mut child = Command::new(env!("CARGO_BIN_EXE_jc-engine"))
             .args(&args)
             .stdin(Stdio::piped())
@@ -157,6 +183,7 @@ impl EngineHandle {
             .stderr(Stdio::null())
             .spawn()
             .expect("啟動 jc-engine");
+        token.watch(child.id());
         if std::env::var_os("JC_HARNESS_DEBUG").is_some() {
             eprintln!(
                 "JC_HARNESS_SPAWN pid={} tag={} args={:?}",
@@ -168,11 +195,13 @@ impl EngineHandle {
         let stdin = child.stdin.take().expect("stdin");
         let stdout = BufReader::new(child.stdout.take().expect("stdout"));
         // 子行程不 wait：測試 binary 結束時 stdin 關成 EOF，引擎自己收線。
+        // 令牌取代 wait 的角色：drop 時等這顆引擎結束才釋放 byte。
         drop(child);
 
         Self {
             pipe: Mutex::new(Pipe { stdin, stdout }),
             personal_dir,
+            _token: token,
         }
     }
 

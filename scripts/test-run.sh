@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# test-run.sh：動態槽位＋背壓的 nextest 執行器。
+# test-run.sh：槽位＋背壓＋引擎令牌的 nextest 執行器。
 #
-# 取代 AGENTS.md 裡寫死的 NEXTEST_TEST_THREADS：依核心數與槽位數決定
-# 執行緒數，用槽位鎖限制同時跑的重測試數量，跑之前對 /proc/loadavg
-# 做一次背壓。
+# 取代 AGENTS.md 裡寫死的 NEXTEST_TEST_THREADS：-j 用 max(1, 0.9 × cores)，
+# 引擎數另外由 jc_testdata::token 的 byte-range 令牌池限制（JC_TEST_TOKENS），
+# 槽位鎖限制同時跑的重測試數量，跑之前對 /proc/loadavg 做一次背壓。
 #
 # 介面：
 #   scripts/test-run.sh core        # cargo nextest run -p jc-core
@@ -19,10 +19,15 @@
 #      與已等秒數；逾時不跑，exit 1。
 #   2. 背壓：跑之前讀 /proc/loadavg（非 Linux 跳過），load1 > cores × 1.2
 #      → 等 5 秒再試，最多等 2 分鐘，之後照跑並印警告。
-#   3. 執行緒：threads = max(1, cores / slots)（無條件捨去）；engine 模式
-#      再除以 2（jc-engine 整合測試每支 spawn 一個引擎子行程，runnable
-#      翻倍）。JC_TEST_THREADS 可覆寫。
-#   4. 一律設定 CARGO_BUILD_JOBS=6，並把實際使用的參數印出來。
+#   3. 執行緒（單一 run 的上限）：threads = max(1, 0.9 × cores)（20 核 → 18）。
+#      jc-engine 整合測試每支 spawn 一個引擎子行程，但同時引擎數由令牌池
+#      （JC_TEST_TOKENS）限制，不再靠砍執行緒；JC_TEST_THREADS 可覆寫。
+#      引擎令牌由測試自己在 spawn 前取得、結束立刻釋放，crash 時由作業
+#      系統釋放。
+#   4. 匯出 JC_TEST_TOKENS = max(2, 1.5 × cores)（20 核 → 30；已設定則
+#      沿用）。這是所有 run 共用的總量上限：單 run 最多 0.9 × cores 顆，
+#      兩個 run 並行才逼近 1.5 × cores。一律設定 CARGO_BUILD_JOBS=6，並
+#      把實際使用的參數印出來。
 #   5. 結束（含失敗、訊號中斷）釋放槽位；flock 鎖隨行程結束自動釋放，
 #      另加 trap 確保 mkdir 鎖也清掉。
 #
@@ -42,10 +47,11 @@ usage() {
              （例：-- -p jc-core -E 'test(/session::mixed/)'）
 
 環境變數：
-  JC_TEST_SLOTS    槽位數，預設 4；也參與執行緒公式
-                   （threads = max(1, cores / slots)）
+  JC_TEST_SLOTS    槽位數，預設 4（限制同時跑的重測試數）
   JC_TEST_WAIT     等槽位上限秒數，預設 600；逾時不跑，exit 1
   JC_TEST_THREADS  覆寫執行緒數（跳過公式，須為 ≥ 1 的整數）
+  JC_TEST_TOKENS   同時引擎數，預設 max(2, 1.5 × cores)；
+                   未設定時由本腳本算好並匯出給測試（多 run 共用同一個池）
 
 CARGO_BUILD_JOBS 一律設 6。診斷訊息走 stderr，cargo 輸出原樣轉發。
 EOF
@@ -131,22 +137,28 @@ case "$mode" in
     ;;
 esac
 
-base_threads=$(( cores / slots ))
-(( base_threads >= 1 )) || base_threads=1
-formula="max(1, cores/slots) = max(1, $cores/$slots) = $base_threads"
-threads=$base_threads
-if [[ $mode == engine ]]; then
-  # jc-engine 整合測試每支 spawn 一個引擎子行程，runnable 翻倍，再除以 2。
-  threads=$(( base_threads / 2 ))
-  (( threads >= 1 )) || threads=1
-  formula="$formula / 2 = $threads"
-fi
+threads=$(( cores * 9 / 10 ))
+(( threads >= 1 )) || threads=1
+formula="max(1, 0.9 × cores) = max(1, $(( cores * 9 / 10 ))) = $threads"
 if [[ -n $threads_override ]]; then
   threads=$threads_override
   formula="JC_TEST_THREADS 覆寫"
 fi
 
+# 同時引擎數由令牌池限制（jc_testdata::token），-j 不必再為引擎折半。
+default_tokens=$(( cores * 15 / 10 ))
+(( default_tokens >= 2 )) || default_tokens=2
+if [[ -n ${JC_TEST_TOKENS:-} ]]; then
+  [[ $JC_TEST_TOKENS =~ ^[1-9][0-9]*$ ]] || die "JC_TEST_TOKENS 須為 ≥ 1 的整數（目前 '$JC_TEST_TOKENS'）"
+  tokens=$JC_TEST_TOKENS
+  tokens_note="JC_TEST_TOKENS 覆寫"
+else
+  tokens=$default_tokens
+  tokens_note="1.5 × cores = $default_tokens"
+fi
+
 echo "test-run: mode=$desc slots=$slots（JC_TEST_SLOTS，預設 4）cores=$cores → threads=$threads（$formula）" >&2
+echo "test-run: 同時引擎數 JC_TEST_TOKENS=$tokens（$tokens_note；令牌池限制，crash 由 OS 釋放）" >&2
 echo "test-run: CARGO_BUILD_JOBS=6（固定）；等槽位上限 ${wait_secs}s（JC_TEST_WAIT，預設 600）" >&2
 
 # ---------- 槽位 ----------
@@ -271,7 +283,8 @@ backpressure
 # 扣著鎖不放。
 export CARGO_BUILD_JOBS=6
 export NEXTEST_TEST_THREADS="$threads"
-echo "test-run: + cargo nextest ${cargo_args[*]}（NEXTEST_TEST_THREADS=$threads，CARGO_BUILD_JOBS=6）" >&2
+export JC_TEST_TOKENS="$tokens"
+echo "test-run: + cargo nextest ${cargo_args[*]}（NEXTEST_TEST_THREADS=$threads，JC_TEST_TOKENS=$tokens，CARGO_BUILD_JOBS=6）" >&2
 if (( SLOT_HELD_FLOCK )); then
   cargo nextest "${cargo_args[@]}" 9>&-
 else
