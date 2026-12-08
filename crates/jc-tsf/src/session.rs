@@ -2410,7 +2410,7 @@ mod parse_tests {
         let open = open_request();
         assert_eq!(open["op"], "hello", "adapter 改點一：0c open 改成 jc hello");
         assert_eq!(open["protocol"], PROTOCOL_VERSION);
-        assert_eq!(open["protocol"], 5);
+        assert_eq!(open["protocol"], 6, "版本 6 起外殼幫請求配 id，握手只收 6");
         assert_eq!(open["client"], CLIENT_NAME);
         assert!(open.get("version").is_none());
         assert!(open.get("language").is_none(), "open 不能帶語言：{open}");
@@ -3287,7 +3287,11 @@ mod tests {
         connects: usize,
         hang: bool,
         /// 下一次請求失敗時模擬「對端還活著、只是慢」的逾時，不是關線。
+        /// 版本 6：逾時保留連線與 session，不觸發 restore。
         timeout: bool,
+        /// 接下來幾個請求回傳無法解析的回應：關線並記傳輸失敗，重連後走
+        /// restore 重建。逾時不再觸發這條路，傳輸失敗的覆蓋改由這裡模擬。
+        corrupt_left: usize,
         /// 接下來幾個請求直接不回應。
         fail_left: usize,
         reject_left: usize,
@@ -3339,6 +3343,7 @@ mod tests {
                 connects: 0,
                 hang: false,
                 timeout: false,
+                corrupt_left: 0,
                 fail_left: 0,
                 reject_left: 0,
                 keys: Vec::new(),
@@ -3390,6 +3395,14 @@ mod tests {
                 return None;
             }
             st.requests.push(request.clone());
+            // 無法解析的回應：串流已錯位，關線並記傳輸失敗；重連後走 restore。
+            if st.corrupt_left > 0 {
+                st.corrupt_left -= 1;
+                drop(st);
+                self.conn.after_call_failure(false, false);
+                self.close();
+                return None;
+            }
             let reply = (self.respond)(request, &mut st);
             // hang／timeout 模擬對方還活著只是慢；其餘失敗照舊當成關線。
             let peer_closed = !(st.hang || st.timeout);
@@ -3400,8 +3413,14 @@ mod tests {
                     Some(reply)
                 }
                 None => {
-                    self.conn.after_call_failure(peer_closed, false);
-                    self.close();
+                    if peer_closed {
+                        self.conn.after_call_failure(true, false);
+                        self.close();
+                    } else {
+                        // 版本 6：對方還活著只是慢——逾時不關線，連線與 session
+                        // 保留，也不記傳輸失敗；restore 不再被逾時觸發。
+                        self.conn.set_peer_closed_failure(false);
+                    }
                     None
                 }
             }
@@ -5305,7 +5324,7 @@ mod tests {
         assert_eq!(st.lock().unwrap().connects, 1, "一次按鍵只開一條連線");
     }
 
-    /// 按鍵失敗把連線收掉後，idle 計時器要能自己恢復並重新握手。
+    /// 按鍵逾時保留連線後，idle 計時器要能沿用同一條連線直接送出去。
     #[test]
     fn idle_timer_recovers_after_a_failed_key() {
         let (mut s, st) = toy_session();
@@ -5321,12 +5340,13 @@ mod tests {
         }
         let failed = s.key("c");
         assert!(failed.ok && failed.composing(), "先保留畫面：{failed:?}");
-        assert!(!s.client.connected(), "逾時後連線已收掉");
+        // 版本 6：逾時不關線，連線與 session 都留著。
+        assert!(s.client.connected(), "逾時後連線保留");
         assert!(s.client.last_failure().is_some());
 
         let snap = s.idle();
-        assert!(snap.ok, "計時器要恢復：{snap:?}");
-        assert_eq!(st.lock().unwrap().connects, 1, "只重連一次");
+        assert!(snap.ok, "計時器要能送出去：{snap:?}");
+        assert_eq!(st.lock().unwrap().connects, 0, "連線還在，不必重連");
         let ops: Vec<String> = st
             .lock()
             .unwrap()
@@ -5335,12 +5355,12 @@ mod tests {
             .filter_map(|request| request["op"].as_str().map(str::to_string))
             .collect();
         assert!(
-            ops.iter().any(|op| op == "hello"),
-            "恢復後要重新握手：{ops:?}"
+            !ops.iter().any(|op| op == "hello"),
+            "session 沒重開，不必重新握手：{ops:?}"
         );
         assert!(
             ops.iter().any(|op| op == "idle"),
-            "恢復後要送 idle：{ops:?}"
+            "idle 要真的送出：{ops:?}"
         );
     }
 
@@ -5392,8 +5412,7 @@ mod tests {
         s.log = vec![json!({"type": "key", "key": "k"})];
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         let failed = s.key("n");
         assert!(failed.ok && failed.composing(), "先保留畫面：{failed:?}");
@@ -5401,8 +5420,7 @@ mod tests {
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.requests.clear();
         }
         let snap = s.key("ka");
@@ -5428,15 +5446,13 @@ mod tests {
         s.log = vec![json!({"type": "key", "key": "k"})];
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         assert!(s.key("n").composing());
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.restore_fail_left = 1;
             state.requests.clear();
         }
@@ -5468,15 +5484,13 @@ mod tests {
         s.log.clear();
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         assert!(s.key("n").composing());
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.restore_fail_left = 10;
             state.requests.clear();
         }
@@ -5522,15 +5536,13 @@ mod tests {
         s.log.clear();
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         assert!(s.key("n").composing());
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.restore_unknown = true;
             state.requests.clear();
         }
@@ -5572,15 +5584,13 @@ mod tests {
         s.log.clear();
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         assert!(s.key("n").composing());
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
         }
         let typed = s.key("ka");
         assert_eq!(typed.text(), "今日はいいか");
@@ -5614,15 +5624,13 @@ mod tests {
         s.log.clear();
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         assert!(s.key("n").composing());
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.requests.clear();
         }
         let snap = s.key("k");
@@ -5644,15 +5652,13 @@ mod tests {
         s.log.clear();
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         assert!(s.key("n").composing());
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.requests.clear();
         }
         let snap = s.key("a");
@@ -5685,8 +5691,7 @@ mod tests {
         s.log.clear();
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = true;
+            state.corrupt_left = 1;
         }
         let writes_before = crate::log::test_write_count();
         let kept = s.key("k");
@@ -5699,8 +5704,7 @@ mod tests {
 
         {
             let mut state = st.lock().unwrap();
-            state.fail_left = 0;
-            state.timeout = false;
+            state.corrupt_left = 0;
             state.requests.clear();
         }
         let snap = s.key("k");
@@ -5784,13 +5788,16 @@ mod tests {
         assert!(!ops.contains(&"restore"), "不再重試 restore：{ops:?}");
     }
 
+    /// 版本 6：按鍵逾時不再斷線——連線、session 與重播紀錄都保留，下一鍵
+    /// 直接送出，沒有 hello／restore／重播。逾時只放棄等這一鍵。
     #[test]
-    fn transport_timeout_restores_instead_of_replaying() {
+    fn transport_timeout_keeps_connection_and_session() {
         let (mut s, st) = toy_session();
         for k in ["s", "u", "3"] {
             assert!(s.key(k).handled, "{k}");
         }
         assert_eq!(s.log.len(), 3);
+        let generation = s.client.generation();
         {
             let mut state = st.lock().unwrap();
             state.fail_left = 1;
@@ -5806,12 +5813,108 @@ mod tests {
         assert!(failed.handled, "引擎忙時按鍵仍要吃掉，不能交給宿主");
         assert!(
             failed.commit.is_empty() && failed.text() == "你",
-            "傳輸失敗不得提交，且要保留組字：{failed:?}"
+            "逾時不得提交，且要保留組字：{failed:?}"
         );
-        assert!(s.log.is_empty(), "逾時後不得保留重播按鍵");
+        assert!(s.client.connected(), "逾時後連線保留");
+        assert_eq!(s.client.generation(), generation, "連線世代不變");
+        assert_eq!(s.log.len(), 3, "逾時後重播紀錄保留");
         {
             let mut state = st.lock().unwrap();
             state.timeout = false;
+            state.requests.clear();
+        }
+        let snap = s.key("c");
+        assert!(
+            snap.ok && !snap.reconnected,
+            "下一鍵直接送出，不重連：{snap:?}"
+        );
+        assert_eq!(snap.text(), "你ㄏ", "同一個 session 繼續組字");
+        let requests = st.lock().unwrap().requests.clone();
+        let ops: Vec<&str> = requests
+            .iter()
+            .filter_map(|request| request["op"].as_str())
+            .collect();
+        assert_eq!(
+            ops,
+            vec!["key"],
+            "只送按鍵，沒有 hello／restore／重播：{ops:?}"
+        );
+        let keys = st.lock().unwrap().keys.clone();
+        assert_eq!(
+            keys,
+            vec![
+                "s".to_string(),
+                "u".to_string(),
+                "3".to_string(),
+                "c".to_string()
+            ],
+            "session 延續，逾時的鍵不重播：{keys:?}"
+        );
+    }
+
+    /// 沒有組字時按鍵逾時：handled=false 放行給宿主，連線與 session 保留，
+    /// 下一鍵直接可用。
+    #[test]
+    fn timed_out_key_passes_through_and_connection_survives() {
+        let (mut s, st) = toy_session();
+        // 先用一次 Enter 開 session（不組字），讓逾時發生在按鍵請求上。
+        assert!(s.key("Enter").ok);
+        let generation = s.client.generation();
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 1;
+            state.timeout = true;
+            state.requests.clear();
+        }
+        let snap = s.key("a");
+        assert!(!snap.ok, "沒有組字時逾時就放行：{snap:?}");
+        assert!(!snap.handled, "這一鍵交還宿主");
+        assert!(s.client.connected(), "逾時後連線保留");
+        assert_eq!(s.client.generation(), generation, "session 不變");
+        {
+            let mut state = st.lock().unwrap();
+            state.timeout = false;
+            state.requests.clear();
+        }
+        let next = s.key("b");
+        assert!(next.ok, "下一鍵直接可用：{next:?}");
+        assert!(!next.reconnected, "不必重連");
+        let requests = st.lock().unwrap().requests.clone();
+        let ops: Vec<&str> = requests
+            .iter()
+            .filter_map(|request| request["op"].as_str())
+            .collect();
+        assert_eq!(ops, vec!["key"], "下一鍵只送按鍵：{ops:?}");
+    }
+
+    /// 傳輸失敗（引擎回了無法解析的回應，引擎還活著）：丟棄重播紀錄，重連後
+    /// 用 restore 重建畫面。逾時不再觸發這條路，這是剩餘的觸發情境。
+    #[test]
+    fn corrupt_reply_restores_instead_of_replaying() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).handled, "{k}");
+        }
+        assert_eq!(s.log.len(), 3);
+        {
+            let mut state = st.lock().unwrap();
+            state.corrupt_left = 1;
+        }
+        let writes_before = crate::log::test_write_count();
+        let failed = s.key("c");
+        assert!(failed.ok, "失敗仍要回可套用的畫面：{failed:?}");
+        assert!(
+            crate::log::test_write_count() > writes_before,
+            "傳輸失敗要被 zlog_always 記進 tsf.log"
+        );
+        assert!(failed.handled, "引擎忙時按鍵仍要吃掉，不能交給宿主");
+        assert!(
+            failed.commit.is_empty() && failed.text() == "你",
+            "傳輸失敗不得提交，且要保留組字：{failed:?}"
+        );
+        assert!(s.log.is_empty(), "傳輸失敗後不得保留重播按鍵");
+        {
+            let mut state = st.lock().unwrap();
             state.requests.clear();
         }
         let snap = s.key("c");
@@ -5837,7 +5940,7 @@ mod tests {
         assert_eq!(
             keys,
             vec!["c".to_string()],
-            "不得重播逾時前的按鍵：{keys:?}"
+            "不得重播失敗前的按鍵：{keys:?}"
         );
     }
 

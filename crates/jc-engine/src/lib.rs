@@ -29,8 +29,8 @@ mod personal_merge;
 pub mod supervise;
 use jc_proto::message::ProtoError;
 use jc_proto::{
-    write_message, ErrorCode, FrameReader, HealthInfo, Request, Response, MAX_LITERAL_BYTES,
-    MAX_RESTORE_BYTES, PROTOCOL_VERSION,
+    write_message, ErrorCode, FrameReader, HealthInfo, Request, RequestEnvelope, Response,
+    ResponseEnvelope, MAX_LITERAL_BYTES, MAX_RESTORE_BYTES, PROTOCOL_VERSION,
 };
 
 /// restore 的實際 lane：空字串代表舊外殼沒指定，`japanese` 是 0.1.43
@@ -1623,6 +1623,11 @@ fn write_protocol_error<W: Write>(
 }
 
 /// 服務一條連線直到 EOF、`Shutdown`、drain 或協定錯誤。
+///
+/// 版本 6：請求以 [`RequestEnvelope`] 讀入（帶外殼配發的 `id`），處理結果
+/// 包成 [`ResponseEnvelope`] 寫回，`id` 原樣回帶；外殼據此丟棄遲到的回應，
+/// 逾時不必關連線。沒有請求背景的協定錯誤（[`write_protocol_error`]）沒有
+/// `id`，呼叫端應直接關線。
 pub fn serve<R: Read, W: Write>(
     engine: &mut Engine,
     input: &mut R,
@@ -1638,21 +1643,27 @@ pub fn serve<R: Read, W: Write>(
         match frames.read_payload(input) {
             Ok(None) => return Ok(()),
             Ok(Some(payload)) => {
-                let request = match serde_json::from_slice::<Request>(&payload) {
-                    Ok(request) => request,
+                let envelope = match serde_json::from_slice::<RequestEnvelope>(&payload) {
+                    Ok(envelope) => envelope,
                     Err(err) => {
                         return write_protocol_error(output, err.into(), max_frame);
                     }
                 };
                 let input_len = payload.len();
                 let started = Instant::now();
-                let response = engine.handle(request);
+                let response = engine.handle(envelope.request);
                 let elapsed = started.elapsed();
                 if elapsed > SLOW_REQUEST {
                     let op = request_op_from_wire(&payload);
                     engine.note_slow_request(&op, elapsed, input_len);
                 }
-                write_message(output, &response, max_frame)?;
+                // 所有回應都帶回同一個請求 id；id 為 0（舊訊框）時不寫進
+                // JSON，線格式與版本 5 相同。
+                let envelope = ResponseEnvelope {
+                    id: envelope.id,
+                    response,
+                };
+                write_message(output, &envelope, max_frame)?;
                 if engine.is_closing() {
                     return Ok(());
                 }
@@ -1792,9 +1803,20 @@ mod tests {
                 protocol: 3,
                 client: "old".into(),
             }),
-            Response::error(ErrorCode::VersionMismatch, "協定版本不符：客戶端 3，引擎 5")
+            Response::error(ErrorCode::VersionMismatch, "協定版本不符：客戶端 3，引擎 6")
         );
         assert!(old.is_closing(), "舊版握手要收線");
+
+        // 版本 5 的引擎不會回帶請求 id，新外殼無法比對回應：同樣拒絕。
+        let mut v5 = Engine::new();
+        assert_eq!(
+            v5.handle(Request::Hello {
+                protocol: 5,
+                client: "v5".into(),
+            }),
+            Response::error(ErrorCode::VersionMismatch, "協定版本不符：客戶端 5，引擎 6")
+        );
+        assert!(v5.is_closing(), "版本 5 握手要收線");
 
         let mut current = Engine::new();
         let response = current.handle(Request::Hello {
@@ -3546,6 +3568,151 @@ mod tests {
             Response::Error { code, .. } => assert_eq!(code, ErrorCode::BadFrame),
             other => panic!("壞訊框應回 BadFrame，收到 {other:?}"),
         }
+    }
+
+    /// 版本 6：每個回應都帶回請求的 `id`，外殼才能把遲到的回應認出來丟棄。
+    #[test]
+    fn serve_echoes_the_request_id_on_every_response() {
+        let mut engine = Engine::new();
+        let mut input = Vec::new();
+        write_message(
+            &mut input,
+            &RequestEnvelope {
+                id: 41,
+                request: Request::Hello {
+                    protocol: PROTOCOL_VERSION,
+                    client: "test".into(),
+                },
+            },
+            jc_proto::DEFAULT_MAX_FRAME,
+        )
+        .unwrap();
+        write_message(
+            &mut input,
+            &RequestEnvelope {
+                id: 42,
+                request: Request::Key {
+                    key: Key::char('ㄇ', false),
+                },
+            },
+            jc_proto::DEFAULT_MAX_FRAME,
+        )
+        .unwrap();
+        write_message(
+            &mut input,
+            &RequestEnvelope {
+                id: 43,
+                request: Request::Snapshot,
+            },
+            jc_proto::DEFAULT_MAX_FRAME,
+        )
+        .unwrap();
+
+        let mut output = Vec::new();
+        serve(
+            &mut engine,
+            &mut Cursor::new(input),
+            &mut output,
+            jc_proto::DEFAULT_MAX_FRAME,
+        )
+        .unwrap();
+
+        let mut replies = Cursor::new(output);
+        let ready = read_message::<_, ResponseEnvelope>(&mut replies, jc_proto::DEFAULT_MAX_FRAME)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ready.id, 41, "Ready 也要帶回請求 id");
+        assert!(matches!(ready.response, Response::Ready { .. }));
+
+        let state = read_message::<_, ResponseEnvelope>(&mut replies, jc_proto::DEFAULT_MAX_FRAME)
+            .unwrap()
+            .unwrap();
+        assert_eq!(state.id, 42, "State 也要帶回請求 id");
+        assert!(matches!(state.response, Response::State { .. }));
+
+        let snapshot =
+            read_message::<_, ResponseEnvelope>(&mut replies, jc_proto::DEFAULT_MAX_FRAME)
+                .unwrap()
+                .unwrap();
+        assert_eq!(snapshot.id, 43);
+        assert!(matches!(snapshot.response, Response::State { .. }));
+    }
+
+    /// 沒有 `id` 的舊訊框：回應的 `id` 是 0，線格式與版本 5 相同（不寫 id 鍵）。
+    #[test]
+    fn serve_keeps_idless_requests_byte_identical() {
+        let mut engine = Engine::new();
+        hello(&mut engine);
+        let mut input = Vec::new();
+        write_message(&mut input, &Request::Snapshot, jc_proto::DEFAULT_MAX_FRAME).unwrap();
+
+        let mut output = Vec::new();
+        serve(
+            &mut engine,
+            &mut Cursor::new(input),
+            &mut output,
+            jc_proto::DEFAULT_MAX_FRAME,
+        )
+        .unwrap();
+
+        let envelope = read_message::<_, ResponseEnvelope>(
+            &mut Cursor::new(&output),
+            jc_proto::DEFAULT_MAX_FRAME,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(envelope.id, 0);
+        assert!(
+            !String::from_utf8_lossy(&output).contains("\"id\":"),
+            "id 為 0 時不寫進 JSON：{}",
+            String::from_utf8_lossy(&output)
+        );
+    }
+
+    /// 握手拒絕版本 5：舊引擎不會回帶 `id`，新外殼無法比對回應。
+    #[test]
+    fn serve_rejects_protocol_five_hello() {
+        let mut engine = Engine::new();
+        let mut input = Vec::new();
+        write_message(
+            &mut input,
+            &RequestEnvelope {
+                id: 1,
+                request: Request::Hello {
+                    protocol: 5,
+                    client: "old-tsf".into(),
+                },
+            },
+            jc_proto::DEFAULT_MAX_FRAME,
+        )
+        .unwrap();
+
+        let mut output = Vec::new();
+        serve(
+            &mut engine,
+            &mut Cursor::new(input),
+            &mut output,
+            jc_proto::DEFAULT_MAX_FRAME,
+        )
+        .unwrap();
+
+        let reply = read_message::<_, ResponseEnvelope>(
+            &mut Cursor::new(&output),
+            jc_proto::DEFAULT_MAX_FRAME,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(reply.id, 1, "版本錯誤的回應也要帶回請求 id");
+        assert!(
+            matches!(
+                reply.response,
+                Response::Error {
+                    code: ErrorCode::VersionMismatch,
+                    ..
+                }
+            ),
+            "應拒絕版本 5：{reply:?}"
+        );
     }
 
     fn temp_data_dir(tag: &str) -> PathBuf {

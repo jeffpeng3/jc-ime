@@ -1,22 +1,33 @@
-//! 訊框讀寫與遲到 idle 回應的續讀邏輯。
+//! 訊框讀寫與遲到回應的續讀邏輯。
 //!
 //! 這裡不碰 Windows HANDLE；正式路徑用 [`crate::ipc`] 的 `PipeIo`，測試用
 //! 記憶體佇列直接覆蓋 pending／drain 的五個錯位情境。Linux 也能跑。
+//!
+//! 版本 6 起「逾時」與「斷線」解耦：請求逾時只放棄等這一鍵，連線與 session
+//! 保留；遲到的回應由 [`PendingIdle`] 記住的請求 `id` 判斷，與目前等待不符
+//! 就丟棄並記 log，不再被當成後續請求的答案。
 
 // 正式的訊框讀寫只在 Windows 的 `ipc` 使用；Linux 建置靠測試使用同一份邏輯。
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::time::Instant;
 
-/// 一則讀到一半的回應。
+use crate::log::zlog_always;
+
+/// 一則已送出、還沒讀到回應的請求狀態。
 ///
-/// idle 逾時時把已讀到的前綴與內容留在這裡；下一個請求先補讀完，才不會
-/// 把遲到的 idle 回應當成下一個請求的答案。
+/// 自版本 6 起追蹤**所有**請求（按鍵與 idle）：按鍵逾時保留連線後，那一鍵
+/// 的回應遲到時照樣進到這裡，由 `expect_id` 判斷成不成立。名稱沿用歷史。
 #[derive(Default)]
 pub(crate) struct PendingIdle {
     /// 已送出、還沒讀完回應的請求數。兩筆 idle 都在飛時是 2；按鍵插在
     /// 其間時，讀按鍵答案前要先跳過前面幾筆。
     outstanding: u32,
+    /// 單調遞增的請求 id 計數器；0 不使用，從 1 開始。重連不歸零：
+    /// 遲到回應的 id 一定小於新的請求，永遠不會對撞。
+    next_id: u64,
+    /// 目前等待回應的請求 id；0 代表不驗 id（沒有請求在飛）。
+    expect_id: u64,
     header: [u8; 4],
     header_len: usize,
     body_len: Option<usize>,
@@ -25,8 +36,27 @@ pub(crate) struct PendingIdle {
 }
 
 impl PendingIdle {
-    pub(crate) fn active(&self) -> bool {
+    /// 有沒有已送出、還沒讀完回應的請求。有，管線裡有資料就是正常的
+    /// （逾時保留的遲到回應、非同步 idle 的回應），不算訊框錯位。
+    pub(crate) fn has_pending_request(&self) -> bool {
         self.outstanding > 0 || self.header_len > 0 || self.body_len.is_some()
+    }
+
+    /// 配一個單調遞增的請求 id；從 1 開始，重連不歸零。
+    pub(crate) fn next_request_id(&mut self) -> u64 {
+        self.next_id = self.next_id.wrapping_add(1);
+        self.next_id
+    }
+
+    /// 開始等這個 id 的回應；讀取時與它相符的訊框才算這則請求的答案。
+    pub(crate) fn set_expect_id(&mut self, id: u64) {
+        self.expect_id = id;
+    }
+
+    /// 目前等待的請求 id；0 代表沒有請求在飛。
+    #[cfg(test)]
+    pub(crate) fn expect_id(&self) -> u64 {
+        self.expect_id
     }
 
     /// 請求已經送出：即使還沒讀到任何位元組，也要繼續等這一則回應。
@@ -37,6 +67,7 @@ impl PendingIdle {
 
     pub(crate) fn clear(&mut self) {
         self.outstanding = 0;
+        self.expect_id = 0;
         self.clear_frame();
     }
 
@@ -64,6 +95,70 @@ impl PendingIdle {
     }
 }
 
+/// 一則回應訊框的 `id` 與目前等待請求的比對結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReplyVerdict {
+    /// id 相符：這是目前請求的回應，正常處理。
+    Match,
+    /// id 較舊：先前逾時請求的遲到回應，丟棄並記 log。
+    Stale(u64),
+    /// id 不認得（比目前的大，或請求有 id 但回應沒有）：丟棄並記 log。
+    Unknown,
+}
+
+/// 讀出訊框的 `id`，與 `expect_id` 比對。
+///
+/// `expect_id` 為 0 代表不驗 id（沒有請求在飛）；有等待中的請求時，只有
+/// `id` 完全相符的訊框是答案，其餘一律丟棄。
+fn reply_verdict(body: &[u8], expect_id: u64) -> ReplyVerdict {
+    let frame_id = serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| value["id"].as_u64());
+    if expect_id == 0 {
+        return ReplyVerdict::Match;
+    }
+    match frame_id {
+        Some(id) if id == expect_id => ReplyVerdict::Match,
+        Some(id) if id < expect_id => ReplyVerdict::Stale(id),
+        _ => ReplyVerdict::Unknown,
+    }
+}
+
+/// 丟棄一則不是目前請求答案的訊框，並記下原因。
+fn discard_reply(verdict: ReplyVerdict, body: &[u8], pending: &PendingIdle) {
+    match verdict {
+        ReplyVerdict::Match => unreachable!("比對過的訊框不會送到丟棄"),
+        ReplyVerdict::Stale(id) => {
+            zlog_always!(
+                "stale reply：丟棄遲到回應 id={id}（目前等待 id={}）",
+                pending.expect_id
+            );
+        }
+        ReplyVerdict::Unknown => {
+            let frame_id = serde_json::from_slice::<serde_json::Value>(body)
+                .ok()
+                .and_then(|value| value["id"].as_u64());
+            zlog_always!(
+                "無法識別的回應：丟棄（id={frame_id:?}，目前等待 id={}）",
+                pending.expect_id
+            );
+        }
+    }
+}
+
+/// 幫請求 payload 配一個單調遞增的 `id` 並記進 pending，回傳這個 id。
+///
+/// 引擎在回應原樣回帶；外殼讀回應時與 `expect_id` 相符才處理，遲到的舊
+/// 回應依 id 丟棄。每個送出的請求都要有 id，否則遲到回應無從辨認。
+pub(crate) fn assign_request_id(payload: &mut serde_json::Value, pending: &mut PendingIdle) -> u64 {
+    let id = pending.next_request_id();
+    pending.set_expect_id(id);
+    if let Some(map) = payload.as_object_mut() {
+        map.insert("id".to_string(), serde_json::Value::from(id));
+    }
+    id
+}
+
 /// 原始訊框讀寫；正式的 Windows HANDLE 與測試的記憶體佇列共用同一套
 /// pending／drain 邏輯。
 pub(crate) trait FrameIo {
@@ -79,6 +174,7 @@ pub(crate) trait FrameIo {
 }
 
 #[allow(clippy::large_enum_variant)] // 一次只有一個在手上，不為此裝 Box
+#[derive(Debug)]
 pub(crate) enum Exchange {
     Frame(Vec<u8>),
     /// idle 逾時但對方還活著；已讀進度留在 pending。
@@ -185,13 +281,18 @@ pub(crate) fn poll_frame(io: &mut impl FrameIo, pending: &mut PendingIdle) -> Po
 
 /// 只收已經到齊的回應，不等待；回傳 false 代表對方關線。
 ///
-/// 按鍵前使用：管線裡已經有的遲到 idle 回應讀掉，沒有資料就直接讓新請求
-/// 上路，不再用按鍵預算去等 idle。還沒到齊的位元組留在 `pending`，按鍵的
+/// 按鍵前使用：管線裡已經有的遲到回應讀掉，沒有資料就直接讓新請求
+/// 上路，不再用按鍵預算去等。還沒到齊的位元組留在 `pending`，按鍵的
 /// 答案會在讀取時先跳過它。
+///
+/// 補讀到的都是先前請求的回應：依 `id` 比對，遲到的記 log 後丟棄。
+/// 新請求還沒送出，正常不會讀到與 `expect_id` 相符的訊框。
 pub(crate) fn drain_pending(io: &mut impl FrameIo, pending: &mut PendingIdle) -> bool {
     while pending.outstanding > 0 {
         match poll_frame(io, pending) {
-            Polled::Frame(_) => continue,
+            Polled::Frame(body) => {
+                discard_reply(reply_verdict(&body, pending.expect_id), &body, pending);
+            }
             Polled::Pending => return true,
             Polled::Closed => return false,
         }
@@ -200,15 +301,21 @@ pub(crate) fn drain_pending(io: &mut impl FrameIo, pending: &mut PendingIdle) ->
 }
 
 /// 收最後一則送出的回應；前面幾筆（例如兩筆 idle）先讀掉丟棄。
+///
+/// 版本 6 起用 `id` 判斷：與 `expect_id` 相符的才是最後一筆送出的請求的
+/// 回應；較舊的遲到回應記 log 後丟棄。
 pub(crate) fn poll_response(io: &mut impl FrameIo, pending: &mut PendingIdle) -> Polled {
     loop {
-        if pending.outstanding > 1 {
-            match poll_frame(io, pending) {
-                Polled::Frame(_) => continue,
-                other => return other,
+        match poll_frame(io, pending) {
+            Polled::Frame(body) => {
+                let verdict = reply_verdict(&body, pending.expect_id);
+                if verdict == ReplyVerdict::Match {
+                    return Polled::Frame(body);
+                }
+                discard_reply(verdict, &body, pending);
             }
+            other => return other,
         }
-        return poll_frame(io, pending);
     }
 }
 
@@ -217,7 +324,6 @@ pub(crate) fn exchange(
     pending: &mut PendingIdle,
     payload: &[u8],
     deadline: Instant,
-    keep_on_timeout: bool,
     peer_alive: &dyn Fn() -> bool,
 ) -> Exchange {
     if !io.write(payload, deadline, peer_alive) {
@@ -226,22 +332,28 @@ pub(crate) fn exchange(
     pending.expect_frame();
     match read_response(io, pending, deadline, peer_alive) {
         Ok(body) => Exchange::Frame(body),
-        Err(Exchange::Kept) if keep_on_timeout => Exchange::Kept,
+        // 讀取停住但對方還活著：版本 6 起一律保留連線，呼叫端放棄等這一鍵，
+        // 遲到的回應由下一次讀取依 id 丟棄。
+        Err(Exchange::Kept) => Exchange::Kept,
         Err(_) => Exchange::Failed,
     }
 }
 
-/// 讀這一則請求的答案；先跳過先前已送出、還沒讀完的回應。
+/// 讀這一則請求的答案；先前已送出、還沒讀完的回應依 `id` 視為遲到並丟棄。
 fn read_response(
     io: &mut impl FrameIo,
     pending: &mut PendingIdle,
     deadline: Instant,
     peer_alive: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>, Exchange> {
-    while pending.outstanding > 1 {
-        read_frame(io, pending, deadline, peer_alive)?;
+    loop {
+        let body = read_frame(io, pending, deadline, peer_alive)?;
+        let verdict = reply_verdict(&body, pending.expect_id);
+        if verdict == ReplyVerdict::Match {
+            return Ok(body);
+        }
+        discard_reply(verdict, &body, pending);
     }
-    read_frame(io, pending, deadline, peer_alive)
 }
 
 #[cfg(test)]
@@ -337,35 +449,47 @@ mod pending_tests {
         .unwrap()
     }
 
+    /// 帶請求 `id` 的回應訊框；引擎原樣回帶，外殼依 id 比對。
+    fn reply_with_id(id: u64, text: &str) -> Vec<u8> {
+        jc_proto::frame::encode(
+            serde_json::to_vec(&serde_json::json!({ "id": id, "ok": true, "text": text }))
+                .unwrap()
+                .as_slice(),
+        )
+        .unwrap()
+    }
+
     fn attempt(
         io: &mut impl FrameIo,
         pending: &mut PendingIdle,
         payload: &[u8],
-        keep: bool,
+        expect_id: u64,
     ) -> Exchange {
         let deadline = Instant::now() + Duration::from_secs(1);
         let peer = || true;
-        // 與 Client::call_with 相同：先補讀上一個遲到回應，才送新請求。
-        if pending.active() && !drain_pending(io, pending) {
+        // 與 Client::call_with 相同：先配 id、記進 pending，再補讀上一個
+        // 遲到回應，才送新請求。
+        pending.set_expect_id(expect_id);
+        if pending.has_pending_request() && !drain_pending(io, pending) {
             return Exchange::NotSent;
         }
-        exchange(io, pending, payload, deadline, keep, &peer)
+        exchange(io, pending, payload, deadline, &peer)
     }
 
-    /// idle 逾時 → 立刻按鍵：先讀掉遲到的 idle，再回按鍵自己的回應。
+    /// 按鍵逾時（引擎還活著只是慢）：保留進度，下一次請求依 id 拿到自己的答案。
     #[test]
     fn idle_timeout_then_key_reads_key_reply() {
         let mut io = MemoryIo::new(vec![
             ReadStep::Timeout,
-            ReadStep::Bytes(reply("idle")),
-            ReadStep::Bytes(reply("key")),
+            ReadStep::Bytes(reply_with_id(1, "idle")),
+            ReadStep::Bytes(reply_with_id(2, "key")),
         ]);
         let mut pending = PendingIdle::default();
         assert!(matches!(
-            attempt(&mut io, &mut pending, b"idle-request", true),
+            attempt(&mut io, &mut pending, b"idle-request", 1),
             Exchange::Kept
         ));
-        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key-request", false) else {
+        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key-request", 2) else {
             panic!("按鍵要拿到自己的回應");
         };
         assert_eq!(
@@ -375,27 +499,161 @@ mod pending_tests {
         assert_eq!(io.sent, [b"idle-request".to_vec(), b"key-request".to_vec()]);
     }
 
+    /// 版本 6 驗收情境：第一鍵逾時放行，第二鍵帶新 id 送出；第一鍵的遲到
+    /// 回應到達時依 id 丟棄（記 stale reply），不會被當成第二鍵的答案。
+    #[test]
+    fn timed_out_key_late_reply_is_discarded_by_id() {
+        let mut io = MemoryIo::new(vec![
+            // 第一鍵（id=1）讀取逾時。
+            ReadStep::Timeout,
+            // 第二鍵（id=2）送出後，第一鍵的遲到回應才到。
+            ReadStep::Bytes(reply_with_id(1, "late-key-1")),
+            ReadStep::Bytes(reply_with_id(2, "key-2")),
+        ]);
+        let mut pending = PendingIdle::default();
+        let first = attempt(&mut io, &mut pending, b"key-1", 1);
+        assert!(
+            matches!(first, Exchange::Kept),
+            "逾時保留：{first:?}，連線與 pending 不關"
+        );
+        assert!(pending.has_pending_request(), "遲到的回應還在飛");
+
+        let writes_before = crate::log::test_write_count();
+        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key-2", 2) else {
+            panic!("第二鍵要拿到自己的回應");
+        };
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["text"],
+            "key-2",
+            "遲到的第一鍵回應不得當成第二鍵的答案"
+        );
+        assert!(
+            crate::log::test_write_count() > writes_before,
+            "丟棄遲到回應要記 stale reply log"
+        );
+    }
+
+    /// 遲到回應在下一鍵送出前就已到：補讀時依 id 丟棄，照樣記 log。
+    #[test]
+    fn late_reply_arriving_before_drain_is_discarded() {
+        let mut io = MemoryIo::new(vec![
+            ReadStep::Timeout,
+            // 第二鍵送出前，第一鍵的回應已經到齊。
+            ReadStep::Bytes(reply_with_id(1, "late-key-1")),
+            ReadStep::Bytes(reply_with_id(2, "key-2")),
+        ]);
+        let mut pending = PendingIdle::default();
+        assert!(matches!(
+            attempt(&mut io, &mut pending, b"key-1", 1),
+            Exchange::Kept
+        ));
+        let writes_before = crate::log::test_write_count();
+        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key-2", 2) else {
+            panic!("第二鍵要拿到自己的回應");
+        };
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["text"],
+            "key-2"
+        );
+        assert!(
+            crate::log::test_write_count() > writes_before,
+            "補讀時丟棄遲到回應也要記 log"
+        );
+    }
+
+    /// id 不認得（比目前等待的大）：丟棄並記 log，繼續等自己的答案。
+    #[test]
+    fn unknown_reply_id_is_discarded() {
+        let mut io = MemoryIo::new(vec![
+            ReadStep::Bytes(reply_with_id(9, "from-the-future")),
+            ReadStep::Bytes(reply_with_id(2, "key-2")),
+        ]);
+        let mut pending = PendingIdle::default();
+        let writes_before = crate::log::test_write_count();
+        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key-2", 2) else {
+            panic!("要拿到自己的回應");
+        };
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["text"],
+            "key-2"
+        );
+        assert!(
+            crate::log::test_write_count() > writes_before,
+            "不認得的 id 也要記 log"
+        );
+    }
+
+    /// 請求 id 單調遞增，從 1 開始；重連（clear）不歸零。
+    #[test]
+    fn request_ids_are_monotonic_across_reconnects() {
+        let mut pending = PendingIdle::default();
+        assert_eq!(pending.next_request_id(), 1);
+        assert_eq!(pending.next_request_id(), 2);
+        pending.clear();
+        assert_eq!(pending.next_request_id(), 3, "重連後 id 繼續遞增");
+        assert!(!pending.has_pending_request());
+    }
+
+    /// 版本 6：每個請求的 payload 都帶新配發的 id，並記進 pending；
+    /// 同 id 的回應才是這則請求的答案。
+    #[test]
+    fn request_payload_carries_the_new_id() {
+        let mut pending = PendingIdle::default();
+        let mut payload = serde_json::json!({"op": "key"});
+        let id = assign_request_id(&mut payload, &mut pending);
+        assert_eq!(id, 1);
+        assert_eq!(payload["id"], serde_json::json!(1), "請求帶新 id");
+        assert_eq!(pending.expect_id(), 1, "id 記進 pending");
+
+        // 第二個請求拿到更大的 id；舊的遲到回應依 id 丟棄。
+        let mut second = serde_json::json!({"op": "key"});
+        let id2 = assign_request_id(&mut second, &mut pending);
+        assert_eq!(id2, 2);
+        assert_eq!(second["id"], serde_json::json!(2));
+
+        let mut io = MemoryIo::new(vec![
+            ReadStep::Bytes(reply_with_id(1, "late")),
+            ReadStep::Bytes(reply_with_id(2, "key-2")),
+        ]);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let peer = || true;
+        let Exchange::Frame(body) = exchange(
+            &mut io,
+            &mut pending,
+            br#"{"id":2,"op":"key"}"#,
+            deadline,
+            &peer,
+        ) else {
+            panic!("要拿到自己的回應");
+        };
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["text"],
+            "key-2",
+            "帶新 id 的請求拿到同 id 的回應"
+        );
+    }
+
     /// 連續兩個 idle 都逾時，再按鍵：第二個 idle 不再等補讀，直接送出；
     /// 按鍵前只收已經到齊的回應，兩個 idle 的回應都不會當成按鍵答案。
     #[test]
     fn two_idle_timeouts_then_key_sends_both_idles() {
         let mut io = MemoryIo::new(vec![
             ReadStep::Timeout,
-            ReadStep::Bytes(reply("idle-1")),
+            ReadStep::Bytes(reply_with_id(1, "idle-1")),
             ReadStep::Timeout,
-            ReadStep::Bytes(reply("idle-2")),
-            ReadStep::Bytes(reply("key")),
+            ReadStep::Bytes(reply_with_id(2, "idle-2")),
+            ReadStep::Bytes(reply_with_id(3, "key")),
         ]);
         let mut pending = PendingIdle::default();
         assert!(matches!(
-            attempt(&mut io, &mut pending, b"idle-1", true),
+            attempt(&mut io, &mut pending, b"idle-1", 1),
             Exchange::Kept
         ));
         assert!(matches!(
-            attempt(&mut io, &mut pending, b"idle-2", true),
+            attempt(&mut io, &mut pending, b"idle-2", 2),
             Exchange::Kept
         ));
-        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key", false) else {
+        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key", 3) else {
             panic!("按鍵要拿到自己的回應");
         };
         assert_eq!(
@@ -415,22 +673,22 @@ mod pending_tests {
     fn both_idle_timeouts_then_key_reads_key_reply() {
         let mut io = MemoryIo::new(vec![
             ReadStep::Timeout,
-            ReadStep::Bytes(reply("idle-1")),
+            ReadStep::Bytes(reply_with_id(1, "idle-1")),
             ReadStep::Timeout,
-            ReadStep::Bytes(reply("idle-2")),
-            ReadStep::Bytes(reply("key")),
+            ReadStep::Bytes(reply_with_id(2, "idle-2")),
+            ReadStep::Bytes(reply_with_id(3, "key")),
         ]);
         let mut pending = PendingIdle::default();
         assert!(matches!(
-            attempt(&mut io, &mut pending, b"idle-1", true),
+            attempt(&mut io, &mut pending, b"idle-1", 1),
             Exchange::Kept
         ));
         // 第二個 idle 前先補讀第一個的回應，再送出自己。
         assert!(matches!(
-            attempt(&mut io, &mut pending, b"idle-2", true),
+            attempt(&mut io, &mut pending, b"idle-2", 2),
             Exchange::Kept
         ));
-        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key", false) else {
+        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key", 3) else {
             panic!("按鍵要拿到自己的回應");
         };
         assert_eq!(
@@ -447,20 +705,20 @@ mod pending_tests {
     /// idle 只讀到 header 前 2 bytes 就逾時：下一請求續讀，不從頭。
     #[test]
     fn partial_header_is_resumed() {
-        let full = reply("idle");
+        let full = reply_with_id(1, "idle");
         let mut io = MemoryIo::new(vec![
             ReadStep::Bytes(full[..2].to_vec()),
             ReadStep::Timeout,
             ReadStep::Bytes(full[2..].to_vec()),
-            ReadStep::Bytes(reply("key")),
+            ReadStep::Bytes(reply_with_id(2, "key")),
         ]);
         let mut pending = PendingIdle::default();
         assert!(matches!(
-            attempt(&mut io, &mut pending, b"idle", true),
+            attempt(&mut io, &mut pending, b"idle", 1),
             Exchange::Kept
         ));
         assert_eq!(pending.header_len(), 2);
-        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key", false) else {
+        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key", 2) else {
             panic!("按鍵要拿到自己的回應");
         };
         assert_eq!(
@@ -472,22 +730,22 @@ mod pending_tests {
     /// body 只讀到一部分就逾時：下一請求從斷點續讀。
     #[test]
     fn partial_body_is_resumed() {
-        let full = reply("idle");
+        let full = reply_with_id(1, "idle");
         let split = 4 + 2;
         let mut io = MemoryIo::new(vec![
             ReadStep::Bytes(full[..4].to_vec()),
             ReadStep::Bytes(full[4..split].to_vec()),
             ReadStep::Timeout,
             ReadStep::Bytes(full[split..].to_vec()),
-            ReadStep::Bytes(reply("key")),
+            ReadStep::Bytes(reply_with_id(2, "key")),
         ]);
         let mut pending = PendingIdle::default();
         assert!(matches!(
-            attempt(&mut io, &mut pending, b"idle", true),
+            attempt(&mut io, &mut pending, b"idle", 1),
             Exchange::Kept
         ));
         assert_eq!(pending.body_read(), split - 4);
-        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key", false) else {
+        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key", 2) else {
             panic!("按鍵要拿到自己的回應");
         };
         assert_eq!(
@@ -502,11 +760,11 @@ mod pending_tests {
         let mut io = MemoryIo::new(vec![ReadStep::Timeout, ReadStep::Closed]);
         let mut pending = PendingIdle::default();
         assert!(matches!(
-            attempt(&mut io, &mut pending, b"idle", true),
+            attempt(&mut io, &mut pending, b"idle", 1),
             Exchange::Kept
         ));
         assert!(matches!(
-            attempt(&mut io, &mut pending, b"key", false),
+            attempt(&mut io, &mut pending, b"key", 2),
             Exchange::NotSent
         ));
         assert_eq!(io.sent, [b"idle".to_vec()], "按鍵沒有寫出去");
@@ -542,7 +800,7 @@ mod pending_tests {
             serde_json::from_slice::<serde_json::Value>(&body).unwrap()["text"],
             "idle"
         );
-        assert!(!pending.active());
+        assert!(!pending.has_pending_request());
     }
 
     /// 非阻塞輪詢時對方關線：回 Closed，連線由呼叫端重連。
@@ -556,15 +814,16 @@ mod pending_tests {
         assert!(matches!(poll_frame(&mut io, &mut pending), Polled::Closed));
     }
 
-    /// 兩筆 idle 都在飛：輪詢只回最後一筆，前面遲到的先丟棄。
+    /// 兩筆 idle 都在飛：輪詢只回最後一筆（id 相符），前面遲到的依 id 丟棄。
     #[test]
     fn poll_response_skips_stale_idle_frames() {
         let mut io = MemoryIo::new(vec![
-            ReadStep::Bytes(reply("idle-1")),
-            ReadStep::Bytes(reply("idle-2")),
+            ReadStep::Bytes(reply_with_id(1, "idle-1")),
+            ReadStep::Bytes(reply_with_id(2, "idle-2")),
         ]);
         let mut pending = PendingIdle {
             outstanding: 2,
+            expect_id: 2,
             ..Default::default()
         };
         let Polled::Frame(body) = poll_response(&mut io, &mut pending) else {
@@ -574,23 +833,23 @@ mod pending_tests {
             serde_json::from_slice::<serde_json::Value>(&body).unwrap()["text"],
             "idle-2"
         );
-        assert!(!pending.active(), "兩筆都收完");
+        assert!(!pending.has_pending_request(), "兩筆都收完");
     }
 
     /// idle 還沒回時按鍵：不等待補讀，直接送出按鍵；遲到的 idle 回應在
-    /// 讀按鍵答案時才跳過，按鍵延遲要小於 10ms。
+    /// 讀按鍵答案時才依 id 跳過，按鍵延遲要小於 10ms。
     #[test]
     fn key_after_idle_does_not_wait_for_idle_reply() {
-        let mut io = GatedIo::new(reply("idle"), reply("key"));
+        let mut io = GatedIo::new(reply_with_id(1, "idle"), reply_with_id(2, "key"));
         let mut pending = PendingIdle::default();
 
         assert!(matches!(
-            attempt(&mut io, &mut pending, b"idle", true),
+            attempt(&mut io, &mut pending, b"idle", 1),
             Exchange::Kept
         ));
 
         let started = Instant::now();
-        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key", false) else {
+        let Exchange::Frame(body) = attempt(&mut io, &mut pending, b"key", 2) else {
             panic!("按鍵要拿到自己的回應");
         };
         let elapsed = started.elapsed();
