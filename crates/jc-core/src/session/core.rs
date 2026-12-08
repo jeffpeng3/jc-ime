@@ -657,7 +657,10 @@ impl Session {
         } else {
             None
         };
-        InputContext::routing(self.config.mode, active, lanes)
+        let mut context = InputContext::routing(self.config.mode, active, lanes);
+        // §5：引擎只蓋章；`StateToken.epoch` 一律蓋目前這鍵的 epoch。
+        context.epoch = self.epoch;
+        context
     }
 
     /// base 的決策順序：日文 lane → 注音 lane／注音開頭 → 一般英數。
@@ -1009,7 +1012,7 @@ impl Session {
         let page_start = self.current_page() * layout.page_size();
         let column = self.highlighted.saturating_sub(page_start) / layout.rows();
         let index = page_start + column * layout.rows() + row;
-        match self.choose_candidate(index) {
+        match self.choose_candidate_inner(index) {
             Some(_) => Some(true),
             None => Some(false),
         }
@@ -1018,8 +1021,18 @@ impl Session {
     /// 依絕對索引套用候選，回傳套用後的快照；越界或無法套用時回 `None`。
     ///
     /// 只做三件事：找出這個候選的 [`CandidateAction`]、交給對應 lane 套用、
-    /// 關窗收尾。數字鍵選字與候選窗滑鼠點選共用這條路徑。
+    /// 關窗收尾。候選窗滑鼠點選與外殼的 Select 請求走這條路徑。
+    ///
+    /// 非鍵入口（滑鼠點選、外殼的 Select 請求）：組字變了，§5 epoch +1。
+    /// 數字選字已經走 `press()` 入口，改呼叫不遞增的
+    /// [`Session::choose_candidate_inner`]，避免一鍵雙重計數。
     pub fn choose_candidate(&mut self, index: usize) -> Option<Snapshot> {
+        self.bump_epoch();
+        self.choose_candidate_inner(index)
+    }
+
+    /// `choose_candidate()` 的內層；不遞增 epoch，供 `press()` 路徑使用。
+    fn choose_candidate_inner(&mut self, index: usize) -> Option<Snapshot> {
         let action = self.candidate_action(index)?;
         if !self.apply(&action) {
             return None;

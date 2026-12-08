@@ -82,6 +82,11 @@ pub struct InputContext<'a> {
     pub deadline: Option<Instant>,
     /// P1 的 lane 快照；所有欄位都是 O(1) 複製。
     pub lanes: LaneView,
+    /// 派工時的 [`Session`](crate::session::Session) epoch（§5）。
+    ///
+    /// epoch 由 `Session::press()` 入口與非鍵組字入口遞增；引擎只從這裡
+    /// 蓋 [`StateToken`](crate::engine::StateToken) 的章，不得自己遞增。
+    pub epoch: u64,
 }
 
 impl<'a> InputContext<'a> {
@@ -101,6 +106,7 @@ impl<'a> InputContext<'a> {
             left_context: "",
             deadline: None,
             lanes,
+            epoch: 0,
         }
     }
 
@@ -133,6 +139,10 @@ mod tests {
         assert!(ctx.left_context.is_empty());
         assert!(!ctx.composing);
         assert!(ctx.lanes.syllables_empty);
+        assert_eq!(
+            ctx.epoch, 0,
+            "routing() 不帶 epoch；由 Session::input_context() 填入"
+        );
     }
 
     #[test]

@@ -40,6 +40,9 @@ impl Session {
     /// 決定的欄位與輸入風格。日文逐字変換控制器在開關切換時才重建，避免每次
     /// 重載都把進行中的延遲轉換丟掉。
     pub fn apply_config(&mut self, config: SessionConfig) {
+        // 非鍵入口：設定熱重載改了詞典／風格／衍生狀態，§5 epoch +1，
+        // 在飛的結果全部過期。
+        self.bump_epoch();
         let personal = self.personal.clone();
         let base_lexicon = Arc::clone(&self.base_lexicon);
         let live_was_enabled = self.live.is_some();

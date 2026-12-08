@@ -23,6 +23,7 @@ mod command;
 mod composition;
 mod composition_model;
 mod core;
+mod epoch;
 mod input_style;
 mod key_policy;
 pub mod misc;
@@ -667,6 +668,11 @@ pub struct Session {
     pub(super) zh_window: Option<ZhWindowState>,
     /// 排序資料（個人學習、忘記、反悔）的世代。
     pub(super) zh_rank_epoch: u64,
+    /// §5 版本號：`press()` 入口與非鍵組字入口各 +1（[`Session::bump_epoch`]）。
+    ///
+    /// 引擎從 `InputContext::epoch` 蓋 `StateToken` 的章，不自己遞增；
+    /// 不進 `Snapshot`（不是 wire 資料，golden 比對不破）。
+    pub(super) epoch: u64,
     /// 測試專用：注音視窗快取命中／未命中次數。
     #[cfg(test)]
     pub(super) zh_window_hits: usize,
@@ -891,6 +897,7 @@ impl Session {
             fuzzy_cache: RefCell::new(None),
             zh_window: None,
             zh_rank_epoch: 0,
+            epoch: 0,
             #[cfg(test)]
             zh_window_hits: 0,
             #[cfg(test)]
@@ -1047,6 +1054,9 @@ impl Session {
     /// Tab 是 no-op：英文模式是 raw input，沒有東西可以補全。
     pub fn press(&mut self, mut key: Key) -> Snapshot {
         self.key_consumed = true;
+        // §5：epoch 在 press() 入口遞增；不論走哪條分支（提前 return、
+        // 具名鍵、no-op 鍵）每鍵都恰好 +1。引擎從 ctx 蓋章，不自己遞增。
+        self.bump_epoch();
         // grace 只留給送出日文後的第一個小寫 ASCII 字母。其他按鍵在這裡
         // 就清掉，包含 `segments_press()` 會直接吃掉的孤立聲調鍵與空白；
         // 不能等到 `press_char()`，否則 `4`、方向鍵、Enter 會讓 grace 殘留。
@@ -1193,6 +1203,8 @@ impl Session {
 
     /// 切換到指定模式；清空目前組字，並丟掉先前記錄的 Shift 切換來源。
     pub fn set_mode(&mut self, mode: Mode) -> Snapshot {
+        // 非鍵入口：組字被清空，§5 epoch +1，在飛的結果全部過期。
+        self.bump_epoch();
         self.clear_composition();
         self.config.mode = mode;
         self.rebuild();
@@ -1208,6 +1220,8 @@ impl Session {
     /// - `zh`：注音 lane。
     /// - `en`／`mixed`：放回混打按鍵流，後續字母接成英文字面，不進注音。
     pub fn restore(&mut self, preedit: &str, lane: &str) -> Snapshot {
+        // 非鍵入口：重連重建組字，§5 epoch +1，舊組字的在飛結果全部過期。
+        self.bump_epoch();
         self.clear_composition();
         if preedit.is_empty() {
             return self.snapshot();
@@ -1933,6 +1947,8 @@ impl Session {
     /// 只還原共用 store 記下的語言學習（日文與後續接上的語言），不影響注音的
     /// 階層式計數。重建中組字內容後，排序會回到學習前的狀態。
     pub fn undo_learning(&mut self) -> bool {
+        // 非鍵入口：排序資料可能變，§5 epoch +1，在飛的結果全部過期。
+        self.bump_epoch();
         self.personal.accept_learning();
         let undone = self.personal.undo_language_note();
         if undone {
@@ -1949,6 +1965,8 @@ impl Session {
 
     /// 撤銷與某個詞有關的學習；供 `forget` 協定請求使用。
     pub fn forget_word(&mut self, word: &str) -> bool {
+        // 非鍵入口：學習資料可能變，§5 epoch +1，在飛的結果全部過期。
+        self.bump_epoch();
         self.personal.accept_learning();
         let changed = self.personal.forget(word);
         if changed {

@@ -157,7 +157,6 @@ pub(crate) fn prefix_variants_for_surface(surface: &str) -> Option<&'static [&'s
 pub struct PrefixEngine {
     id: LanguageId,
     state: PrefixState,
-    epoch: u64,
     revision: u64,
 }
 
@@ -173,7 +172,6 @@ impl PrefixEngine {
         Self {
             id: LanguageId::PREFIX,
             state: PrefixState::Idle,
-            epoch: 0,
             revision: 0,
         }
     }
@@ -350,10 +348,11 @@ impl PrefixEngine {
         }
     }
 
-    fn token(&self) -> StateToken {
+    /// §5：epoch 由 `Session` 在 `press()` 入口遞增；引擎只從 ctx 蓋章。
+    fn token(&self, ctx: &InputContext<'_>) -> StateToken {
         StateToken {
             engine: self.id,
-            epoch: self.epoch,
+            epoch: ctx.epoch,
             revision: self.revision,
         }
     }
@@ -380,9 +379,9 @@ impl LanguageEngine for PrefixEngine {
         super::EngineKind::Control
     }
 
-    fn observe(&mut self, _ctx: &InputContext<'_>) {
-        self.epoch = self.epoch.wrapping_add(1);
-    }
+    // 沒有 `observe()` 覆寫：前導的 `interest()` 只讀自己的 `state`，沒有
+    // lane 快照要更新；版本責任也已交回 `Session`（§5：epoch 在 `press()`
+    // 入口遞增，引擎只蓋章）。
 
     fn interest(&self, key: &Key, _ctx: &InputContext<'_>) -> Interest {
         // 前導序列進行中，任何鍵都先歸前導引擎（含 Esc、Backspace、空白），
@@ -407,7 +406,7 @@ impl LanguageEngine for PrefixEngine {
             surface: raw,
             reading: String::new(),
             score: 0,
-            state_token: self.token(),
+            state_token: self.token(ctx),
         })
     }
 

@@ -28,7 +28,6 @@ use super::{
 pub struct AsciiEngine {
     id: LanguageId,
     lanes: LaneView,
-    epoch: u64,
     revision: u64,
     /// shadow 累積的字面 run；英文沒有 reading，`Unit` 的 keys 與 surface
     /// 是同一串直接輸入的字面。
@@ -49,17 +48,17 @@ impl AsciiEngine {
         Self {
             id: LanguageId::ASCII,
             lanes: LaneView::default(),
-            epoch: 0,
             revision: 0,
             run: String::new(),
             units: Vec::new(),
         }
     }
 
-    fn token(&self) -> StateToken {
+    /// §5：epoch 由 `Session` 在 `press()` 入口遞增；引擎只從 ctx 蓋章。
+    fn token(&self, ctx: &InputContext<'_>) -> StateToken {
         StateToken {
             engine: self.id,
-            epoch: self.epoch,
+            epoch: ctx.epoch,
             revision: self.revision,
         }
     }
@@ -106,7 +105,6 @@ impl LanguageEngine for AsciiEngine {
 
     fn observe(&mut self, ctx: &InputContext<'_>) {
         self.lanes = ctx.lanes;
-        self.epoch = self.epoch.wrapping_add(1);
     }
 
     /// O(1)：只讀 `Key` 與 lane 旗標，不讀 `ctx` 的字串欄位。
@@ -202,7 +200,7 @@ impl LanguageEngine for AsciiEngine {
             surface: self.run.clone(),
             reading: String::new(),
             score: 0,
-            state_token: self.token(),
+            state_token: self.token(ctx),
         })
     }
 

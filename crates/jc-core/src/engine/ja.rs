@@ -42,7 +42,6 @@ use super::{
 pub struct JaEngine {
     id: LanguageId,
     lanes: LaneView,
-    epoch: u64,
     revision: u64,
     /// 已吃掉的按鍵流；`Hypothesis::span` 的座標真相（I-3）。
     run_keys: String,
@@ -84,7 +83,6 @@ impl JaEngine {
         Self {
             id: LanguageId::JA,
             lanes: LaneView::default(),
-            epoch: 0,
             revision: 0,
             run_keys: String::new(),
             decoder,
@@ -98,11 +96,12 @@ impl JaEngine {
         }
     }
 
+    /// §5：epoch 由 `Session` 在 `press()` 入口遞增；引擎只從 ctx 蓋章。
     #[allow(dead_code)] // shadow token；hypothesis() 與 router 的合併會用。
-    fn token(&self) -> StateToken {
+    fn token(&self, ctx: &InputContext<'_>) -> StateToken {
         StateToken {
             engine: self.id,
-            epoch: self.epoch,
+            epoch: ctx.epoch,
             revision: self.revision,
         }
     }
@@ -169,7 +168,7 @@ impl JaEngine {
     }
 
     /// 目前整段的假設；沒有讀音時回 [`None`]（§4：`None` 就是放手）。
-    fn hypothesis(&self) -> Option<Hypothesis> {
+    fn hypothesis(&self, ctx: &InputContext<'_>) -> Option<Hypothesis> {
         let (reading_units, _) = self.effective_units();
         let reading: String = reading_units.iter().map(|unit| unit.as_str()).collect();
         if reading.is_empty() {
@@ -184,7 +183,7 @@ impl JaEngine {
             surface,
             reading,
             score,
-            state_token: self.token(),
+            state_token: self.token(ctx),
         })
     }
 }
@@ -196,7 +195,6 @@ impl LanguageEngine for JaEngine {
 
     fn observe(&mut self, ctx: &InputContext<'_>) {
         self.lanes = ctx.lanes;
-        self.epoch = self.epoch.wrapping_add(1);
     }
 
     fn interest(&self, key: &Key, ctx: &InputContext<'_>) -> Interest {
@@ -243,7 +241,7 @@ impl LanguageEngine for JaEngine {
                 self.run_keys.push(ch);
                 self.revision = self.revision.wrapping_add(1);
                 self.refresh();
-                self.hypothesis()
+                self.hypothesis(ctx)
             }
         }
     }
