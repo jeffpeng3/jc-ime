@@ -1,0 +1,7616 @@
+{
+  "version": 1,
+  "config": {
+    "mode": "mixed",
+    "max_candidates": 10,
+    "zh_lexicon": "build-zh",
+    "zh_bigram": "build-zh-bigram",
+    "english": "english",
+    "ja_pack": "packs/ja-lexicon-mozc-v2.pack",
+    "ja_particle_rewrite": true,
+    "ja_live": true,
+    "ja_neural": false,
+    "zh_select_model": false
+  },
+  "cases": [
+    {
+      "id": "ji3su3",
+      "keys": [
+        "j",
+        "i",
+        "3",
+        "s",
+        "u",
+        "3"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄨ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄨㄛ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "我ㄋ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我ㄋㄧ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "我你",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "你",
+          "cost": 13300
+        },
+        {
+          "surface": "su3",
+          "cost": 0
+        },
+        {
+          "surface": "伲",
+          "cost": 15018
+        },
+        {
+          "surface": "妳",
+          "cost": 16057
+        },
+        {
+          "surface": "擬",
+          "cost": 17436
+        },
+        {
+          "surface": "祢",
+          "cost": 22334
+        },
+        {
+          "surface": "昵",
+          "cost": 22715
+        },
+        {
+          "surface": "薿",
+          "cost": 23171
+        },
+        {
+          "surface": "禰",
+          "cost": 23437
+        },
+        {
+          "surface": "抳",
+          "cost": 23680
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "我",
+          "immediate": "你",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "你我"
+        },
+        {
+          "index": 1,
+          "selected": "我",
+          "immediate": "su3",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "su3我"
+        },
+        {
+          "index": 2,
+          "selected": "我",
+          "immediate": "伲",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "伲我"
+        },
+        {
+          "index": 3,
+          "selected": "我",
+          "immediate": "妳",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "妳我"
+        },
+        {
+          "index": 4,
+          "selected": "我",
+          "immediate": "擬",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "擬我"
+        },
+        {
+          "index": 5,
+          "selected": "我",
+          "immediate": "祢",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "祢我"
+        },
+        {
+          "index": 6,
+          "selected": "我",
+          "immediate": "昵",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "昵我"
+        },
+        {
+          "index": 7,
+          "selected": "我",
+          "immediate": "薿",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "薿我"
+        },
+        {
+          "index": 8,
+          "selected": "我",
+          "immediate": "禰",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "禰我"
+        },
+        {
+          "index": 9,
+          "selected": "我",
+          "immediate": "抳",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "抳我"
+        }
+      ]
+    },
+    {
+      "id": "su3",
+      "keys": [
+        "s",
+        "u",
+        "3"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄋ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄋㄧ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "你",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "你",
+          "cost": 7060
+        },
+        {
+          "surface": "su3",
+          "cost": 0
+        },
+        {
+          "surface": "妳",
+          "cost": 9634
+        },
+        {
+          "surface": "擬",
+          "cost": 11013
+        },
+        {
+          "surface": "祢",
+          "cost": 15911
+        },
+        {
+          "surface": "昵",
+          "cost": 16292
+        },
+        {
+          "surface": "薿",
+          "cost": 16748
+        },
+        {
+          "surface": "禰",
+          "cost": 17014
+        },
+        {
+          "surface": "抳",
+          "cost": 17257
+        },
+        {
+          "surface": "旎",
+          "cost": 17888
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "",
+          "immediate": "你",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "你"
+        },
+        {
+          "index": 1,
+          "selected": "",
+          "immediate": "su3",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "su3"
+        },
+        {
+          "index": 2,
+          "selected": "",
+          "immediate": "妳",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "妳"
+        },
+        {
+          "index": 3,
+          "selected": "",
+          "immediate": "擬",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "擬"
+        },
+        {
+          "index": 4,
+          "selected": "",
+          "immediate": "祢",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "祢"
+        },
+        {
+          "index": 5,
+          "selected": "",
+          "immediate": "昵",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "昵"
+        },
+        {
+          "index": 6,
+          "selected": "",
+          "immediate": "薿",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "薿"
+        },
+        {
+          "index": 7,
+          "selected": "",
+          "immediate": "禰",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "禰"
+        },
+        {
+          "index": 8,
+          "selected": "",
+          "immediate": "抳",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "抳"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "旎",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "旎"
+        }
+      ]
+    },
+    {
+      "id": "semicolon-528-space",
+      "keys": [
+        ";",
+        "5",
+        "2",
+        "8",
+        "<space>"
+      ],
+      "steps": [
+        {
+          "preedit": ";",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": ";ㄓ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": ";52",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": ";ㄓㄉㄚ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": ";ㄓ搭",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "搭",
+          "cost": 0
+        },
+        {
+          "surface": "28 ",
+          "cost": 0
+        },
+        {
+          "surface": "躂",
+          "cost": 15896
+        },
+        {
+          "surface": "答",
+          "cost": 16898
+        },
+        {
+          "surface": "耷",
+          "cost": 17252
+        },
+        {
+          "surface": "瘩",
+          "cost": 17805
+        },
+        {
+          "surface": "撘",
+          "cost": 17888
+        },
+        {
+          "surface": "哒",
+          "cost": 18259
+        },
+        {
+          "surface": "褡",
+          "cost": 18330
+        },
+        {
+          "surface": "咑",
+          "cost": 18343
+        },
+        {
+          "surface": "溚",
+          "cost": 18343
+        },
+        {
+          "surface": "ㄉㄚ",
+          "cost": 0
+        },
+        {
+          "surface": "28",
+          "cost": 0
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": ";ㄓ",
+          "immediate": "搭",
+          "after_select": ";ㄓ",
+          "commit_text": ";ㄓ",
+          "after_commit": "",
+          "left": "搭;ㄓ"
+        },
+        {
+          "index": 1,
+          "selected": ";ㄓ",
+          "immediate": "28 ",
+          "after_select": ";ㄓ",
+          "commit_text": ";ㄓ",
+          "after_commit": "",
+          "left": "28 ;ㄓ"
+        },
+        {
+          "index": 2,
+          "selected": ";ㄓ",
+          "immediate": "躂",
+          "after_select": ";ㄓ",
+          "commit_text": ";ㄓ",
+          "after_commit": "",
+          "left": "躂;ㄓ"
+        },
+        {
+          "index": 3,
+          "selected": ";ㄓ",
+          "immediate": "答",
+          "after_select": ";ㄓ",
+          "commit_text": ";ㄓ",
+          "after_commit": "",
+          "left": "答;ㄓ"
+        },
+        {
+          "index": 4,
+          "selected": ";ㄓ",
+          "immediate": "耷",
+          "after_select": ";ㄓ",
+          "commit_text": ";ㄓ",
+          "after_commit": "",
+          "left": "耷;ㄓ"
+        },
+        {
+          "index": 5,
+          "selected": ";ㄓ",
+          "immediate": "瘩",
+          "after_select": ";ㄓ",
+          "commit_text": ";ㄓ",
+          "after_commit": "",
+          "left": "瘩;ㄓ"
+        },
+        {
+          "index": 6,
+          "selected": ";ㄓ",
+          "immediate": "撘",
+          "after_select": ";ㄓ",
+          "commit_text": ";ㄓ",
+          "after_commit": "",
+          "left": "撘;ㄓ"
+        },
+        {
+          "index": 7,
+          "selected": ";ㄓ",
+          "immediate": "哒",
+          "after_select": ";ㄓ",
+          "commit_text": ";ㄓ",
+          "after_commit": "",
+          "left": "哒;ㄓ"
+        },
+        {
+          "index": 8,
+          "selected": ";ㄓ",
+          "immediate": "褡",
+          "after_select": ";ㄓ",
+          "commit_text": ";ㄓ",
+          "after_commit": "",
+          "left": "褡;ㄓ"
+        },
+        {
+          "index": 9,
+          "selected": ";ㄓ",
+          "immediate": "咑",
+          "after_select": ";ㄓ",
+          "commit_text": ";ㄓ",
+          "after_commit": "",
+          "left": "咑;ㄓ"
+        },
+        {
+          "index": 10,
+          "selected": ";ㄓ",
+          "immediate": "溚",
+          "after_select": ";ㄓ",
+          "commit_text": ";ㄓ",
+          "after_commit": "",
+          "left": "溚;ㄓ"
+        },
+        {
+          "index": 11,
+          "selected": ";ㄓ",
+          "immediate": "ㄉㄚ",
+          "after_select": ";ㄓ",
+          "commit_text": ";ㄓ",
+          "after_commit": "",
+          "left": "ㄉㄚ;ㄓ"
+        },
+        {
+          "index": 12,
+          "selected": ";ㄓ",
+          "immediate": "28",
+          "after_select": ";ㄓ",
+          "commit_text": ";ㄓ",
+          "after_commit": "",
+          "left": "28;ㄓ"
+        }
+      ]
+    },
+    {
+      "id": "ji3su3-left",
+      "keys": [
+        "j",
+        "i",
+        "3",
+        "s",
+        "u",
+        "3",
+        "<left>"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄨ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄨㄛ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "我ㄋ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我ㄋㄧ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "我你",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我你",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "你",
+          "cost": 13300
+        },
+        {
+          "surface": "su3",
+          "cost": 0
+        },
+        {
+          "surface": "伲",
+          "cost": 15018
+        },
+        {
+          "surface": "妳",
+          "cost": 16057
+        },
+        {
+          "surface": "擬",
+          "cost": 17436
+        },
+        {
+          "surface": "祢",
+          "cost": 22334
+        },
+        {
+          "surface": "昵",
+          "cost": 22715
+        },
+        {
+          "surface": "薿",
+          "cost": 23171
+        },
+        {
+          "surface": "禰",
+          "cost": 23437
+        },
+        {
+          "surface": "抳",
+          "cost": 23680
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "我",
+          "immediate": "你",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "你我"
+        },
+        {
+          "index": 1,
+          "selected": "我",
+          "immediate": "su3",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "su3我"
+        },
+        {
+          "index": 2,
+          "selected": "我",
+          "immediate": "伲",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "伲我"
+        },
+        {
+          "index": 3,
+          "selected": "我",
+          "immediate": "妳",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "妳我"
+        },
+        {
+          "index": 4,
+          "selected": "我",
+          "immediate": "擬",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "擬我"
+        },
+        {
+          "index": 5,
+          "selected": "我",
+          "immediate": "祢",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "祢我"
+        },
+        {
+          "index": 6,
+          "selected": "我",
+          "immediate": "昵",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "昵我"
+        },
+        {
+          "index": 7,
+          "selected": "我",
+          "immediate": "薿",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "薿我"
+        },
+        {
+          "index": 8,
+          "selected": "我",
+          "immediate": "禰",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "禰我"
+        },
+        {
+          "index": 9,
+          "selected": "我",
+          "immediate": "抳",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "抳我"
+        }
+      ]
+    },
+    {
+      "id": "n-unfinished",
+      "keys": [
+        "n"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄙ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [],
+      "picks": []
+    },
+    {
+      "id": "hello",
+      "keys": [
+        "h",
+        "e",
+        "l",
+        "l",
+        "o"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄘ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "へ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄘㄍㄠ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "hell",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "hello",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "hello",
+          "cost": 0
+        },
+        {
+          "surface": "hellos",
+          "cost": 1999935
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "hello",
+          "immediate": "",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "hello"
+        },
+        {
+          "index": 1,
+          "selected": "hellos",
+          "immediate": "",
+          "after_select": "hellos",
+          "commit_text": "hellos",
+          "after_commit": "",
+          "left": "hellos"
+        }
+      ]
+    },
+    {
+      "id": "hello-su3",
+      "keys": [
+        "h",
+        "e",
+        "l",
+        "l",
+        "o",
+        "s",
+        "u",
+        "3"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄘ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "へ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄘㄍㄠ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "hell",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "hello",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "hellos",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "helloす",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "hello你",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "你",
+          "cost": 0
+        },
+        {
+          "surface": "su3",
+          "cost": 0
+        },
+        {
+          "surface": "妳",
+          "cost": 9634
+        },
+        {
+          "surface": "擬",
+          "cost": 11013
+        },
+        {
+          "surface": "祢",
+          "cost": 15911
+        },
+        {
+          "surface": "昵",
+          "cost": 16292
+        },
+        {
+          "surface": "薿",
+          "cost": 16748
+        },
+        {
+          "surface": "禰",
+          "cost": 17014
+        },
+        {
+          "surface": "抳",
+          "cost": 17257
+        },
+        {
+          "surface": "旎",
+          "cost": 17888
+        },
+        {
+          "surface": "坭",
+          "cost": 17971
+        },
+        {
+          "surface": "ㄋㄧˇ",
+          "cost": 0
+        },
+        {
+          "surface": "su",
+          "cost": 0
+        },
+        {
+          "surface": "す3",
+          "cost": 0
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "hello",
+          "immediate": "你",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "你hello"
+        },
+        {
+          "index": 1,
+          "selected": "hello",
+          "immediate": "su3",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "su3hello"
+        },
+        {
+          "index": 2,
+          "selected": "hello",
+          "immediate": "妳",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "妳hello"
+        },
+        {
+          "index": 3,
+          "selected": "hello",
+          "immediate": "擬",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "擬hello"
+        },
+        {
+          "index": 4,
+          "selected": "hello",
+          "immediate": "祢",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "祢hello"
+        },
+        {
+          "index": 5,
+          "selected": "hello",
+          "immediate": "昵",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "昵hello"
+        },
+        {
+          "index": 6,
+          "selected": "hello",
+          "immediate": "薿",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "薿hello"
+        },
+        {
+          "index": 7,
+          "selected": "hello",
+          "immediate": "禰",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "禰hello"
+        },
+        {
+          "index": 8,
+          "selected": "hello",
+          "immediate": "抳",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "抳hello"
+        },
+        {
+          "index": 9,
+          "selected": "hello",
+          "immediate": "旎",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "旎hello"
+        },
+        {
+          "index": 10,
+          "selected": "hello",
+          "immediate": "坭",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "坭hello"
+        },
+        {
+          "index": 11,
+          "selected": "hello",
+          "immediate": "ㄋㄧˇ",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "ㄋㄧˇhello"
+        },
+        {
+          "index": 12,
+          "selected": "hello",
+          "immediate": "su",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "suhello"
+        },
+        {
+          "index": 13,
+          "selected": "hello",
+          "immediate": "す3",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "す3hello"
+        }
+      ]
+    },
+    {
+      "id": "wo-hello",
+      "keys": [
+        "j",
+        "i",
+        "3",
+        "<enter>",
+        "h",
+        "e",
+        "l",
+        "l",
+        "o"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄨ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄨㄛ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "",
+          "cursor_utf16": 0,
+          "cursor_rune": 0,
+          "committed": "我"
+        },
+        {
+          "preedit": "ㄘ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "へ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄘㄍㄠ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "hell",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "hello",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        }
+      ],
+      "left": "我",
+      "candidates": [
+        {
+          "surface": "hello",
+          "cost": 0
+        },
+        {
+          "surface": "hellos",
+          "cost": 1999935
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "hello",
+          "immediate": "",
+          "after_select": "hello",
+          "commit_text": "hello",
+          "after_commit": "",
+          "left": "我hello"
+        },
+        {
+          "index": 1,
+          "selected": "hellos",
+          "immediate": "",
+          "after_select": "hellos",
+          "commit_text": "hellos",
+          "after_commit": "",
+          "left": "我hellos"
+        }
+      ]
+    },
+    {
+      "id": "watashi",
+      "keys": [
+        "w",
+        "a",
+        "t",
+        "a",
+        "s",
+        "h",
+        "i"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄊ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "わ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "わㄔ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "はた",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "はたs",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "はたsh",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "私",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "私",
+          "cost": 0
+        },
+        {
+          "surface": "watashi",
+          "cost": 0
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "",
+          "immediate": "私",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私"
+        },
+        {
+          "index": 1,
+          "selected": "",
+          "immediate": "watashi",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "watashi"
+        }
+      ]
+    },
+    {
+      "id": "washi",
+      "keys": [
+        "w",
+        "a",
+        "s",
+        "h",
+        "i"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄊ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "わ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "was",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "wash",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "wasひ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "washi",
+          "cost": 0
+        },
+        {
+          "surface": "washing",
+          "cost": 1999935
+        },
+        {
+          "surface": "washings",
+          "cost": 1999935
+        },
+        {
+          "surface": "washier",
+          "cost": 1999960
+        },
+        {
+          "surface": "washiest",
+          "cost": 1999960
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "washi",
+          "immediate": "",
+          "after_select": "washi",
+          "commit_text": "washi",
+          "after_commit": "",
+          "left": "washi"
+        },
+        {
+          "index": 1,
+          "selected": "washing",
+          "immediate": "",
+          "after_select": "washing",
+          "commit_text": "washing",
+          "after_commit": "",
+          "left": "washing"
+        },
+        {
+          "index": 2,
+          "selected": "washings",
+          "immediate": "",
+          "after_select": "washings",
+          "commit_text": "washings",
+          "after_commit": "",
+          "left": "washings"
+        },
+        {
+          "index": 3,
+          "selected": "washier",
+          "immediate": "",
+          "after_select": "washier",
+          "commit_text": "washier",
+          "after_commit": "",
+          "left": "washier"
+        },
+        {
+          "index": 4,
+          "selected": "washiest",
+          "immediate": "",
+          "after_select": "washiest",
+          "commit_text": "washiest",
+          "after_commit": "",
+          "left": "washiest"
+        }
+      ]
+    },
+    {
+      "id": "watashi-enter-su3",
+      "keys": [
+        "w",
+        "a",
+        "t",
+        "a",
+        "s",
+        "h",
+        "i",
+        "<enter>",
+        "s",
+        "u",
+        "3"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄊ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "わ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "わㄔ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "はた",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "はたs",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "はたsh",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "私",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "",
+          "cursor_utf16": 0,
+          "cursor_rune": 0,
+          "committed": "私"
+        },
+        {
+          "preedit": "s",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "す",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "你",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        }
+      ],
+      "left": "私",
+      "candidates": [
+        {
+          "surface": "你",
+          "cost": 0
+        },
+        {
+          "surface": "su3",
+          "cost": 0
+        },
+        {
+          "surface": "妳",
+          "cost": 9634
+        },
+        {
+          "surface": "擬",
+          "cost": 11013
+        },
+        {
+          "surface": "祢",
+          "cost": 15911
+        },
+        {
+          "surface": "昵",
+          "cost": 16292
+        },
+        {
+          "surface": "薿",
+          "cost": 16748
+        },
+        {
+          "surface": "禰",
+          "cost": 17014
+        },
+        {
+          "surface": "抳",
+          "cost": 17257
+        },
+        {
+          "surface": "旎",
+          "cost": 17888
+        },
+        {
+          "surface": "坭",
+          "cost": 17971
+        },
+        {
+          "surface": "ㄋㄧˇ",
+          "cost": 0
+        },
+        {
+          "surface": "su",
+          "cost": 0
+        },
+        {
+          "surface": "す3",
+          "cost": 0
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "",
+          "immediate": "你",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私你"
+        },
+        {
+          "index": 1,
+          "selected": "",
+          "immediate": "su3",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私su3"
+        },
+        {
+          "index": 2,
+          "selected": "",
+          "immediate": "妳",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私妳"
+        },
+        {
+          "index": 3,
+          "selected": "",
+          "immediate": "擬",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私擬"
+        },
+        {
+          "index": 4,
+          "selected": "",
+          "immediate": "祢",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私祢"
+        },
+        {
+          "index": 5,
+          "selected": "",
+          "immediate": "昵",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私昵"
+        },
+        {
+          "index": 6,
+          "selected": "",
+          "immediate": "薿",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私薿"
+        },
+        {
+          "index": 7,
+          "selected": "",
+          "immediate": "禰",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私禰"
+        },
+        {
+          "index": 8,
+          "selected": "",
+          "immediate": "抳",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私抳"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "旎",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私旎"
+        },
+        {
+          "index": 10,
+          "selected": "",
+          "immediate": "坭",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私坭"
+        },
+        {
+          "index": 11,
+          "selected": "",
+          "immediate": "ㄋㄧˇ",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私ㄋㄧˇ"
+        },
+        {
+          "index": 12,
+          "selected": "",
+          "immediate": "su",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私su"
+        },
+        {
+          "index": 13,
+          "selected": "",
+          "immediate": "す3",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "私す3"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-00",
+      "keys": [
+        "j",
+        "i",
+        "3",
+        "2",
+        "/",
+        "3",
+        "u",
+        " ",
+        "v",
+        "u",
+        "8",
+        "4",
+        "y",
+        "9",
+        "4",
+        "e",
+        "j",
+        "i",
+        "4",
+        "f",
+        "m",
+        "4"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄨ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄨㄛ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "我ㄉ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我ㄉㄥ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "我等",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我等ㄧ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一ㄒ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一ㄒㄧ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一ㄒㄧㄚ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一下",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一下ㄗ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一下ㄗㄞ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一下再",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一下再ㄍ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一下再ㄍㄨ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一下再ㄍㄨㄛ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一下再過",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一下再過ㄑ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一下再過ㄑㄩ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "我等一下再過去",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "過去",
+          "cost": 29964
+        },
+        {
+          "surface": "fm4",
+          "cost": 0
+        },
+        {
+          "surface": "我等一下在過去",
+          "cost": 30151
+        },
+        {
+          "surface": "我等一夏再過去",
+          "cost": 41163
+        },
+        {
+          "surface": "過趣",
+          "cost": 41284
+        },
+        {
+          "surface": "我等一嚇再過去",
+          "cost": 42309
+        },
+        {
+          "surface": "我等一下載過去",
+          "cost": 42733
+        },
+        {
+          "surface": "我等一下在過趣",
+          "cost": 43756
+        },
+        {
+          "surface": "我等伊夏再過去",
+          "cost": 44139
+        },
+        {
+          "surface": "我等一下儎過去",
+          "cost": 44613
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "我等一下再",
+          "immediate": "過去",
+          "after_select": "我等一下再",
+          "commit_text": "我等一下再",
+          "after_commit": "",
+          "left": "過去我等一下再"
+        },
+        {
+          "index": 1,
+          "selected": "我等一下再過",
+          "immediate": "fm4",
+          "after_select": "我等一下再過",
+          "commit_text": "我等一下再過",
+          "after_commit": "",
+          "left": "fm4我等一下再過"
+        },
+        {
+          "index": 2,
+          "selected": "",
+          "immediate": "我等一下在過去",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我等一下在過去"
+        },
+        {
+          "index": 3,
+          "selected": "",
+          "immediate": "我等一夏再過去",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我等一夏再過去"
+        },
+        {
+          "index": 4,
+          "selected": "我等一下再",
+          "immediate": "過趣",
+          "after_select": "我等一下再",
+          "commit_text": "我等一下再",
+          "after_commit": "",
+          "left": "過趣我等一下再"
+        },
+        {
+          "index": 5,
+          "selected": "",
+          "immediate": "我等一嚇再過去",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我等一嚇再過去"
+        },
+        {
+          "index": 6,
+          "selected": "",
+          "immediate": "我等一下載過去",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我等一下載過去"
+        },
+        {
+          "index": 7,
+          "selected": "",
+          "immediate": "我等一下在過趣",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我等一下在過趣"
+        },
+        {
+          "index": 8,
+          "selected": "",
+          "immediate": "我等伊夏再過去",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我等伊夏再過去"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "我等一下儎過去",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我等一下儎過去"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-01",
+      "keys": [
+        "s",
+        "u",
+        "3",
+        "v",
+        "u",
+        "0",
+        "4",
+        "y",
+        "9",
+        "4",
+        "y",
+        "9",
+        "4",
+        "s",
+        "8",
+        "3",
+        "x",
+        "u",
+        "3"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄋ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄋㄧ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "你",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "你ㄒ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "你ㄒㄧ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "你ㄒㄧㄢ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "你線",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "你線ㄗ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "你線ㄗㄞ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "你現在",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "你現在ㄗ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "你現在ㄗㄞ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "你現在在",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "你現在在ㄋ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "你現在在ㄋㄚ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "你現在在哪",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "你現在在哪ㄌ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "你現在在哪ㄌㄧ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "你現在在哪裡",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "哪裡",
+          "cost": 23086
+        },
+        {
+          "surface": "xu3",
+          "cost": 0
+        },
+        {
+          "surface": "妳現在在哪裡",
+          "cost": 25725
+        },
+        {
+          "surface": "你現在再哪裡",
+          "cost": 29863
+        },
+        {
+          "surface": "哪哩",
+          "cost": 31552
+        },
+        {
+          "surface": "雫里",
+          "cost": 31839
+        },
+        {
+          "surface": "哪理",
+          "cost": 32064
+        },
+        {
+          "surface": "哪李",
+          "cost": 32327
+        },
+        {
+          "surface": "哪裏",
+          "cost": 32388
+        },
+        {
+          "surface": "妳現在再哪裡",
+          "cost": 32502
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "你現在在",
+          "immediate": "哪裡",
+          "after_select": "你現在在",
+          "commit_text": "你現在在",
+          "after_commit": "",
+          "left": "哪裡你現在在"
+        },
+        {
+          "index": 1,
+          "selected": "你現在在哪",
+          "immediate": "xu3",
+          "after_select": "你現在在哪",
+          "commit_text": "你現在在哪",
+          "after_commit": "",
+          "left": "xu3你現在在哪"
+        },
+        {
+          "index": 2,
+          "selected": "",
+          "immediate": "妳現在在哪裡",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "妳現在在哪裡"
+        },
+        {
+          "index": 3,
+          "selected": "",
+          "immediate": "你現在再哪裡",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "你現在再哪裡"
+        },
+        {
+          "index": 4,
+          "selected": "你現在在",
+          "immediate": "哪哩",
+          "after_select": "你現在在",
+          "commit_text": "你現在在",
+          "after_commit": "",
+          "left": "哪哩你現在在"
+        },
+        {
+          "index": 5,
+          "selected": "你現在在",
+          "immediate": "雫里",
+          "after_select": "你現在在",
+          "commit_text": "你現在在",
+          "after_commit": "",
+          "left": "雫里你現在在"
+        },
+        {
+          "index": 6,
+          "selected": "你現在在",
+          "immediate": "哪理",
+          "after_select": "你現在在",
+          "commit_text": "你現在在",
+          "after_commit": "",
+          "left": "哪理你現在在"
+        },
+        {
+          "index": 7,
+          "selected": "你現在在",
+          "immediate": "哪李",
+          "after_select": "你現在在",
+          "commit_text": "你現在在",
+          "after_commit": "",
+          "left": "哪李你現在在"
+        },
+        {
+          "index": 8,
+          "selected": "你現在在",
+          "immediate": "哪裏",
+          "after_select": "你現在在",
+          "commit_text": "你現在在",
+          "after_commit": "",
+          "left": "哪裏你現在在"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "妳現在再哪裡",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "妳現在再哪裡"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-02",
+      "keys": [
+        "w",
+        "8",
+        " ",
+        "g",
+        "j",
+        "i",
+        " ",
+        "2",
+        "k",
+        "7",
+        "c",
+        "p",
+        "3",
+        "u",
+        ".",
+        "3",
+        "2",
+        "l",
+        "4",
+        "x",
+        "u",
+        "3"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄊ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄊㄚ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "他",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "他ㄕ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "他ㄕㄨ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "他ㄕㄨㄛ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "他說",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "他說ㄉ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "他說ㄉㄜ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "他說的",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "他說的ㄏ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "他說的ㄏㄣ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "他說得很",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "他說得很ㄧ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "他說得很ㄧㄡ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "他說得很有",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "他說得很有ㄉ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "他說得很有ㄉㄠ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "他說得很有到",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "他說得很有到ㄌ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "他說得很有到ㄌㄧ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "他說得很有道理",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "有道理",
+          "cost": 24570
+        },
+        {
+          "surface": "xu3",
+          "cost": 0
+        },
+        {
+          "surface": "他說的很有道理",
+          "cost": 29419
+        },
+        {
+          "surface": "有到裡",
+          "cost": 37586
+        },
+        {
+          "surface": "有道裏",
+          "cost": 37669
+        },
+        {
+          "surface": "有到李",
+          "cost": 38581
+        },
+        {
+          "surface": "有道里",
+          "cost": 38603
+        },
+        {
+          "surface": "他說的狠有道理",
+          "cost": 38964
+        },
+        {
+          "surface": "有道裡",
+          "cost": 39150
+        },
+        {
+          "surface": "他說的很有道裏",
+          "cost": 39604
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "他說得很",
+          "immediate": "有道理",
+          "after_select": "他說得很",
+          "commit_text": "他說得很",
+          "after_commit": "",
+          "left": "有道理他說得很"
+        },
+        {
+          "index": 1,
+          "selected": "他說得很有到",
+          "immediate": "xu3",
+          "after_select": "他說得很有到",
+          "commit_text": "他說得很有到",
+          "after_commit": "",
+          "left": "xu3他說得很有到"
+        },
+        {
+          "index": 2,
+          "selected": "",
+          "immediate": "他說的很有道理",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "他說的很有道理"
+        },
+        {
+          "index": 3,
+          "selected": "他說得很",
+          "immediate": "有到裡",
+          "after_select": "他說得很",
+          "commit_text": "他說得很",
+          "after_commit": "",
+          "left": "有到裡他說得很"
+        },
+        {
+          "index": 4,
+          "selected": "他說得很",
+          "immediate": "有道裏",
+          "after_select": "他說得很",
+          "commit_text": "他說得很",
+          "after_commit": "",
+          "left": "有道裏他說得很"
+        },
+        {
+          "index": 5,
+          "selected": "他說得很",
+          "immediate": "有到李",
+          "after_select": "他說得很",
+          "commit_text": "他說得很",
+          "after_commit": "",
+          "left": "有到李他說得很"
+        },
+        {
+          "index": 6,
+          "selected": "他說得很",
+          "immediate": "有道里",
+          "after_select": "他說得很",
+          "commit_text": "他說得很",
+          "after_commit": "",
+          "left": "有道里他說得很"
+        },
+        {
+          "index": 7,
+          "selected": "",
+          "immediate": "他說的狠有道理",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "他說的狠有道理"
+        },
+        {
+          "index": 8,
+          "selected": "他說得很",
+          "immediate": "有道裡",
+          "after_select": "他說得很",
+          "commit_text": "他說得很",
+          "after_commit": "",
+          "left": "有道裡他說得很"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "他說的很有道裏",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "他說的很有道裏"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-03",
+      "keys": [
+        "a",
+        "0",
+        "4",
+        "a",
+        "0",
+        "4",
+        "2",
+        "k",
+        "7",
+        "y",
+        ".",
+        "3",
+        "e",
+        "j",
+        "i",
+        "4",
+        "x",
+        "9",
+        "6"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄇ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄇㄢ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "慢",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "慢ㄇ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "慢ㄇㄢ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢ㄉ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢ㄉㄜ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢的",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢的ㄗ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢的ㄗㄡ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢的走",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢的走ㄍ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢的走ㄍㄨ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢的走ㄍㄨㄛ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢的走過",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢的走過ㄌ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢的走過ㄌㄞ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "慢慢的走過來",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "走過來",
+          "cost": 25933
+        },
+        {
+          "surface": "x96",
+          "cost": 0
+        },
+        {
+          "surface": "慢慢地走過來",
+          "cost": 27201
+        },
+        {
+          "surface": "漫漫的走過來",
+          "cost": 30556
+        },
+        {
+          "surface": "走過萊",
+          "cost": 35848
+        },
+        {
+          "surface": "慢慢得走過來",
+          "cost": 36372
+        },
+        {
+          "surface": "漫漫地走過來",
+          "cost": 36995
+        },
+        {
+          "surface": "慢慢底走過來",
+          "cost": 39330
+        },
+        {
+          "surface": "走過徠",
+          "cost": 39357
+        },
+        {
+          "surface": "走過錸",
+          "cost": 39557
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "慢慢的",
+          "immediate": "走過來",
+          "after_select": "慢慢的",
+          "commit_text": "慢慢的",
+          "after_commit": "",
+          "left": "走過來慢慢的"
+        },
+        {
+          "index": 1,
+          "selected": "慢慢的走過",
+          "immediate": "x96",
+          "after_select": "慢慢的走過",
+          "commit_text": "慢慢的走過",
+          "after_commit": "",
+          "left": "x96慢慢的走過"
+        },
+        {
+          "index": 2,
+          "selected": "",
+          "immediate": "慢慢地走過來",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "慢慢地走過來"
+        },
+        {
+          "index": 3,
+          "selected": "",
+          "immediate": "漫漫的走過來",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "漫漫的走過來"
+        },
+        {
+          "index": 4,
+          "selected": "慢慢的",
+          "immediate": "走過萊",
+          "after_select": "慢慢的",
+          "commit_text": "慢慢的",
+          "after_commit": "",
+          "left": "走過萊慢慢的"
+        },
+        {
+          "index": 5,
+          "selected": "",
+          "immediate": "慢慢得走過來",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "慢慢得走過來"
+        },
+        {
+          "index": 6,
+          "selected": "",
+          "immediate": "漫漫地走過來",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "漫漫地走過來"
+        },
+        {
+          "index": 7,
+          "selected": "",
+          "immediate": "慢慢底走過來",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "慢慢底走過來"
+        },
+        {
+          "index": 8,
+          "selected": "慢慢的",
+          "immediate": "走過徠",
+          "after_select": "慢慢的",
+          "commit_text": "慢慢的",
+          "after_commit": "",
+          "left": "走過徠慢慢的"
+        },
+        {
+          "index": 9,
+          "selected": "慢慢的",
+          "immediate": "走過錸",
+          "after_select": "慢慢的",
+          "commit_text": "慢慢的",
+          "after_commit": "",
+          "left": "走過錸慢慢的"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-04",
+      "keys": [
+        "5",
+        "k",
+        "4",
+        "e",
+        "k",
+        "7",
+        "y",
+        "j",
+        "i",
+        "4",
+        "z",
+        "8",
+        "3",
+        "1",
+        "j",
+        "6",
+        "w",
+        "9",
+        "4",
+        "c",
+        "l",
+        "3"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄓ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄓㄜ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "這",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "這ㄍ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "這ㄍㄜ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "這個",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "這個ㄗ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "這個ㄗㄨ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "這個ㄗㄨㄛ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "這個做",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "這個做ㄈ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "這個做ㄈㄚ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "這個做法",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "這個做法ㄅ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "這個做法ㄅㄨ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "這個做法不",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "這個做法不ㄊ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "這個做法不ㄊㄞ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "這個做法不太",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "這個做法不太ㄏ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "這個做法不太ㄏㄠ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "這個做法不太好",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "好",
+          "cost": 26342
+        },
+        {
+          "surface": "cl3",
+          "cost": 0
+        },
+        {
+          "surface": "這個作法不太好",
+          "cost": 27553
+        },
+        {
+          "surface": "郝",
+          "cost": 35483
+        },
+        {
+          "surface": "這個座法不太好",
+          "cost": 36063
+        },
+        {
+          "surface": "這個作法不太郝",
+          "cost": 36694
+        },
+        {
+          "surface": "這個坐法不太好",
+          "cost": 39269
+        },
+        {
+          "surface": "這個做法不態好",
+          "cost": 40398
+        },
+        {
+          "surface": "這個做髮不太好",
+          "cost": 40675
+        },
+        {
+          "surface": "這個作法不態好",
+          "cost": 41472
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "這個做法不太",
+          "immediate": "好",
+          "after_select": "這個做法不太",
+          "commit_text": "這個做法不太",
+          "after_commit": "",
+          "left": "好這個做法不太"
+        },
+        {
+          "index": 1,
+          "selected": "這個做法不太",
+          "immediate": "cl3",
+          "after_select": "這個做法不太",
+          "commit_text": "這個做法不太",
+          "after_commit": "",
+          "left": "cl3這個做法不太"
+        },
+        {
+          "index": 2,
+          "selected": "",
+          "immediate": "這個作法不太好",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "這個作法不太好"
+        },
+        {
+          "index": 3,
+          "selected": "這個做法不太",
+          "immediate": "郝",
+          "after_select": "這個做法不太",
+          "commit_text": "這個做法不太",
+          "after_commit": "",
+          "left": "郝這個做法不太"
+        },
+        {
+          "index": 4,
+          "selected": "",
+          "immediate": "這個座法不太好",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "這個座法不太好"
+        },
+        {
+          "index": 5,
+          "selected": "",
+          "immediate": "這個作法不太郝",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "這個作法不太郝"
+        },
+        {
+          "index": 6,
+          "selected": "",
+          "immediate": "這個坐法不太好",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "這個坐法不太好"
+        },
+        {
+          "index": 7,
+          "selected": "",
+          "immediate": "這個做法不態好",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "這個做法不態好"
+        },
+        {
+          "index": 8,
+          "selected": "",
+          "immediate": "這個做髮不太好",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "這個做髮不太好"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "這個作法不態好",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "這個作法不態好"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-05",
+      "keys": [
+        "y",
+        "j",
+        "i",
+        "4",
+        "u",
+        ",",
+        "4",
+        "v",
+        "u",
+        ",",
+        "3",
+        "j",
+        "0",
+        "6",
+        "x",
+        "k",
+        "7",
+        "a",
+        "o",
+        "6"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄗ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄗㄨ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄗㄨㄛ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "做",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "做ㄧ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "做ㄧㄝ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "作業",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "作業ㄒ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "作業ㄒㄧ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "作業ㄒㄧㄝ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "作業寫",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "作業寫ㄨ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "作業寫ㄨㄢ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "作業寫完",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "作業寫完ㄌ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "作業寫完ㄌㄜ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "作業寫完了",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "作業寫完了ㄇ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "作業寫完了ㄇㄟ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "作業寫完了沒",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "沒",
+          "cost": 27109
+        },
+        {
+          "surface": "ao6",
+          "cost": 0
+        },
+        {
+          "surface": "梅",
+          "cost": 30577
+        },
+        {
+          "surface": "眉",
+          "cost": 31300
+        },
+        {
+          "surface": "媒",
+          "cost": 31515
+        },
+        {
+          "surface": "枚",
+          "cost": 31838
+        },
+        {
+          "surface": "煤",
+          "cost": 32573
+        },
+        {
+          "surface": "玫",
+          "cost": 33397
+        },
+        {
+          "surface": "湄",
+          "cost": 34158
+        },
+        {
+          "surface": "黴",
+          "cost": 34219
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "作業寫完了",
+          "immediate": "沒",
+          "after_select": "作業寫完了",
+          "commit_text": "作業寫完了",
+          "after_commit": "",
+          "left": "沒作業寫完了"
+        },
+        {
+          "index": 1,
+          "selected": "作業寫完了",
+          "immediate": "ao6",
+          "after_select": "作業寫完了",
+          "commit_text": "作業寫完了",
+          "after_commit": "",
+          "left": "ao6作業寫完了"
+        },
+        {
+          "index": 2,
+          "selected": "作業寫完了",
+          "immediate": "梅",
+          "after_select": "作業寫完了",
+          "commit_text": "作業寫完了",
+          "after_commit": "",
+          "left": "梅作業寫完了"
+        },
+        {
+          "index": 3,
+          "selected": "作業寫完了",
+          "immediate": "眉",
+          "after_select": "作業寫完了",
+          "commit_text": "作業寫完了",
+          "after_commit": "",
+          "left": "眉作業寫完了"
+        },
+        {
+          "index": 4,
+          "selected": "作業寫完了",
+          "immediate": "媒",
+          "after_select": "作業寫完了",
+          "commit_text": "作業寫完了",
+          "after_commit": "",
+          "left": "媒作業寫完了"
+        },
+        {
+          "index": 5,
+          "selected": "作業寫完了",
+          "immediate": "枚",
+          "after_select": "作業寫完了",
+          "commit_text": "作業寫完了",
+          "after_commit": "",
+          "left": "枚作業寫完了"
+        },
+        {
+          "index": 6,
+          "selected": "作業寫完了",
+          "immediate": "煤",
+          "after_select": "作業寫完了",
+          "commit_text": "作業寫完了",
+          "after_commit": "",
+          "left": "煤作業寫完了"
+        },
+        {
+          "index": 7,
+          "selected": "作業寫完了",
+          "immediate": "玫",
+          "after_select": "作業寫完了",
+          "commit_text": "作業寫完了",
+          "after_commit": "",
+          "left": "玫作業寫完了"
+        },
+        {
+          "index": 8,
+          "selected": "作業寫完了",
+          "immediate": "湄",
+          "after_select": "作業寫完了",
+          "commit_text": "作業寫完了",
+          "after_commit": "",
+          "left": "湄作業寫完了"
+        },
+        {
+          "index": 9,
+          "selected": "作業寫完了",
+          "immediate": "黴",
+          "after_select": "作業寫完了",
+          "commit_text": "作業寫完了",
+          "after_commit": "",
+          "left": "黴作業寫完了"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-06",
+      "keys": [
+        "j",
+        "i",
+        "3",
+        "u",
+        "3",
+        "r",
+        "u",
+        "/",
+        " ",
+        "t",
+        " ",
+        "e",
+        "j",
+        "i",
+        "4",
+        "x",
+        "k",
+        "7"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄨ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄨㄛ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "我ㄧ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我已",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我已ㄐ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "我已ㄐㄧ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "我已ㄐㄧㄥ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "我已經",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "我已經ㄔ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "我已經吃",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "我已經吃ㄍ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "我已經吃ㄍㄨ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "我已經吃ㄍㄨㄛ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "我已經吃過",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "我已經吃過ㄌ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "我已經吃過ㄌㄜ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "我已經吃過了",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "了",
+          "cost": 25921
+        },
+        {
+          "surface": "xk7",
+          "cost": 0
+        },
+        {
+          "surface": "我已經喫過了",
+          "cost": 35451
+        },
+        {
+          "surface": "我已經癡過了",
+          "cost": 35940
+        },
+        {
+          "surface": "我已經痴過了",
+          "cost": 36078
+        },
+        {
+          "surface": "我已經嗤過了",
+          "cost": 37506
+        },
+        {
+          "surface": "嘞",
+          "cost": 37874
+        },
+        {
+          "surface": "我已經哧過了",
+          "cost": 38535
+        },
+        {
+          "surface": "我已經絺過了",
+          "cost": 38542
+        },
+        {
+          "surface": "我已經螭過了",
+          "cost": 38759
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "我已經吃過",
+          "immediate": "了",
+          "after_select": "我已經吃過",
+          "commit_text": "我已經吃過",
+          "after_commit": "",
+          "left": "了我已經吃過"
+        },
+        {
+          "index": 1,
+          "selected": "我已經吃過",
+          "immediate": "xk7",
+          "after_select": "我已經吃過",
+          "commit_text": "我已經吃過",
+          "after_commit": "",
+          "left": "xk7我已經吃過"
+        },
+        {
+          "index": 2,
+          "selected": "",
+          "immediate": "我已經喫過了",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我已經喫過了"
+        },
+        {
+          "index": 3,
+          "selected": "",
+          "immediate": "我已經癡過了",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我已經癡過了"
+        },
+        {
+          "index": 4,
+          "selected": "",
+          "immediate": "我已經痴過了",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我已經痴過了"
+        },
+        {
+          "index": 5,
+          "selected": "",
+          "immediate": "我已經嗤過了",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我已經嗤過了"
+        },
+        {
+          "index": 6,
+          "selected": "我已經吃過",
+          "immediate": "嘞",
+          "after_select": "我已經吃過",
+          "commit_text": "我已經吃過",
+          "after_commit": "",
+          "left": "嘞我已經吃過"
+        },
+        {
+          "index": 7,
+          "selected": "",
+          "immediate": "我已經哧過了",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我已經哧過了"
+        },
+        {
+          "index": 8,
+          "selected": "",
+          "immediate": "我已經絺過了",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我已經絺過了"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "我已經螭過了",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我已經螭過了"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-07",
+      "keys": [
+        "u",
+        "3",
+        "f",
+        "u",
+        "0",
+        "6",
+        "j",
+        "i",
+        "3",
+        "5",
+        "j",
+        "4",
+        "y",
+        "9",
+        "4",
+        "e",
+        "l",
+        " ",
+        "v",
+        "m",
+        "/",
+        "6"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄧ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "以",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "以ㄑ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "以ㄑㄧ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "以ㄑㄧㄢ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "以前",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "以前ㄨ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "以前ㄨㄛ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我ㄓ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我ㄓㄨ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我住",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我住ㄗ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我住ㄗㄞ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我住在",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我住在ㄍ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我住在ㄍㄠ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我住在高",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我住在高ㄒ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我住在高ㄒㄩ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我住在高ㄒㄩㄥ",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": ""
+        },
+        {
+          "preedit": "以前我住在高雄",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "高雄",
+          "cost": 27992
+        },
+        {
+          "surface": "vm/6",
+          "cost": 0
+        },
+        {
+          "surface": "以前我駐在高雄",
+          "cost": 36546
+        },
+        {
+          "surface": "髙雄",
+          "cost": 37120
+        },
+        {
+          "surface": "以前我住再高雄",
+          "cost": 38169
+        },
+        {
+          "surface": "高熊",
+          "cost": 40874
+        },
+        {
+          "surface": "糕熊",
+          "cost": 42213
+        },
+        {
+          "surface": "以前我註再高雄",
+          "cost": 42318
+        },
+        {
+          "surface": "以前我住再髙雄",
+          "cost": 43696
+        },
+        {
+          "surface": "以前我駐在髙雄",
+          "cost": 43749
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "以前我住在",
+          "immediate": "高雄",
+          "after_select": "以前我住在",
+          "commit_text": "以前我住在",
+          "after_commit": "",
+          "left": "高雄以前我住在"
+        },
+        {
+          "index": 1,
+          "selected": "以前我住在高",
+          "immediate": "vm/6",
+          "after_select": "以前我住在高",
+          "commit_text": "以前我住在高",
+          "after_commit": "",
+          "left": "vm/6以前我住在高"
+        },
+        {
+          "index": 2,
+          "selected": "",
+          "immediate": "以前我駐在高雄",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "以前我駐在高雄"
+        },
+        {
+          "index": 3,
+          "selected": "以前我住在",
+          "immediate": "髙雄",
+          "after_select": "以前我住在",
+          "commit_text": "以前我住在",
+          "after_commit": "",
+          "left": "髙雄以前我住在"
+        },
+        {
+          "index": 4,
+          "selected": "",
+          "immediate": "以前我住再高雄",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "以前我住再高雄"
+        },
+        {
+          "index": 5,
+          "selected": "以前我住在",
+          "immediate": "高熊",
+          "after_select": "以前我住在",
+          "commit_text": "以前我住在",
+          "after_commit": "",
+          "left": "高熊以前我住在"
+        },
+        {
+          "index": 6,
+          "selected": "以前我住在",
+          "immediate": "糕熊",
+          "after_select": "以前我住在",
+          "commit_text": "以前我住在",
+          "after_commit": "",
+          "left": "糕熊以前我住在"
+        },
+        {
+          "index": 7,
+          "selected": "",
+          "immediate": "以前我註再高雄",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "以前我註再高雄"
+        },
+        {
+          "index": 8,
+          "selected": "",
+          "immediate": "以前我住再髙雄",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "以前我住再髙雄"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "以前我駐在髙雄",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "以前我駐在髙雄"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-08",
+      "keys": [
+        "s",
+        "u",
+        "3",
+        "u",
+        "l",
+        "4",
+        "c",
+        "k",
+        " ",
+        "d",
+        "8",
+        " ",
+        "z",
+        "o",
+        " ",
+        "c",
+        "9",
+        "6",
+        "g",
+        "4",
+        "t",
+        "8",
+        "6"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄋ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄋㄧ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "你",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "你ㄧ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "你ㄧㄠ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "你要",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "你要ㄏ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "你要ㄏㄜ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝ㄎ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝ㄎㄚ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝咖",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝咖ㄈ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝咖ㄈㄟ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝咖啡",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝咖啡ㄏ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝咖啡ㄏㄞ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝咖啡還",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝咖啡還ㄕ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝咖啡還是",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝咖啡還是ㄔ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝咖啡還是ㄔㄚ",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": ""
+        },
+        {
+          "preedit": "你要喝咖啡還是茶",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "茶",
+          "cost": 38106
+        },
+        {
+          "surface": "t86",
+          "cost": 0
+        },
+        {
+          "surface": "查",
+          "cost": 38475
+        },
+        {
+          "surface": "你要喝咖啡還視察",
+          "cost": 39598
+        },
+        {
+          "surface": "察",
+          "cost": 40371
+        },
+        {
+          "surface": "碴",
+          "cost": 43229
+        },
+        {
+          "surface": "槎",
+          "cost": 43718
+        },
+        {
+          "surface": "茬",
+          "cost": 44526
+        },
+        {
+          "surface": "査",
+          "cost": 44936
+        },
+        {
+          "surface": "义",
+          "cost": 45023
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "你要喝咖啡還是",
+          "immediate": "茶",
+          "after_select": "你要喝咖啡還是",
+          "commit_text": "你要喝咖啡還是",
+          "after_commit": "",
+          "left": "茶你要喝咖啡還是"
+        },
+        {
+          "index": 1,
+          "selected": "你要喝咖啡還是",
+          "immediate": "t86",
+          "after_select": "你要喝咖啡還是",
+          "commit_text": "你要喝咖啡還是",
+          "after_commit": "",
+          "left": "t86你要喝咖啡還是"
+        },
+        {
+          "index": 2,
+          "selected": "你要喝咖啡還是",
+          "immediate": "查",
+          "after_select": "你要喝咖啡還是",
+          "commit_text": "你要喝咖啡還是",
+          "after_commit": "",
+          "left": "查你要喝咖啡還是"
+        },
+        {
+          "index": 3,
+          "selected": "",
+          "immediate": "你要喝咖啡還視察",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "你要喝咖啡還視察"
+        },
+        {
+          "index": 4,
+          "selected": "你要喝咖啡還是",
+          "immediate": "察",
+          "after_select": "你要喝咖啡還是",
+          "commit_text": "你要喝咖啡還是",
+          "after_commit": "",
+          "left": "察你要喝咖啡還是"
+        },
+        {
+          "index": 5,
+          "selected": "你要喝咖啡還是",
+          "immediate": "碴",
+          "after_select": "你要喝咖啡還是",
+          "commit_text": "你要喝咖啡還是",
+          "after_commit": "",
+          "left": "碴你要喝咖啡還是"
+        },
+        {
+          "index": 6,
+          "selected": "你要喝咖啡還是",
+          "immediate": "槎",
+          "after_select": "你要喝咖啡還是",
+          "commit_text": "你要喝咖啡還是",
+          "after_commit": "",
+          "left": "槎你要喝咖啡還是"
+        },
+        {
+          "index": 7,
+          "selected": "你要喝咖啡還是",
+          "immediate": "茬",
+          "after_select": "你要喝咖啡還是",
+          "commit_text": "你要喝咖啡還是",
+          "after_commit": "",
+          "left": "茬你要喝咖啡還是"
+        },
+        {
+          "index": 8,
+          "selected": "你要喝咖啡還是",
+          "immediate": "査",
+          "after_select": "你要喝咖啡還是",
+          "commit_text": "你要喝咖啡還是",
+          "after_commit": "",
+          "left": "査你要喝咖啡還是"
+        },
+        {
+          "index": 9,
+          "selected": "你要喝咖啡還是",
+          "immediate": "义",
+          "after_select": "你要喝咖啡還是",
+          "commit_text": "你要喝咖啡還是",
+          "after_commit": "",
+          "left": "义你要喝咖啡還是"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-09",
+      "keys": [
+        "s",
+        "8",
+        "4",
+        "r",
+        "u",
+        "8",
+        " ",
+        "h",
+        "0",
+        " ",
+        "w",
+        "u",
+        "/",
+        " ",
+        "c",
+        "p",
+        "3",
+        "s",
+        "0",
+        "6",
+        "2",
+        "u",
+        "/",
+        "4",
+        "j",
+        "o",
+        "4"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄋ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄋㄚ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "那",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "那ㄐ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "那ㄐㄧ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "那ㄐㄧㄚ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "那家",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "那家ㄘ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "那家ㄘㄢ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "那加餐",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "那加餐ㄊ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "那加餐ㄊㄧ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "那加餐ㄊㄧㄥ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳ㄏ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳ㄏㄣ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳很",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳很ㄋ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳很ㄋㄢ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳很難",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳很難ㄉ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳很難ㄉㄧ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳很難ㄉㄧㄥ",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳很難訂",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳很難訂ㄨ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳很難訂ㄨㄟ",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": ""
+        },
+        {
+          "preedit": "那家餐廳很難定位",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "定位",
+          "cost": 29723
+        },
+        {
+          "surface": "jo4",
+          "cost": 0
+        },
+        {
+          "surface": "訂位",
+          "cost": 30303
+        },
+        {
+          "surface": "訂為",
+          "cost": 36794
+        },
+        {
+          "surface": "訂未",
+          "cost": 37255
+        },
+        {
+          "surface": "那家餐廳很男定位",
+          "cost": 37366
+        },
+        {
+          "surface": "那家餐廳很南定位",
+          "cost": 38094
+        },
+        {
+          "surface": "定為",
+          "cost": 38103
+        },
+        {
+          "surface": "那家餐廳狠難訂位",
+          "cost": 38557
+        },
+        {
+          "surface": "定未",
+          "cost": 38966
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "那家餐廳很難",
+          "immediate": "定位",
+          "after_select": "那家餐廳很難",
+          "commit_text": "那家餐廳很難",
+          "after_commit": "",
+          "left": "定位那家餐廳很難"
+        },
+        {
+          "index": 1,
+          "selected": "那家餐廳很難訂",
+          "immediate": "jo4",
+          "after_select": "那家餐廳很難訂",
+          "commit_text": "那家餐廳很難訂",
+          "after_commit": "",
+          "left": "jo4那家餐廳很難訂"
+        },
+        {
+          "index": 2,
+          "selected": "那家餐廳很難",
+          "immediate": "訂位",
+          "after_select": "那家餐廳很難",
+          "commit_text": "那家餐廳很難",
+          "after_commit": "",
+          "left": "訂位那家餐廳很難"
+        },
+        {
+          "index": 3,
+          "selected": "那家餐廳很難",
+          "immediate": "訂為",
+          "after_select": "那家餐廳很難",
+          "commit_text": "那家餐廳很難",
+          "after_commit": "",
+          "left": "訂為那家餐廳很難"
+        },
+        {
+          "index": 4,
+          "selected": "那家餐廳很難",
+          "immediate": "訂未",
+          "after_select": "那家餐廳很難",
+          "commit_text": "那家餐廳很難",
+          "after_commit": "",
+          "left": "訂未那家餐廳很難"
+        },
+        {
+          "index": 5,
+          "selected": "",
+          "immediate": "那家餐廳很男定位",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "那家餐廳很男定位"
+        },
+        {
+          "index": 6,
+          "selected": "",
+          "immediate": "那家餐廳很南定位",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "那家餐廳很南定位"
+        },
+        {
+          "index": 7,
+          "selected": "那家餐廳很難",
+          "immediate": "定為",
+          "after_select": "那家餐廳很難",
+          "commit_text": "那家餐廳很難",
+          "after_commit": "",
+          "left": "定為那家餐廳很難"
+        },
+        {
+          "index": 8,
+          "selected": "",
+          "immediate": "那家餐廳狠難訂位",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "那家餐廳狠難訂位"
+        },
+        {
+          "index": 9,
+          "selected": "那家餐廳很難",
+          "immediate": "定未",
+          "after_select": "那家餐廳很難",
+          "commit_text": "那家餐廳很難",
+          "after_commit": "",
+          "left": "定未那家餐廳很難"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-10",
+      "keys": [
+        "s",
+        "8",
+        "3",
+        "u",
+        " ",
+        "e",
+        "k",
+        "7",
+        "1",
+        "u",
+        "3",
+        "r",
+        "u",
+        "l",
+        "3",
+        "q",
+        "u",
+        "0",
+        "6",
+        "u",
+        "6"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄋ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄋㄚ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "哪",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "哪ㄧ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一ㄍ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一ㄍㄜ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個ㄅ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個ㄅㄧ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個比",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個比ㄐ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個比ㄐㄧ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個比ㄐㄧㄠ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個比較",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個比較ㄆ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個比較ㄆㄧ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個比較ㄆㄧㄢ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個比較便",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個比較便ㄧ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "哪一個比較便宜",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "便宜",
+          "cost": 17884
+        },
+        {
+          "surface": "u6",
+          "cost": 0
+        },
+        {
+          "surface": "平宜",
+          "cost": 34566
+        },
+        {
+          "surface": "哪一個比腳便宜",
+          "cost": 35761
+        },
+        {
+          "surface": "哪一個比繳便宜",
+          "cost": 36347
+        },
+        {
+          "surface": "哪一個比角便宜",
+          "cost": 36790
+        },
+        {
+          "surface": "便一",
+          "cost": 37250
+        },
+        {
+          "surface": "哪一個筆較便宜",
+          "cost": 37366
+        },
+        {
+          "surface": "便怡",
+          "cost": 37523
+        },
+        {
+          "surface": "平一",
+          "cost": 37542
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "哪一個比較",
+          "immediate": "便宜",
+          "after_select": "哪一個比較",
+          "commit_text": "哪一個比較",
+          "after_commit": "",
+          "left": "便宜哪一個比較"
+        },
+        {
+          "index": 1,
+          "selected": "哪一個比較便",
+          "immediate": "u6",
+          "after_select": "哪一個比較便",
+          "commit_text": "哪一個比較便",
+          "after_commit": "",
+          "left": "u6哪一個比較便"
+        },
+        {
+          "index": 2,
+          "selected": "哪一個比較",
+          "immediate": "平宜",
+          "after_select": "哪一個比較",
+          "commit_text": "哪一個比較",
+          "after_commit": "",
+          "left": "平宜哪一個比較"
+        },
+        {
+          "index": 3,
+          "selected": "",
+          "immediate": "哪一個比腳便宜",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "哪一個比腳便宜"
+        },
+        {
+          "index": 4,
+          "selected": "",
+          "immediate": "哪一個比繳便宜",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "哪一個比繳便宜"
+        },
+        {
+          "index": 5,
+          "selected": "",
+          "immediate": "哪一個比角便宜",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "哪一個比角便宜"
+        },
+        {
+          "index": 6,
+          "selected": "哪一個比較",
+          "immediate": "便一",
+          "after_select": "哪一個比較",
+          "commit_text": "哪一個比較",
+          "after_commit": "",
+          "left": "便一哪一個比較"
+        },
+        {
+          "index": 7,
+          "selected": "",
+          "immediate": "哪一個筆較便宜",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "哪一個筆較便宜"
+        },
+        {
+          "index": 8,
+          "selected": "哪一個比較",
+          "immediate": "便怡",
+          "after_select": "哪一個比較",
+          "commit_text": "哪一個比較",
+          "after_commit": "",
+          "left": "便怡哪一個比較"
+        },
+        {
+          "index": 9,
+          "selected": "哪一個比較",
+          "immediate": "平一",
+          "after_select": "哪一個比較",
+          "commit_text": "哪一個比較",
+          "after_commit": "",
+          "left": "平一哪一個比較"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-11",
+      "keys": [
+        "a",
+        "u",
+        "/",
+        "6",
+        "w",
+        "u",
+        "0",
+        " ",
+        "c",
+        "j",
+        "o",
+        "4",
+        "v",
+        "u",
+        "8",
+        "4",
+        "m",
+        "3",
+        "a",
+        "8",
+        " "
+      ],
+      "steps": [
+        {
+          "preedit": "ㄇ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄇㄧ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄇㄧㄥ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "名",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "名ㄊ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "名ㄊㄧ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "名ㄊㄧㄢ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "明天",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "明天ㄏ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "明天ㄏㄨ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "明天ㄏㄨㄟ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "明天會",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "明天會ㄒ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "明天會ㄒㄧ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "明天會ㄒㄧㄚ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "明天會下",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "明天會下ㄩ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "明天會下雨",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "明天會下雨ㄇ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "明天會下雨ㄇㄚ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "明天會下雨嗎",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "嗎",
+          "cost": 28794
+        },
+        {
+          "surface": "a8 ",
+          "cost": 0
+        },
+        {
+          "surface": "媽",
+          "cost": 33604
+        },
+        {
+          "surface": "明天會下與嗎",
+          "cost": 35322
+        },
+        {
+          "surface": "明天會夏宇嗎",
+          "cost": 36686
+        },
+        {
+          "surface": "明天會廈語嗎",
+          "cost": 36686
+        },
+        {
+          "surface": "明天會夏雨嗎",
+          "cost": 36686
+        },
+        {
+          "surface": "嬤",
+          "cost": 36973
+        },
+        {
+          "surface": "明天會嚇與嗎",
+          "cost": 37074
+        },
+        {
+          "surface": "明天會夏禹嗎",
+          "cost": 37817
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "明天會下雨",
+          "immediate": "嗎",
+          "after_select": "明天會下雨",
+          "commit_text": "明天會下雨",
+          "after_commit": "",
+          "left": "嗎明天會下雨"
+        },
+        {
+          "index": 1,
+          "selected": "明天會下雨",
+          "immediate": "a8 ",
+          "after_select": "明天會下雨",
+          "commit_text": "明天會下雨",
+          "after_commit": "",
+          "left": "a8 明天會下雨"
+        },
+        {
+          "index": 2,
+          "selected": "明天會下雨",
+          "immediate": "媽",
+          "after_select": "明天會下雨",
+          "commit_text": "明天會下雨",
+          "after_commit": "",
+          "left": "媽明天會下雨"
+        },
+        {
+          "index": 3,
+          "selected": "",
+          "immediate": "明天會下與嗎",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "明天會下與嗎"
+        },
+        {
+          "index": 4,
+          "selected": "",
+          "immediate": "明天會夏宇嗎",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "明天會夏宇嗎"
+        },
+        {
+          "index": 5,
+          "selected": "",
+          "immediate": "明天會廈語嗎",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "明天會廈語嗎"
+        },
+        {
+          "index": 6,
+          "selected": "",
+          "immediate": "明天會夏雨嗎",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "明天會夏雨嗎"
+        },
+        {
+          "index": 7,
+          "selected": "明天會下雨",
+          "immediate": "嬤",
+          "after_select": "明天會下雨",
+          "commit_text": "明天會下雨",
+          "after_commit": "",
+          "left": "嬤明天會下雨"
+        },
+        {
+          "index": 8,
+          "selected": "",
+          "immediate": "明天會嚇與嗎",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "明天會嚇與嗎"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "明天會夏禹嗎",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "明天會夏禹嗎"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-12",
+      "keys": [
+        "j",
+        "i",
+        "3",
+        "a",
+        "p",
+        "6",
+        "2",
+        "8",
+        " ",
+        "r",
+        "u",
+        ",",
+        "6",
+        "m",
+        "p",
+        "4",
+        "f",
+        "m",
+        "4",
+        "1",
+        "8",
+        " "
+      ],
+      "steps": [
+        {
+          "preedit": "ㄨ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄨㄛ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "我ㄇ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我ㄇㄣ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "我們",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "我們ㄉ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "我們ㄉㄚ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭ㄐ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭ㄐㄧ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭ㄐㄧㄝ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭捷",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭捷ㄩ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭捷ㄩㄣ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭捷運",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭捷運ㄑ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭捷運ㄑㄩ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭捷運去",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭捷運去ㄅ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭捷運去ㄅㄚ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "我們搭捷運去峇",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "峇",
+          "cost": 34850
+        },
+        {
+          "surface": "18 ",
+          "cost": 0
+        },
+        {
+          "surface": "八",
+          "cost": 35499
+        },
+        {
+          "surface": "巴",
+          "cost": 35787
+        },
+        {
+          "surface": "吧",
+          "cost": 36675
+        },
+        {
+          "surface": "芭",
+          "cost": 39242
+        },
+        {
+          "surface": "疤",
+          "cost": 39699
+        },
+        {
+          "surface": "叭",
+          "cost": 40270
+        },
+        {
+          "surface": "捌",
+          "cost": 41008
+        },
+        {
+          "surface": "笆",
+          "cost": 41679
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "我們搭捷運去",
+          "immediate": "峇",
+          "after_select": "我們搭捷運去",
+          "commit_text": "我們搭捷運去",
+          "after_commit": "",
+          "left": "峇我們搭捷運去"
+        },
+        {
+          "index": 1,
+          "selected": "我們搭捷運去",
+          "immediate": "18 ",
+          "after_select": "我們搭捷運去",
+          "commit_text": "我們搭捷運去",
+          "after_commit": "",
+          "left": "18 我們搭捷運去"
+        },
+        {
+          "index": 2,
+          "selected": "我們搭捷運去",
+          "immediate": "八",
+          "after_select": "我們搭捷運去",
+          "commit_text": "我們搭捷運去",
+          "after_commit": "",
+          "left": "八我們搭捷運去"
+        },
+        {
+          "index": 3,
+          "selected": "我們搭捷運去",
+          "immediate": "巴",
+          "after_select": "我們搭捷運去",
+          "commit_text": "我們搭捷運去",
+          "after_commit": "",
+          "left": "巴我們搭捷運去"
+        },
+        {
+          "index": 4,
+          "selected": "我們搭捷運去",
+          "immediate": "吧",
+          "after_select": "我們搭捷運去",
+          "commit_text": "我們搭捷運去",
+          "after_commit": "",
+          "left": "吧我們搭捷運去"
+        },
+        {
+          "index": 5,
+          "selected": "我們搭捷運去",
+          "immediate": "芭",
+          "after_select": "我們搭捷運去",
+          "commit_text": "我們搭捷運去",
+          "after_commit": "",
+          "left": "芭我們搭捷運去"
+        },
+        {
+          "index": 6,
+          "selected": "我們搭捷運去",
+          "immediate": "疤",
+          "after_select": "我們搭捷運去",
+          "commit_text": "我們搭捷運去",
+          "after_commit": "",
+          "left": "疤我們搭捷運去"
+        },
+        {
+          "index": 7,
+          "selected": "我們搭捷運去",
+          "immediate": "叭",
+          "after_select": "我們搭捷運去",
+          "commit_text": "我們搭捷運去",
+          "after_commit": "",
+          "left": "叭我們搭捷運去"
+        },
+        {
+          "index": 8,
+          "selected": "我們搭捷運去",
+          "immediate": "捌",
+          "after_select": "我們搭捷運去",
+          "commit_text": "我們搭捷運去",
+          "after_commit": "",
+          "left": "捌我們搭捷運去"
+        },
+        {
+          "index": 9,
+          "selected": "我們搭捷運去",
+          "immediate": "笆",
+          "after_select": "我們搭捷運去",
+          "commit_text": "我們搭捷運去",
+          "after_commit": "",
+          "left": "笆我們搭捷運去"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-13",
+      "keys": [
+        "1",
+        "8",
+        "3",
+        "a",
+        "p",
+        "6",
+        "e",
+        "j",
+        "0",
+        " ",
+        "f",
+        "u",
+        "3",
+        "x",
+        "9",
+        "6"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄅ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄅㄚ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "把",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "把ㄇ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "把ㄇㄣ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "把門",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "把門ㄍ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "把門ㄍㄨ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "把門ㄍㄨㄢ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "把門關",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "把門關ㄑ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "把門關ㄑㄧ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "把門關啟",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "把門關啟ㄌ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "把門關啟ㄌㄞ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "把門關起來",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "關起來",
+          "cost": 19502
+        },
+        {
+          "surface": "x96",
+          "cost": 0
+        },
+        {
+          "surface": "關啟來",
+          "cost": 31604
+        },
+        {
+          "surface": "觀起來",
+          "cost": 35688
+        },
+        {
+          "surface": "關啟萊",
+          "cost": 35696
+        },
+        {
+          "surface": "關起萊",
+          "cost": 35799
+        },
+        {
+          "surface": "官起來",
+          "cost": 35990
+        },
+        {
+          "surface": "把們關起來",
+          "cost": 36201
+        },
+        {
+          "surface": "關綺來",
+          "cost": 36536
+        },
+        {
+          "surface": "關豈來",
+          "cost": 37360
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "把門",
+          "immediate": "關起來",
+          "after_select": "把門",
+          "commit_text": "把門",
+          "after_commit": "",
+          "left": "關起來把門"
+        },
+        {
+          "index": 1,
+          "selected": "把門關啟",
+          "immediate": "x96",
+          "after_select": "把門關啟",
+          "commit_text": "把門關啟",
+          "after_commit": "",
+          "left": "x96把門關啟"
+        },
+        {
+          "index": 2,
+          "selected": "把門",
+          "immediate": "關啟來",
+          "after_select": "把門",
+          "commit_text": "把門",
+          "after_commit": "",
+          "left": "關啟來把門"
+        },
+        {
+          "index": 3,
+          "selected": "把門",
+          "immediate": "觀起來",
+          "after_select": "把門",
+          "commit_text": "把門",
+          "after_commit": "",
+          "left": "觀起來把門"
+        },
+        {
+          "index": 4,
+          "selected": "把門",
+          "immediate": "關啟萊",
+          "after_select": "把門",
+          "commit_text": "把門",
+          "after_commit": "",
+          "left": "關啟萊把門"
+        },
+        {
+          "index": 5,
+          "selected": "把門",
+          "immediate": "關起萊",
+          "after_select": "把門",
+          "commit_text": "把門",
+          "after_commit": "",
+          "left": "關起萊把門"
+        },
+        {
+          "index": 6,
+          "selected": "把門",
+          "immediate": "官起來",
+          "after_select": "把門",
+          "commit_text": "把門",
+          "after_commit": "",
+          "left": "官起來把門"
+        },
+        {
+          "index": 7,
+          "selected": "",
+          "immediate": "把們關起來",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "把們關起來"
+        },
+        {
+          "index": 8,
+          "selected": "把門",
+          "immediate": "關綺來",
+          "after_select": "把門",
+          "commit_text": "把門",
+          "after_commit": "",
+          "left": "關綺來把門"
+        },
+        {
+          "index": 9,
+          "selected": "把門",
+          "immediate": "關豈來",
+          "after_select": "把門",
+          "commit_text": "把門",
+          "after_commit": "",
+          "left": "關豈來把門"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-14",
+      "keys": [
+        "w",
+        "8",
+        " ",
+        "u",
+        " ",
+        "5",
+        "6",
+        "y",
+        "9",
+        "4",
+        "2",
+        "8",
+        "3",
+        "2",
+        "u",
+        "0",
+        "4",
+        "c",
+        "j",
+        "8",
+        "4"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄊ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄊㄚ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "他",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "他ㄧ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "他一",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "他一ㄓ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直ㄗ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直ㄗㄞ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直在",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直在ㄉ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直在ㄉㄚ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直在打",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直在打ㄉ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直在打ㄉㄧ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直在打ㄉㄧㄢ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直在打電",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直在打電ㄏ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直在打電ㄏㄨ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直在打電ㄏㄨㄚ",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": ""
+        },
+        {
+          "preedit": "他一直在打電話",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "打電話",
+          "cost": 24617
+        },
+        {
+          "surface": "cj84",
+          "cost": 0
+        },
+        {
+          "surface": "她一直在打電話",
+          "cost": 25810
+        },
+        {
+          "surface": "他一直再打電話",
+          "cost": 27920
+        },
+        {
+          "surface": "她一直再打電話",
+          "cost": 28845
+        },
+        {
+          "surface": "打電化",
+          "cost": 37256
+        },
+        {
+          "surface": "她一直在打電化",
+          "cost": 38449
+        },
+        {
+          "surface": "他一直載打電話",
+          "cost": 40427
+        },
+        {
+          "surface": "打電畫",
+          "cost": 40786
+        },
+        {
+          "surface": "他一直儎打電話",
+          "cost": 40889
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "他一直在",
+          "immediate": "打電話",
+          "after_select": "他一直在",
+          "commit_text": "他一直在",
+          "after_commit": "",
+          "left": "打電話他一直在"
+        },
+        {
+          "index": 1,
+          "selected": "他一直在打電",
+          "immediate": "cj84",
+          "after_select": "他一直在打電",
+          "commit_text": "他一直在打電",
+          "after_commit": "",
+          "left": "cj84他一直在打電"
+        },
+        {
+          "index": 2,
+          "selected": "",
+          "immediate": "她一直在打電話",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "她一直在打電話"
+        },
+        {
+          "index": 3,
+          "selected": "",
+          "immediate": "他一直再打電話",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "他一直再打電話"
+        },
+        {
+          "index": 4,
+          "selected": "",
+          "immediate": "她一直再打電話",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "她一直再打電話"
+        },
+        {
+          "index": 5,
+          "selected": "他一直在",
+          "immediate": "打電化",
+          "after_select": "他一直在",
+          "commit_text": "他一直在",
+          "after_commit": "",
+          "left": "打電化他一直在"
+        },
+        {
+          "index": 6,
+          "selected": "",
+          "immediate": "她一直在打電化",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "她一直在打電化"
+        },
+        {
+          "index": 7,
+          "selected": "",
+          "immediate": "他一直載打電話",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "他一直載打電話"
+        },
+        {
+          "index": 8,
+          "selected": "他一直在",
+          "immediate": "打電畫",
+          "after_select": "他一直在",
+          "commit_text": "他一直在",
+          "after_commit": "",
+          "left": "打電畫他一直在"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "他一直儎打電話",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "他一直儎打電話"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-15",
+      "keys": [
+        "y",
+        "9",
+        "4",
+        "2",
+        "/",
+        "3",
+        "j",
+        "i",
+        "3",
+        "j",
+        "3",
+        "z",
+        "p",
+        " ",
+        "5",
+        "j",
+        "/",
+        " "
+      ],
+      "steps": [
+        {
+          "preedit": "ㄗ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄗㄞ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "在",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "在ㄉ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "在ㄉㄥ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "在等",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "在等ㄨ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "在等ㄨㄛ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "在等我",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "在等我ㄨ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "在等我五",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "在等我五ㄈ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "在等我五ㄈㄣ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "在等我五分",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "在等我五分ㄓ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "在等我五分ㄓㄨ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "在等我五分ㄓㄨㄥ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "在等我五分鐘",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "五分鐘",
+          "cost": 31044
+        },
+        {
+          "surface": "5j/ ",
+          "cost": 0
+        },
+        {
+          "surface": "再等我五分鐘",
+          "cost": 31915
+        },
+        {
+          "surface": "五分鍾",
+          "cost": 36380
+        },
+        {
+          "surface": "再等我五分鍾",
+          "cost": 37251
+        },
+        {
+          "surface": "舞分鐘",
+          "cost": 39155
+        },
+        {
+          "surface": "武分鐘",
+          "cost": 39197
+        },
+        {
+          "surface": "五分中",
+          "cost": 39843
+        },
+        {
+          "surface": "再等我舞分鐘",
+          "cost": 40026
+        },
+        {
+          "surface": "再等我武分鐘",
+          "cost": 40068
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "在等我",
+          "immediate": "五分鐘",
+          "after_select": "在等我",
+          "commit_text": "在等我",
+          "after_commit": "",
+          "left": "五分鐘在等我"
+        },
+        {
+          "index": 1,
+          "selected": "在等我五分",
+          "immediate": "5j/ ",
+          "after_select": "在等我五分",
+          "commit_text": "在等我五分",
+          "after_commit": "",
+          "left": "5j/ 在等我五分"
+        },
+        {
+          "index": 2,
+          "selected": "",
+          "immediate": "再等我五分鐘",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "再等我五分鐘"
+        },
+        {
+          "index": 3,
+          "selected": "在等我",
+          "immediate": "五分鍾",
+          "after_select": "在等我",
+          "commit_text": "在等我",
+          "after_commit": "",
+          "left": "五分鍾在等我"
+        },
+        {
+          "index": 4,
+          "selected": "",
+          "immediate": "再等我五分鍾",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "再等我五分鍾"
+        },
+        {
+          "index": 5,
+          "selected": "在等我",
+          "immediate": "舞分鐘",
+          "after_select": "在等我",
+          "commit_text": "在等我",
+          "after_commit": "",
+          "left": "舞分鐘在等我"
+        },
+        {
+          "index": 6,
+          "selected": "在等我",
+          "immediate": "武分鐘",
+          "after_select": "在等我",
+          "commit_text": "在等我",
+          "after_commit": "",
+          "left": "武分鐘在等我"
+        },
+        {
+          "index": 7,
+          "selected": "在等我",
+          "immediate": "五分中",
+          "after_select": "在等我",
+          "commit_text": "在等我",
+          "after_commit": "",
+          "left": "五分中在等我"
+        },
+        {
+          "index": 8,
+          "selected": "",
+          "immediate": "再等我舞分鐘",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "再等我舞分鐘"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "再等我武分鐘",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "再等我武分鐘"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-16",
+      "keys": [
+        "s",
+        "u",
+        "3",
+        "y",
+        "j",
+        "i",
+        "6",
+        "w",
+        "u",
+        "0",
+        " ",
+        "y",
+        "k",
+        "3",
+        "a",
+        "i",
+        "7",
+        "a",
+        "o",
+        "6",
+        "x",
+        "9",
+        "6",
+        "g",
+        ";",
+        "4",
+        "1",
+        "0",
+        " "
+      ],
+      "steps": [
+        {
+          "preedit": "ㄋ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄋㄧ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "你",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "你ㄗ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "你ㄗㄨ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "你ㄗㄨㄛ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨ㄊ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨ㄊㄧ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨ㄊㄧㄢ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天ㄗ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天ㄗㄜ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎ㄇ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎ㄇㄛ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎麼",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎麼ㄇ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎麼ㄇㄟ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎麼沒",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎麼沒ㄌ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎麼沒ㄌㄞ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎麼沒來",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎麼沒來ㄕ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎麼沒來ㄕㄤ",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎麼沒來上",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎麼沒來上ㄅ",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎麼沒來上ㄅㄢ",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": ""
+        },
+        {
+          "preedit": "你昨天怎麼沒來上班",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "上班",
+          "cost": 26430
+        },
+        {
+          "surface": "10 ",
+          "cost": 0
+        },
+        {
+          "surface": "你昨天怎麼眉來上班",
+          "cost": 34577
+        },
+        {
+          "surface": "你昨天怎麼沒萊上班",
+          "cost": 36627
+        },
+        {
+          "surface": "上般",
+          "cost": 37976
+        },
+        {
+          "surface": "你昨天怎麼梅萊上班",
+          "cost": 38165
+        },
+        {
+          "surface": "上搬",
+          "cost": 39208
+        },
+        {
+          "surface": "上斑",
+          "cost": 39596
+        },
+        {
+          "surface": "你昨天怎麼沒徠上班",
+          "cost": 40136
+        },
+        {
+          "surface": "你昨天怎麼沒錸上班",
+          "cost": 40336
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "你昨天怎麼沒來",
+          "immediate": "上班",
+          "after_select": "你昨天怎麼沒來",
+          "commit_text": "你昨天怎麼沒來",
+          "after_commit": "",
+          "left": "上班你昨天怎麼沒來"
+        },
+        {
+          "index": 1,
+          "selected": "你昨天怎麼沒來上",
+          "immediate": "10 ",
+          "after_select": "你昨天怎麼沒來上",
+          "commit_text": "你昨天怎麼沒來上",
+          "after_commit": "",
+          "left": "10 你昨天怎麼沒來上"
+        },
+        {
+          "index": 2,
+          "selected": "",
+          "immediate": "你昨天怎麼眉來上班",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "你昨天怎麼眉來上班"
+        },
+        {
+          "index": 3,
+          "selected": "",
+          "immediate": "你昨天怎麼沒萊上班",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "你昨天怎麼沒萊上班"
+        },
+        {
+          "index": 4,
+          "selected": "你昨天怎麼沒來",
+          "immediate": "上般",
+          "after_select": "你昨天怎麼沒來",
+          "commit_text": "你昨天怎麼沒來",
+          "after_commit": "",
+          "left": "上般你昨天怎麼沒來"
+        },
+        {
+          "index": 5,
+          "selected": "",
+          "immediate": "你昨天怎麼梅萊上班",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "你昨天怎麼梅萊上班"
+        },
+        {
+          "index": 6,
+          "selected": "你昨天怎麼沒來",
+          "immediate": "上搬",
+          "after_select": "你昨天怎麼沒來",
+          "commit_text": "你昨天怎麼沒來",
+          "after_commit": "",
+          "left": "上搬你昨天怎麼沒來"
+        },
+        {
+          "index": 7,
+          "selected": "你昨天怎麼沒來",
+          "immediate": "上斑",
+          "after_select": "你昨天怎麼沒來",
+          "commit_text": "你昨天怎麼沒來",
+          "after_commit": "",
+          "left": "上斑你昨天怎麼沒來"
+        },
+        {
+          "index": 8,
+          "selected": "",
+          "immediate": "你昨天怎麼沒徠上班",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "你昨天怎麼沒徠上班"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "你昨天怎麼沒錸上班",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "你昨天怎麼沒錸上班"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-17",
+      "keys": [
+        "a",
+        "o",
+        "3",
+        "w",
+        "u",
+        "0",
+        " ",
+        "2",
+        ".",
+        " ",
+        "u",
+        "l",
+        "4",
+        "r",
+        "u",
+        "4",
+        "2",
+        "k",
+        "6",
+        "c",
+        "k",
+        " ",
+        "g",
+        "j",
+        "o",
+        "3"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄇ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄇㄟ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "每",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "每ㄊ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "每ㄊㄧ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "每ㄊㄧㄢ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "每天",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "每天ㄉ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "每天ㄉㄡ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都ㄧ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都ㄧㄠ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要ㄐ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要ㄐㄧ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要記",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要記ㄉ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要記ㄉㄜ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要記得",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要記得ㄏ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要記得ㄏㄜ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要記得喝",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要記得喝ㄕ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要記得喝ㄕㄨ",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要記得喝ㄕㄨㄟ",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": ""
+        },
+        {
+          "preedit": "每天都要記得喝水",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "水",
+          "cost": 28528
+        },
+        {
+          "surface": "gjo3",
+          "cost": 0
+        },
+        {
+          "surface": "髓",
+          "cost": 15088
+        },
+        {
+          "surface": "每天都要記得呵水",
+          "cost": 31901
+        },
+        {
+          "surface": "每天都要計得喝水",
+          "cost": 37747
+        },
+        {
+          "surface": "每天都要既得喝水",
+          "cost": 38639
+        },
+        {
+          "surface": "每天都要紀德喝水",
+          "cost": 38751
+        },
+        {
+          "surface": "每天都要既得呵水",
+          "cost": 40549
+        },
+        {
+          "surface": "每天都要紀德呵水",
+          "cost": 40661
+        },
+        {
+          "surface": "每天都要記德喝水",
+          "cost": 40922
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "每天都要記得喝",
+          "immediate": "水",
+          "after_select": "每天都要記得喝",
+          "commit_text": "每天都要記得喝",
+          "after_commit": "",
+          "left": "水每天都要記得喝"
+        },
+        {
+          "index": 1,
+          "selected": "每天都要記得喝",
+          "immediate": "gjo3",
+          "after_select": "每天都要記得喝",
+          "commit_text": "每天都要記得喝",
+          "after_commit": "",
+          "left": "gjo3每天都要記得喝"
+        },
+        {
+          "index": 2,
+          "selected": "每天都要記得喝",
+          "immediate": "髓",
+          "after_select": "每天都要記得喝",
+          "commit_text": "每天都要記得喝",
+          "after_commit": "",
+          "left": "髓每天都要記得喝"
+        },
+        {
+          "index": 3,
+          "selected": "",
+          "immediate": "每天都要記得呵水",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "每天都要記得呵水"
+        },
+        {
+          "index": 4,
+          "selected": "",
+          "immediate": "每天都要計得喝水",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "每天都要計得喝水"
+        },
+        {
+          "index": 5,
+          "selected": "",
+          "immediate": "每天都要既得喝水",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "每天都要既得喝水"
+        },
+        {
+          "index": 6,
+          "selected": "",
+          "immediate": "每天都要紀德喝水",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "每天都要紀德喝水"
+        },
+        {
+          "index": 7,
+          "selected": "",
+          "immediate": "每天都要既得呵水",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "每天都要既得呵水"
+        },
+        {
+          "index": 8,
+          "selected": "",
+          "immediate": "每天都要紀德呵水",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "每天都要紀德呵水"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "每天都要記德喝水",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "每天都要記德喝水"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-18",
+      "keys": [
+        "5",
+        "k",
+        "4",
+        "r",
+        "u",
+        "0",
+        "4",
+        "u",
+        " ",
+        "z",
+        "j",
+        "6",
+        "u",
+        ".",
+        "3",
+        "2",
+        "u",
+        "0",
+        "3",
+        "e",
+        "j",
+        "o",
+        "4"
+      ],
+      "steps": [
+        {
+          "preedit": "ㄓ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄓㄜ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "這",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "這ㄐ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "這ㄐㄧ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "這ㄐㄧㄢ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "這件",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "這件ㄧ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "這件一",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "這件一ㄈ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "這件一ㄈㄨ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "這件衣服",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "這件衣服ㄧ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "這件衣服ㄧㄡ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "這件衣服有",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "這件衣服有ㄉ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "這件衣服有ㄉㄧ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "這件衣服有ㄉㄧㄢ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "這件衣服有點",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "這件衣服有點ㄍ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "這件衣服有點ㄍㄨ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "這件衣服有點ㄍㄨㄟ",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": ""
+        },
+        {
+          "preedit": "這件衣服有點貴",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "貴",
+          "cost": 29348
+        },
+        {
+          "surface": "ejo4",
+          "cost": 0
+        },
+        {
+          "surface": "櫃",
+          "cost": 35001
+        },
+        {
+          "surface": "跪",
+          "cost": 35874
+        },
+        {
+          "surface": "桂",
+          "cost": 36032
+        },
+        {
+          "surface": "會",
+          "cost": 36347
+        },
+        {
+          "surface": "蹶",
+          "cost": 38857
+        },
+        {
+          "surface": "会",
+          "cost": 39272
+        },
+        {
+          "surface": "鱖",
+          "cost": 40549
+        },
+        {
+          "surface": "溎",
+          "cost": 40742
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "這件衣服有點",
+          "immediate": "貴",
+          "after_select": "這件衣服有點",
+          "commit_text": "這件衣服有點",
+          "after_commit": "",
+          "left": "貴這件衣服有點"
+        },
+        {
+          "index": 1,
+          "selected": "這件衣服有點",
+          "immediate": "ejo4",
+          "after_select": "這件衣服有點",
+          "commit_text": "這件衣服有點",
+          "after_commit": "",
+          "left": "ejo4這件衣服有點"
+        },
+        {
+          "index": 2,
+          "selected": "這件衣服有點",
+          "immediate": "櫃",
+          "after_select": "這件衣服有點",
+          "commit_text": "這件衣服有點",
+          "after_commit": "",
+          "left": "櫃這件衣服有點"
+        },
+        {
+          "index": 3,
+          "selected": "這件衣服有點",
+          "immediate": "跪",
+          "after_select": "這件衣服有點",
+          "commit_text": "這件衣服有點",
+          "after_commit": "",
+          "left": "跪這件衣服有點"
+        },
+        {
+          "index": 4,
+          "selected": "這件衣服有點",
+          "immediate": "桂",
+          "after_select": "這件衣服有點",
+          "commit_text": "這件衣服有點",
+          "after_commit": "",
+          "left": "桂這件衣服有點"
+        },
+        {
+          "index": 5,
+          "selected": "這件衣服有點",
+          "immediate": "會",
+          "after_select": "這件衣服有點",
+          "commit_text": "這件衣服有點",
+          "after_commit": "",
+          "left": "會這件衣服有點"
+        },
+        {
+          "index": 6,
+          "selected": "這件衣服有點",
+          "immediate": "蹶",
+          "after_select": "這件衣服有點",
+          "commit_text": "這件衣服有點",
+          "after_commit": "",
+          "left": "蹶這件衣服有點"
+        },
+        {
+          "index": 7,
+          "selected": "這件衣服有點",
+          "immediate": "会",
+          "after_select": "這件衣服有點",
+          "commit_text": "這件衣服有點",
+          "after_commit": "",
+          "left": "会這件衣服有點"
+        },
+        {
+          "index": 8,
+          "selected": "這件衣服有點",
+          "immediate": "鱖",
+          "after_select": "這件衣服有點",
+          "commit_text": "這件衣服有點",
+          "after_commit": "",
+          "left": "鱖這件衣服有點"
+        },
+        {
+          "index": 9,
+          "selected": "這件衣服有點",
+          "immediate": "溎",
+          "after_select": "這件衣服有點",
+          "commit_text": "這件衣服有點",
+          "after_commit": "",
+          "left": "溎這件衣服有點"
+        }
+      ]
+    },
+    {
+      "id": "bopomola-19",
+      "keys": [
+        "x",
+        "l",
+        "3",
+        "1",
+        "0",
+        "3",
+        "g",
+        "j",
+        "i",
+        " ",
+        "r",
+        "u",
+        "p",
+        " ",
+        "w",
+        "u",
+        "0",
+        " ",
+        "1",
+        "j",
+        "6",
+        "m",
+        "/",
+        "4",
+        "r",
+        "u",
+        "8",
+        " ",
+        "1",
+        "0",
+        " "
+      ],
+      "steps": [
+        {
+          "preedit": "ㄌ",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "ㄌㄠ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "老",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": ""
+        },
+        {
+          "preedit": "老ㄅ",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "老ㄅㄢ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆ㄕ",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆ㄕㄨ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆ㄕㄨㄛ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說ㄐ",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說ㄐㄧ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說ㄐㄧㄣ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說金",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說金ㄊ",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說金ㄊㄧ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說金ㄊㄧㄢ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天ㄅ",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天ㄅㄨ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天不",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天不ㄩ",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天不ㄩㄥ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天不用",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天不用ㄐ",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天不用ㄐㄧ",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天不用ㄐㄧㄚ",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天不用加",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天不用加ㄅ",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天不用加ㄅㄢ",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": ""
+        },
+        {
+          "preedit": "老闆說今天不用加班",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": ""
+        }
+      ],
+      "left": "",
+      "candidates": [
+        {
+          "surface": "加班",
+          "cost": 24217
+        },
+        {
+          "surface": "10 ",
+          "cost": 0
+        },
+        {
+          "surface": "家般",
+          "cost": 32511
+        },
+        {
+          "surface": "加般",
+          "cost": 32958
+        },
+        {
+          "surface": "家班",
+          "cost": 32997
+        },
+        {
+          "surface": "嘉班",
+          "cost": 33232
+        },
+        {
+          "surface": "加搬",
+          "cost": 34190
+        },
+        {
+          "surface": "加斑",
+          "cost": 34578
+        },
+        {
+          "surface": "加頒",
+          "cost": 35785
+        },
+        {
+          "surface": "加扳",
+          "cost": 36656
+        }
+      ],
+      "picks": [
+        {
+          "index": 0,
+          "selected": "老闆說今天不用",
+          "immediate": "加班",
+          "after_select": "老闆說今天不用",
+          "commit_text": "老闆說今天不用",
+          "after_commit": "",
+          "left": "加班老闆說今天不用"
+        },
+        {
+          "index": 1,
+          "selected": "老闆說今天不用加",
+          "immediate": "10 ",
+          "after_select": "老闆說今天不用加",
+          "commit_text": "老闆說今天不用加",
+          "after_commit": "",
+          "left": "10 老闆說今天不用加"
+        },
+        {
+          "index": 2,
+          "selected": "老闆說今天不用",
+          "immediate": "家般",
+          "after_select": "老闆說今天不用",
+          "commit_text": "老闆說今天不用",
+          "after_commit": "",
+          "left": "家般老闆說今天不用"
+        },
+        {
+          "index": 3,
+          "selected": "老闆說今天不用",
+          "immediate": "加般",
+          "after_select": "老闆說今天不用",
+          "commit_text": "老闆說今天不用",
+          "after_commit": "",
+          "left": "加般老闆說今天不用"
+        },
+        {
+          "index": 4,
+          "selected": "老闆說今天不用",
+          "immediate": "家班",
+          "after_select": "老闆說今天不用",
+          "commit_text": "老闆說今天不用",
+          "after_commit": "",
+          "left": "家班老闆說今天不用"
+        },
+        {
+          "index": 5,
+          "selected": "老闆說今天不用",
+          "immediate": "嘉班",
+          "after_select": "老闆說今天不用",
+          "commit_text": "老闆說今天不用",
+          "after_commit": "",
+          "left": "嘉班老闆說今天不用"
+        },
+        {
+          "index": 6,
+          "selected": "老闆說今天不用",
+          "immediate": "加搬",
+          "after_select": "老闆說今天不用",
+          "commit_text": "老闆說今天不用",
+          "after_commit": "",
+          "left": "加搬老闆說今天不用"
+        },
+        {
+          "index": 7,
+          "selected": "老闆說今天不用",
+          "immediate": "加斑",
+          "after_select": "老闆說今天不用",
+          "commit_text": "老闆說今天不用",
+          "after_commit": "",
+          "left": "加斑老闆說今天不用"
+        },
+        {
+          "index": 8,
+          "selected": "老闆說今天不用",
+          "immediate": "加頒",
+          "after_select": "老闆說今天不用",
+          "commit_text": "老闆說今天不用",
+          "after_commit": "",
+          "left": "加頒老闆說今天不用"
+        },
+        {
+          "index": 9,
+          "selected": "老闆說今天不用",
+          "immediate": "加扳",
+          "after_select": "老闆說今天不用",
+          "commit_text": "老闆說今天不用",
+          "after_commit": "",
+          "left": "加扳老闆說今天不用"
+        }
+      ]
+    }
+  ]
+}
