@@ -27,6 +27,20 @@
 //! namespace 用該 surface 的語言，所以記憶不會跨語言命中：`prepare(Zh, ..)`
 //! 只看 `zh` 的命名空間。
 //!
+//! # 事件
+//!
+//! 一個選字事件只有一個 `seq`：`Applied` 與它的 `Committed` 共用同一個，
+//! `Undone { seq }` 回滾 `seq`（含）之後的紀錄。暫時證據最多一筆（同一時間
+//! 只有一個套用中的候選）；正式紀錄的反悔上限是
+//! [`events::JOURNAL_CAPACITY`]＝[`crate::personal::MAX_LANGUAGE_NOTE_UNDO`]，
+//! 超出上限時 [`ObserveOutcome`] 會回報「有幾筆回不到」，不會靜默殘留。
+//!
+//! # 單位
+//!
+//! hint 的 boost 是**毫成本**，與 [`crate::personal::Store::rank_key`] 的 lift
+//! 同一個尺度（[`crate::personal::HIT_LIFT`]、上限
+//! [`crate::personal::LIFT_CAP`]）。接線時 `cost - boost` 就是排序成本。
+//!
 //! # revision
 //!
 //! 每次 `observe()` 真的改到學習資料就讓 revision +1；hint 的 `revision`
@@ -53,6 +67,27 @@ pub use crate::engine::{LangScript, Provenance, Unit};
 ///
 /// 一次送出算一次選取，與 [`crate::personal::Store::note_language`] 的預設權重相同。
 pub const COMMIT_WEIGHT: u32 = 1;
+
+/// `observe()` 的結果。
+///
+/// `Applied`／`Committed` 沒有要回報的事，兩個數字都是 0；`Undone` 會說清楚
+/// 這次回滾了幾筆、還有幾筆已經超出 journal 上限而回不到。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ObserveOutcome {
+    /// 這次 `Undone` 實際還原的紀錄數。
+    pub undone: u32,
+    /// 這次 `Undone` 想回滾、但已經被 journal 上限擠掉的紀錄數。
+    ///
+    /// 大於 0 就是只回滾了一部分；呼叫端不能當成「全退了」。
+    pub lost: u32,
+}
+
+impl ObserveOutcome {
+    /// 這次回滾是否完整（沒有回不到的紀錄）。
+    pub fn is_complete(self) -> bool {
+        self.lost == 0
+    }
+}
 
 /// 學習引擎。
 ///
@@ -126,7 +161,10 @@ impl LearningEngine {
     }
 
     /// apply 後的暫時證據；commit 才升級；undo 回滾。
-    pub fn observe(&mut self, event: LearnEvent) {
+    ///
+    /// 回傳 [`ObserveOutcome`]：`Undone` 只回滾了一部分時（journal 上限）會帶
+    /// 著 `lost`，呼叫端要讓使用者知道，不能當成全部還原。
+    pub fn observe(&mut self, event: LearnEvent) -> ObserveOutcome {
         match event {
             LearnEvent::Applied {
                 seq,
@@ -136,6 +174,7 @@ impl LearningEngine {
                 span,
                 surface,
             } => {
+                self.pending.drop_before(seq);
                 self.pending.put(PendingRecord {
                     seq,
                     language,
@@ -145,6 +184,7 @@ impl LearningEngine {
                     span,
                 });
                 self.revision = self.revision.saturating_add(1);
+                ObserveOutcome::default()
             }
             LearnEvent::Committed {
                 seq,
@@ -154,6 +194,7 @@ impl LearningEngine {
                 span: _,
                 surface,
             } => {
+                self.pending.drop_before(seq);
                 let mut changed = self.pending.take(seq);
                 if language != LanguageId::Und && !surface.is_empty() {
                     // 只記這個 surface 與它自己的 reading；left 只是 context，
@@ -167,13 +208,16 @@ impl LearningEngine {
                 if changed {
                     self.revision = self.revision.saturating_add(1);
                 }
+                ObserveOutcome::default()
             }
             LearnEvent::Undone { seq } => {
-                let dropped = self.pending.drop_from(seq);
-                let undone = self.journal.rollback_from(seq, &mut self.store);
+                // `seq` 之後（含自己）的套用都撤銷；暫時證據最多一筆，直接清。
+                let dropped = self.pending.clear();
+                let (undone, lost) = self.journal.rollback_from(seq, &mut self.store);
                 if dropped || undone > 0 {
                     self.revision = self.revision.saturating_add(1);
                 }
+                ObserveOutcome { undone, lost }
             }
         }
     }
@@ -197,7 +241,25 @@ impl LearningEngine {
         self.store.as_store_mut()
     }
 
-    /// 目前的暫時證據筆數。
+    /// 在某個語言標記「不要」這個詞面。
+    ///
+    /// 寫進該語言自己的 tombstone 表；舊版全域 `tombstones` 不動（它仍然只
+    /// 在 production 的忘記路徑寫入）。
+    pub fn block(&mut self, language: LanguageId, surface: &str) {
+        self.store.block(language, surface);
+        self.revision = self.revision.saturating_add(1);
+    }
+
+    /// 解除某個語言的「不要」；回傳是否真的有這筆。
+    pub fn unblock(&mut self, language: LanguageId, surface: &str) -> bool {
+        let removed = self.store.unblock(language, surface);
+        if removed {
+            self.revision = self.revision.saturating_add(1);
+        }
+        removed
+    }
+
+    /// 目前的暫時證據筆數（0 或 1）。
     pub fn pending_len(&self) -> usize {
         self.pending.len()
     }
@@ -210,6 +272,12 @@ impl LearningEngine {
     /// 快取目前幾筆。
     pub fn cache_len(&self) -> usize {
         self.cache.len()
+    }
+
+    /// 目前的暫時證據（測試用；同一時間最多一筆）。
+    #[cfg(test)]
+    pub(crate) fn pending_records(&self) -> &[PendingRecord] {
+        self.pending.records()
     }
 }
 
@@ -228,7 +296,7 @@ mod tests {
         }
     }
 
-    fn engine() -> LearningEngine {
+    fn new_engine() -> LearningEngine {
         LearningEngine::new(PersonalStore::new())
     }
 
@@ -269,7 +337,7 @@ mod tests {
     /// 驗收 1：固定 store → 同一 key 連跑兩次，逐欄相同。
     #[test]
     fn prepare_is_deterministic_for_the_same_key() {
-        let mut engine = engine();
+        let mut engine = new_engine();
         engine.observe(committed(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
         let left = [unit("去")];
         let first = engine.prepare(LanguageId::Zh, "wo3", &left);
@@ -287,7 +355,7 @@ mod tests {
     /// 驗收 2：LRU 命中與關掉快取結果相同，淘汰之後也一樣。
     #[test]
     fn cache_hit_matches_uncached_path() {
-        let mut engine = engine();
+        let mut engine = new_engine();
         engine.observe(committed(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
         let left = [unit("去")];
         let miss = engine.prepare(LanguageId::Zh, "wo3", &left);
@@ -308,13 +376,14 @@ mod tests {
     /// 驗收 3：Committed 之後 revision +1，同一 key 拿到新 hint。
     #[test]
     fn commit_bumps_revision_and_changes_the_hint() {
-        let mut engine = engine();
+        let mut engine = new_engine();
         let left = [unit("去")];
         let before = engine.prepare(LanguageId::Zh, "wo3", &left);
-        assert_eq!(before.context("去"), 0.0);
+        assert_eq!(before.context("去"), 0);
         assert_eq!(engine.revision(), 0);
 
-        engine.observe(committed(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
+        let outcome = engine.observe(committed(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
+        assert_eq!(outcome, ObserveOutcome::default());
         assert_eq!(engine.revision(), 1, "commit 讓 revision +1");
 
         let after = engine.prepare(LanguageId::Zh, "wo3", &left);
@@ -327,19 +396,21 @@ mod tests {
     /// 驗收 4：Undone 回滾該 seq 之後的紀錄。
     #[test]
     fn undone_rolls_back_records_from_seq() {
-        let mut engine = engine();
+        let mut engine = new_engine();
         engine.observe(committed(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
         engine.observe(committed(2, LanguageId::Zh, "ㄋㄧˇ", "去", "你"));
         let left = [unit("去")];
-        let both = engine.prepare(LanguageId::Zh, "ni3", &left);
+        let both = engine.prepare(LanguageId::Zh, "su3", &left);
         assert_eq!(both.surface("你"), hint::BOOST_UNIT);
         assert_eq!(both.surface("我"), hint::BOOST_UNIT);
         assert_eq!(engine.journal_len(), 2);
 
-        engine.observe(LearnEvent::Undone { seq: 2 });
+        let outcome = engine.observe(LearnEvent::Undone { seq: 2 });
+        assert_eq!(outcome, ObserveOutcome { undone: 1, lost: 0 });
+        assert!(outcome.is_complete());
         assert_eq!(engine.journal_len(), 1);
-        let one = engine.prepare(LanguageId::Zh, "ni3", &left);
-        assert_eq!(one.surface("你"), 0.0, "seq 2 之後的紀錄要回滾");
+        let one = engine.prepare(LanguageId::Zh, "su3", &left);
+        assert_eq!(one.surface("你"), 0, "seq 2 之後的紀錄要回滾");
         assert_eq!(one.surface("我"), hint::BOOST_UNIT, "seq 1 要留著");
         assert_eq!(
             engine.store().language_surface_count(LanguageId::Zh, "你"),
@@ -362,10 +433,11 @@ mod tests {
     /// 回滾是「該 seq 之後」：一次 undo 蓋掉兩筆。
     #[test]
     fn undone_from_earlier_seq_rolls_back_everything_after_it() {
-        let mut engine = engine();
+        let mut engine = new_engine();
         engine.observe(committed(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
         engine.observe(committed(2, LanguageId::Zh, "ㄋㄧˇ", "去", "你"));
-        engine.observe(LearnEvent::Undone { seq: 1 });
+        let outcome = engine.observe(LearnEvent::Undone { seq: 1 });
+        assert_eq!(outcome, ObserveOutcome { undone: 2, lost: 0 });
         assert_eq!(engine.journal_len(), 0);
         assert_eq!(
             engine.store().language_surface_count(LanguageId::Zh, "我"),
@@ -377,23 +449,55 @@ mod tests {
         );
         // 沒有東西可回滾時 revision 不動。
         let revision = engine.revision();
-        engine.observe(LearnEvent::Undone { seq: 1 });
+        let outcome = engine.observe(LearnEvent::Undone { seq: 1 });
+        assert_eq!(outcome, ObserveOutcome::default());
         assert_eq!(engine.revision(), revision);
+    }
+
+    /// 驗收 3（fix）：40 次 Committed 之後 Undone{1} 只能回滾 32 筆，要說實話。
+    #[test]
+    fn deep_undo_reports_what_it_could_not_roll_back() {
+        let mut engine = new_engine();
+        for seq in 1..=40u64 {
+            engine.observe(committed(
+                seq,
+                LanguageId::Zh,
+                "ㄨㄛˇ",
+                "去",
+                &format!("詞{seq}"),
+            ));
+        }
+        assert_eq!(engine.journal_len(), events::JOURNAL_CAPACITY);
+        let outcome = engine.observe(LearnEvent::Undone { seq: 1 });
+        assert_eq!(outcome.undone, 32, "只能回滾 32 筆");
+        assert_eq!(outcome.lost, 8, "前 8 筆已經超出上限");
+        assert!(!outcome.is_complete(), "不能假裝全退了");
+        assert_eq!(engine.journal_len(), 0, "journal 已經清空");
+        assert_eq!(
+            engine.store().language_surface_count(LanguageId::Zh, "詞9"),
+            0,
+            "留在 journal 的 32 筆要真的還原"
+        );
+        assert_eq!(
+            engine.store().language_surface_count(LanguageId::Zh, "詞1"),
+            1,
+            "超出上限的那 8 筆還在個人資料裡"
+        );
     }
 
     /// 驗收 5：跨語言不命中。
     #[test]
     fn memory_does_not_cross_languages() {
-        let mut zh = engine();
+        let mut zh = new_engine();
         zh.observe(committed(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
-        let mut empty = engine();
+        let mut empty = new_engine();
 
         let left = [unit("去")];
         let zh_hint = zh.prepare(LanguageId::Ja, "watasi", &left);
         let empty_hint = empty.prepare(LanguageId::Ja, "watasi", &left);
-        assert_eq!(zh_hint.surface("我"), 0.0, "zh 的紀錄不得進 ja 的 hint");
-        assert_eq!(zh_hint.context("去"), 0.0);
-        assert_eq!(zh_hint.reading("ㄨㄛˇ"), 0.0);
+        assert_eq!(zh_hint.surface("我"), 0, "zh 的紀錄不得進 ja 的 hint");
+        assert_eq!(zh_hint.context("去"), 0);
+        assert_eq!(zh_hint.reading("ㄨㄛˇ"), 0);
         assert_eq!(zh_hint.surface("我"), empty_hint.surface("我"));
         assert_eq!(
             zh_hint.lane_bias, empty_hint.lane_bias,
@@ -404,14 +508,14 @@ mod tests {
         // 反過來：ja 的紀錄也不影響 zh。
         zh.observe(committed(2, LanguageId::Ja, "わたし", "去", "私"));
         let zh_hint = zh.prepare(LanguageId::Zh, "wo3", &left);
-        assert_eq!(zh_hint.surface("私"), 0.0);
+        assert_eq!(zh_hint.surface("私"), 0);
         assert_eq!(zh_hint.surface("我"), hint::BOOST_UNIT);
     }
 
     /// Applied 只是暫時證據：不寫個人資料，commit 才升級。
     #[test]
     fn applied_is_provisional_until_committed() {
-        let mut engine = engine();
+        let mut engine = new_engine();
         let left = [unit("去")];
         engine.observe(applied(7, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
         assert_eq!(engine.pending_len(), 1);
@@ -430,33 +534,99 @@ mod tests {
         );
     }
 
+    /// 驗收 2（fix）：Applied 與它的 Committed 共用 seq，只留一筆正式紀錄。
+    #[test]
+    fn applied_and_committed_share_one_seq() {
+        let mut engine = new_engine();
+        engine.observe(applied(5, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
+        engine.observe(committed(5, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
+        assert_eq!(engine.pending_len(), 0);
+        assert_eq!(engine.journal_len(), 1, "一個 selection 只有一筆紀錄");
+        assert_eq!(
+            engine.store().language_surface_count(LanguageId::Zh, "我"),
+            1
+        );
+        assert_eq!(
+            engine.store().languages["zh"].surfaces.len(),
+            1,
+            "同一個 seq 不會記成兩筆"
+        );
+    }
+
+    /// 驗收 1（fix）：pending 最多一筆，任何事件都先丟掉更舊的。
+    #[test]
+    fn pending_keeps_only_the_newest_selection() {
+        let mut engine = new_engine();
+        engine.observe(applied(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
+        engine.observe(applied(2, LanguageId::Zh, "ㄋㄧˇ", "去", "你"));
+        assert_eq!(engine.pending_len(), 1);
+        assert_eq!(engine.pending_records()[0].surface, "你");
+
+        // Applied{1} 之後兩個 Committed，再 Undone{2}：pending 不會殘留。
+        let mut engine = new_engine();
+        engine.observe(applied(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
+        engine.observe(committed(2, LanguageId::Zh, "ㄋㄧˇ", "去", "你"));
+        engine.observe(committed(3, LanguageId::Zh, "ㄊㄚ", "去", "他"));
+        engine.observe(LearnEvent::Undone { seq: 2 });
+        assert_eq!(engine.pending_len(), 0);
+
+        // 100 個不同 seq 的 Applied：pending 永遠一筆。
+        let mut engine = new_engine();
+        for seq in 1..=100u64 {
+            engine.observe(applied(seq, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
+            assert_eq!(engine.pending_len(), 1);
+        }
+        assert_eq!(engine.pending_records()[0].seq, 100);
+    }
+
     /// Undone 也清掉還沒 commit 的暫時證據。
     #[test]
     fn undone_drops_pending_evidence() {
-        let mut engine = engine();
+        let mut engine = new_engine();
         engine.observe(applied(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
         engine.observe(applied(2, LanguageId::Zh, "ㄋㄧˇ", "去", "你"));
         engine.observe(LearnEvent::Undone { seq: 2 });
-        assert_eq!(engine.pending_len(), 1);
+        assert_eq!(engine.pending_len(), 0);
+        engine.observe(applied(3, LanguageId::Zh, "ㄊㄚ", "去", "他"));
         engine.observe(LearnEvent::Undone { seq: 1 });
         assert_eq!(engine.pending_len(), 0);
         let hint = engine.prepare(LanguageId::Zh, "wo3", &[unit("去")]);
-        assert_eq!(hint.surface("我"), 0.0);
+        assert_eq!(hint.surface("我"), 0);
+        assert_eq!(hint.surface("他"), 0);
     }
 
-    /// blocked 來自 tombstones，且是 hint 自己的欄位。
+    /// 驗收 4（fix）：tombstone 分語言，legacy 全域只讀。
     #[test]
-    fn tombstones_block_surfaces() {
-        let mut engine = engine();
+    fn tombstones_are_per_language_with_legacy_global() {
+        let mut engine = new_engine();
+        engine.block(LanguageId::Zh, "不要我");
+        let zh = engine.prepare(LanguageId::Zh, "ji3", &[]);
+        let ja = engine.prepare(LanguageId::Ja, "watasi", &[]);
+        let key = BoostKey::new(BoostKind::Surface, "不要我");
+        assert!(zh.is_blocked(LanguageId::Zh, &key), "zh 標記擋 zh");
+        assert!(!ja.is_blocked(LanguageId::Ja, &key), "zh 標記不擋 ja");
+        assert!(engine.unblock(LanguageId::Zh, "不要我"));
+        assert!(!engine.unblock(LanguageId::Zh, "不要我"));
+
+        // legacy 全域 tombstone：直接塞進舊欄位，讀取時兩個語言都擋。
         engine.store_mut().tombstones.insert("壞".to_string());
-        let hint = engine.prepare(LanguageId::Zh, "huai4", &[]);
-        assert!(hint.is_blocked(&BoostKey::new(BoostKind::Surface, "壞")));
+        let legacy = BoostKey::new(BoostKind::Surface, "壞");
+        assert!(engine
+            .prepare(LanguageId::Zh, "ji3", &[])
+            .is_blocked(LanguageId::Zh, &legacy));
+        assert!(engine
+            .prepare(LanguageId::Ja, "watasi", &[])
+            .is_blocked(LanguageId::Ja, &legacy));
+        assert!(
+            engine.store().language_tombstones.is_empty(),
+            "新寫入不碰舊欄位"
+        );
     }
 
     /// `store_mut()` 之後快取不會回舊答案。
     #[test]
     fn store_mut_invalidates_the_cache() {
-        let mut engine = engine();
+        let mut engine = new_engine();
         engine.observe(committed(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
         let before = engine.prepare(LanguageId::Zh, "wo3", &[unit("去")]);
         assert_eq!(before.surface("我"), hint::BOOST_UNIT);
@@ -464,7 +634,11 @@ mod tests {
             .store_mut()
             .note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 3, 0);
         let after = engine.prepare(LanguageId::Zh, "wo3", &[unit("去")]);
-        assert_eq!(after.surface("我"), hint::BOOST_UNIT * 4.0);
+        assert_eq!(
+            after.surface("我"),
+            hint::BOOST_LIFT_CAP,
+            "四次命中頂到 ranker 的上限"
+        );
         assert_eq!(
             *after,
             *engine.prepare_uncached(LanguageId::Zh, "wo3", &[unit("去")])
@@ -486,7 +660,7 @@ mod tests {
         let mut engine = LearningEngine::new(loaded.clone());
         assert_eq!(engine.store(), &loaded);
         let hint = engine.prepare(LanguageId::Zh, "wo3", &[unit("去")]);
-        assert_eq!(hint.surface("我"), hint::BOOST_UNIT * 2.0);
+        assert_eq!(hint.surface("我"), hint::BOOST_LIFT_CAP);
         // 引擎沒有另外的存檔欄位。
         let raw = serde_json::to_value(engine.store()).expect("序列化");
         assert_eq!(raw, serde_json::to_value(&loaded).expect("序列化"));

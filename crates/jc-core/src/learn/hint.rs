@@ -5,10 +5,17 @@
 //! * **surface**：這次可能出現的詞面，權重來自該詞面自己的選取次數。
 //! * **reading**：上述詞面的讀音，權重來自「讀音＋詞面」的次數。
 //! * **context**（注音、英文等）／**clause**（日文）：左文尾端的聚合次數。
-//! * **blocked**：使用者學過「不要」的詞面（`Store::tombstones`）。
+//! * **blocked**：使用者學過「不要」的詞面。分語言的看
+//!   [`crate::personal::Store::language_tombstones`]，舊版不分語言的全域
+//!   `tombstones` 另外標成 [`LanguageId::Und`]（只讀不寫）。
 //! * **lane_bias**：跨語言弱偏好，由 `cross_language` 的 primary 與
 //!   transitions 換算成 `f32`。
 //! * **depth**：建議引擎吐幾筆；目前是常數 [`HINT_DEPTH`]。
+//!
+//! **單位**：surface／reading／context／clause 的權重都是**毫成本**，與
+//! [`crate::personal::Store::rank_key`] 的 lift 同一個尺度：次數乘上
+//! [`BOOST_UNIT`]，上限 [`BOOST_LIFT_CAP`]。接線時直接 `cost - boost`，不需要
+//! 再換算。
 //!
 //! 「這次可能出現」有兩條路：
 //!
@@ -40,16 +47,18 @@ use super::store::{cut, LearnStore};
 /// 先給常數；P8 接線時換成 `display_cap`（一欄的選字量）。
 pub const HINT_DEPTH: usize = 10;
 
-/// 一次選取折抵多少成本（毫成本）。
+/// 一次命中折抵多少成本（毫成本）。
 ///
-/// 與 [`crate::personal::SKIP_PENALTY`] 同一個量級：個人化排序在
-/// `Store::rank_key` 裡也是用千分之一單位的成本折抵。
-pub const BOOST_UNIT: f32 = 40.0;
+/// 直接對齊現行 ranker：[`crate::personal::HIT_LIFT`] 就是
+/// [`crate::personal::Store::rank_key`] 把 `uni` 換成毫成本的那個 1000
+/// （`lift = uni * HIT_LIFT`）。兩邊是同一個常數，改 ranker 這裡會跟著改。
+pub const BOOST_UNIT: i32 = crate::personal::HIT_LIFT;
 
-/// 一個鍵最多算幾次選取。
+/// boost 的上限（毫成本）。
 ///
-/// 次數再高也不會無限放大 boost：hint 是弱偏好，排序仍由成本決定。
-pub const BOOST_HIT_CAP: u32 = 8;
+/// 對齊 ranker 的 [`crate::personal::LIFT_CAP`]：`rank_key` 的 lift 上限就是
+/// 它，所以 hint 的 boost 不會超過一次排序能折抵的量。
+pub const BOOST_LIFT_CAP: i32 = crate::personal::LIFT_CAP;
 
 /// `cross_language.primary` 的每一次選取換算成多少 lane_bias。
 pub const PRIMARY_BIAS: f32 = 0.01;
@@ -198,9 +207,16 @@ pub fn reading_matches(language: LanguageId, stored: &str, buffer: &str) -> bool
     }
 }
 
-/// 次數換成 boost 權重。
-fn boost(count: u32) -> f32 {
-    BOOST_UNIT * count.min(BOOST_HIT_CAP) as f32
+/// 次數換成 boost 權重（毫成本）。
+///
+/// 與 `Store::rank_key` 同一個形狀：`min(count * HIT_LIFT, LIFT_CAP)`。語言
+/// 命名空間的次數就是 `uni` 的整數版本（每次選取 +1），所以一次命中是一千
+/// 毫成本，兩次以上就頂到 [`BOOST_LIFT_CAP`]。
+fn boost(count: u32) -> i32 {
+    i32::try_from(count)
+        .unwrap_or(i32::MAX)
+        .saturating_mul(BOOST_UNIT)
+        .min(BOOST_LIFT_CAP)
 }
 
 /// 跨語言弱偏好換算成 lane_bias。
@@ -236,8 +252,12 @@ pub(crate) fn prepare(
             super::events::PENDING_BOOST,
         );
     }
-    for surface in store.blocked_surfaces() {
-        hint = hint.with_blocked(BoostKey::new(BoostKind::Surface, surface));
+    for surface in store.blocked_surfaces(language) {
+        hint = hint.with_blocked(language, BoostKey::new(BoostKind::Surface, surface));
+    }
+    for surface in store.legacy_blocked_surfaces() {
+        // 舊版全域 tombstone 沒有語言：讀取時對所有語言生效（只讀不寫）。
+        hint = hint.with_blocked(LanguageId::Und, BoostKey::new(BoostKind::Surface, surface));
     }
     let Some(ns) = store.namespace(language) else {
         return hint;
@@ -393,16 +413,43 @@ mod tests {
         store.note_language_weighted(LanguageId::Zh, "ㄋㄧˇ", "你", "去", 1, 0);
         let store = LearnStore::new(store);
         let hint = prepare(&store, &[], LanguageId::Zh, "su3", &[unit("去")], 0);
-        assert_eq!(hint.surface("你"), BOOST_UNIT);
-        assert_eq!(hint.surface("我"), BOOST_UNIT * 2.0, "左文命中就算可能出現");
+        assert_eq!(hint.surface("你"), BOOST_UNIT, "一次命中一千毫成本");
+        assert_eq!(
+            hint.surface("我"),
+            BOOST_LIFT_CAP,
+            "左文命中就算可能出現；兩次以上頂到上限"
+        );
         assert_eq!(hint.reading("ㄋㄧˇ"), BOOST_UNIT);
-        assert_eq!(hint.context("去"), BOOST_UNIT * 3.0);
+        assert_eq!(hint.context("去"), BOOST_LIFT_CAP, "三次命中頂到上限");
 
         // 換一個左文、換一個緩衝：只留讀音命中的那一個。
         let hint = prepare(&store, &[], LanguageId::Zh, "su3", &[unit("你")], 0);
         assert_eq!(hint.surface("你"), BOOST_UNIT);
-        assert_eq!(hint.surface("我"), 0.0);
-        assert_eq!(hint.context("你"), 0.0);
+        assert_eq!(hint.surface("我"), 0);
+        assert_eq!(hint.context("你"), 0);
+    }
+
+    /// boost 的單位與上限都必須跟現行 ranker 相同。
+    ///
+    /// 這裡同時釘常數與行為：`rank_key` 把 `uni = 1` 折成 [`BOOST_UNIT`]、把
+    /// 很大的 `uni` 折成 [`BOOST_LIFT_CAP`]。之後改 ranker 的公式或常數，這個
+    /// 測試就會紅。
+    #[test]
+    fn boost_matches_the_ranker_milli_cost() {
+        assert_eq!(BOOST_UNIT, crate::personal::HIT_LIFT);
+        assert_eq!(BOOST_LIFT_CAP, crate::personal::LIFT_CAP);
+
+        let mut store = PersonalStore::new();
+        store.uni.insert("我".to_string(), 1.0);
+        let (_, cost) = store.rank_key("我", "ㄨㄛˇ", 5000);
+        assert_eq!(5000 - cost, BOOST_UNIT, "一次命中的 lift");
+        store.uni.insert("我".to_string(), 9.0);
+        let (_, cost) = store.rank_key("我", "ㄨㄛˇ", 5000);
+        assert_eq!(5000 - cost, BOOST_LIFT_CAP, "上限相同");
+
+        assert_eq!(boost(1), BOOST_UNIT);
+        assert_eq!(boost(2), BOOST_LIFT_CAP);
+        assert_eq!(boost(u32::MAX), BOOST_LIFT_CAP, "不會溢位");
     }
 
     #[test]
@@ -424,14 +471,35 @@ mod tests {
         assert_eq!(lane_bias(&store, LanguageId::Und), 0.0);
     }
 
+    /// 驗收 4：分語言的 tombstone 只擋自己的語言；legacy 全域擋所有語言。
     #[test]
-    fn blocked_comes_from_tombstones() {
+    fn blocked_is_per_language_with_legacy_global() {
+        let mut store = PersonalStore::new();
+        store
+            .language_tombstones
+            .entry(LanguageId::Zh.as_str().to_string())
+            .or_default()
+            .insert("不要我".to_string());
+        let store = LearnStore::new(store);
+        let hint = prepare(&store, &[], LanguageId::Zh, "ji3", &[], 0);
+        let key = BoostKey::new(BoostKind::Surface, "不要我");
+        assert!(hint.is_blocked(LanguageId::Zh, &key), "zh 的「不要」擋 zh");
+        assert!(
+            !hint.is_blocked(LanguageId::Ja, &key),
+            "zh 的「不要」不擋 ja"
+        );
+
         let mut store = PersonalStore::new();
         store.tombstones.insert("壞".to_string());
         let store = LearnStore::new(store);
         let hint = prepare(&store, &[], LanguageId::Zh, "ji3", &[], 0);
-        assert!(hint.is_blocked(&BoostKey::new(BoostKind::Surface, "壞")));
-        assert!(!hint.is_blocked(&BoostKey::new(BoostKind::Surface, "好")));
+        let key = BoostKey::new(BoostKind::Surface, "壞");
+        assert!(hint.is_blocked(LanguageId::Zh, &key));
+        assert!(
+            hint.is_blocked(LanguageId::Ja, &key),
+            "legacy 全域擋所有語言"
+        );
+        assert!(!hint.is_blocked(LanguageId::Zh, &BoostKey::new(BoostKind::Surface, "好")));
         assert_eq!(hint.revision, 0);
         assert_eq!(hint.depth, HINT_DEPTH);
     }

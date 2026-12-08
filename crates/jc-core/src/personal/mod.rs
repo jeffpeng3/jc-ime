@@ -77,8 +77,15 @@ pub const STORE_FORMAT: u32 = 1;
 /// 自訂詞在詞格中的成本。
 pub(crate) const VOCAB_COST: i32 = 1;
 
+/// 一次命中的成本折扣（毫成本）。
+///
+/// `rank_key()` 與 [`Store::lift`] 都把學習權重換成「毫成本」：`uni` 乘上這個
+/// 值就是一次選取折抵的成本。學習引擎（`crate::learn`）的 boost 也用同一個
+/// 單位，兩邊的常數由 `learn` 的測試釘住。
+pub const HIT_LIFT: i32 = 1000;
+
 /// 學習權重最多折抵多少成本。
-const LIFT_CAP: i32 = 1500;
+pub const LIFT_CAP: i32 = 1500;
 
 /// 原子寫檔的暫存名序號；同一個行程內每次寫入都不同。
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -113,7 +120,10 @@ const MAX_SKIPS: usize = 1024;
 pub const MAX_LANGUAGE_TABLE: usize = 1024;
 
 /// 分語言學習的反悔步數。
-const MAX_LANGUAGE_NOTE_UNDO: usize = 32;
+///
+/// [`Store::note_language_weighted`] 只留這麼多筆反悔紀錄，超過就丟最舊的；
+/// 學習引擎的 journal 也用同一個上限（`learn::events::JOURNAL_CAPACITY`）。
+pub const MAX_LANGUAGE_NOTE_UNDO: usize = 32;
 
 /// 系統語言模型。
 pub trait SystemLm {
@@ -337,8 +347,18 @@ pub struct Store {
     pub phrases: BTreeMap<String, String>,
     /// 片語晉升順序。
     pub phrase_order: Vec<String>,
-    /// 不再學習的詞。
+    /// 不再學習的詞（legacy：不分語言）。
+    ///
+    /// 這個欄位是舊格式留下的：production 的忘記／手選路徑仍只寫這裡，讀取時
+    /// 對所有語言生效。學習引擎的新寫入一律走
+    /// [`Store::language_tombstones`]（帶語言），這裡只讀不寫。
     pub tombstones: BTreeSet<String>,
+    /// 分語言的「不要」詞面；語言字串與 [`LanguageId::as_str`] 相同。
+    ///
+    /// 新寫入一律帶語言，避免中文的「不要」封鎖日文同形詞（I-8：記憶不跨
+    /// 語言）。舊檔沒有這個欄位時是空的，`serde(default)` 讓既有
+    /// `personal.json` 照常讀。
+    pub language_tombstones: BTreeMap<String, BTreeSet<String>>,
     /// 「詞\t讀音鍵」：親手用這個讀音選過這個詞。
     pub readings: BTreeSet<String>,
     /// 「詞\t讀音鍵」：自動修正被推翻次數。
@@ -405,6 +425,7 @@ impl Default for Store {
             phrases: BTreeMap::new(),
             phrase_order: Vec::new(),
             tombstones: BTreeSet::new(),
+            language_tombstones: BTreeMap::new(),
             readings: BTreeSet::new(),
             rejects: BTreeMap::new(),
             confirmed: BTreeMap::new(),
@@ -585,6 +606,8 @@ impl Store {
         self.symbol_recent = crate::symbols::clean_recent(&self.symbol_recent);
         self.skips.retain(|_, count| *count > 0);
         trim_skips(&mut self.skips);
+        self.language_tombstones
+            .retain(|language, words| !language.is_empty() && !words.is_empty());
         self.rollback = None;
         if self.confirmed.is_empty() && self.format < 6 {
             self.seed_confirmed();
@@ -734,7 +757,8 @@ impl Store {
         } else {
             1
         };
-        let lift = (self.uni.get(text).copied().unwrap_or(0.0) * 1000.0).round() as i32;
+        let lift =
+            (self.uni.get(text).copied().unwrap_or(0.0) * f64::from(HIT_LIFT)).round() as i32;
         let penalty = i32::try_from(skips).unwrap_or(0) * SKIP_PENALTY;
         let lift = (lift.min(LIFT_CAP) - penalty).max(0);
         (group, cost.saturating_sub(lift))
@@ -763,7 +787,9 @@ impl Store {
             return 0;
         }
         let evidence = self.uni.get(word).copied().unwrap_or(0.0);
-        (evidence * 1000.0).round().min(LIFT_CAP as f64) as i32
+        (evidence * f64::from(HIT_LIFT))
+            .round()
+            .min(f64::from(LIFT_CAP)) as i32
     }
 
     /// 記下一次手選：解除 tombstone，記錄單字釘選與個人讀音，累積證據。

@@ -1,15 +1,15 @@
 //! 學習引擎的公開介面。
 //!
 //! 這支只走 crate 外看得到的 API（`jc_core::learn`），證明 P8 接線時外殼與
-//! 引擎拿得到同一組型別：`LearningEngine`、`prepare`、`observe`、`revision`、
-//! `store` 與 `Unit`／`LangScript`／`Provenance`。
+//! 引擎拿得到同一組型別：`LearningEngine`、`prepare`、`observe`、
+//! `ObserveOutcome`、`revision`、`store` 與 `Unit`／`LangScript`／`Provenance`。
 //!
 //! 這一包不接線，所以這裡不碰 `Session`，也不比較候選排序。
 
 use std::sync::Arc;
 
 use jc_core::candidate::{BoostKey, BoostKind, LanguageId, LearnEvent, LearningHint};
-use jc_core::learn::{LangScript, LearningEngine, Provenance, Unit};
+use jc_core::learn::{hint, LangScript, LearningEngine, Provenance, Unit};
 use jc_core::personal::PersonalStore;
 
 fn unit(surface: &str) -> Unit {
@@ -44,8 +44,8 @@ fn public_prepare_is_pure_cache() {
     assert_eq!(*first, *hit);
     assert_eq!(*hit, *uncached);
     assert_eq!(first.revision, engine.revision());
-    assert_eq!(first.surface("我"), 40.0);
-    assert_eq!(first.context("去"), 40.0);
+    assert_eq!(first.surface("我"), hint::BOOST_UNIT);
+    assert_eq!(first.context("去"), hint::BOOST_UNIT);
     assert_eq!(first.depth, 10);
 }
 
@@ -63,17 +63,42 @@ fn public_commit_bumps_revision() {
     assert_ne!(*after, *before);
 }
 
-/// 個人資料可以原樣交進去、拿回來；引擎沒有額外欄位。
+/// `Undone` 的回報：完整回滾時 `lost == 0`，回不到的筆數會說出來。
 #[test]
-fn public_store_roundtrip() {
+fn public_undo_reports_completeness() {
+    let mut engine = LearningEngine::new(PersonalStore::new());
+    for seq in 1..=40u64 {
+        engine.observe(committed(seq, "ㄨㄛˇ", "去", &format!("詞{seq}")));
+    }
+    let outcome = engine.observe(LearnEvent::Undone { seq: 1 });
+    assert_eq!(outcome.undone, 32);
+    assert_eq!(outcome.lost, 8);
+    assert!(!outcome.is_complete());
+    assert_eq!(jc_core::learn::events::JOURNAL_CAPACITY, 32);
+}
+
+/// 個人資料可以原樣交進去、拿回來；tombstone 分語言，legacy 全域只讀。
+#[test]
+fn public_store_roundtrip_and_language_tombstones() {
     let mut store = PersonalStore::new();
     store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
     let mut engine = LearningEngine::new(store.clone());
     assert_eq!(engine.store(), &store);
     let hint = engine.prepare(LanguageId::Zh, "ji3", &[unit("去")]);
-    assert_eq!(hint.surface("我"), 80.0);
-    engine.store_mut().tombstones.insert("壞".to_string());
-    let hint = engine.prepare(LanguageId::Zh, "ji3", &[unit("去")]);
-    assert!(hint.is_blocked(&BoostKey::new(BoostKind::Surface, "壞")));
+    assert_eq!(hint.surface("我"), hint::BOOST_LIFT_CAP);
+
+    engine.block(LanguageId::Zh, "不要我");
+    let key = BoostKey::new(BoostKind::Surface, "不要我");
+    assert!(engine
+        .prepare(LanguageId::Zh, "ji3", &[unit("去")])
+        .is_blocked(LanguageId::Zh, &key));
+    assert!(!engine
+        .prepare(LanguageId::Ja, "watasi", &[unit("去")])
+        .is_blocked(LanguageId::Ja, &key));
     assert_eq!(engine.store().languages["zh"].surfaces["我"].count, 2);
+    assert!(engine.store().language_tombstones.contains_key("zh"));
+    assert!(
+        engine.store().tombstones.is_empty(),
+        "新寫入不碰 legacy 欄位"
+    );
 }

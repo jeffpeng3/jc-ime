@@ -88,12 +88,52 @@ impl LearnStore {
             .fold(0u32, |sum, (_, count)| sum.saturating_add(*count))
     }
 
-    /// 使用者學過「不要」的詞面。
+    /// 這個語言學過「不要」的詞面。
     ///
-    /// 這是 [`crate::personal::Store::tombstones`]，個人資料原本就有的欄位；封鎖是
-    /// 全域的，不分語言（tombstone 只記詞面，沒有語言）。
-    pub fn blocked_surfaces(&self) -> impl Iterator<Item = &str> {
+    /// 只回 [`crate::personal::Store::language_tombstones`] 裡這個語言的那一
+    /// 份：中文的「不要」不會封鎖日文的同形詞（I-8：記憶不跨語言）。舊版的
+    /// 全域 tombstone 另外由 [`LearnStore::legacy_blocked_surfaces`] 提供。
+    pub fn blocked_surfaces(&self, id: LanguageId) -> impl Iterator<Item = &str> {
+        self.store
+            .language_tombstones
+            .get(id.as_str())
+            .into_iter()
+            .flat_map(|words| words.iter().map(String::as_str))
+    }
+
+    /// 舊版不分語言的全域 tombstone。
+    ///
+    /// [`crate::personal::Store::tombstones`] 是舊格式留下的欄位；production
+    /// 的忘記／手選路徑仍會寫它。學習引擎**只讀不寫**，讀取時對所有語言生效
+    /// （保留既有使用者行為）。
+    pub fn legacy_blocked_surfaces(&self) -> impl Iterator<Item = &str> {
         self.store.tombstones.iter().map(String::as_str)
+    }
+
+    /// 在某個語言標記「不要」這個詞面。
+    ///
+    /// 新寫入一律帶語言；舊版全域 `tombstones` 不動。
+    pub fn block(&mut self, id: LanguageId, surface: &str) {
+        if id == LanguageId::Und || surface.is_empty() {
+            return;
+        }
+        self.store
+            .language_tombstones
+            .entry(id.as_str().to_string())
+            .or_default()
+            .insert(surface.to_string());
+    }
+
+    /// 解除某個語言的「不要」；回傳是否真的有這筆。
+    pub fn unblock(&mut self, id: LanguageId, surface: &str) -> bool {
+        let Some(words) = self.store.language_tombstones.get_mut(id.as_str()) else {
+            return false;
+        };
+        let removed = words.remove(surface);
+        if words.is_empty() {
+            self.store.language_tombstones.remove(id.as_str());
+        }
+        removed
     }
 
     /// 資料自己的時間；測試與重播靠它得到固定結果。
@@ -174,6 +214,35 @@ mod tests {
         assert_eq!(wrapped.transitions_into(LanguageId::Zh), 5);
         assert_eq!(wrapped.transitions_into(LanguageId::En), 7);
         assert_eq!(wrapped.transitions_into(LanguageId::Und), 0);
+    }
+
+    #[test]
+    fn block_is_per_language_and_legacy_is_read_only() {
+        let mut store = LearnStore::new(PersonalStore::new());
+        store.block(LanguageId::Zh, "不要我");
+        assert_eq!(
+            store.blocked_surfaces(LanguageId::Zh).collect::<Vec<_>>(),
+            ["不要我"]
+        );
+        assert!(store.blocked_surfaces(LanguageId::Ja).next().is_none());
+        assert!(
+            store.legacy_blocked_surfaces().next().is_none(),
+            "新寫入不碰舊的全域欄位"
+        );
+
+        // legacy 全域 tombstone 照舊讀得到，但不在分語言表裡。
+        store.as_store_mut().tombstones.insert("壞".to_string());
+        assert_eq!(store.legacy_blocked_surfaces().collect::<Vec<_>>(), ["壞"]);
+        assert!(store
+            .blocked_surfaces(LanguageId::Zh)
+            .all(|word| word != "壞"));
+
+        assert!(store.unblock(LanguageId::Zh, "不要我"));
+        assert!(!store.unblock(LanguageId::Zh, "不要我"));
+        assert!(
+            store.as_store().language_tombstones.is_empty(),
+            "空的語言表要清掉"
+        );
     }
 
     #[test]
