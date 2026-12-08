@@ -84,13 +84,15 @@ scripts/test-plan.sh --run
 
 這不是 gate。checker 與 Linux CI 一律 `cargo nextest run --workspace` 加 `cargo test --workspace --doc`，不准用 test-plan 取代或縮小 gate 範圍。Windows 的兩個測試 job 仍用 `cargo test --workspace`（尚未實機驗證 nextest 能跑同一批）。詳細規則看 `docs/port/testing.md`。
 
-checker 跑完整 gate 時遵守並行度：
+checker 跑完整 gate 時遵守並行度，走 `scripts/test-run.sh`（動態槽位＋背壓，自動決定執行緒數）：
 
 ```sh
-CARGO_BUILD_JOBS=6 NEXTEST_TEST_THREADS=8 cargo nextest run -p jc-core
-CARGO_BUILD_JOBS=6 NEXTEST_TEST_THREADS=3 cargo nextest run -p jc-engine
-CARGO_BUILD_JOBS=6 NEXTEST_TEST_THREADS=6 cargo nextest run --workspace
+scripts/test-run.sh workspace
+scripts/test-run.sh core
+scripts/test-run.sh engine
 ```
+
+槽位預設 4 個（`JC_TEST_SLOTS` 可改），等槽位上限 `JC_TEST_WAIT` 秒（預設 600），逾時不跑；執行緒公式 `max(1, cores / slots)`，engine 模式再除以 2（引擎子行程翻倍），`JC_TEST_THREADS` 可覆寫。細節與理由見 `docs/port/testing.md`。
 
 理由：`jc-engine` 的整合測試每個會 spawn 一個引擎子行程，`-j` 等於兩倍 runnable；20 核上跑 `-j 20` 再加多個 agent 會超賣到 load 100 以上，context switch 反而更慢。同時跑 gate 的 agent 不要超過 3 個。
 

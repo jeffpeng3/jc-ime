@@ -21,6 +21,7 @@ cargo，`JC_NO_MBX=1` 可強制走 cargo。範圍與 gc 政策見
 | clippy／check | `scripts/check.sh` | 走 mbx 共用快取；`JC_NO_MBX=1` 退回 cargo |
 | gate（Linux／CI） | `cargo nextest run --workspace` + `cargo test --workspace --doc` | 全部，不准選擇性跳過 |
 | 相容性守門 | `scripts/check-nextest-compat.sh` | 同一份 workspace 上比對 nextest 與 `cargo test` |
+| checker／gate 並行度 | `scripts/test-run.sh <core\|engine\|workspace>` | 槽位＋背壓，動態決定執行緒數（見下節） |
 
 `test-plan.sh` 輸出的第一行就寫明「這不是 gate」。內圈指令通過不代表可以合併。
 checker 與 CI 的 gate 都跑上面的 nextest 指令。
@@ -37,6 +38,77 @@ Windows 的 `windows (msvc)` job 已改用 `cargo nextest run --workspace` 加
 flaky，用 nextest 的 test group 把 `jc-tsf` 限成同時一支，而不是回頭用
 `cargo test`。實測若仍超過 15 分鐘，再用
 `cargo nextest run --workspace --partition count:N/idx:M` 切成 2～3 個 job。
+
+## 動態並行度：`scripts/test-run.sh`（槽位＋背壓）
+
+`AGENTS.md` 的 checker 並行度原本是寫死的 `NEXTEST_TEST_THREADS=8/3/6`，
+現在改走 `scripts/test-run.sh`：執行緒數由核心數與槽位數決定，槽位限制
+同時跑的重測試數量，跑之前對 `/proc/loadavg` 做一次背壓。
+
+### 介面
+
+```sh
+scripts/test-run.sh core        # cargo nextest run -p jc-core
+scripts/test-run.sh engine      # cargo nextest run -p jc-engine
+scripts/test-run.sh workspace   # cargo nextest run --workspace
+# 自訂參數原樣傳給 cargo nextest run：
+scripts/test-run.sh -- -p jc-core -E 'test(/session::mixed/)'
+```
+
+### 槽位
+
+- 槽位檔 `/tmp/opencode/test-slot.{0..N-1}.lock`，數目預設 4，
+  `JC_TEST_SLOTS` 可覆寫。
+- 非阻塞輪詢搶槽位：搶不到會印「等待槽位」與已等秒數，每 2 秒重試一輪；
+  上限 `JC_TEST_WAIT` 秒（預設 600），逾時不跑，exit 1。
+- 用 `flock`；沒有 `flock` 的環境（macOS）退回 `mkdir` 原子鎖，鎖目錄記
+  pid，持有者已死視為殘鎖、清掉重試。
+- 結束（含失敗、訊號中斷）釋放槽位。cargo 明確不繼承鎖的 fd
+  （`9>&-`），避免殘留子行程扣著鎖。
+
+### 背壓
+
+跑之前讀 `/proc/loadavg`（非 Linux 跳過）：`load1 > cores × 1.2` → 等
+5 秒再試，最多等 2 分鐘，之後照跑並印警告。只在起跑前做一次，跑期間不
+動態調整（理由見下節）。
+
+### 執行緒公式
+
+```
+threads = max(1, cores / slots)      # 無條件捨去
+engine 模式：threads = max(1, threads / 2)
+```
+
+- `jc-engine` 的整合測試每支 spawn 一個引擎子行程，`-j` 等於兩倍
+  runnable，所以 engine 模式再除以 2。
+- workspace 內含 jc-engine 的子行程測試，但那是全部測試的少數，用 base
+  公式；嫌重就用 `JC_TEST_THREADS` 調低。
+- `JC_TEST_THREADS` 直接覆寫公式結果。
+- `CARGO_BUILD_JOBS` 一律 6：編譯並行與測試並行分開，避免多 agent 同時
+  編譯時互相超車。
+- 診斷訊息一律走 stderr，cargo 的輸出原樣轉發，格式不變。
+
+### 為什麼不用 load 動態縮 `-j`（會震盪）
+
+回授迴路：load 升高 → 縮 `−j` → 吞吐下降 → load 回落 → 放大 `-j` →
+load 又升高……在門檻附近反覆震盪。而且 `loadavg` 是過去 1 分鐘的平均，
+落後的訊號，照它決策永遠慢半拍。所以改成「固定預算＋起跑前一次背壓」：
+執行緒數在起跑時由 `cores / slots` 決定一次，load 太高就等；跑期間不
+動態調整，沒有震盪。
+
+### 環境變數
+
+| 變數 | 預設 | 用途 |
+|---|---|---|
+| `JC_TEST_SLOTS` | 4 | 槽位數；也參與執行緒公式 |
+| `JC_TEST_WAIT` | 600 | 等槽位上限秒數；逾時不跑，exit 1 |
+| `JC_TEST_THREADS` | 公式值 | 覆寫執行緒數 |
+
+### 與 `test-plan.sh` 的分工
+
+`test-plan.sh` 決定「跑什麼」（diff 影響的 crate／模組）；`test-run.sh`
+決定「用多少並行度」（槽位、背壓、執行緒數）。內圈用 `test-plan.sh
+--run`；checker／gate 的並行度走 `test-run.sh`。兩者互不取代。
 
 ## 缺資料與 golden gate
 
@@ -252,6 +324,7 @@ nextest 漏跑、多跑或行為不同，不能只看兩邊都綠就放過。
 ```sh
 bash -n scripts/test-plan.sh
 bash -n scripts/test.sh
+bash -n scripts/test-run.sh
 bash -n scripts/check-nextest-compat.sh
 scripts/test-plan-test.sh
 ```
