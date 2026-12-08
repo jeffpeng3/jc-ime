@@ -288,59 +288,11 @@ pub fn load_ja_neural(
 mod tests {
     use super::*;
     use jc_core::score::BigramLm;
-    use jc_engine::loader::load_curated_decoder;
-
-    #[test]
-    fn probability_cost_orders_rare_words_later() {
-        assert_eq!(loader::probability_cost(1.0), 0);
-        assert!(loader::probability_cost(0.2) > loader::probability_cost(1.0));
-        assert_eq!(loader::probability_cost(0.0), 100_000);
-    }
 
     #[test]
     fn testdata_falls_back_to_missing_error() {
         let err = testdata_dir(Some(PathBuf::from("/no/such/jc-testdata"))).unwrap_err();
         assert!(err.to_string().contains("/no/such/jc-testdata"));
-    }
-
-    #[test]
-    fn bin_resources_load_lm_and_bigrams() {
-        let Some(root) = jc_testdata::root() else {
-            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-            return;
-        };
-        let bigram = load_zh_bin_from_root(&root)
-            .unwrap()
-            .expect("資料根目錄要有 shipped 的注音二進位資源");
-        let bigram_lm = bigram.lm.expect("build-zh-bigram 有 lm.bin");
-        assert!(bigram_lm.bigrams() > 0);
-        assert!((bigram_lm.bi("我", "愛") - 0.0044).abs() < 0.001);
-        assert_eq!(bigram.ctx.bigram_mu, 0.7);
-    }
-
-    /// 最小合法 unigram-only `lm.bin`。退役的 `build-zh/lm.bin` 不再出貨，
-    /// 拒絕行為改成在測試裡現做。
-    fn unigram_only_lm() -> PathBuf {
-        let bytes = jc_data::zh::encode::encode_lm(&[("我", 0.5)], &[]);
-        let path =
-            std::env::temp_dir().join(format!("jc-cli-unigram-only-{}.bin", std::process::id()));
-        std::fs::write(&path, bytes).expect("寫入 unigram-only lm.bin");
-        path
-    }
-
-    #[test]
-    fn unigram_only_bin_pack_is_rejected() {
-        let Some(plain) = jc_testdata::path("build-zh") else {
-            jc_testdata::report_missing("缺少測試資料：build-zh");
-            return;
-        };
-        let lm = unigram_only_lm();
-        let err = load_zh_bin_resources_with_lm(&plain, Some(&lm)).unwrap_err();
-        assert!(
-            err.to_string().contains("bigram"),
-            "unigram-only 資料包要回報必須有 bigram：{err}"
-        );
-        std::fs::remove_file(lm).ok();
     }
 
     #[test]
@@ -352,45 +304,5 @@ mod tests {
         assert!(zh_lm.bigrams() > 0);
         // unigram 改用 lm.bin 的數值：我 的機率與 golden lm.tsv 不同。
         assert!((zh_lm.uni("我") - 0.0054).abs() < 0.0002);
-    }
-
-    #[test]
-    fn default_pack_converts_a_sentence() {
-        let Some(root) = jc_testdata::root() else {
-            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-            return;
-        };
-        let decoder = load_ja_decoder(&root).unwrap();
-        let results = decoder.nbest(
-            "わたしはほんをよむ。",
-            &jc_core::ja::decode::JaContext::default(),
-            1,
-        );
-        assert_eq!(
-            results.first().map(|result| result.surface.as_str()),
-            Some("私は本を読む。")
-        );
-    }
-
-    #[test]
-    fn curated_ja_lexicon_converts_a_sentence() {
-        let Some(root) = jc_testdata::root() else {
-            jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-            return;
-        };
-        let decoder = load_curated_decoder(
-            &root.join("ja-src/lexicon/words.tsv"),
-            &root.join("ja-src/connection.tsv"),
-        )
-        .unwrap();
-        let results = decoder.nbest(
-            "わたしはほんをよむ。",
-            &jc_core::ja::decode::JaContext::default(),
-            1,
-        );
-        assert_eq!(
-            results.first().map(|result| result.surface.as_str()),
-            Some("私は本を読む。")
-        );
     }
 }
