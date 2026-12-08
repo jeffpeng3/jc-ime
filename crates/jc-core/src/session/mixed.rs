@@ -3214,10 +3214,11 @@ impl Session {
         }
     }
 
-    /// 最後一個輸出片段是完成的注音時，回傳尾巴那個音節的讀音。
+    /// 最後一個輸出片段是完成的注音時，回傳尾巴那個音節的讀音與按鍵。
     ///
     /// 只認結尾是聲調鍵或空白（一聲）的注音片段；打在音節中間的前綴仍走
-    /// 原本的英文／注音前綴候選邏輯。
+    /// 原本的英文／注音前綴候選邏輯。回傳的按鍵只涵蓋尾巴那一個音節，
+    /// 不是整段按鍵流；切不出游標音節的按鍵時回空字串（不出原始輸入候選）。
     fn planned_trailing_zh(plans: &[crate::mixed::Plan], text: &str) -> Option<(String, String)> {
         let plan = plans.last()?;
         if plan.mode != Lang::Zh {
@@ -3232,13 +3233,14 @@ impl Session {
         if !completed {
             return None;
         }
-        let reading = plan
-            .zh
-            .as_deref()?
-            .split_whitespace()
-            .next_back()?
-            .to_string();
-        let raw = text.get(plan.start..plan.end)?.to_string();
+        let syllables: Vec<&str> = plan.zh.as_deref()?.split_whitespace().collect();
+        let reading = syllables.last()?.to_string();
+        // 原始輸入的粒度是游標所在的一個音節，不是整段按鍵流。用注音的
+        // 聲調切點把字面拆回各音節，只取最後那一個；拆不出來就留空，
+        // 讓這一項消失（不退回整段）。
+        let raw = super::units::split_zh_keys(literal, literal, syllables.len())
+            .pop()
+            .unwrap_or_default();
         Some((reading, raw))
     }
 
