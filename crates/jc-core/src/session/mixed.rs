@@ -2888,7 +2888,7 @@ impl Session {
                 .iter()
                 .map(|unit| crate::reading::Unit::new(unit.clone()))
                 .collect();
-            let _ = live.input(&units, &crate::ja::decode::JaContext::default());
+            let _ = live.input(&units, &crate::ja::decode::JaContext::default(), self.epoch);
         }
         let Some(plan) = live.fix_display(segments) else {
             return false;

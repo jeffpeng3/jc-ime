@@ -204,8 +204,8 @@ pub struct GateRequest<'a> {
     pub mean_candidates: f32,
     /// 這次採用是即時轉換或停頓後補正。
     pub phase: GatePhase,
-    /// 送出的輸入世代。
-    pub generation: u64,
+    /// 建立請求時的 Session epoch（§5：epoch 是唯一的版本號）。
+    pub epoch: u64,
 }
 
 impl Converter for JaDecoder {
@@ -492,7 +492,8 @@ pub struct Stats {
     pub corrections: usize,
     /// 停頓後補正實際替換的次數。
     pub correction_adopted: usize,
-    /// 因為使用者繼續輸入而丟棄的補正次數。
+    /// 因為 epoch 過期而丟棄的補正次數：使用者繼續輸入，或按了不改讀音的
+    /// 鍵（§5 epoch 遞增），在飛補正都算在內。
     pub stale_discards: usize,
     /// 因為超過 [`Config::neural_budget`] 而丟棄的補正次數。
     pub late_discards: usize,
@@ -522,8 +523,8 @@ struct DisplayFragment {
 /// 等待非同步補正的一次請求。
 #[derive(Debug, Clone)]
 struct PendingNeural {
-    /// 建立請求時的輸入世代；使用者一打字就作廢。
-    generation: u64,
+    /// 建立請求時的 Session epoch；與目前 epoch 不符就丟棄。
+    epoch: u64,
     /// 要補正的讀音。
     reading: String,
     /// 左文脈，含已鎖定與較早文節的詞面。
@@ -636,8 +637,9 @@ pub struct Controller {
     /// 跳過邊界變動比較，直接以新的統計結果重建基準，否則每次採用神經
     /// 輸出都會被誤判成大幅變動而保留舊畫面。
     tail_neural: bool,
-    /// 輸入世代；每次讀音更新遞增，用來丟棄過期補正。
-    generation: u64,
+    /// 外殼最近回報的 Session epoch（§5）；補正請求建立時蓋這個章，
+    /// [`Controller::poll_neural`] 比對目前 epoch，不符就丟棄。
+    epoch: u64,
     /// 最近一次真正轉換到的讀音長度；自動変換的長度觸發從這裡起算。
     converted_upto: usize,
     /// 上一次顯示的片段，用於計算已顯示片段的變動率。
@@ -679,7 +681,7 @@ impl Controller {
             idle_due: None,
             held: 0,
             tail_neural: false,
-            generation: 0,
+            epoch: 0,
             converted_upto: 0,
             prev_display: Vec::new(),
             pending_neural: None,
@@ -730,10 +732,13 @@ impl Controller {
 
     /// 收到一次かな增加（或任何讀音更新）。
     ///
+    /// `epoch` 是這一次按鍵的 Session epoch（§5：`press()` 入口遞增）；
+    /// 控制器記下它，建立補正請求時蓋章，[`Controller::poll_neural`] 比對。
+    ///
     /// 每次呼叫都會重新計算 debounce 期限；[`Config::debounce`] 為 0 時
     /// 立刻轉換。若新的讀音不再是已鎖定前綴的延伸（例如倒退鍵），會先清掉
     /// 舊的鎖定與 draft，再從頭轉換，避免把不同讀音的前綴接在一起。
-    pub fn input(&mut self, seq: &[Unit], ctx: &JaContext) -> Plan {
+    pub fn input(&mut self, seq: &[Unit], ctx: &JaContext, epoch: u64) -> Plan {
         if !self.enabled() {
             return Plan::default();
         }
@@ -743,7 +748,7 @@ impl Controller {
         self.seq.clear();
         self.seq.extend_from_slice(seq);
         self.ctx = ctx.clone();
-        self.generation += 1;
+        self.epoch = epoch;
         if self.pending_neural.take().is_some() {
             self.stats.stale_discards += 1;
         }
@@ -813,7 +818,9 @@ impl Controller {
         if let Some(due) = self.idle_due {
             if self.now() >= due {
                 self.idle_due = None;
-                return self.idle();
+                // tick 不是外殼回報 epoch 的入口；用最近一次 input／idle／
+                // flush 回報的 epoch 補正。
+                return self.idle(self.epoch);
             }
         }
         (Plan::default(), false)
@@ -867,7 +874,6 @@ impl Controller {
         self.seq.clear();
         self.seq.extend_from_slice(seq);
         self.ctx = JaContext::default();
-        self.generation += 1;
         self.pending_neural = None;
         self.pending = false;
         self.due = None;
@@ -1213,7 +1219,6 @@ impl Controller {
         self.idle_due = None;
         self.held = 0;
         self.tail_neural = false;
-        self.generation += 1;
         self.converted_upto = 0;
         self.prev_display.clear();
         self.pending_neural = None;
@@ -1269,12 +1274,15 @@ impl Controller {
 
     /// 輸入結束時把尚未轉換的讀音補齊。
     ///
+    /// `epoch` 是外殼目前的 Session epoch；建立補正請求時蓋這個章。
+    ///
     /// 自動変換只在觸發條件成立時轉換；使用者停止輸入後外殼應呼叫這個
     /// 方法，讓最後一段假名也得到統計結果。已轉換到最新讀音時不做任何事。
-    pub fn flush(&mut self) -> (Plan, bool) {
+    pub fn flush(&mut self, epoch: u64) -> (Plan, bool) {
         if !self.enabled() || self.seq.is_empty() {
             return (Plan::default(), false);
         }
+        self.epoch = epoch;
         if self.cfg.deferred_sentence {
             // Enter 以外的結束不先轉；停頓到齊才轉換。
             return (self.preview_plan(), false);
@@ -1293,14 +1301,19 @@ impl Controller {
 
     /// 停頓後的自動変換與補正。
     ///
+    /// `epoch` 是外殼目前的 Session epoch；[`Controller::poll_neural`] 比對
+    /// 補正請求的章與它，不符就丟棄——不改讀音的鍵（j／k、Esc、方向鍵、
+    /// 數字選字）也遞增 Session epoch，在飛補正同樣過期。
+    ///
     /// 外殼在使用者閒置 250–400 ms 後呼叫。`Trigger::Auto` 且開啟 `idle`
     /// 時，先把尚未轉換的讀音轉成統計結果；`NeuralTiming::Deferred` 時再
     /// 把最後一個尚未鎖定的文節送模型補正。回傳的第二個值表示畫面是否有
     /// 更新。
-    pub fn idle(&mut self) -> (Plan, bool) {
+    pub fn idle(&mut self, epoch: u64) -> (Plan, bool) {
         if !self.enabled() {
             return (Plan::default(), false);
         }
+        self.epoch = epoch;
         let mut updated = false;
         if self.cfg.deferred_sentence {
             self.idle_due = None;
@@ -1331,14 +1344,15 @@ impl Controller {
 
     /// 套用等待中的非同步補正。
     ///
-    /// 使用者已經繼續輸入時直接丟棄；模型超過 [`Config::neural_budget`]
+    /// 請求的 epoch 與目前 epoch 不符就丟棄：使用者繼續輸入、按不改讀音的
+    /// 鍵（§5 epoch 遞增）都讓在飛補正過期；模型超過 [`Config::neural_budget`]
     /// 也丟棄，維持統計結果。成功的補正只換最後一個尚未鎖定的文節。
     pub fn poll_neural(&mut self) -> Option<Plan> {
         if !self.enabled() {
             return None;
         }
         let request = self.pending_neural.take()?;
-        if request.generation != self.generation {
+        if request.epoch != self.epoch {
             self.stats.stale_discards += 1;
             return None;
         }
@@ -1358,7 +1372,7 @@ impl Controller {
             runner_up_cost: request.runner_up_cost,
             mean_candidates: request.mean_candidates,
             phase: GatePhase::Correction,
-            generation: self.generation,
+            epoch: self.epoch,
         });
         let elapsed = self.now().saturating_duration_since(started);
         self.stats.corrections += 1;
@@ -2206,7 +2220,7 @@ impl Controller {
             runner_up_cost: statistical.runner_up_cost,
             mean_candidates: statistical.mean_candidates,
             phase: GatePhase::Live,
-            generation: self.generation,
+            epoch: self.epoch,
         };
         let Some(surface) = gate.adopt(&request) else {
             return (statistical.result, false);
@@ -2345,7 +2359,7 @@ impl Controller {
             runner_up_cost: request.runner_up_cost,
             mean_candidates: request.mean_candidates,
             phase,
-            generation: self.generation,
+            epoch: self.epoch,
         });
         let elapsed = self.now().saturating_duration_since(started);
         if self.cfg.neural_budget > Duration::ZERO && elapsed > self.cfg.neural_budget {
@@ -2381,7 +2395,7 @@ impl Controller {
             return;
         };
         self.pending_neural = Some(PendingNeural {
-            generation: self.generation,
+            epoch: self.epoch,
             reading: request.reading,
             left: request.left,
             right: request.right,
@@ -3053,7 +3067,7 @@ mod tests {
         assert!(cfg.enabled, "測試設定要開啟");
         let mut controller = Controller::new(conv, cfg);
         // 預設設定是 120 ms debounce＋自動変換：短讀音不會每鍵轉換。
-        let plan = controller.input(&units("きょう"), &JaContext::default());
+        let plan = controller.input(&units("きょう"), &JaContext::default(), 0);
         assert!(!plan.convert, "自動変換不應在短讀音每鍵轉換：{plan:?}");
         assert_eq!(state.borrow().calls, 0, "未到觸發條件不得呼叫轉換器");
         // 停頓到期後仍會補一次統計結果。
@@ -3073,7 +3087,7 @@ mod tests {
         let mut controller = Controller::new(conv, cfg);
 
         let start = clock.now();
-        let plan = controller.input(&units("きょう"), &JaContext::default());
+        let plan = controller.input(&units("きょう"), &JaContext::default(), 0);
         assert!(plan.pending && !plan.convert && !plan.preview);
         assert_eq!(plan.deadline, Some(start + Duration::from_millis(100)));
         clock.advance(Duration::from_millis(50));
@@ -3097,16 +3111,16 @@ mod tests {
         cfg.debounce = Duration::from_millis(100);
         let mut controller = Controller::new(conv, cfg);
 
-        controller.input(&units("き"), &JaContext::default());
+        controller.input(&units("き"), &JaContext::default(), 0);
         clock.advance(Duration::from_millis(80));
-        controller.input(&units("きょ"), &JaContext::default());
+        controller.input(&units("きょ"), &JaContext::default(), 0);
         clock.advance(Duration::from_millis(30));
         assert!(!controller.tick().1, "重設後不應在舊期限轉換");
         clock.advance(Duration::from_millis(70));
         let (plan, ok) = controller.tick();
         assert!(ok && plan.convert, "{plan:?}");
 
-        controller.input(&units("きょう"), &JaContext::default());
+        controller.input(&units("きょう"), &JaContext::default(), 0);
         assert!(controller.pending());
         assert!(controller.cancel_pending());
         assert!(!controller.pending());
@@ -3123,13 +3137,13 @@ mod tests {
         cfg.debounce = Duration::from_millis(100);
         let mut controller = Controller::new(conv, cfg);
 
-        controller.input(&units("きょう"), &JaContext::default());
+        controller.input(&units("きょう"), &JaContext::default(), 0);
         clock.advance(Duration::from_millis(100));
         let (first, ok) = controller.tick();
         assert!(ok && first.convert, "{first:?}");
         let draft = result_text(first.result.as_ref().expect("有結果"));
 
-        let plan = controller.input(&units("きょうは"), &JaContext::default());
+        let plan = controller.input(&units("きょうは"), &JaContext::default(), 0);
         assert!(plan.pending && plan.preview && !plan.convert, "{plan:?}");
         assert_eq!(result_text(plan.result.as_ref().expect("有結果")), draft);
         let stored = controller.draft().expect("有 draft");
@@ -3153,7 +3167,7 @@ mod tests {
         for i in 0..runes.len() {
             clock.advance(Duration::from_millis(10));
             let seq = units(&runes[..=i].iter().collect::<String>());
-            let plan = controller.input(&seq, &JaContext::default());
+            let plan = controller.input(&seq, &JaContext::default(), 0);
             if plan.convert {
                 conversions += 1;
             }
@@ -3209,7 +3223,7 @@ mod tests {
             left: "前".to_string(),
             right: String::new(),
         };
-        let plan = controller.input(&units("きょう"), &ctx);
+        let plan = controller.input(&units("きょう"), &ctx, 0);
         assert!(plan.convert, "{plan:?}");
         {
             let state = state.borrow();
@@ -3217,7 +3231,7 @@ mod tests {
         }
         let locked = stable_text(plan.result.as_ref().expect("有結果"));
         assert!(!locked.is_empty(), "應至少鎖定一個文節");
-        controller.input(&units("きょうは"), &ctx);
+        controller.input(&units("きょうは"), &ctx, 0);
         {
             let state = state.borrow();
             assert_eq!(state.contexts.len(), 2);
@@ -3238,9 +3252,9 @@ mod tests {
             right: String::new(),
         };
 
-        controller.input(&units("きょうは"), &ctx);
+        controller.input(&units("きょうは"), &ctx, 0);
         // 倒退到比鎖定前綴更短，必須從頭轉換新的讀音。
-        controller.input(&units("きょ"), &ctx);
+        controller.input(&units("きょ"), &ctx, 0);
         {
             let state = state.borrow();
             assert_eq!(state.seen.len(), 2);
@@ -3259,12 +3273,12 @@ mod tests {
         cfg.budget = Duration::from_millis(100);
         let mut controller = Controller::new(conv, cfg);
 
-        let first = controller.input(&units("きょう"), &JaContext::default());
+        let first = controller.input(&units("きょう"), &JaContext::default(), 0);
         assert!(first.convert, "{first:?}");
         let draft = result_text(first.result.as_ref().expect("有結果"));
         cost.set(Duration::from_millis(150));
 
-        let plan = controller.input(&units("きょうは"), &JaContext::default());
+        let plan = controller.input(&units("きょうは"), &JaContext::default(), 0);
         assert!(plan.timed_out && !plan.convert && plan.preview, "{plan:?}");
         assert_eq!(result_text(plan.result.as_ref().expect("有結果")), draft);
         assert_eq!(controller.stats().timeouts, 1);
@@ -3287,12 +3301,12 @@ mod tests {
         cfg.hold_limit = 1;
         let mut controller = Controller::new(conv, cfg);
 
-        let first = controller.input(&units("あいうえお"), &JaContext::default());
+        let first = controller.input(&units("あいうえお"), &JaContext::default(), 0);
         assert!(first.convert, "{first:?}");
         let locked = stable_text(first.result.as_ref().expect("有結果"));
         let shown = result_text(first.result.as_ref().expect("有結果"));
 
-        let plan = controller.input(&units("あいうえおか"), &JaContext::default());
+        let plan = controller.input(&units("あいうえおか"), &JaContext::default(), 0);
         assert!(!plan.convert && plan.preview, "{plan:?}");
         assert_eq!(plan.boundary_changes, 2);
         assert_eq!(result_text(plan.result.as_ref().expect("有結果")), shown);
@@ -3300,7 +3314,7 @@ mod tests {
         assert_eq!(stable_text(plan.result.as_ref().expect("有結果")), locked);
 
         // hold_limit 用完後仍要接受新結果，不能永久卡住。
-        let plan = controller.input(&units("あいうえおか"), &JaContext::default());
+        let plan = controller.input(&units("あいうえおか"), &JaContext::default(), 0);
         assert!(plan.convert, "{plan:?}");
         let got = stable_text(plan.result.as_ref().expect("有結果"));
         assert!(got.starts_with(&locked), "{got:?} 不再是 {locked:?} 的延伸");
@@ -3315,12 +3329,12 @@ mod tests {
         cfg.debounce = Duration::ZERO;
         let mut controller = Controller::new(conv, cfg);
 
-        let first = controller.input(&units("きょう"), &JaContext::default());
+        let first = controller.input(&units("きょう"), &JaContext::default(), 0);
         assert!(first.convert);
         let draft = result_text(first.result.as_ref().expect("有結果"));
 
         fail.set(true);
-        let plan = controller.input(&units("きょうは"), &JaContext::default());
+        let plan = controller.input(&units("きょうは"), &JaContext::default(), 0);
         assert!(!plan.convert && plan.preview, "{plan:?}");
         assert_eq!(result_text(plan.result.as_ref().expect("有結果")), draft);
     }
@@ -3337,7 +3351,7 @@ mod tests {
             left: "前".to_string(),
             right: String::new(),
         };
-        controller.input(&units("きょう"), &ctx);
+        controller.input(&units("きょう"), &ctx, 0);
 
         let cands = controller.candidates(JaSpan::new(1, 2)).expect("合法範圍");
         let surfaces: Vec<&str> = cands.iter().map(|c| c.surface.as_str()).collect();
@@ -3357,7 +3371,7 @@ mod tests {
         let mut controller = Controller::new(conv, cfg);
         assert!(
             controller
-                .input(&units("きょう"), &JaContext::default())
+                .input(&units("きょう"), &JaContext::default(), 0)
                 .convert
         );
         assert!(controller.draft().is_some());
@@ -3367,7 +3381,7 @@ mod tests {
         assert!(controller.draft().is_none(), "關閉後不得保留 draft");
 
         controller.set_enabled(true);
-        let plan = controller.input(&units("きょう"), &JaContext::default());
+        let plan = controller.input(&units("きょう"), &JaContext::default(), 0);
         assert!(plan.convert, "重新開啟後應可轉換：{plan:?}");
     }
 
@@ -3379,7 +3393,7 @@ mod tests {
         };
         let mut controller = Controller::new(FakeConverter::new(split_every(2)), config);
         assert!(!controller.enabled(), "enabled=false 必須關閉");
-        let plan = controller.input(&units("き"), &JaContext::default());
+        let plan = controller.input(&units("き"), &JaContext::default(), 0);
         assert!(!plan.convert && !plan.pending, "{plan:?}");
     }
 
@@ -3433,7 +3447,7 @@ mod tests {
         cfg.neural = Some(gate.clone());
         let mut controller = Controller::new(conv, cfg);
 
-        let plan = controller.input(&units("きょう"), &JaContext::default());
+        let plan = controller.input(&units("きょう"), &JaContext::default(), 0);
         assert!(plan.convert, "{plan:?}");
         let result = plan.result.as_ref().expect("有結果");
         assert_eq!(result_text(result), "京");
@@ -3466,8 +3480,8 @@ mod tests {
         cfg.neural = Some(gate.clone());
         let mut controller = Controller::new(conv, cfg);
 
-        controller.input(&units("あいうえお"), &JaContext::default());
-        controller.input(&units("あいうえおか"), &JaContext::default());
+        controller.input(&units("あいうえお"), &JaContext::default(), 0);
+        controller.input(&units("あいうえおか"), &JaContext::default(), 0);
         let seen = gate.seen.borrow();
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[0].reading, "あいうえお");
@@ -3489,7 +3503,7 @@ mod tests {
         cfg.neural = Some(gate.clone());
         let mut controller = Controller::new(conv, cfg);
 
-        let plan = controller.input(&units("きょう"), &JaContext::default());
+        let plan = controller.input(&units("きょう"), &JaContext::default(), 0);
         let result = plan.result.as_ref().expect("有結果");
         assert_eq!(result_text(result), "[きょ][う]");
         assert_eq!(result.clauses.len(), 2);
@@ -3506,7 +3520,7 @@ mod tests {
         cfg.debounce = Duration::ZERO;
         let mut controller = Controller::new(conv, cfg);
 
-        let plan = controller.input(&units("きょう"), &JaContext::default());
+        let plan = controller.input(&units("きょう"), &JaContext::default(), 0);
         assert_eq!(
             result_text(plan.result.as_ref().expect("有結果")),
             "[きょ][う]"
@@ -3535,12 +3549,12 @@ mod tests {
         cfg.neural = Some(gate.clone());
         let mut controller = Controller::new(conv, cfg);
 
-        let first = controller.input(&units("あいう"), &JaContext::default());
+        let first = controller.input(&units("あいう"), &JaContext::default(), 0);
         assert!(first.convert, "{first:?}");
         assert_eq!(result_text(first.result.as_ref().expect("有結果")), "京");
 
         gate.reply.set(None);
-        let second = controller.input(&units("あいうえお"), &JaContext::default());
+        let second = controller.input(&units("あいうえお"), &JaContext::default(), 0);
         assert!(second.convert, "神經採用後不得保留舊畫面：{second:?}");
         assert_eq!(second.boundary_changes, 0);
         assert_eq!(controller.stats().holds, 0);
@@ -3548,6 +3562,106 @@ mod tests {
             result_text(second.result.as_ref().expect("有結果")),
             "[あ][い][う][え][お]"
         );
+    }
+
+    /// 延遲補正的 golden：epoch 沒有前進時，停頓照樣採用補正。
+    ///
+    /// `idle()` 回報的 epoch 與建立請求時相同，`poll_neural` 比對成功，
+    /// 只換最後一個尚未鎖定的文節。
+    #[test]
+    fn test_deferred_correction_applies_when_epoch_unchanged() {
+        let clock = FakeClock::new();
+        let gate = Rc::new(StubGate::new(Some("京")));
+        let conv = FakeConverter::new(split_every(2));
+        let mut cfg = test_config(&clock);
+        cfg.debounce = Duration::ZERO;
+        cfg.neural_timing = NeuralTiming::Deferred;
+        cfg.neural = Some(gate.clone());
+        let mut controller = Controller::new(conv, cfg);
+
+        let plan = controller.input(&units("きょう"), &JaContext::default(), 7);
+        assert!(plan.convert, "{plan:?}");
+        assert_eq!(
+            result_text(plan.result.as_ref().expect("有結果")),
+            "[きょ][う]",
+            "前置：停頓前畫面是統計結果"
+        );
+
+        // 停頓不推進 epoch：補正要套用。
+        let (idle, updated) = controller.idle(7);
+        assert!(updated, "epoch 相同時補正要套用：{idle:?}");
+        assert_eq!(
+            result_text(idle.result.as_ref().expect("有結果")),
+            "[きょ]京"
+        );
+        let stats = controller.stats();
+        assert_eq!(stats.correction_adopted, 1);
+        assert_eq!(stats.stale_discards, 0, "沒過期不得計數");
+        let seen = gate.seen.borrow();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].reading, "う", "補正只送尚未鎖定的尾巴");
+    }
+
+    /// epoch 前進就丟在飛補正：不改讀音的鍵（j／k、Esc、方向鍵、數字選字）
+    /// 讓 Session epoch +1，下一次 `idle()` 回報新 epoch，補正直接過期。
+    ///
+    /// 這是收緊的方向：今天只有讀音變化才丟，之後每個鍵都丟；已顯示的
+    /// 統計結果不受影響。
+    #[test]
+    fn test_deferred_correction_discarded_when_epoch_advanced() {
+        let clock = FakeClock::new();
+        let gate = Rc::new(StubGate::new(Some("京")));
+        let conv = FakeConverter::new(split_every(2));
+        let mut cfg = test_config(&clock);
+        cfg.debounce = Duration::ZERO;
+        cfg.neural_timing = NeuralTiming::Deferred;
+        cfg.neural = Some(gate.clone());
+        let mut controller = Controller::new(conv, cfg);
+
+        controller.input(&units("きょう"), &JaContext::default(), 7);
+
+        // 按了不改讀音的鍵：Session epoch 到 8，控制器沒收到新的 input()。
+        let (idle, updated) = controller.idle(8);
+        assert!(!updated, "epoch 不符時不得更新畫面：{idle:?}");
+        assert_eq!(
+            result_text(idle.result.as_ref().expect("有結果")),
+            "[きょ][う]",
+            "畫面維持統計結果"
+        );
+        assert_eq!(controller.stats().stale_discards, 1, "過期丟棄要計數");
+        assert_eq!(gate.seen.borrow().len(), 0, "epoch 不符不得呼叫採用器");
+    }
+
+    /// 繼續輸入時在飛補正仍在 `input()` 入口丟棄，計數照舊；新讀音的補正
+    /// 重新排隊，下次停頓照樣套用。
+    #[test]
+    fn test_input_discards_pending_correction_and_counts() {
+        let clock = FakeClock::new();
+        let gate = Rc::new(StubGate::new(Some("京")));
+        let conv = FakeConverter::new(split_every(2));
+        let mut cfg = test_config(&clock);
+        cfg.debounce = Duration::ZERO;
+        cfg.neural_timing = NeuralTiming::Deferred;
+        cfg.neural = Some(gate.clone());
+        let mut controller = Controller::new(conv, cfg);
+
+        controller.input(&units("きょう"), &JaContext::default(), 7);
+        // 繼續輸入：epoch 前進，舊補正在入口丟棄並計數（與 epoch 併入前同）。
+        controller.input(&units("きょうは"), &JaContext::default(), 8);
+        assert_eq!(controller.stats().stale_discards, 1, "入口丟棄計數照舊");
+
+        // 新讀音的補正用新 epoch 排隊，停頓照常套用。
+        let (idle, updated) = controller.idle(8);
+        assert!(updated, "{idle:?}");
+        assert_eq!(controller.stats().correction_adopted, 1);
+        assert_eq!(
+            controller.stats().stale_discards,
+            1,
+            "新補正沒過期，不得多計"
+        );
+        let seen = gate.seen.borrow();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].reading, "うは");
     }
 
     /// 片段候選包含目前詞面、原讀音平假名、片假名與半角かな。
@@ -3558,7 +3672,7 @@ mod tests {
         let mut cfg = test_config(&clock);
         cfg.debounce = Duration::ZERO;
         let mut controller = Controller::new(conv, cfg);
-        controller.input(&units("きょう"), &JaContext::default());
+        controller.input(&units("きょう"), &JaContext::default(), 0);
         let candidates = controller.candidates(JaSpan::new(0, 2)).expect("合法範圍");
         let surfaces: Vec<&str> = candidates
             .iter()
@@ -3577,7 +3691,7 @@ mod tests {
         let mut cfg = test_config(&clock);
         cfg.debounce = Duration::ZERO;
         let mut controller = Controller::new(conv, cfg);
-        controller.input(&units("きょう"), &JaContext::default());
+        controller.input(&units("きょう"), &JaContext::default(), 0);
         let before = controller.clause_spans();
         assert_eq!(before.len(), 2);
 
@@ -3604,7 +3718,7 @@ mod tests {
         let mut cfg = test_config(&clock);
         cfg.debounce = Duration::ZERO;
         let mut controller = Controller::new(conv, cfg);
-        controller.input(&units("えー"), &JaContext::default());
+        controller.input(&units("えー"), &JaContext::default(), 0);
         assert!(controller.transform_clause(0, KanaTransform::FullwidthLatin));
         assert_eq!(controller.clause_spans()[0].surface, "ａｂｃ");
         assert!(controller.transform_clause(0, KanaTransform::HalfwidthLatin));
@@ -3620,7 +3734,7 @@ mod tests {
         let mut cfg = test_config(&clock);
         cfg.debounce = Duration::ZERO;
         let mut controller = Controller::new(conv, cfg);
-        controller.input(&units("あいう"), &JaContext::default());
+        controller.input(&units("あいう"), &JaContext::default(), 0);
         // 第一次轉換鎖住 [あい]，尾端是 [う]。
         assert_eq!(controller.clause_spans()[0].surface, "[あい]");
         assert!(controller.transform_clause(0, KanaTransform::Katakana));
@@ -3738,7 +3852,7 @@ mod tests {
     fn test_no_word_prefix_keeps_kana_without_conversion() {
         let clock = FakeClock::new();
         let mut controller = Controller::new(prefix_decoder(), prefix_config(&clock));
-        let plan = controller.input(&units("ぬぬぬ"), &JaContext::default());
+        let plan = controller.input(&units("ぬぬぬ"), &JaContext::default(), 0);
         assert_eq!(
             result_text(plan.result.as_ref().expect("要有畫面結果")),
             "ぬぬぬ",
@@ -3774,7 +3888,7 @@ mod tests {
             calls: calls.clone(),
         }));
         let mut controller = Controller::new(prefix_decoder(), cfg);
-        controller.input(&units("ぬぬぬ"), &JaContext::default());
+        controller.input(&units("ぬぬぬ"), &JaContext::default(), 0);
         clock.advance(Duration::from_millis(10));
         controller.tick();
         assert_eq!(controller.stats().conversions, 0);
@@ -3787,7 +3901,7 @@ mod tests {
     fn test_single_kana_particle_prefix_is_not_early_exit() {
         let clock = FakeClock::new();
         let mut controller = Controller::new(prefix_decoder(), prefix_config(&clock));
-        let plan = controller.input(&units("のに"), &JaContext::default());
+        let plan = controller.input(&units("のに"), &JaContext::default(), 0);
         assert!(
             controller.stats().conversions > 0,
             "有詞典前綴時仍要轉換：{plan:?}"
