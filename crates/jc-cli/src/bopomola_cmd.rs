@@ -15,6 +15,9 @@
 //!   只對有找到的案例計算，找不到案例另外計入 OOV。
 //!
 //! 硬性限制：
+//! * `--data <詞庫>` 只給 `build-zh` 這類 unigram-only 詞庫時，會接上同層的
+//!   `<詞庫>-bigram/lm.bin`（產品的 shipped 組合）；`build-zh-merged` 這種
+//!   自帶 bigram 的資料包則直接用它的 `lm.bin`。
 //! * `trap`／`daily`／`moedict` 的讀音由 `scripts/eval/bopomola-readings.py`
 //!   用 BopoMola `to_syllables`（小麥注音詞庫，MIT）產生到本機快取
 //!   `generated/`（已 gitignore）；快取不存在時該集跳過並提示。
@@ -36,6 +39,7 @@ pub struct BopomolaOptions {
     /// 評測集根目錄；未指定時用 `<repo>/testdata/eval/bopomola`。
     pub root: Option<PathBuf>,
     /// 注音二進位資料包目錄；未指定時依序找 `<資料根>/build-zh` 與 golden 固定詞庫。
+    /// 同層有 `<目錄>-bigram/lm.bin` 時會接上它（見 [`data::load_zh_bin_pack`]）。
     pub data: Option<PathBuf>,
     /// 取幾個候選；oracle 與平均候選排名用這個深度。
     pub top: usize,
@@ -223,10 +227,14 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
     let testdata = data::testdata_dir(None)?;
     let data_root = data::data_root(&testdata);
     let (resources, source) = match &options.data {
-        Some(path) => (
-            data::load_zh_bin_resources(path)?,
-            format!("--data {}", path.display()),
-        ),
+        Some(path) => {
+            let (resources, bigram) = data::load_zh_bin_pack(path)?;
+            let source = match bigram {
+                Some(lm) => format!("--data {}（bigram：{}）", path.display(), lm.display()),
+                None => format!("--data {}", path.display()),
+            };
+            (resources, source)
+        }
         None => match data::load_zh_bin_from_root(&data_root)? {
             Some(resources) => (
                 resources,
@@ -489,6 +497,56 @@ mod tests {
             checked += 1;
         }
         assert_eq!(checked, COMMITTED.len(), "應載入全部已收進 repo 的集合");
+    }
+
+    /// 產品把 bigram 放在 `<詞庫>-bigram/lm.bin`；`--data` 指定的詞庫目錄
+    /// 若同層有這個檔案，應接上它，否則 `build-zh` 的 unigram-only `lm.bin`
+    /// 會被載入器直接拒絕。
+    #[test]
+    fn data_pack_attaches_sibling_bigram() {
+        let root =
+            std::env::temp_dir().join(format!("jc-cli-bopomola-sibling-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let pack = root.join("build-zh");
+        let bigram = root.join("build-zh-bigram");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::create_dir_all(&bigram).unwrap();
+        std::fs::write(bigram.join("lm.bin"), b"stub").unwrap();
+
+        assert_eq!(
+            data::sibling_bigram_lm(&pack),
+            Some(bigram.join("lm.bin")),
+            "同層的 <詞庫>-bigram/lm.bin 應被採用"
+        );
+        assert_eq!(
+            data::sibling_bigram_lm(&bigram),
+            None,
+            "沒有 <詞庫>-bigram 同層目錄時不應猜測"
+        );
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 實際 shipped 的兩份資料都應載到 bigram；`--data build-zh` 要靠同層的
+    /// `build-zh-bigram`，`--data build-zh-merged` 則用資料包自己的 `lm.bin`。
+    #[test]
+    fn shipped_data_packs_load_with_bigram() {
+        for rel in ["build-zh", "build-zh-merged"] {
+            let Some(dir) = jc_testdata::path(rel) else {
+                jc_testdata::report_missing(&format!("{rel}/lexicon.bin"));
+                continue;
+            };
+            let (resources, bigram) =
+                data::load_zh_bin_pack(&dir).unwrap_or_else(|err| panic!("{rel} 載入失敗：{err}"));
+            let count = resources.lm.as_ref().map(|lm| lm.bigrams()).unwrap_or(0);
+            assert!(count > 0, "{rel} 應載到 bigram，實際 {count} 筆");
+            if rel == "build-zh" {
+                assert!(
+                    bigram.is_some(),
+                    "build-zh 應接上同層 build-zh-bigram/lm.bin"
+                );
+            }
+        }
     }
 
     #[test]

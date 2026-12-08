@@ -63,7 +63,8 @@ pub struct GoldenOptions {
 /// 的所有 commit 串接結果。任何一題失敗都不影響其他題。
 ///
 /// 預設用 golden 自帶的 TSV 詞庫（沒有 bigram），因此基準分數不變；
-/// `data` 改用二進位資料包，`lm` 單獨接上 bigram 語言模型，`mu` 調整內插。
+/// `data` 改用二進位資料包（同層有 `<資料包>-bigram/lm.bin` 時一併接上），
+/// `lm` 單獨覆寫 bigram 語言模型，`mu` 調整內插。
 pub fn zh_golden(options: GoldenOptions, out: &mut dyn Write) -> Result<(), CliError> {
     let GoldenOptions {
         testdata,
@@ -90,7 +91,18 @@ pub fn zh_golden(options: GoldenOptions, out: &mut dyn Write) -> Result<(), CliE
     let suite = load_golden_zh(&golden_dir)
         .map_err(|err| CliError::eval(format!("讀取注音 golden 失敗：{err}")))?;
     let mut resources = match (&data_dir, &lm) {
-        (Some(pack), _) => data::load_zh_bin_resources_with_lm(pack, lm.as_deref())?,
+        (Some(pack), Some(lm_path)) => {
+            data::load_zh_bin_resources_with_lm(pack, Some(lm_path.as_path()))?
+        }
+        (Some(pack), None) => {
+            // 產品把 bigram 放在 `<詞庫>-bigram/lm.bin`；`--data build-zh`
+            // 只給詞庫目錄時也要接上它，否則 unigram-only 的 lm.bin 會被拒絕。
+            let (resources, bigram) = data::load_zh_bin_pack(pack)?;
+            if let Some(path) = bigram {
+                eprintln!("提示：--data 接上同層 bigram：{}", path.display());
+            }
+            resources
+        }
         (None, Some(path)) => data::load_zh_resources_with_lm(&golden_dir.join("data"), path)?,
         (None, None) => data::load_zh_resources(&golden_dir.join("data"))?,
     };
