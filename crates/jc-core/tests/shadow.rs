@@ -14,11 +14,12 @@ use jc_core::lattice::{InMemoryLexicon, LexEntry};
 use jc_core::session::{Session, SessionConfig};
 use jc_core::{KeyCode, Mode};
 
-/// 語料：注音、混打、日文羅馬字與純英文各一輪。
+/// 語料：注音、混打、日文羅馬字、跨 lane 各一輪；用 production 預設
+/// `max_candidates`（200）。
 ///
-/// 任務簡報「要做的事」#4 的九條。第三欄代表打完之後再補一個左方向鍵；
-/// 具名鍵不比對，只驗它不會記差異。
-const CORPUS: [(&str, &str, bool); 9] = [
+/// 第三欄代表打完之後再補一個左方向鍵；具名鍵不比對，只驗它不會記差異。
+/// 第二欄的 `\n` 代表按 Enter 後 `commit()`（日文 commit 後接著打注音）。
+const CORPUS: [(&str, &str, bool); 11] = [
     ("ji3su3", "ji3su3", false),
     ("su3", "su3", false),
     (";528 ", ";528 ", false),
@@ -26,6 +27,8 @@ const CORPUS: [(&str, &str, bool); 9] = [
     ("n", "n", false),
     ("hello", "hello", false),
     ("hello+su3", "hellosu3", false),
+    ("我hello", "我hello", false),
+    ("日文 commit 後 su3", "watashi\nsu3", false),
     ("watashi", "watashi", false),
     ("washi", "washi", false),
 ];
@@ -78,6 +81,11 @@ fn config(shadow: bool) -> SessionConfig {
 
 fn type_into(session: &mut Session, input: &str) {
     for ch in input.chars() {
+        if ch == '\n' {
+            session.press(Key::new(KeyCode::Enter, None, false));
+            let _ = session.commit();
+            continue;
+        }
         let key = if ch == ' ' {
             Key::new(KeyCode::Space, None, false)
         } else {
@@ -153,6 +161,16 @@ fn corpus_actually_compares_keys() {
     let mut session = Session::new(config(true));
     type_into(&mut session, "washi");
     assert!(session.shadow_compared() >= 1);
+
+    // 日文 commit 後打 su3：混打管線把注音鍵轉成漢字，lane 判斷修正後
+    // 這些鍵要被比對（修正前整段被判成 ascii 而跳過）。
+    let mut session = Session::new(config(true));
+    type_into(&mut session, "watashi\nsu3");
+    assert!(
+        session.shadow_compared() > 3,
+        "日文鍵 + 注音鍵都要比到，實際 {}",
+        session.shadow_compared()
+    );
 }
 
 #[test]

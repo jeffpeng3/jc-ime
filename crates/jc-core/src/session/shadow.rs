@@ -11,10 +11,11 @@
 //!   provenance)`。舊路徑這一邊由顯示 unit 推導：注音音節的一個顯示 unit 攤成
 //!   逐符號（與 [`ZhEngine`](crate::engine::ZhEngine) 的 `units()` 同粒度），
 //!   日文與其他 lane 原樣。
-//! - [`CandidatesDiff`]：候選字面集合（順序不比，只比集合）。引擎這一邊是
+//! - [`CandidatesDiff`]：候選字面**順序**與**共同長度前綴**。引擎這一邊是
 //!   `candidates(range)` 對整段 run 的結果；舊路徑這一邊是同一段 run 的完整
-//!   候選清單（注音取修剪前的 [`Session::zh_window`] 清單，日文取目前清單並扣掉
-//!   core 自己插入的原始羅馬字候選）。
+//!   候選清單（注音取修剪前的 [`Session::zh_window`] 清單，日文取目前清單並
+//!   扣掉 core 自己插入的原始羅馬字候選）。兩邊都保留解碼順序；只有共同長度
+//!   前綴逐項不同才算差異，長度差距本身不算，cap 截斷另外標記。
 //!
 //! 新路徑只計算，不採用：[`Session::press`] 的回傳、[`Snapshot`] 與
 //! [`Session::commit`] 完全不變；關閉時 `press()` 在 [`Session::shadow_compare`]
@@ -31,9 +32,10 @@
 //!
 //! 目前不比對的情況（都是「兩邊本來就不同尺度」，不是引擎 bug）：
 //!
-//! - **英數／混打 lane**：[`AsciiEngine`](crate::engine::AsciiEngine) 只建模
+//! - **純英數 lane**：[`AsciiEngine`](crate::engine::AsciiEngine) 只建模
 //!   字面 run，`Session` 的混打管線會重新切段並轉換（`nih` → にㄘ、
-//!   `he` → へ）。這條 lane 直接跳過。
+//!   `he` → へ）。純英數 lane 直接跳過。但「整段 run 都是注音音節」的混打
+//!   ZH run（例如日文 commit 後打 `su3`）會當成注音 lane 比 surface／units。
 //! - **日文 lane 有未完成羅馬字**：`JaEngine` 把停在 pending 的單獨 `n`
 //!   先當 `ん`（hypothesis 是當前世代的提議），`Session` 還原樣顯示按鍵。
 //! - **舊路徑的注音引擎只用預設 `ScoreContext`**：`Session` 的 `zh_ctx`
@@ -54,12 +56,11 @@
 //! 新結果。舊路徑那一邊是 rebuild 後的畫面扣掉這段 lane 之前、引擎沒看過
 //! 的字面。
 
-use std::collections::BTreeSet;
-
 use crate::composition::Owner;
 use crate::engine::{Hypothesis, LangScript, LanguageId, Provenance, UnitRange};
 use crate::key::{Key, KeyCode};
 use crate::lang::Lang;
+use crate::session::mixed::AsciiPiece;
 use crate::session::{DisplayUnit, DisplayUnitMeta, Session};
 use crate::zh::keyboard::Keyboard;
 use crate::zh::syllable::{class_of, Class, TONE1, UNTONED_MARK};
@@ -161,17 +162,58 @@ pub struct UnitsDiff {
     pub actual: Vec<ShadowUnit>,
 }
 
-/// 候選字面集合不一致（只比集合，不比順序）。
+/// 候選字面不一致：比**順序**與**共同長度前綴**。
+///
+/// 兩邊都保持解碼器給的順序（不做集合排序）。只有「共同長度 `n =
+/// min(expected_len, actual_len)` 的前 `n` 項逐項 surface 不同」才算真差異；
+/// 長度差距本身不算，記在 [`Self::expected_len`]／[`Self::actual_len`]。
+/// 舊路徑 cap 大於引擎 cap 時（例如 production `max_candidates = 200` 對上
+/// 注音引擎的 20），多出來的尾巴用 [`Self::cap_truncated`] 標記，不記成差異。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CandidatesDiff {
     /// 第幾個被比對的按鍵（從 1 起算）。
     pub key_index: usize,
     /// 這條 lane 的引擎 id。
     pub lane: String,
-    /// 舊路徑這段 run 的候選字面集合（已排序）。
+    /// 舊路徑這段 run 的候選字面（保持解碼順序）。
     pub expected: Vec<String>,
-    /// 引擎 `candidates(range)` 的候選字面集合（已排序）。
+    /// 引擎 `candidates(range)` 的候選字面（保持解碼順序）。
     pub actual: Vec<String>,
+    /// 舊路徑清單的長度。
+    pub expected_len: usize,
+    /// 引擎清單的長度。
+    pub actual_len: usize,
+    /// 舊路徑清單比引擎長（cap 不同），尾巴不是引擎輸出而是被 cap 截掉。
+    pub cap_truncated: bool,
+}
+
+/// 一次候選比對的結論。
+///
+/// 只分三種：相同、只有 cap 截斷（不算差異）、真差異。[`CandidatesDiff`] 只在
+/// `Diff` 時建立；`CapTruncated` 另外計數讓測試看得到「cap 真的發生過」。
+enum CandidateVerdict {
+    Match,
+    CapTruncated,
+    Diff { cap_truncated: bool },
+}
+
+/// 順序＋共同長度比對。
+///
+/// - 兩邊取共同長度 `n` 的前 `n` 項逐項比；任一項不同就是真差異。
+/// - 共同前綴相同時，長度差距不算差異；但舊路徑比引擎長代表 cap 截斷，
+///   回 [`CandidateVerdict::CapTruncated`]。
+fn compare_candidates(expected: &[String], actual: &[String]) -> CandidateVerdict {
+    let n = expected.len().min(actual.len());
+    let prefix_equal = expected[..n] == actual[..n];
+    if !prefix_equal {
+        CandidateVerdict::Diff {
+            cap_truncated: expected.len() > actual.len(),
+        }
+    } else if expected.len() > actual.len() {
+        CandidateVerdict::CapTruncated
+    } else {
+        CandidateVerdict::Match
+    }
 }
 
 /// 一次不一致；三類分開記，不混在一起。
@@ -335,24 +377,51 @@ fn expand_zh_symbols(
         .collect()
 }
 
-/// 候選字面集合：去重、排序，讓順序不影響比對。
-fn surface_set(surfaces: impl IntoIterator<Item = String>) -> Vec<String> {
-    surfaces
-        .into_iter()
-        .collect::<BTreeSet<String>>()
-        .into_iter()
-        .collect()
+/// 候選字面清單：保持解碼順序，去掉重複（保留第一次出現）。
+///
+/// 不比集合：順序要留著，4a-2 切權威路徑時排序會變。重複項去掉是為了避免
+/// 「同一字面出現兩次」被誤判成順序不同；來源兩邊本來都不該有重複。
+fn ordered_surfaces(surfaces: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for surface in surfaces {
+        if !out.contains(&surface) {
+            out.push(surface);
+        }
+    }
+    out
 }
 
 impl Session {
+    /// 這一段組字是不是「混打管線把注音鍵轉成漢字」的 ZH run。
+    ///
+    /// 這種 run 的 `zh_lane` 旗標是 false：按鍵走 `AsciiInput`／
+    /// `press_char_ascii()`，聲調鍵才在 `AsciiInput` 裡把整串注音鍵收成
+    /// `AsciiPiece::Zh` 音節。典型例子是「日文 commit 後打 su3」——grace 把
+    /// 第一個小寫鍵交給混打，preedit 已經是 `你`，但 `in_zh_lane()` 仍是
+    /// false。
+    ///
+    /// 判準只認「這一整段 run 的每一個 piece 都是注音音節、沒有待定按鍵、
+    /// 也沒有 `zh_lane` 自己的音節」；不是「有漢字就算 zh」。混了字面（例如
+    /// `hello` 再接注音）就不算——那是英數 lane 的範圍。
+    fn mixed_zh_run(&self) -> bool {
+        self.syllables.is_empty()
+            && self.ascii.pending().is_empty()
+            && !self.ascii.pieces().is_empty()
+            && self
+                .ascii
+                .pieces()
+                .iter()
+                .all(|piece| matches!(piece, AsciiPiece::Zh(_)))
+    }
+
     /// 目前 lane 的引擎 id；完全沒有組字時回 `None`。
     ///
     /// 日文 lane 優先（與 `Session::press_char_legacy()` 的決策順序相同），
-    /// 其次注音 lane，最後是英數／混打。
+    /// 其次注音 lane（含混打管線轉出來的注音 run），最後是英數／混打。
     pub(super) fn shadow_lane(&self) -> Option<LanguageId> {
         if self.in_ja_lane() {
             Some(LanguageId::JA)
-        } else if self.in_zh_lane() {
+        } else if self.in_zh_lane() || self.mixed_zh_run() {
             Some(LanguageId::ZH)
         } else if self.ascii.typed().is_empty() && self.syllables.is_empty() {
             None
@@ -362,8 +431,20 @@ impl Session {
     }
 
     /// 舊路徑的讀音；與各引擎 `Hypothesis::reading` 同一尺度。
-    fn shadow_reading(&self) -> String {
-        if self.in_zh_lane() {
+    ///
+    /// `run_surface` 只在混打注音 run（`mixed_zh`）用得上：那種 run 的讀音
+    /// 不在 `self.syllables`，要從顯示 unit 的 `reading` 取回。
+    fn shadow_reading(&self, mixed_zh: bool, run_surface: &str) -> String {
+        if mixed_zh {
+            match self.shadow_run_units(run_surface) {
+                Some(run) => run
+                    .iter()
+                    .filter_map(|unit| unit.reading.clone())
+                    .collect::<Vec<String>>()
+                    .join(" "),
+                None => String::new(),
+            }
+        } else if self.in_zh_lane() {
             let mut parts: Vec<String> = self
                 .syllables
                 .iter()
@@ -430,16 +511,24 @@ impl Session {
         Some(units)
     }
 
-    /// 舊路徑這段 run 的候選字面集合；兩邊範圍對不上時回 `None`。
+    /// 舊路徑這段 run 的候選字面（保持解碼順序）；兩邊範圍對不上時回 `None`。
     ///
     /// 只有「引擎看到的 run 就是整段組字」時才比：否則舊路徑的清單涵蓋引擎
-    /// 沒看過的前綴，兩邊集合本來就不同。注音取修剪前的完整解碼清單；日文
+    /// 沒看過的前綴，兩邊清單本來就不同。注音取修剪前的完整解碼清單；日文
     /// 取目前清單並扣掉 core 插入的原始羅馬字候選（那不是引擎的輸出）。
+    ///
+    /// 混打注音 run（`mixed_zh`）不比候選：那種 run 沒有 `zh_window`，畫面上
+    /// 的清單混了 core 自己插入的原始輸入候選（`su3`、`す3` 等），拿來跟引擎
+    /// 的純解碼清單比只會是假差異。units 仍照比。
     fn shadow_expected_candidates(
         &self,
         lane: LanguageId,
         run_surface: &str,
+        mixed_zh: bool,
     ) -> Option<Vec<String>> {
+        if mixed_zh {
+            return None;
+        }
         let run = self.shadow_run_units(run_surface)?;
         if run.len() != self.units().len() {
             return None;
@@ -469,7 +558,7 @@ impl Session {
                     .collect()
             }
         };
-        Some(surface_set(surfaces))
+        Some(ordered_surfaces(surfaces))
     }
 
     /// Phase 4 安全網：這一鍵的 shadow 比對。
@@ -504,11 +593,16 @@ impl Session {
             self.shadow_last_preedit = self.preedit();
             return;
         }
+        // 這一鍵是否屬於「混打管線把注音鍵轉成漢字」的 ZH run。這種 run 的
+        // 按鍵流在 `AsciiInput`（`ascii.typed()`），不在 `shadow_keys`；它
+        // 也沒有 `zh_window`，所以只比 surface／units。
+        let mixed_zh = lane == LanguageId::ZH && !self.in_zh_lane();
         // lane 換了：這是一段新的組字，重來。這一段之前的畫面是引擎沒看過的
         // 字面（例如 `我` 之後才開注音），記成前置字面，比對時從畫面扣掉。
         // 日文 lane 例外：`try_japanese_run()` 會把整段羅馬字重播進
         // `romaji`，`ja_run_keys` 就是這條 lane 的完整按鍵流，前面沒有
-        // 引擎沒看過的字面。
+        // 引擎沒看過的字面。混打注音 run 例外：它從 `AsciiInput` 起算，用
+        // `ascii.typed()` 當按鍵流，也不靠 `shadow_prefix`。
         if self.shadow_lane != Some(lane) {
             self.shadow_reset();
             self.shadow_lane = Some(lane);
@@ -521,7 +615,7 @@ impl Session {
             }
         }
         // 日文 lane 有未完成羅馬字時不比對：[`JaEngine`](crate::engine::JaEngine)
-        // 把停在 pending 的單獨 `n` 先當 `ん`（hypothesis 是當前世代的提議），
+        // 把停在 pending 的單獨 `n` 先當 `ん`（hypothesis 是前世代的提議），
         // `Session` 還原樣顯示按鍵。這是兩邊刻意的表示差距，不是引擎 bug。
         if lane == LanguageId::JA && !self.romaji.pending().is_empty() {
             self.shadow_last_preedit = self.preedit();
@@ -532,9 +626,10 @@ impl Session {
 
         // 每鍵重播整段：先清空引擎，餵進目前的按鍵流，狀態才等於「只看過
         // 這些按鍵」。不重的話引擎會把同一鍵吃很多次。注音 lane 的按鍵流
-        // 自己累積；日文 lane 用 `ja_run_keys`。
+        // 自己累積；日文 lane 用 `ja_run_keys`；混打注音 run 用 `ascii.typed()`。
         let run_keys = match lane {
             LanguageId::JA => self.ja_run_keys.clone(),
+            _ if mixed_zh => self.ascii.typed().to_string(),
             _ => self.shadow_keys.clone(),
         };
         if let Some(engine) = self.engines.get_mut(lane) {
@@ -557,14 +652,29 @@ impl Session {
         let key_index = self.shadow_key_index;
         let lane_name = lane.as_str().to_string();
         let preedit = self.preedit();
-        // 畫面扣掉引擎沒看過的字面，才是這條 lane 這段按鍵的顯示。
-        let expected_surface = preedit
-            .strip_prefix(self.shadow_prefix.as_str())
-            .unwrap_or(preedit.as_str())
-            .to_string();
+        // 舊路徑這一邊的 surface：普通 lane 是「畫面扣掉引擎沒看過的字面」；
+        // 混打注音 run 改用畫面尾端對上引擎 surface 的那一段（同樣是引擎看過
+        // 的範圍），對不上就整鍵跳過。
+        let expected_surface = if mixed_zh {
+            match self.shadow_run_units(&actual.surface) {
+                Some(run) => run
+                    .iter()
+                    .map(|unit| unit.surface.as_str())
+                    .collect::<String>(),
+                None => {
+                    self.shadow_last_preedit = self.preedit();
+                    return;
+                }
+            }
+        } else {
+            preedit
+                .strip_prefix(self.shadow_prefix.as_str())
+                .unwrap_or(preedit.as_str())
+                .to_string()
+        };
         let expected = ShadowSide {
             surface: expected_surface,
-            reading: self.shadow_reading(),
+            reading: self.shadow_reading(mixed_zh, &actual.surface),
         };
         let got = ShadowSide {
             surface: actual.surface.clone(),
@@ -584,9 +694,10 @@ impl Session {
         // 兩邊的範圍都以引擎 hypothesis 的 `surface` 對齊：那是引擎實際看過
         // 的這段 run。
         let expected_units = self.shadow_expected_units(lane, &actual.surface);
-        let expected_candidates = self.shadow_expected_candidates(lane, &actual.surface);
+        let expected_candidates = self.shadow_expected_candidates(lane, &actual.surface, mixed_zh);
         let mut units_checked = false;
         let mut candidates_checked = false;
+        let mut cap_truncated = false;
         if expected_units.is_some() || expected_candidates.is_some() {
             if let Some(engine) = self.engines.get_mut(lane) {
                 if let Some(expected_units) = expected_units {
@@ -604,20 +715,32 @@ impl Session {
                 }
                 if let Some(expected_candidates) = expected_candidates {
                     let range_units = engine.units().len();
-                    let actual_candidates = surface_set(
+                    let actual_candidates = ordered_surfaces(
                         engine
                             .candidates(UnitRange::new(0, range_units), &context)
                             .into_iter()
                             .map(|candidate| candidate.surface),
                     );
                     candidates_checked = true;
-                    if actual_candidates != expected_candidates {
-                        diffs.push(ShadowDiff::Candidates(CandidatesDiff {
-                            key_index,
-                            lane: lane_name.clone(),
-                            expected: expected_candidates,
-                            actual: actual_candidates,
-                        }));
+                    match compare_candidates(&expected_candidates, &actual_candidates) {
+                        CandidateVerdict::Match => {}
+                        CandidateVerdict::CapTruncated => {
+                            cap_truncated = true;
+                        }
+                        CandidateVerdict::Diff {
+                            cap_truncated: truncated,
+                        } => {
+                            cap_truncated = truncated;
+                            diffs.push(ShadowDiff::Candidates(CandidatesDiff {
+                                key_index,
+                                lane: lane_name.clone(),
+                                expected_len: expected_candidates.len(),
+                                actual_len: actual_candidates.len(),
+                                expected: expected_candidates,
+                                actual: actual_candidates,
+                                cap_truncated: truncated,
+                            }));
+                        }
                     }
                 }
             }
@@ -630,10 +753,13 @@ impl Session {
             if candidates_checked {
                 self.shadow_candidates_checked += 1;
             }
+            if cap_truncated {
+                self.shadow_cap_truncated += 1;
+            }
         }
         #[cfg(not(test))]
         {
-            let _ = (units_checked, candidates_checked);
+            let _ = (units_checked, candidates_checked, cap_truncated);
         }
         for diff in diffs {
             if self.shadow_diffs.len() == SHADOW_DIFF_LIMIT {
@@ -687,10 +813,12 @@ mod tests {
     use crate::session::SessionConfig;
     use std::sync::Arc;
 
-    /// 語料：任務簡報「要做的事」#4 的九條。
+    /// 語料：涵蓋純注音、混打、日文、跨 lane。
     ///
     /// 第三欄代表打完之後再補一個左方向鍵（具名鍵不比對，只驗不會記差異）。
-    const CORPUS: [(&str, &str, bool); 9] = [
+    /// 第二欄的 `\n` 代表按 Enter 後 `commit()`（日文 commit 後接著打注音）。
+    /// 語料用 production 預設 `max_candidates`（200），不再釘在 20。
+    const CORPUS: [(&str, &str, bool); 11] = [
         ("ji3su3", "ji3su3", false),
         ("su3", "su3", false),
         (";528 ", ";528 ", false),
@@ -698,6 +826,8 @@ mod tests {
         ("n", "n", false),
         ("hello", "hello", false),
         ("hello+su3", "hellosu3", false),
+        ("我hello", "我hello", false),
+        ("日文 commit 後 su3", "watashi\nsu3", false),
         ("watashi", "watashi", false),
         ("washi", "washi", false),
     ];
@@ -743,7 +873,6 @@ mod tests {
     fn config(shadow: bool) -> SessionConfig {
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(Arc::new(lexicon()));
-        config.max_candidates = 20;
         config.ja = Some(Arc::new(JaDecoder::new(Arc::new(EmptyJaSource))));
         config.shadow_hypotheses = shadow;
         config
@@ -754,9 +883,15 @@ mod tests {
     }
 
     /// 逐鍵送進 session；空白用 `KeyCode::Space`，與外殼的送法一致。
+    /// `\n` 代表按 Enter 後 `commit()`（跨 lane 的提交邊界）。
     fn type_into(session: &mut Session, input: &str) -> Vec<Snapshot> {
         let mut snapshots = Vec::new();
         for ch in input.chars() {
+            if ch == '\n' {
+                snapshots.push(session.press(Key::new(KeyCode::Enter, None, false)));
+                let _ = session.commit();
+                continue;
+            }
             let key = if ch == ' ' {
                 Key::new(KeyCode::Space, None, false)
             } else {
@@ -776,7 +911,7 @@ mod tests {
         snapshots
     }
 
-    /// 驗收：語料九條，開啟 shadow 時三類差異合計為 0。
+    /// 驗收：語料逐條，開啟 shadow、production 預設 cap 下三類差異合計為 0。
     #[test]
     fn corpus_produces_no_shadow_diffs() {
         for (label, input, left) in CORPUS {
@@ -823,6 +958,27 @@ mod tests {
         type_into(&mut opened, "watashi");
         assert!(opened.shadow_units_checked >= 1);
         assert!(opened.shadow_candidates_checked >= 1);
+
+        // 日文 commit 後打 su3：混打管線把注音鍵轉成漢字，lane 判斷修正後
+        // 要比到這些鍵（修正前因為被判成 ascii 而整段跳過）。
+        let mut opened = session(true);
+        type_into(&mut opened, "watashi\nsu3");
+        let after_commit_compared = opened.shadow_compared();
+        assert!(
+            after_commit_compared > 3,
+            "watashi 的日文鍵 + su3 的注音鍵都要比到，實際 {after_commit_compared}"
+        );
+        assert!(
+            opened.shadow_units_checked > 1,
+            "日文 commit 後 su3 要進 units 比對，實際 {}",
+            opened.shadow_units_checked
+        );
+        // 這條路徑現在是 0 diff（上面 corpus 已驗）；這裡再確認真的沒記差異。
+        assert!(
+            opened.shadow_diffs().is_empty(),
+            "日文 commit 後 su3 不得有差異：{:#?}",
+            opened.shadow_diffs()
+        );
     }
 
     /// 硬性要求 #5：關閉時零差異。同一組語料、同一組按鍵，開關兩邊的逐鍵
@@ -928,6 +1084,25 @@ mod tests {
         Session::new(config)
     }
 
+    /// 候選排序會分歧、但第一名相同的 session。
+    ///
+    /// 個人釘選把 `泥`（舊路徑專用）拉到 `尼` 前面；引擎不套個人排序，維持
+    /// 成本順序。第一名 `你` 兩邊相同，所以只差候選順序、不差字面。
+    fn candidate_divergent_session() -> Session {
+        let mut lex = InMemoryLexicon::new();
+        lex.push(LexEntry::new("你", "ㄋㄧˇ", 0, 0));
+        lex.push(LexEntry::new("尼", "ㄋㄧˇ", 10, 0));
+        lex.push(LexEntry::new("泥", "ㄋㄧˇ", 20, 0));
+        let mut personal = crate::personal::PersonalStore::new();
+        personal.note_manual("你", "ㄋㄧˇ", 1);
+        personal.note_manual("泥", "ㄋㄧˇ", 1);
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.zh_lexicon = Some(Arc::new(lex));
+        config.personal = personal;
+        config.shadow_hypotheses = true;
+        Session::new(config)
+    }
+
     /// 正向對照：真的不一致時要記一筆 surface 差異，不是永遠空。
     #[test]
     fn detects_a_real_divergence() {
@@ -953,31 +1128,117 @@ mod tests {
         );
     }
 
-    /// 正向對照：候選集合真的不同時要記一筆候選差異（不是永遠跳過）。
+    /// 正向對照：候選**內容**真的不同時要記一筆候選差異（不是永遠跳過）。
     ///
-    /// `max_candidates = 1` 讓舊路徑只留第一名，引擎仍回整份解碼清單。
+    /// [`candidate_divergent_session`] 用個人釘選把舊路徑的第 2 名換掉，引擎
+    /// （不套個人排序）維持成本順序；**第一名相同**所以 surface 不動，只有
+    /// 共同長度前綴逐項不同 → 純候選差異。只差長度（cap 截斷）不算，另有測試。
     #[test]
     fn detects_a_real_candidate_divergence() {
-        let mut config = config(true);
-        config.max_candidates = 1;
-        let mut session = Session::new(config);
+        let mut session = candidate_divergent_session();
         type_into(&mut session, "su3");
-        assert_eq!(session.preedit(), "你");
+        assert_eq!(
+            session.preedit(),
+            "你",
+            "前置：兩邊第一名相同，surface 不動"
+        );
         let diffs = session.shadow_diffs();
-        assert!(!diffs.is_empty(), "舊路徑只剩一項，必須記一筆候選差異");
-        let last = diffs.last().expect("剛才有差異");
-        assert_eq!(last.kind(), "candidates");
-        let ShadowDiff::Candidates(diff) = last else {
-            panic!("預期 candidates 差異，實際 {last:?}");
+        let candidate = diffs
+            .iter()
+            .find(|diff| diff.kind() == "candidates")
+            .unwrap_or_else(|| panic!("舊路徑與引擎排序不同，必須記候選差異：{diffs:#?}"));
+        let ShadowDiff::Candidates(diff) = candidate else {
+            unreachable!();
         };
         assert_eq!(diff.lane, "zh");
-        assert_eq!(diff.expected, vec!["你".to_string()]);
-        assert!(
-            diff.actual.contains(&"ㄋㄧˇ".to_string()),
-            "引擎清單要含字面候選：{:?}",
-            diff.actual
+        assert_eq!(diff.expected_len, diff.expected.len());
+        assert_eq!(diff.actual_len, diff.actual.len());
+        // 只有候選差，字面不差。
+        assert_eq!(
+            session.shadow_diff_counts().surface,
+            0,
+            "第一名相同，不該有 surface 差異：{diffs:#?}"
         );
-        assert!(diff.actual.len() > diff.expected.len());
+        // 兩邊第一名相同、第二名被換掉：共同前綴第 2 項不同。
+        assert_eq!(diff.expected.first(), diff.actual.first(), "第一名要相同");
+        assert_ne!(diff.expected[1], diff.actual[1], "第二名要被換掉");
+        // 不是 cap 截斷（兩邊長度相同、內容不同）。
+        assert_eq!(diff.expected_len, diff.actual_len);
+        assert!(!diff.cap_truncated, "長度相同不會是 cap 截斷");
+    }
+
+    /// 候選比對是「順序＋共同長度」：刻意調換順序、或引擎在共同前綴裡少一項
+    /// 都要記成差異；只差長度（cap 截斷）不算差異。
+    #[test]
+    fn compare_candidates_detects_order_and_missing_items() {
+        let s = |items: &[&str]| {
+            items
+                .iter()
+                .map(|item| item.to_string())
+                .collect::<Vec<_>>()
+        };
+
+        // 相同清單：Match。
+        assert!(matches!(
+            compare_candidates(&s(&["你", "尼", "泥"]), &s(&["你", "尼", "泥"])),
+            CandidateVerdict::Match
+        ));
+        // 刻意調換順序：Diff（共同長度前綴第 2 項就不同）。
+        assert!(matches!(
+            compare_candidates(&s(&["你", "尼", "泥"]), &s(&["你", "泥", "尼"])),
+            CandidateVerdict::Diff { .. }
+        ));
+        // 引擎在共同前綴裡少一項（不是尾巴被 cap 截掉）：Diff。
+        assert!(matches!(
+            compare_candidates(&s(&["你", "尼", "泥"]), &s(&["你", "泥"])),
+            CandidateVerdict::Diff { .. }
+        ));
+        // 只差長度、共同前綴相同（引擎比較短）：CapTruncated，不是差異。
+        assert!(matches!(
+            compare_candidates(&s(&["你", "尼", "泥"]), &s(&["你", "尼"])),
+            CandidateVerdict::CapTruncated
+        ));
+        // 舊路徑比較短、共同前綴相同：Match（長度差不記差異）。
+        assert!(matches!(
+            compare_candidates(&s(&["你"]), &s(&["你", "尼", "泥"])),
+            CandidateVerdict::Match
+        ));
+    }
+
+    /// production 預設 `max_candidates = 200` 下，自訂 30 個同音字：
+    ///
+    /// - 正確輸入時 0 diff（舊路徑 cap 大、引擎 cap 20，尾巴只是被 cap 截掉，
+    ///   要用 `cap_truncated` 標記，不能記成內容差異）。
+    /// - 比對仍敏感：共同前綴被調換時記得出 `CandidatesDiff`（見
+    ///   [`compare_candidates_detects_order_and_missing_items`]）。
+    #[test]
+    fn cap_truncation_is_not_a_candidate_diff() {
+        let mut lex = InMemoryLexicon::new();
+        // 30 個同音字，成本遞增；引擎 cap 20 只拿得到前 20 個。
+        for i in 0..30 {
+            lex.push(LexEntry::new(format!("字{i:02}"), "ㄋㄧˇ", i, 0));
+        }
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.zh_lexicon = Some(Arc::new(lex));
+        // production 預設 cap（不覆寫，確認它就是 200）。
+        assert_eq!(config.max_candidates, 200);
+        config.shadow_hypotheses = true;
+        let mut session = Session::new(config);
+        type_into(&mut session, "su3");
+        assert_eq!(session.preedit(), "字00");
+        // 正確輸入 0 diff：cap 差異只標記，不記成內容差異。
+        assert!(
+            session.shadow_diffs().is_empty(),
+            "cap 差異不得記成內容差異：{:#?}",
+            session.shadow_diffs()
+        );
+        assert_eq!(session.shadow_diff_counts().total(), 0);
+        // 而且 cap 截斷真的發生過（舊路徑 31 項 vs 引擎 20 項），不是空測試。
+        assert!(
+            session.shadow_cap_truncated > 0,
+            "30 個同音字下 cap 截斷一定要被標記"
+        );
+        assert!(session.shadow_candidates_checked > 0, "候選要比對過");
     }
 
     /// 環形緩衝：超過 [`SHADOW_DIFF_LIMIT`] 筆時丟最舊的，長度不超過上限。
@@ -1002,13 +1263,21 @@ mod tests {
     /// 三類差異分開記：不會把所有不一致混成同一筆。
     #[test]
     fn diff_kinds_are_classified() {
-        let mut config = config(true);
-        config.max_candidates = 1;
-        let mut session = Session::new(config);
+        // 純候選差異（第一名相同）：surface 保持 0、candidates 記一筆，
+        // `total` 等於環形緩衝筆數（分類不重複、不漏記）。
+        let mut session = candidate_divergent_session();
         type_into(&mut session, "su3");
         let counts = session.shadow_diff_counts();
-        assert_eq!(counts.surface, 0, "這個設定只差候選，不差字面");
-        assert!(counts.candidates > 0, "候選差異要記到 candidates");
+        assert_eq!(counts.surface, 0, "第一名相同不該記 surface 差異");
+        assert!(counts.candidates > 0, "候選排序不同要記到 candidates");
         assert_eq!(counts.total(), session.shadow_diffs().len());
+
+        // 另一邊：字面差異確實記在 surface（不是全塞進 candidates）。
+        let mut surface = divergent_session();
+        type_reading(&mut surface, "ㄊㄞˊ ㄅㄟˇ");
+        assert!(
+            surface.shadow_diff_counts().surface > 0,
+            "字面不同要記到 surface"
+        );
     }
 }
