@@ -10,8 +10,8 @@ crate，那些不是資料，所以不混進這份由人工維護的清單。
 ## 獨立實作聲明
 
 本專案（jc-ime）為獨立實作。除本檔與 [`licenses/`](licenses/) 明確標示的資料檔、模型與
-第三方檔案，以及前身專案 0c-ime 的程式移植（同一著作權人，AGPL-3.0）之外，程式碼未複製
-自任何第三方專案。
+第三方檔案，以及起始自前身專案 0c-ime 的程式移植（同一著作權人，AGPL-3.0；該部分之後
+經過多輪重寫，現況可能與上游大幅不同）之外，程式碼未複製自任何第三方專案。
 
 文件中引用的專案名稱、行為描述與規格，僅作為介面與行為的參考；對應的商標與著作權屬
 各專案所有者。本專案與各來源方沒有隸屬、贊助或背書關係，來源方也未參與本專案的模型
@@ -20,8 +20,9 @@ crate，那些不是資料，所以不混進這份由人工維護的清單。
 若發現任何未標註的來源，請開 issue 指正。
 
 jc-ime is an independent implementation. Except for the data files, models, third-party files
-explicitly identified in this file and [`licenses/`](licenses/), and code ported from the
-predecessor project 0c-ime (same copyright holder, AGPL-3.0), no code was copied from any
+explicitly identified in this file and [`licenses/`](licenses/), and code originally ported from
+the predecessor project 0c-ime (same copyright holder, AGPL-3.0; since rewritten in multiple
+rounds, the current state may differ substantially from upstream), no code was copied from any
 third-party project. Project names and behavior descriptions cited in the documentation are
 references for interface and behavior compatibility only; all trademarks and copyrights remain
 with their respective owners. jc-ime has no affiliation with, sponsorship by, or endorsement from
@@ -265,12 +266,14 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
 
 這張表是「用了就要寫」的反查表：repo 內每個第三方痕跡都要能在這裡找到對應列。
 `程式碼` 欄只列 Cargo 依賴；行為與演算法是介面相容的參考，沒有貼上上游原始碼。
-唯一的大量程式碼來源是前身 0c-ime（同一著作權人，AGPL-3.0），逐檔在原始檔註解標出
-`移植自 0c ...`。
+唯一的大量程式碼來源是前身 0c-ime（同一著作權人，AGPL-3.0）：`jc-tsf` 的多個模組
+**起始自** 0c `platforms/windows/tsf` 的移植，之後經過多輪重寫，現況可能與上游大幅
+不同。逐檔註解（`起始自 0c ...`）只標示**起始來源**，不代表現況與上游相同；比較時
+以上游當時的 commit 為準（註解裡有 `main 8f443af` 這類標記）。
 
 | 來源（帳本 ID） | 使用方式 | 具體部分（檔案／行為／演算法） | 授權 | 位置（repo／資料根） |
 |---|---|---|---|---|
-| 前身 0c-ime（L-00，同一著作權人） | 程式碼移植＋資料 | `crates/jc-tsf/` 的 `service.rs`、`candidate.rs`、`edit.rs`、`uielement.rs`、`keys.rs`、`session.rs`、`ipc.rs`、`privacy.rs`、`cuas.rs`、`langbar.rs`、`dll.rs` 等由 0c `platforms/windows/tsf` 移植；`jc-core` 多個模組標「對照前身」；`testdata/golden/` 由 0c 帶入 | AGPL-3.0-only（與本專案相同） | 各原始檔開頭的 `移植自 0c ...` 註解；repo `testdata/golden/` |
+| 前身 0c-ime（L-00，同一著作權人） | 程式碼移植＋資料 | `crates/jc-tsf/` 的 `service.rs`、`candidate.rs`、`edit.rs`、`uielement.rs`、`keys.rs`、`session.rs`、`ipc.rs`、`privacy.rs`、`cuas.rs`、`langbar.rs`、`dll.rs` 等**起始自** 0c `platforms/windows/tsf` 的移植，之後大幅改寫，現況可能與上游不同；`jc-core` 多個模組標「對照前身」；`testdata/golden/` 由 0c 帶入 | AGPL-3.0-only（與本專案相同） | 各原始檔開頭的 `起始自 0c ...` 註解（只標示起始來源，不代表現況與上游相同）；repo `testdata/golden/` |
 | Mozc OSS `dictionary_oss`（L-01） | 資料＋行為 | `dictionary00.txt`～`dictionary09.txt` 共 1,289,076 列、`id.def`（81 POS、46 活用型、30 活用形）、`connection_single_column.txt`；去重後 1,220,427 詞條、983,412 詞面、2,672 context。行為：詞成本／連接成本尺度、context ID 矩陣語意、Viterbi 與文節合併 | BSD-3-Clause AND NAIST-IPAdic AND ICOT-Free-Software；沖繩辭書 Public Domain | 資料根 `packs/ja-lexicon-mozc-v2.pack`；`crates/jc-jadic/`；`crates/jc-core/src/ja/decode.rs`、`ja/lexicon.rs` |
 | 現代書き言葉UniDic 2025.12（L-02） | 資料 | public-core pack 的詞條與活用（備援，不在 manifest） | BSD-3-Clause（本專案選用） | 資料根 `packs/ja-lexicon-public-core.pack` |
 | MeCab IPADic 2.7.0（L-03） | 資料 | public-core pack 的 fallback 詞條 | NAIST-IPAdic ＋ ICOT Free Software | 同上 |
@@ -351,11 +354,11 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
 4. **微軟注音行為**：`crates/jc-core/src/engine/prefix.rs` 與 `session/input_style.rs`
    對照微軟注音的前導字元與標點行為。行為本身不受著作權保護，沒有複製程式碼；列在
    第 17 節是為了完整，不需要授權檔。
-5. **0c-ime 移植**：`crates/jc-tsf/` 多個檔案是 0c `platforms/windows/tsf` 的移植
-   （`service.rs`、`candidate.rs`、`edit.rs`、`uielement.rs`、`keys.rs`、`session.rs`、
-   `ipc.rs`、`privacy.rs`、`cuas.rs`、`langbar.rs`、`dll.rs`），`crates/jc-core/` 多個
-   模組也標「對照前身」。0c-ime 與本專案同為 Funmula／0C contributors 的 AGPL-3.0
-   著作，不是第三方；此列僅供追溯。
+5. **0c-ime 移植**：`crates/jc-tsf/` 多個檔案**起始自** 0c `platforms/windows/tsf` 的
+   移植（`service.rs`、`candidate.rs`、`edit.rs`、`uielement.rs`、`keys.rs`、`session.rs`、
+   `ipc.rs`、`privacy.rs`、`cuas.rs`、`langbar.rs`、`dll.rs`），之後經過多輪改寫，現況可能
+   與上游大幅不同；`crates/jc-core/` 多個模組也標「對照前身」。0c-ime 與本專案同為
+   Funmula／0C contributors 的 AGPL-3.0 著作，不是第三方；此列僅供追溯。
 6. **Unicode 15.0 漢字區段**：`crates/jc-core/src/zh/han.rs` 固定了 Unicode 15.0
    Script=Han 的區段頭尾。這是事實性區段，不是程式碼；但 Unicode 資料檔的授權
    （Unicode-3.0）通常要求保留著作權聲明，是否需要在 `licenses/` 補一份待確認。

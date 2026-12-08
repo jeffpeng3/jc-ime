@@ -149,7 +149,8 @@ pub fn choose(
 
 #[cfg(test)]
 mod tests {
-    //! 移植自 0c `caret.rs:191-276`。T6 的 service 移植把本模組縮成「退路順序 + Notes 去重」
+    //! 起始自 0c `caret.rs:191-276` 的移植，之後大幅改寫，本段現況與上游不同。
+    //! T6 的 service 移植把本模組縮成「退路順序 + Notes 去重」
     //! 四個函式；0c 的 `around_field(field, recent, line)` 幾何、`system_caret`、`field`、
     //! `line_height` 與 `Source::Recent/Field` 已不存在，相關子案例在回報列为 n/a。
     use super::*;

@@ -2,7 +2,8 @@
 //! `TF_TMAE_UIELEMENTENABLEDONLY` 啟用輸入法，只接受註冊了 UIELEMENTENABLED 的輸入法，
 //! 並從 ITfCandidateListUIElement 讀候選清單自己畫。
 //!
-//! 移植自 0c `platforms/windows/tsf/src/uielement.rs`（main `8f443af`）的生產碼。
+//! 起始自 0c `platforms/windows/tsf/src/uielement.rs`（main `8f443af`）生產碼的移植，
+//! 之後大幅改寫；本檔現況與上游不同，註解只標示起始來源，比較以上游 commit 為準。
 //! 0c 的 `zuin_win_common::UiMessage` 在新 crate 不存在，改成本檔的 [`Candidates`]，
 //! 並提供 `From<&Snapshot>` 讓 T6 直接從 adapter 的快照更新。
 //!
@@ -254,7 +255,8 @@ impl Drop for Elements {
 
 #[cfg(test)]
 mod tests {
-    //! 移植自 0c `uielement.rs:194-311`。0c 的 `zuin_win_common::UiMessage` 在新 crate
+    //! 起始移植自 0c `uielement.rs:194-311`，之後已改寫，本段現況與上游不同。0c 的
+    //! `zuin_win_common::UiMessage` 在新 crate
     //! 由本模組的 `Candidates` 取代：補全提示、提示訊息、加詞標示沒有候選文字，等價於
     //! `show: true` 且 `candidates` 空白，仍要檢查「無候選不畫視窗」（#159）。
     use super::*;

@@ -1,4 +1,6 @@
-//! 0c-server 的 named pipe 用戶端：4 位元組小端序長度 + JSON 的訊框（移植自 0c `tsf/src/ipc.rs`，main `8f443af`）。
+//! 0c-server 的 named pipe 用戶端：4 位元組小端序長度 + JSON 的訊框（起始自 0c
+//! `tsf/src/ipc.rs`，main `8f443af` 的移植，之後大幅改寫；本檔現況與上游不同，
+//! 註解只標示起始來源，比較以上游 commit 為準）。
 //!
 //! 與 0c 的差異（T1b／T2 範圍）：
 //!

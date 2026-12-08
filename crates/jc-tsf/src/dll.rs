@@ -1,5 +1,6 @@
 //! COM DLL 外殼：`DllGetClassObject`／`DllCanUnloadNow`／`DllRegisterServer`／
-//! `DllUnregisterServer`。移植自 0c `lib.rs` + `factory.rs`（main `8f443af`）。
+//! `DllUnregisterServer`。起始自 0c `lib.rs` + `factory.rs`（main `8f443af`）的移植，
+//! 之後大幅改寫；本檔現況與上游不同，註解只標示起始來源，比較以上游 commit 為準。
 //!
 //! T0 的 API 對照在這裡的落點：
 //!
