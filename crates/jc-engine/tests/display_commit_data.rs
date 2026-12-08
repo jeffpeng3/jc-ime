@@ -1,9 +1,11 @@
-//! 真實資料的顯示與提交一致性：三條長串都要做到「畫面看到什麼就送出什麼」。
+//! 真實資料的顯示與提交一致性：長串都要做到「畫面看到什麼就送出什麼」。
 //!
 //! 需要 `JC_TESTDATA`（預設 `/mnt/work/jc/jc-ime-data`）；資料不存在時跳過。
 //!
-//! 子行程由共用 harness 常駐：同一個資料設定只啟動一次，三個案例各開自己的
-//! session 依序跑（原本是三個平行子行程，斷言語意不變）。
+//! Table-driven：原本 2 個測試函式合併成一個，共 4 個案例（三條長串＋一個
+//! 長日文文節預覽）；子行程由共用 harness 常駐，同一個資料設定只啟動一次，
+//! 每個案例開自己的 session 依序跑（原本是平行子行程，斷言語意不變）。失敗
+//! 訊息一律帶案例名（`case {name}`）。
 
 mod support;
 
@@ -28,10 +30,10 @@ fn type_keys(session: &mut Session, text: &str) {
     }
 }
 
-fn snapshot(session: &mut Session) -> String {
+fn snapshot(session: &mut Session, case: &Case) -> String {
     let reply = session.state();
     let Response::State { preedit, .. } = reply else {
-        panic!("應收到 State，得到 {reply:?}");
+        panic!("case {}: 應收到 State，得到 {reply:?}", case.name);
     };
     preedit
 }
@@ -44,57 +46,96 @@ fn idle(session: &mut Session) -> Response {
     session.idle()
 }
 
-fn commit(session: &mut Session) -> String {
+fn commit(session: &mut Session, case: &Case) -> String {
     let reply = session.commit();
     let Response::Committed { text, .. } = reply else {
-        panic!("應收到 Committed，得到 {reply:?}");
+        panic!("case {}: 應收到 Committed，得到 {reply:?}", case.name);
     };
     text
+}
+
+/// 一個案例：名稱＋輸入按鍵序列＋跑的動作。失敗訊息一律帶 `name`。
+struct Case {
+    name: &'static str,
+    /// 送進引擎的按鍵序列。
+    keys: &'static str,
+    run: fn(&mut Session, &Case),
+}
+
+/// 全部案例；每個案例開自己的 session。
+const CASES: &[Case] = &[
+    Case {
+        name: "long_real_input_zh",
+        keys: "ji394su3ji394su3su3cl3",
+        run: display_matches_commit,
+    },
+    Case {
+        name: "long_real_input_mixed",
+        keys: "helloworldthisislongliteral",
+        run: display_matches_commit,
+    },
+    Case {
+        name: "long_real_input_ja",
+        keys: "watashihanihongowotukatteimasu",
+        run: display_matches_commit,
+    },
+    Case {
+        name: "long_japanese_clause_preview_only_replaces_target",
+        keys: "watashihanihongowotukatteimasu",
+        run: long_japanese_clause_preview_only_replaces_target,
+    },
+];
+
+/// 全部案例：同一個常駐引擎、每個案例獨立 session，依序跑完。
+#[test]
+fn display_commit_data_cases() {
+    let Some(root) = jc_testdata::root() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    for case in CASES {
+        let mut session = engine(&root).session();
+        (case.run)(&mut session, case);
+    }
 }
 
 /// 三條長串：注音、混打英數字面、日文羅馬字。畫面與送出必須逐字相同。
 ///
 /// 三個案例共用同一個常駐引擎、各開自己的 session 依序跑；斷言各自獨立。
-#[test]
-fn long_real_input_display_matches_commit() {
-    let Some(root) = jc_testdata::root() else {
-        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-        return;
-    };
-    for (label, keys) in [
-        ("zh", "ji394su3ji394su3su3cl3"),
-        ("mixed", "helloworldthisislongliteral"),
-        ("ja", "watashihanihongowotukatteimasu"),
-    ] {
-        let mut session = engine(&root).session();
-        type_keys(&mut session, keys);
-        let shown = snapshot(&mut session);
-        assert!(!shown.is_empty(), "{label} {keys:?} 的畫面不該是空的");
-        let committed = commit(&mut session);
-        assert_eq!(
-            committed, shown,
-            "{label} {keys:?}：畫面與送出不一致；commit={committed:?}"
-        );
-    }
+fn display_matches_commit(session: &mut Session, case: &Case) {
+    type_keys(session, case.keys);
+    let shown = snapshot(session, case);
+    assert!(
+        !shown.is_empty(),
+        "case {}: {keys:?} 的畫面不該是空的",
+        case.name,
+        keys = case.keys
+    );
+    let committed = commit(session, case);
+    assert_eq!(
+        committed,
+        shown,
+        "case {}: {keys:?}：畫面與送出不一致；commit={committed:?}",
+        case.name,
+        keys = case.keys
+    );
 }
 
 /// 真實資料的長串預覽：游標停在目標文節，移動候選時只有那一段變，
 /// 前後文留在畫面上；Commit 送出的也是預覽看到的字。
-#[test]
-fn long_japanese_clause_preview_only_replaces_target() {
-    let Some(root) = jc_testdata::root() else {
-        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
-        return;
-    };
-    let mut session = engine(&root).session();
-    type_keys(&mut session, "watashihanihongowotukatteimasu");
+fn long_japanese_clause_preview_only_replaces_target(session: &mut Session, case: &Case) {
+    type_keys(session, case.keys);
     let Response::State {
         preedit: before, ..
-    } = idle(&mut session)
+    } = idle(session)
     else {
-        panic!("Idle 應回 State");
+        panic!("case {}: Idle 應回 State", case.name);
     };
-    assert_eq!(before, "私は日本語を使っています", "真實資料的長串");
+    assert_eq!(
+        before, "私は日本語を使っています",
+        "case {}: 真實資料的長串",
+        case.name
+    );
 
     let target = "使";
     let target_byte = before.find(target).expect("長串要有目標字元");
@@ -102,28 +143,32 @@ fn long_japanese_clause_preview_only_replaces_target() {
     // 游標一次移動一個 unit；一直按到目標 rune 為止。
     for _ in 0..before.chars().count() {
         let Response::State { cursor_rune, .. } =
-            send_key(&mut session, Key::new(KeyCode::ArrowLeft, None, false))
+            send_key(session, Key::new(KeyCode::ArrowLeft, None, false))
         else {
-            panic!("← 應回 State");
+            panic!("case {}: ← 應回 State", case.name);
         };
         if cursor_rune == target_rune {
             break;
         }
     }
 
-    let opened = send_key(&mut session, Key::new(KeyCode::Down, None, false));
+    let opened = send_key(session, Key::new(KeyCode::Down, None, false));
     let Response::State {
         preedit,
         navigating,
         ..
     } = opened
     else {
-        panic!("第一次 ↓ 應回 State");
+        panic!("case {}: 第一次 ↓ 應回 State", case.name);
     };
-    assert!(navigating, "目標文節的 ↓ 要進入選取模式");
-    assert_eq!(preedit, before, "開窗時顯示目前的詞面");
+    assert!(
+        navigating,
+        "case {}: 目標文節的 ↓ 要進入選取模式",
+        case.name
+    );
+    assert_eq!(preedit, before, "case {}: 開窗時顯示目前的詞面", case.name);
 
-    let stepped = send_key(&mut session, Key::new(KeyCode::Down, None, false));
+    let stepped = send_key(session, Key::new(KeyCode::Down, None, false));
     let Response::State {
         preedit,
         candidates,
@@ -131,20 +176,32 @@ fn long_japanese_clause_preview_only_replaces_target() {
         ..
     } = stepped
     else {
-        panic!("第二次 ↓ 應回 State");
+        panic!("case {}: 第二次 ↓ 應回 State", case.name);
     };
     let surface = candidates.get(highlighted).expect("要有高亮候選").clone();
-    assert_ne!(surface, target, "高亮要離開目前詞面");
+    assert_ne!(surface, target, "case {}: 高亮要離開目前詞面", case.name);
     let want = format!(
         "{}{}{}",
         &before[..target_byte],
         surface,
         &before[target_byte + target.len()..]
     );
-    assert_eq!(preedit, want, "預覽只換目標字元");
-    assert!(preedit.starts_with("私は日本語を"), "前文不變");
-    assert!(preedit.ends_with("っています"), "後文不變");
+    assert_eq!(preedit, want, "case {}: 預覽只換目標字元", case.name);
+    assert!(
+        preedit.starts_with("私は日本語を"),
+        "case {}: 前文不變",
+        case.name
+    );
+    assert!(
+        preedit.ends_with("っています"),
+        "case {}: 後文不變",
+        case.name
+    );
 
-    let committed = commit(&mut session);
-    assert_eq!(committed, preedit, "送出的是畫面上的預覽");
+    let committed = commit(session, case);
+    assert_eq!(
+        committed, preedit,
+        "case {}: 送出的是畫面上的預覽",
+        case.name
+    );
 }
