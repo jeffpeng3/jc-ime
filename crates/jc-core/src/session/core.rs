@@ -4450,6 +4450,7 @@ impl Session {
                 statistical_cost,
                 runner_up_cost,
                 mean_candidates,
+                epoch: self.epoch,
             },
         );
         let replaced = decision.accepted_surface().map(str::to_string);

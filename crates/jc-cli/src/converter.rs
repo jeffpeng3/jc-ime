@@ -443,6 +443,8 @@ impl JaConverter {
                 statistical_cost,
                 runner_up_cost,
                 mean_candidates: mean,
+                // CLI 的離線評測逐題同步呼叫，沒有在飛的舊請求；epoch 固定 0。
+                epoch: 0,
             },
         );
         if let NeuralDecision::Accepted { surface } = decision {

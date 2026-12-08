@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -24,7 +25,7 @@ use jc_core::session::neural::{
 use jc_core::session::SessionConfig;
 use jc_core::Mode;
 use jc_data::manifest::{CheckStatus, DataManifest, DataRole, VerifyLevel, MANIFEST_FILE};
-use jc_ja::candle::jinen::Jinen;
+use jc_ja::candle::jinen::{self, Jinen};
 
 /// 注音詞典資料包目錄（相對於資料根目錄）。
 pub const ZH_DIR: &str = "build-zh";
@@ -551,11 +552,23 @@ struct JinenEngine {
 }
 
 impl NeuralEngine for JinenEngine {
-    fn convert(&mut self, request: &NeuralRequest) -> Result<String, NeuralError> {
-        self.model
-            .generate(&request.reading, &request.left, self.max_new_tokens)
-            .map(|generation| generation.text)
-            .map_err(|err| NeuralError::Inference(err.to_string()))
+    fn convert(
+        &mut self,
+        request: &NeuralRequest,
+        cancel: &AtomicU64,
+        epoch: u64,
+    ) -> Result<String, NeuralError> {
+        // 合作式取消：把最新 epoch 交給生成迴圈，每步比對。
+        match self.model.generate_traced_cancellable(
+            &request.reading,
+            &request.left,
+            self.max_new_tokens,
+            Some((cancel, epoch)),
+        ) {
+            Ok((generation, _)) => Ok(generation.text),
+            Err(err) if jinen::is_cancelled(&err) => Err(NeuralError::Cancelled),
+            Err(err) => Err(NeuralError::Inference(err.to_string())),
+        }
     }
 }
 

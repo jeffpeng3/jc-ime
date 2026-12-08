@@ -6514,6 +6514,8 @@ mod tests {
         fn convert(
             &mut self,
             _request: &neural::NeuralRequest,
+            _cancel: &std::sync::atomic::AtomicU64,
+            _epoch: u64,
         ) -> Result<String, neural::NeuralError> {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if !self.delay.is_zero() {

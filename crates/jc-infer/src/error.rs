@@ -21,6 +21,9 @@ pub enum ModelError {
     /// candle 推論失敗。
     #[error("candle 推論失敗：{0}")]
     Candle(String),
+    /// 呼叫端已作廢這次推論（合作的 epoch 檢查）；不是失敗，是提前結束。
+    #[error("推論已取消")]
+    Cancelled,
 }
 
 impl ModelError {
