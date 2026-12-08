@@ -29,8 +29,6 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use jc_eval::Converter;
-
 use crate::cli::CliError;
 use crate::{converter::ZhConverter, data};
 
@@ -45,6 +43,8 @@ pub struct BopomolaOptions {
     pub top: usize,
     /// 輸出 JSON 而非表格。
     pub json: bool,
+    /// 把逐題候選清單與正解排名寫成 JSON 檔；評測工具用，不影響一般輸出。
+    pub cases: Option<PathBuf>,
 }
 
 /// 一個評測集的載入方式。
@@ -162,6 +162,27 @@ struct SetResult {
     rank_found: usize,
 }
 
+/// 逐題評測明細；`--cases` 用，記錄完整候選清單與正解排名。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CaseDetail {
+    /// 集合名稱。
+    set: String,
+    /// 題目識別碼。
+    id: String,
+    /// 前文；可空。
+    context: String,
+    /// 實際送進轉換器的讀音。
+    reading: String,
+    /// 正解。
+    expected: String,
+    /// 其他可接受答案（目前 BopoMola 載入器沒有這個欄位，恆為空）。
+    accept: Vec<String>,
+    /// 正解在候選清單中的排名（1 起算）；`None` 表示不在清單裡。
+    rank: Option<usize>,
+    /// 完整候選清單（深度為 `--top`）。
+    candidates: Vec<(String, i32)>,
+}
+
 impl SetResult {
     /// top-1 命中率。
     fn top1_rate(&self) -> f64 {
@@ -258,6 +279,7 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
     let converter = ZhConverter::new(resources);
 
     let mut results = Vec::new();
+    let mut details = Vec::new();
     for spec in SETS {
         let path = root.join(spec.rel);
         if !path.is_file() {
@@ -281,9 +303,20 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
             Loader::Learn => jc_eval::load_learn(&path, spec.name)
                 .map_err(|err| CliError::eval(format!("讀取 {} 失敗：{err}", path.display())))?,
         };
-        let mut result = measure(&converter, &rows, options.top)?;
+        let mut result = measure(
+            &converter,
+            &rows,
+            options.top,
+            spec.name,
+            options.cases.is_some(),
+            &mut details,
+        )?;
         result.name = spec.name.to_string();
         results.push(result);
+    }
+
+    if let Some(path) = &options.cases {
+        write_cases(path, &details)?;
     }
 
     if options.json {
@@ -294,11 +327,15 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
     Ok(())
 }
 
-/// 對一集的列逐題轉換並計指標。
+/// 對一集的列逐題轉換並計指標；`collect` 為真時把逐題明細收進 `details`
+/// （`--cases` 用），否則不複製候選字串，維持一般評測的既有效能。
 fn measure(
     converter: &ZhConverter,
     rows: &[jc_eval::BopomolaRow],
     top: usize,
+    set: &str,
+    collect: bool,
+    details: &mut Vec<CaseDetail>,
 ) -> Result<SetResult, CliError> {
     let mut result = SetResult::default();
     for row in rows {
@@ -306,9 +343,23 @@ fn measure(
             result.skipped += 1;
             continue;
         };
-        let candidates = converter.convert(&case.reading, top);
+        let ranked = converter.nbest(&case.reading, top);
+        let candidates: Vec<String> = ranked.iter().map(|c| c.surface.clone()).collect();
         result.n += 1;
         let hit = candidates.iter().any(|c| c == &case.reference);
+        let rank = candidates.iter().position(|c| c == &case.reference);
+        if collect {
+            details.push(CaseDetail {
+                set: set.to_string(),
+                id: case.id.clone(),
+                context: row.context.clone(),
+                reading: case.reading.clone(),
+                expected: case.reference.clone(),
+                accept: case.accept.clone(),
+                rank: rank.map(|pos| pos + 1),
+                candidates: ranked.iter().map(|c| (c.surface.clone(), c.cost)).collect(),
+            });
+        }
         if candidates.first().map(String::as_str) == Some(case.reference.as_str()) {
             result.top1 += 1;
         }
@@ -327,6 +378,37 @@ fn measure(
         }
     }
     Ok(result)
+}
+
+/// 把逐題明細寫成 JSON；欄位順序固定，方便 diff。
+fn write_cases(path: &std::path::Path, details: &[CaseDetail]) -> Result<(), CliError> {
+    let cases: Vec<serde_json::Value> = details
+        .iter()
+        .map(|detail| {
+            serde_json::json!({
+                "set": detail.set,
+                "id": detail.id,
+                "context": detail.context,
+                "reading": detail.reading,
+                "expected": detail.expected,
+                "accept": detail.accept,
+                "rank": detail.rank,
+                "candidates": detail
+                    .candidates
+                    .iter()
+                    .map(|(surface, cost)| serde_json::json!({
+                        "surface": surface,
+                        "cost": cost,
+                    }))
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let text = serde_json::to_string_pretty(&cases)
+        .map_err(|err| CliError::eval(format!("輸出逐題明細 JSON 失敗：{err}")))?;
+    std::fs::write(path, text + "\n")
+        .map_err(|err| CliError::eval(format!("寫入 {} 失敗：{err}", path.display())))?;
+    Ok(())
 }
 
 /// 輸出表格。
@@ -547,6 +629,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn case_details_write_rank_and_candidates() {
+        let path =
+            std::env::temp_dir().join(format!("jc-cli-bopomola-cases-{}", std::process::id()));
+        let detail = CaseDetail {
+            set: "probe/s2r-probe".to_string(),
+            id: "probe/s2r-probe/1".to_string(),
+            context: String::new(),
+            reading: "ㄨㄛˇ".to_string(),
+            expected: "我".to_string(),
+            accept: Vec::new(),
+            rank: Some(2),
+            candidates: vec![("你".to_string(), 10), ("我".to_string(), 20)],
+        };
+        write_cases(&path, &[detail]).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value[0]["rank"], 2, "正解排名應寫成 1 起算的整數");
+        assert_eq!(value[0]["reading"], "ㄨㄛˇ");
+        assert_eq!(
+            value[0]["candidates"][1]["surface"], "我",
+            "候選清單應保持原本順序"
+        );
+        assert_eq!(value[0]["candidates"][1]["cost"], 20);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

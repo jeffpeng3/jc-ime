@@ -331,6 +331,8 @@ pub enum Command {
         top: usize,
         /// 輸出 JSON 而非表格。
         json: bool,
+        /// 把逐題候選清單與正解排名寫成 JSON 檔（評測用，不影響一般輸出）。
+        cases: Option<PathBuf>,
     },
     /// 顯示說明。
     Help,
@@ -1035,6 +1037,7 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
     let mut data = None;
     let mut top = 32usize;
     let mut json = false;
+    let mut cases = None;
     let mut index = 0usize;
     while index < args.len() {
         match args[index].as_str() {
@@ -1057,6 +1060,10 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
                 }
             }
             "--json" => json = true,
+            "--cases" => {
+                index += 1;
+                cases = Some(PathBuf::from(value(args, index, "--cases")?));
+            }
             other => {
                 return Err(CliError::Usage(format!("bopomola 不認得的參數 {other}")));
             }
@@ -1068,6 +1075,7 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
         data,
         top,
         json,
+        cases,
     })
 }
 
@@ -1374,12 +1382,14 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
             data,
             top,
             json,
+            cases,
         } => crate::bopomola_cmd::run(
             &crate::bopomola_cmd::BopomolaOptions {
                 root: root.clone(),
                 data: data.clone(),
                 top: *top,
                 json: *json,
+                cases: cases.clone(),
             },
             out,
         ),
@@ -1568,7 +1578,7 @@ pub fn usage() -> String {
          jc-cli mixed-split --keys <字串>... [--testdata <dir>] [--data <dir>] [--incremental] [--repeat 1] [--steps] [--json]\n  \
          jc-cli mixed-diff [--seed 1] [--count 20000] [--top 3] [--testdata <dir>] [--data <dir>] [--json] [--cases <file>]\n  \
          jc-cli corpus-diff [--source <dir>] [--limit 0] [--top 5] [--json] [--cases <file>]\n  \
-         jc-cli bopomola [--root <dir>] [--data <dir>] [--top 32] [--json]\n  \
+         jc-cli bopomola [--root <dir>] [--data <dir>] [--top 32] [--json] [--cases <file>]\n  \
          jc-cli convert <reading> [--mode en] [--testdata <dir>] [--data <dir>] [--lm <lm.bin>] [--mu <0..1>] [--stats] [--n 5] [--select-model on|off] [--backend candle] [--user-data <dir>] [--pick <n>] [--json]\n  \
          jc-cli tokenize ja [--testdata <dir>] [--vocab <model>] [--text <字串>]... [--diff] [--json]\n  \
          jc-cli bench <file> [--testdata <dir>] [--data <dir>] [--repeat 20] [--json]\n\
