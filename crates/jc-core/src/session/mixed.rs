@@ -1786,6 +1786,28 @@ impl Session {
             .sum::<usize>()
             + start;
         let surface = text[start..end].to_string();
+        // target 的 unit 範圍：`span` 是覆蓋幾個 unit，`start` 是起點。
+        // `MixedTarget` 記的是 rune 座標，這裡換回 unit 索引。
+        let unit_start = self.unit_index_at_rune(target.rune_start);
+        let unit_end = self
+            .unit_index_at_rune(target.rune_start + target.rune_len)
+            .max(unit_start);
+        let unit_span = unit_end - unit_start;
+        let language = if target.ja {
+            crate::candidate::LanguageId::Ja
+        } else if target.reading.is_some() {
+            crate::candidate::LanguageId::Zh
+        } else {
+            crate::candidate::LanguageId::En
+        };
+        // 這個函式產生的每個候選都作用在同一個 target 上，範圍一致。
+        let stamp = |out: &mut Vec<(Candidate, CandidateAction)>| {
+            for (candidate, _) in out.iter_mut() {
+                candidate.span = unit_span;
+                candidate.start = unit_start;
+                candidate.language = language;
+            }
+        };
         let mut out: Vec<(Candidate, CandidateAction)> = Vec::new();
         // 字面字母聚成的羅馬字音節（游標在 k 的 kyo）：候選要含かな與
         // 詞典詞，選了之後才由 `convert_unit` 固定成一個 unit。這是
@@ -1839,6 +1861,7 @@ impl Session {
                         );
                     }
                 }
+                stamp(&mut out);
                 return out;
             }
             // 整段不是完整羅馬字（`hellp`）：先列目前字面，再列最長
@@ -1880,6 +1903,7 @@ impl Session {
                     ));
                 }
             }
+            stamp(&mut out);
             return out;
         }
         // 字面片段：只列這一個字元（英文 `hello` 的 `o`），不往左組詞。
@@ -1998,6 +2022,7 @@ impl Session {
                     }
                 }
             }
+            stamp(&mut out);
             return out;
         }
         if target.ja {
@@ -2144,6 +2169,7 @@ impl Session {
                 }
                 out.extend(ranked);
             }
+            stamp(&mut out);
             return out;
         }
         // 注音音節：目前值、原始按鍵，再來才是詞典與其他解讀。
@@ -2160,12 +2186,17 @@ impl Session {
                 &surface,
                 syllable.map(|start| EditWindow { start, len: 1 }),
             );
-            return candidates
+            let mut result: Vec<(Candidate, CandidateAction)> = candidates
                 .into_iter()
                 .zip(choices)
                 .filter_map(|(candidate, action)| action.map(|action| (candidate, action)))
                 .collect();
+            // 注音候選的範圍就是 target 的 unit 範圍；`zh_choice_candidates`
+            // 已經填過，這裡統一蓋成同一個 target 範圍。
+            stamp(&mut result);
+            return result;
         }
+        stamp(&mut out);
         out
     }
 
@@ -2191,12 +2222,19 @@ impl Session {
             {
                 continue;
             }
-            out.push(Candidate::new(
-                hypothesis.text,
-                reading.to_string(),
-                hypothesis.cost,
-                CandidateSource::Lexicon,
-            ));
+            out.push(
+                Candidate::new(
+                    hypothesis.text,
+                    reading.to_string(),
+                    hypothesis.cost,
+                    CandidateSource::Lexicon,
+                )
+                // 這個 helper 只解一組讀音；涵蓋的音節數就是讀音數，
+                // 起點由呼叫端依音節索引補（`with_start`）。
+                .with_span(reading.split_whitespace().count().max(1))
+                .with_start(0)
+                .with_language(crate::candidate::LanguageId::Zh),
+            );
         }
         out.truncate(self.max_candidates().max(1));
         out
@@ -2217,6 +2255,11 @@ impl Session {
         syllable_edit: Option<EditWindow>,
     ) -> (Vec<Candidate>, Vec<Option<CandidateAction>>) {
         let raw = raw.to_string();
+        // 這份清單只解一組讀音；用舊 `insert_unit_span` 的規則把讀音對回
+        // 組字尾端的 unit 範圍（注音可能是逐符號，也可能是已轉換的單字）。
+        let (start, end) = self.reading_unit_range(reading);
+        let span = end.saturating_sub(start);
+        let start = syllable_edit.map(|window| window.start).unwrap_or(start);
         let mut out: Vec<(Candidate, CandidateAction)> = Vec::new();
         if !current.is_empty() {
             let literal = current == reading || current == raw || current.is_ascii();
@@ -2230,7 +2273,10 @@ impl Session {
                     } else {
                         CandidateSource::Lexicon
                     },
-                ),
+                )
+                .with_span(span)
+                .with_start(start)
+                .with_language(crate::candidate::LanguageId::Zh),
                 CandidateAction {
                     insert: current.to_string(),
                     leftover: String::new(),
@@ -2250,7 +2296,10 @@ impl Session {
                     reading.to_string(),
                     0,
                     CandidateSource::Literal,
-                ),
+                )
+                .with_span(span)
+                .with_start(start)
+                .with_language(crate::candidate::LanguageId::Zh),
                 CandidateAction {
                     insert: raw.clone(),
                     leftover: String::new(),
@@ -2283,6 +2332,10 @@ impl Session {
             let surface = candidate.surface.clone();
             let mut candidate = candidate;
             candidate.keys = insert_keys.clone();
+            // 模糊音也是這一個音節範圍內的候選。
+            candidate.span = span;
+            candidate.start = start;
+            candidate.language = crate::candidate::LanguageId::Zh;
             out.push((
                 candidate,
                 CandidateAction {
@@ -2305,6 +2358,8 @@ impl Session {
             if candidate.surface == current || candidate.surface == raw {
                 continue;
             }
+            let mut candidate = candidate;
+            candidate.start = start;
             out.push((
                 candidate.clone(),
                 CandidateAction {
@@ -2319,7 +2374,7 @@ impl Session {
         }
         // 注音本身、無聲調按鍵與日文解讀接在推薦排序後面。
         let (toneless, tone_key) = split_tone_key(&raw);
-        push_decomposition(&mut out, reading, &raw, &toneless, tone_key);
+        push_decomposition(&mut out, reading, &raw, &toneless, tone_key, span, start);
         let (mut candidates, mut choices) = split_choices(out);
         // 實機回報：尾端偶爾又出現一次與 [1] 相同的拆解候選。只移除最後
         // 那一項，不做全域去重；其他位置的重複仍由既有來源規則處理。
@@ -3114,22 +3169,35 @@ impl Session {
         // 混打的英文字面去重不分大小寫；字面一律排第一，Tab 開窗時
         // `[0]` 就是使用者目前打的字，補全與修正接在後面。
         let mut set = CandidateSet::new(String::new(), limit, SurfaceMatch::AsciiLower);
-        set.push(Candidate::new(
-            raw.to_string(),
-            raw.to_string(),
-            0,
-            CandidateSource::Literal,
-        ));
+        // 待定英數每個字元一個 unit；`start` 是這段 run 在整段組字裡的起點。
+        let span = raw.chars().count();
+        let start = self.units.len().saturating_sub(span);
+        set.push(
+            Candidate::new(
+                raw.to_string(),
+                raw.to_string(),
+                0,
+                CandidateSource::Literal,
+            )
+            .with_span(span)
+            .with_start(start)
+            .with_language(crate::candidate::LanguageId::En),
+        );
         // 長小寫 run 是字面英文，學過的英文修正與注音候選都不會改變它。
         let long_literal = long_literal_keys(raw);
         if !long_literal {
             if let Some(learned) = self.personal.english_correction(raw) {
-                set.push_unique(Candidate::new(
-                    learned.to_string(),
-                    raw.to_string(),
-                    0,
-                    CandidateSource::Personal,
-                ));
+                set.push_unique(
+                    Candidate::new(
+                        learned.to_string(),
+                        raw.to_string(),
+                        0,
+                        CandidateSource::Personal,
+                    )
+                    .with_span(span)
+                    .with_start(start)
+                    .with_language(crate::candidate::LanguageId::En),
+                );
             }
         }
         // pending 顯示成注音代表它還是未完成的注音前綴（例如 su 是 ㄋㄧ）。
@@ -3138,13 +3206,18 @@ impl Session {
         // 維持原本的英文補全流程。
         let is_zhuyin_prefix = !long_literal && self.ascii.display_pending(&self.lexicon) != raw;
         if !is_zhuyin_prefix && !long_literal {
-            for candidate in english_candidates(
+            for mut candidate in english_candidates(
                 &self.personal,
                 self.english(),
                 raw,
                 limit,
                 include_corrections,
             ) {
+                // 詞表 builder 只知道相對 pending 的範圍；接回整段組字時補上
+                // 真正的起點。
+                candidate.span = span;
+                candidate.start = start;
+                candidate.language = crate::candidate::LanguageId::En;
                 set.push_unique(candidate);
             }
         }
@@ -3154,24 +3227,24 @@ impl Session {
         if !raw.chars().all(|ch| ch.is_ascii_alphabetic()) {
             if let Some(full) = crate::symbols::width_variant(raw) {
                 if full != raw {
-                    set.push(Candidate::new(
-                        full,
-                        raw.to_string(),
-                        1,
-                        CandidateSource::Literal,
-                    ));
+                    set.push(
+                        Candidate::new(full, raw.to_string(), 1, CandidateSource::Literal)
+                            .with_span(span)
+                            .with_start(start)
+                            .with_language(crate::candidate::LanguageId::En),
+                    );
                 }
             }
         }
         // 整串可以組成注音時，原按鍵之外另列注音本身（`co6` 的 ㄏㄟˊ）。
         if !long_literal {
             if let Some(text) = self.ascii.reading_candidate(raw, &self.lexicon) {
-                set.push_unique(Candidate::new(
-                    text,
-                    raw.to_string(),
-                    1,
-                    CandidateSource::Literal,
-                ));
+                set.push_unique(
+                    Candidate::new(text, raw.to_string(), 1, CandidateSource::Literal)
+                        .with_span(span)
+                        .with_start(start)
+                        .with_language(crate::candidate::LanguageId::Zh),
+                );
             }
         }
         set.assemble(AssemblyOptions {
@@ -3582,12 +3655,18 @@ pub(super) fn english_candidates(
             continue;
         }
         seen.push(key);
-        learned.push(Candidate::new(
-            candidate.text.clone(),
-            candidate.text,
-            0,
-            CandidateSource::Personal,
-        ));
+        learned.push(
+            Candidate::new(
+                candidate.text.clone(),
+                candidate.text,
+                0,
+                CandidateSource::Personal,
+            )
+            // 待定英文的每個字母是一個 unit；起點相對這段英文 run。
+            .with_span(raw.chars().count())
+            .with_start(0)
+            .with_language(crate::candidate::LanguageId::En),
+        );
     }
     learned.extend(out);
     learned.truncate(limit);
@@ -3639,6 +3718,8 @@ fn push_decomposition(
     raw: &str,
     raw_toneless: &str,
     tone_key: Option<char>,
+    span: usize,
+    start: usize,
 ) {
     let push = |out: &mut Vec<(Candidate, CandidateAction)>,
                 surface: String,
@@ -3654,7 +3735,10 @@ fn push_decomposition(
             return;
         }
         let mut candidate =
-            Candidate::new(surface, reading.to_string(), 0, CandidateSource::Literal);
+            Candidate::new(surface, reading.to_string(), 0, CandidateSource::Literal)
+                .with_span(span)
+                .with_start(start)
+                .with_language(crate::candidate::LanguageId::Zh);
         if let Some(keys) = keys {
             candidate.keys = Some(keys);
         }

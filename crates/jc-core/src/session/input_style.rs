@@ -607,13 +607,25 @@ impl Session {
         };
         let mut candidates = Vec::new();
         let mut choices = Vec::new();
+        // 變體取代的是游標所在的符號 unit；`span`/`start` 用 target 的 unit 範圍。
+        let unit_start = self.unit_index_at_rune(target.rune_start);
+        let unit_end = self
+            .unit_index_at_rune(target.rune_start + target.rune_len)
+            .max(unit_start);
+        let unit_span = unit_end - unit_start;
         for surface in variants {
-            candidates.push(Candidate::new(
-                (*surface).to_string(),
-                (*surface).to_string(),
-                0,
-                CandidateSource::Literal,
-            ));
+            candidates.push(
+                Candidate::new(
+                    (*surface).to_string(),
+                    (*surface).to_string(),
+                    0,
+                    CandidateSource::Literal,
+                )
+                // 字面／標點候選歸英數（literal）的學習 namespace。
+                .with_span(unit_span)
+                .with_start(unit_start)
+                .with_language(crate::candidate::LanguageId::En),
+            );
             choices.push(Some(CandidateAction {
                 insert: (*surface).to_string(),
                 leftover: String::new(),

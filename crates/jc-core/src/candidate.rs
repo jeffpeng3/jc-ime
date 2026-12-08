@@ -1,5 +1,10 @@
-//! 候選詞與來源。
+//! 候選詞、來源與跨語言的學習型別。
+//!
+//! [`LanguageId`] 原本住在 `personal::language`，Phase 4 要把語言邏輯搬進引擎、
+//! 把學習抽成獨立引擎，所以移到這裡當共同型別；`personal` 仍從這裡 re-export，
+//! 既有 `use` 路徑不變。
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// 詞性名稱表。
@@ -56,6 +61,58 @@ pub enum CandidateSource {
     Literal,
 }
 
+/// 分語言學習的語言 ID。
+///
+/// 字串形式固定是 `""`／`zh`／`ja`／`en`，`Und` 代表未知；`serde` 與學習資料的
+/// 存檔格式直接沿用這個字串。Phase 4 起放在 `jc-core::candidate`，`personal`
+/// 從這裡 re-export。
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+pub enum LanguageId {
+    /// 未知。
+    #[default]
+    Und,
+    /// 中文。
+    Zh,
+    /// 日文。
+    Ja,
+    /// 英文。
+    En,
+}
+
+impl LanguageId {
+    /// 字串形式。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Und => "",
+            Self::Zh => "zh",
+            Self::Ja => "ja",
+            Self::En => "en",
+        }
+    }
+
+    /// 從字串解析。
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "zh" => Self::Zh,
+            "ja" => Self::Ja,
+            "en" => Self::En,
+            _ => Self::Und,
+        }
+    }
+}
+
 /// 一個轉換候選。
 ///
 /// `cost` 沿用 MeCab 語意：**越小越優先**。長度等於讀音的候選通常成本較低。
@@ -77,6 +134,22 @@ pub struct Candidate {
     pub keys: Option<String>,
     /// pack 的 POS id；來源沒有詞性時是 `None`（注音一律如此）。
     pub pos: Option<u32>,
+    /// 覆蓋幾個 unit（§7.3 選字只送出候選自己的範圍）。
+    ///
+    /// 建立候選時由產生者填真實值；`Candidate::new()` 的預設 0 只給不計較
+    /// 範圍的測試與選單項目用。語意與 [`Self::start`] 成對：範圍是
+    /// `start..start + span` 的 unit 半開區間。注音的 unit 是 session 的
+    /// 顯示單位（已轉換的詞是 1 個 unit，還沒轉換的注音是一個符號 1 個
+    /// unit），所以同一組讀音的 span 會隨顯示而不同；填法與舊的
+    /// `candidate_spans`／`insert_unit_span` 相同。
+    pub span: usize,
+    /// 這個候選在 run 內的起始 unit index。
+    ///
+    /// run 是產生這個候選的語言輸入區段：注音與日文的整段候選從 0 起算，
+    /// 單音節候選用該音節的 unit 索引；英數候選相對待定英文 run。
+    pub start: usize,
+    /// 學習 namespace；`new()` 預設 `Und`，學習引擎靠它分流。
+    pub language: LanguageId,
     /// POS id 對應的名稱表，與其他候選共用。
     pos_table: Option<PosTable>,
 }
@@ -96,8 +169,32 @@ impl Candidate {
             source,
             keys: None,
             pos: None,
+            span: 0,
+            start: 0,
+            language: LanguageId::Und,
             pos_table: None,
         }
+    }
+
+    /// 指定覆蓋的 unit 數。
+    ///
+    /// `new()` 的簽章刻意不變（既有呼叫點太多）；產生候選的地方用這個
+    /// builder 補真實範圍。
+    pub fn with_span(mut self, span: usize) -> Self {
+        self.span = span;
+        self
+    }
+
+    /// 指定在 run 內的起始 unit index。
+    pub fn with_start(mut self, start: usize) -> Self {
+        self.start = start;
+        self
+    }
+
+    /// 指定學習 namespace。
+    pub fn with_language(mut self, language: LanguageId) -> Self {
+        self.language = language;
+        self
     }
 
     /// 明確指定套用後要寫回 unit 的按鍵。
@@ -138,6 +235,167 @@ impl Candidate {
     }
 }
 
+/// 學習 boost 的種類。
+///
+/// 學習引擎（Phase 5）會用這些分類建立鍵；候選端只讀回權重。不認得的分類
+/// 由呼叫端自行忽略，型別層面不需要處理。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BoostKind {
+    /// 詞面（surface）加成。
+    Surface,
+    /// 讀音加成。
+    Reading,
+    /// 左文（context）加成。
+    Context,
+    /// 文節加成。
+    Clause,
+    /// 語言轉換加成。
+    Transition,
+}
+
+/// 一筆 boost 的鍵：分類加上字串。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BoostKey {
+    /// boost 分類。
+    pub kind: BoostKind,
+    /// 分類內的鍵字串。
+    pub key: String,
+}
+
+impl BoostKey {
+    /// 建立一筆 boost 鍵。
+    pub fn new(kind: BoostKind, key: impl Into<String>) -> Self {
+        Self {
+            kind,
+            key: key.into(),
+        }
+    }
+}
+
+/// 一次排序用的學習提示。
+///
+/// 這一包只定型別，不實作 `prepare`／`settle`／`observe`。`none()` 是主要
+/// 建構子：沒有任何 boost、`revision` 與 `depth` 都是 0。accessor 對不存在
+/// 的鍵一律回 `0.0`，不 panic。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LearningHint {
+    /// 學習資料的修訂號；學習引擎更新後遞增。
+    pub revision: u64,
+    /// 語言本身（不是候選）的偏好強度。
+    pub lane_bias: f32,
+    boosts: BTreeMap<BoostKey, f32>,
+    blocked: BTreeSet<BoostKey>,
+    /// 這次提示往上追了幾層文脈。
+    pub depth: usize,
+}
+
+impl LearningHint {
+    /// 空的提示：`revision` 0、沒有 boost／blocked、`lane_bias` 0、`depth` 0。
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// 任一 boost 的權重；沒有時回 `0.0`。
+    fn boost(&self, kind: BoostKind, key: &str) -> f32 {
+        self.boosts
+            .get(&BoostKey::new(kind, key))
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    /// 詞面 boost。
+    pub fn surface(&self, s: &str) -> f32 {
+        self.boost(BoostKind::Surface, s)
+    }
+
+    /// 讀音 boost。
+    pub fn reading(&self, r: &str) -> f32 {
+        self.boost(BoostKind::Reading, r)
+    }
+
+    /// 左文 boost。
+    pub fn context(&self, c: &str) -> f32 {
+        self.boost(BoostKind::Context, c)
+    }
+
+    /// 文節 boost。
+    pub fn clause(&self, c: &str) -> f32 {
+        self.boost(BoostKind::Clause, c)
+    }
+
+    /// 這筆鍵是否被封鎖（不得排出）。
+    pub fn is_blocked(&self, k: &BoostKey) -> bool {
+        self.blocked.contains(k)
+    }
+
+    /// 加上一筆 boost；builder 給測試與學習引擎用。
+    pub fn with_boost(mut self, key: BoostKey, weight: f32) -> Self {
+        self.boosts.insert(key, weight);
+        self
+    }
+
+    /// 封鎖一筆鍵；builder 給測試與學習引擎用。
+    pub fn with_blocked(mut self, key: BoostKey) -> Self {
+        self.blocked.insert(key);
+        self
+    }
+
+    /// 設定語言偏好。
+    pub fn with_lane_bias(mut self, lane_bias: f32) -> Self {
+        self.lane_bias = lane_bias;
+        self
+    }
+
+    /// 設定文脈深度。
+    pub fn with_depth(mut self, depth: usize) -> Self {
+        self.depth = depth;
+        self
+    }
+}
+
+/// 學習引擎觀察到的事件。
+///
+/// 這包只定型別；`Applied`／`Committed`／`Undone` 的處理留給 Phase 5 的學習
+/// 引擎。`seq` 是引擎自己的單調序號。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LearnEvent {
+    /// 候選被套用（高亮或選取）但還沒送出。
+    Applied {
+        /// 事件序號。
+        seq: u64,
+        /// 語言 namespace。
+        language: LanguageId,
+        /// 讀音。
+        reading: String,
+        /// 左文。
+        left: String,
+        /// 覆蓋的 unit 數。
+        span: usize,
+        /// 詞面。
+        surface: String,
+    },
+    /// 候選被送出。
+    Committed {
+        /// 事件序號。
+        seq: u64,
+        /// 語言 namespace。
+        language: LanguageId,
+        /// 讀音。
+        reading: String,
+        /// 左文。
+        left: String,
+        /// 覆蓋的 unit 數。
+        span: usize,
+        /// 詞面。
+        surface: String,
+    },
+    /// 上一次套用被反悔。
+    Undone {
+        /// 要反悔的事件序號。
+        seq: u64,
+    },
+}
+
 /// 候選清單的選字鍵標籤。
 ///
 /// 鍵是「直排的列號」：第 `index % 10` 列，依序 `1`–`9`、`0`。多欄時每一欄
@@ -175,6 +433,112 @@ mod tests {
         assert_eq!(b.cost, 0);
         assert_eq!(b.source, CandidateSource::Literal);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn new_defaults_span_start_and_undefined_language() {
+        let candidate = Candidate::new("我", "ㄨㄛˇ", 0, CandidateSource::Lexicon);
+        assert_eq!(candidate.span, 0, "測試與選單可以不計較 span");
+        assert_eq!(candidate.start, 0);
+        assert_eq!(candidate.language, LanguageId::Und);
+    }
+
+    #[test]
+    fn builder_fills_span_start_and_language() {
+        let candidate = Candidate::new("台北", "ㄊㄞˊ ㄅㄟˇ", 3, CandidateSource::Lexicon)
+            .with_span(2)
+            .with_start(1)
+            .with_language(LanguageId::Zh);
+        assert_eq!(candidate.span, 2);
+        assert_eq!(candidate.start, 1);
+        assert_eq!(candidate.language, LanguageId::Zh);
+        // builder 不碰其他欄位。
+        assert_eq!(candidate.surface, "台北");
+        assert_eq!(candidate.reading, "ㄊㄞˊ ㄅㄟˇ");
+        assert_eq!(candidate.cost, 3);
+    }
+
+    /// `LanguageId` 的字串形式是學習存檔格式，移模組不得改變。
+    #[test]
+    fn language_id_strings_are_stable() {
+        assert_eq!(LanguageId::Und.as_str(), "");
+        assert_eq!(LanguageId::Zh.as_str(), "zh");
+        assert_eq!(LanguageId::Ja.as_str(), "ja");
+        assert_eq!(LanguageId::En.as_str(), "en");
+        assert_eq!(LanguageId::parse("zh"), LanguageId::Zh);
+        assert_eq!(LanguageId::parse("ja"), LanguageId::Ja);
+        assert_eq!(LanguageId::parse("en"), LanguageId::En);
+        assert_eq!(LanguageId::parse("xx"), LanguageId::Und);
+        assert_eq!(LanguageId::default(), LanguageId::Und);
+    }
+
+    #[test]
+    fn learning_hint_none_is_empty() {
+        let hint = LearningHint::none();
+        assert_eq!(hint.revision, 0);
+        assert_eq!(hint.lane_bias, 0.0);
+        assert_eq!(hint.depth, 0);
+        assert_eq!(hint.surface("我"), 0.0);
+        assert_eq!(hint.reading("ㄨㄛˇ"), 0.0);
+        assert_eq!(hint.context("前文"), 0.0);
+        assert_eq!(hint.clause("文節"), 0.0);
+        assert!(!hint.is_blocked(&BoostKey::new(BoostKind::Surface, "我")));
+        assert!(hint.boosts.is_empty());
+        assert!(hint.blocked.is_empty());
+    }
+
+    #[test]
+    fn learning_hint_accessors_split_by_kind_and_default_to_zero() {
+        let key = BoostKey::new(BoostKind::Surface, "台北");
+        let hint = LearningHint::none().with_boost(key.clone(), 1.5);
+        assert_eq!(hint.surface("台北"), 1.5);
+        // 同名但不同 kind 不會互相污染。
+        assert_eq!(hint.reading("台北"), 0.0);
+        assert_eq!(hint.context("台北"), 0.0);
+        assert_eq!(hint.clause("台北"), 0.0);
+        // 不存在的鍵回 0.0，不 panic。
+        assert_eq!(hint.surface("不存在"), 0.0);
+    }
+
+    #[test]
+    fn learning_hint_builder_sets_every_field() {
+        let hint = LearningHint::none()
+            .with_lane_bias(0.25)
+            .with_depth(3)
+            .with_boost(BoostKey::new(BoostKind::Reading, "ㄊㄞˊ"), 2.0)
+            .with_blocked(BoostKey::new(BoostKind::Clause, "壞文節"));
+        assert_eq!(hint.lane_bias, 0.25);
+        assert_eq!(hint.depth, 3);
+        assert_eq!(hint.reading("ㄊㄞˊ"), 2.0);
+        assert!(hint.is_blocked(&BoostKey::new(BoostKind::Clause, "壞文節")));
+        assert!(!hint.is_blocked(&BoostKey::new(BoostKind::Clause, "好文節")));
+        // `revision` 只由學習引擎設定，builder 不動它。
+        assert_eq!(hint.revision, 0);
+    }
+
+    #[test]
+    fn learn_event_carries_language_reading_and_span() {
+        let applied = LearnEvent::Applied {
+            seq: 7,
+            language: LanguageId::Zh,
+            reading: "ㄊㄞˊ ㄅㄟˇ".to_string(),
+            left: "去".to_string(),
+            span: 2,
+            surface: "台北".to_string(),
+        };
+        let committed = LearnEvent::Committed {
+            seq: 7,
+            language: LanguageId::Zh,
+            reading: "ㄊㄞˊ ㄅㄟˇ".to_string(),
+            left: "去".to_string(),
+            span: 2,
+            surface: "台北".to_string(),
+        };
+        assert_ne!(applied, committed, "Applied 與 Committed 是不同事件");
+        assert_eq!(
+            LearnEvent::Undone { seq: 7 }.clone(),
+            LearnEvent::Undone { seq: 7 }
+        );
     }
 
     #[test]

@@ -412,14 +412,21 @@ impl LanguageEngine for ZhEngine {
         self.refresh();
         // range 是 unit 索引；映射到與它重疊的已完成音節。
         let mut readings: Vec<String> = Vec::new();
+        // 候選涵蓋的 unit 範圍就是這些音節在 run 裡的 unit 範圍。
+        let mut unit_start: Option<usize> = None;
+        let mut unit_end = 0usize;
         for (i, (start, end)) in self.run.syllable_spans.iter().enumerate() {
             if *start < range.end && range.start < *end {
                 readings.push(self.run.syllables[i].as_str().to_string());
+                unit_start.get_or_insert(*start);
+                unit_end = unit_end.max(*end);
             }
         }
         if readings.is_empty() {
             return Vec::new();
         }
+        let start = unit_start.unwrap_or(range.start);
+        let span = unit_end.saturating_sub(start);
         let reading_refs: Vec<&str> = readings.iter().map(String::as_str).collect();
         let Some(found) = self.decode(&reading_refs, &lexicon, MAX_CANDIDATES) else {
             return Vec::new();
@@ -434,6 +441,9 @@ impl LanguageEngine for ZhEngine {
                     h.cost,
                     CandidateSource::Lexicon,
                 )
+                .with_span(span)
+                .with_start(start)
+                .with_language(crate::candidate::LanguageId::Zh)
             })
             .collect()
     }

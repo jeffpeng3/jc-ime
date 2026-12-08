@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use crate::candidate::{Candidate, CandidateSource};
+use crate::candidate::{Candidate, CandidateSource, LanguageId};
 use crate::decode::{Conversion, Decoder, Locks};
 use crate::ja::decode::{JaContext, JaDecoder};
 use crate::ja::input::{RomajiEvent, RomajiInput};
@@ -1494,6 +1494,7 @@ impl English {
 
     /// 只回傳前綴補完，不含拼字建議；成本與 [`English::candidates`] 相同。
     pub fn completion_candidates(&self, prefix: &str, limit: usize) -> Vec<Candidate> {
+        let span = prefix.chars().count();
         self.suggestions(prefix, limit)
             .into_iter()
             .map(|suggestion| {
@@ -1508,6 +1509,10 @@ impl English {
                     cost_of_weight(suggestion.weight),
                     source,
                 )
+                // 補完取代整段待定英文：每個字母一個 unit，起點是這段 run 的 0。
+                .with_span(span)
+                .with_start(0)
+                .with_language(LanguageId::En)
             })
             .collect()
     }
@@ -1520,6 +1525,7 @@ impl English {
         if limit == 0 || self.dict.has(typed) {
             return Vec::new();
         }
+        let span = typed.chars().count();
         self.dict
             .corrections(typed, limit)
             .into_iter()
@@ -1532,6 +1538,9 @@ impl English {
                     cost,
                     CandidateSource::Lexicon,
                 )
+                .with_span(span)
+                .with_start(0)
+                .with_language(LanguageId::En)
             })
             .collect()
     }
@@ -1598,6 +1607,7 @@ impl English {
         if prefix.is_empty() || limit == 0 {
             return Vec::new();
         }
+        let span = prefix.chars().count();
         let suggestions = self.suggestions(prefix, limit);
         let mut out: Vec<Candidate> = Vec::with_capacity(suggestions.len());
         let mut seen: Vec<String> = Vec::with_capacity(suggestions.len());
@@ -1612,12 +1622,12 @@ impl English {
             } else {
                 CandidateSource::Lexicon
             };
-            out.push(Candidate::new(
-                s.text.clone(),
-                s.text,
-                cost_of_weight(s.weight),
-                source,
-            ));
+            out.push(
+                Candidate::new(s.text.clone(), s.text, cost_of_weight(s.weight), source)
+                    .with_span(span)
+                    .with_start(0)
+                    .with_language(LanguageId::En),
+            );
         }
         let limit = limit.min(MAX_SUGGESTIONS);
         if out.len() < limit
@@ -1632,12 +1642,17 @@ impl English {
                 seen.push(key);
                 let cost = cost_of_weight(correction.weight)
                     .saturating_add(CORRECTION_PENALTY.saturating_mul(correction.distance as i32));
-                out.push(Candidate::new(
-                    correction.text.clone(),
-                    correction.text,
-                    cost,
-                    CandidateSource::Lexicon,
-                ));
+                out.push(
+                    Candidate::new(
+                        correction.text.clone(),
+                        correction.text,
+                        cost,
+                        CandidateSource::Lexicon,
+                    )
+                    .with_span(span)
+                    .with_start(0)
+                    .with_language(LanguageId::En),
+                );
             }
         }
         out.truncate(limit);

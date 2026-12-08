@@ -11,7 +11,7 @@
 
 use std::time::Instant;
 
-use crate::candidate::Candidate;
+use crate::candidate::{Candidate, LearningHint};
 use crate::key::Key;
 
 use super::{
@@ -26,6 +26,21 @@ pub enum EngineKind {
     Language,
     /// 前導之類的控制引擎；獨佔按鍵，不進語言合併。
     Control,
+}
+
+/// 一次重建的結果：餵完按鍵後的 units、字面與候選。
+///
+/// Phase 4 的 core 重建流程會用它取代 `Session` 目前分散的 lane 路徑；
+/// 這一包只定形狀。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code)] // Phase 4 的 core 重建流程才會讀。
+pub struct Rebuild {
+    /// 重建後的 units（`0..units.len()` 就是候選涵蓋的整段）。
+    pub units: Vec<Unit>,
+    /// units 串接的字面。
+    pub surface: String,
+    /// 照建議順序排好的候選。
+    pub candidates: Vec<Candidate>,
 }
 
 /// 一個語言引擎。
@@ -142,6 +157,30 @@ pub trait LanguageEngine: Send {
     #[allow(dead_code)] // P1 的 handoff 仍由 Session 舊函式執行。
     fn release(&mut self) -> Option<Released> {
         None
+    }
+
+    /// 餵一鍵並產生整段重建結果（§4、§7.3）。
+    ///
+    /// 預設實作讓既有 adapter 直接可用：餵 key、取 units、對整段
+    /// `0..units.len()` 取候選；`hint` 目前忽略（學習引擎 Phase 5 才接）。
+    /// 候選不得放大範圍，`surface` 是 units 串接的字面。
+    #[allow(dead_code)] // Phase 4 的 core 重建流程才會呼叫。
+    fn rebuild(&mut self, key: &Key, ctx: &InputContext<'_>, hint: &LearningHint) -> Rebuild {
+        let _ = hint;
+        self.observe(ctx);
+        let _ = self.feed(key, ctx);
+        let units = self.units().to_vec();
+        let range = UnitRange::new(0, units.len());
+        let candidates = self.candidates(range, ctx);
+        let surface = units
+            .iter()
+            .map(|unit| unit.surface.as_ref())
+            .collect::<String>();
+        Rebuild {
+            units,
+            surface,
+            candidates,
+        }
     }
 
     /// 清空這次組字；取消、提交、換 session 時呼叫。

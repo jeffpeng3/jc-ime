@@ -4,45 +4,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// 分語言學習的語言 ID；型別本身住在 [`crate::candidate`]。
+///
+/// 從這裡 re-export，既有的 `personal::LanguageId` 路徑不變。
+pub use crate::candidate::LanguageId;
+
 use super::{pair, Model, Store};
-
-/// 分語言學習的語言 ID。
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-pub enum LanguageId {
-    /// 未知。
-    #[default]
-    Und,
-    /// 中文。
-    Zh,
-    /// 日文。
-    Ja,
-    /// 英文。
-    En,
-}
-
-impl LanguageId {
-    /// 字串形式。
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Und => "",
-            Self::Zh => "zh",
-            Self::Ja => "ja",
-            Self::En => "en",
-        }
-    }
-
-    /// 從字串解析。
-    pub fn parse(value: &str) -> Self {
-        match value {
-            "zh" => Self::Zh,
-            "ja" => Self::Ja,
-            "en" => Self::En,
-            _ => Self::Und,
-        }
-    }
-}
 
 const MAX_LANGUAGE_SURFACES: usize = 1024;
 const MAX_LANGUAGE_READINGS: usize = 1024;
