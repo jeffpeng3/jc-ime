@@ -1,4 +1,4 @@
-# wrapper 作者規格（協定 v4）
+# wrapper 作者規格（協定 v7）
 
 這份文件給寫 Windows TSF、Fcitx5、macOS 外殼的人看。只描述 wrapper 與
 `jc-engine` 之間的介面，不需要讀 Rust 原始碼。
@@ -16,7 +16,7 @@
 | AF_UNIX socket | 已實作，限 unix；Linux 是 abstract socket（無檔案節點），macOS／其他 unix 是 `/tmp/` 檔案路徑 | 同上 |
 | Windows named pipe | 已實作，`--socket` 或 `--supervise` 走 pipe | `crates/jc-engine/src/pipe_listener.rs` |
 | 長度前綴＋JSON 訊框 | 已實作，上限 1 MiB | `crates/jc-proto/src/frame.rs` |
-| 版本握手 | 已實作，精確比對 `4` | `crates/jc-engine/src/lib.rs` |
+| 版本握手 | 已實作，精確比對 `7` | `crates/jc-engine/src/lib.rs` |
 | 按鍵／快照／提交／關機 | 已實作 | `jc-proto` 的 `Request`／`Response` |
 | 候選明細與分段 | 已實作，v3 新增；日文候選帶 `pos` | `State.details`、`State.segments` |
 | IME 開關 | 引擎沒有這個概念，由 wrapper 自己管 | 無 |
@@ -76,7 +76,7 @@ jc-engine --data <資料根目錄> \
 timeout；握手完成前把狀態顯示成「初始化中」。Jinen 的載入與推論成本見
 `docs/port/neural.md`。
 
-`jc-engine --version` 會印 `jc-engine <版本>（協定 4）` 後結束。這段文字是給
+`jc-engine --version` 會印 `jc-engine <版本>（協定 7）` 後結束。這段文字是給
 人看的，不是穩定格式。wrapper 判斷版本一律以握手回應為準。
 
 ### 1.2 何時啟動
@@ -305,30 +305,46 @@ interprocess 的 `GenericNamespaced`：
 | 動作 | 建議值 | 逾時處理 |
 |---|---|---|
 | connect | 1 s | 當引擎沒起來，進重啟流程 |
-| 一般請求 | 500 ms | 視為引擎卡住，關線並重啟 |
+| 一般請求 | 500 ms | 放棄等這一鍵：不重送、不關線；遲到的回應依 `id` 丟棄 |
 | `Shutdown` | 2 s | 直接 kill 子行程 |
 
 請求逾時後**不要重送同一個 `Key`**。回應可能已經產生但沒收到，重送會讓
-組字多一個字。重連後用 `Snapshot` 對帳即可；新連線本來就是空組字。
+組字多一個字。v6 起逾時只需要放棄等這一鍵：連線與 session 保留，下一鍵
+直接繼續；遲到的回應依 `id` 丟棄，不會被當成新請求的答案。引擎真的卡住
+（連續多鍵逾時）才照 §1.4 重啟。
 
 ## 3. 握手與版本
+
+`PROTOCOL_VERSION` 目前是 `7`，握手時兩邊必須完全相同。版本歷史：
+
+| 版本 | 變更 |
+|---|---|
+| v4 | 不相容：`ErrorCode` 新增 `not_handshaked` 與 `ownership`；`Shutdown` 改回空快照。 |
+| v5 | `State` 一律帶 `committed` 與明確的 `handled`；`Committed` 新增 `post_state`（commit 後的完整 `State`）。 |
+| v6 | 請求與回應新增 `id`（外殼配發、單調遞增、引擎原樣回帶）；逾時只放棄等這一鍵，不必關連線。 |
+| v7 | 不相容：刪除組字重建 op；斷線時外殼把目前的組字 commit 給應用程式再清空（與失焦同一語意），之後的按鍵從新 session 開始。 |
+
+各版本的欄位細節見 [`docs/proto.md`](proto.md) §9 變更記錄。
 
 ### 3.1 流程
 
 ```text
 wrapper                                   engine
-   │  {"op":"hello","protocol":4,          │
+   │  {"id":1,"op":"hello","protocol":7,   │
    │   "client":"jc-tsf/<version>"}       │
    │ ────────────────────────────────────▶ │
-   │  {"op":"ready","protocol":4,          │
+   │  {"id":1,"op":"ready","protocol":7,   │
    │   "engine":"jc-engine <版本>","session":1} │
    │ ◀──────────────────────────────────── │
 ```
 
-- 版本必須完全相同。`PROTOCOL_VERSION` 目前是 `4`。
+- 版本必須完全相同。`PROTOCOL_VERSION` 目前是 `7`。
 - 不同版本回 `{"op":"error","code":"version_mismatch",...}` 然後關線。
 - `Ready.session` 是這條連線的 session id；第一條連線是 1，舊引擎沒有這個
   欄位時預設 1。`close` 要帶自己的 id。
+- v6 起每個請求帶 `id`（外殼配發、單調遞增、從 1 起），引擎在所有回應原樣
+  回帶；外殼據此識別並丟棄遲到的回應，逾時不必關連線（見 §2.5）。不帶
+  `id` 的舊訊框視為 0，JSON 裡不寫這個欄位。
 - 沒握手時只允許 `hello`、`ping`、`health`；送 `Key`／`Snapshot`／`Commit`／
   `Shutdown` 等一律回 `not_handshaked`，訊息是 `尚未完成握手`。見 §8.4。
 - `client` 是自由字串，建議 `<產品>/<版本>`，方便看日誌。
@@ -564,7 +580,7 @@ static int Utf16Offset(string text, int runeIndex) {
 | 收到 `preedit: ""` | 清空組字區，隱藏候選窗 |
 | `Esc` 後 `preedit` 變空 | 清空 |
 | `Committed` | 插入文字，清空組字區 |
-| 連線中斷或引擎重啟 | 立即清空，丟棄未提交內容 |
+| 連線中斷或引擎重啟 | 有組字先把 `preedit` commit 給應用程式（與失焦同一語意），再清空組字區 |
 | 焦點遺失 | 送 `Esc` 直到清空，再清畫面 |
 | IME 關閉 | 同焦點遺失 |
 
@@ -806,7 +822,8 @@ Space 或數字選字時，引擎把結果放進待提交區並清空組字，�
 
 EOF、`ECONNRESET`、`EPIPE` 都當引擎消失：
 
-1. 清組字與候選。
+1. 有組字先把 `preedit` commit 給應用程式（v7：與失焦同一語意，引擎不再
+   重建組字），再清組字與候選。
 2. 丟棄手上的按鍵與未完成請求。
 3. 依 §1.4 重啟或重連。
 4. 重連後重新握手，用 `Snapshot` 取得空白狀態。
@@ -953,7 +970,7 @@ Windows 是 named pipe，Linux 是 abstract namespace，macOS／其他 unix 是
 
 ## 11. 已知限制
 
-以下都是目前 v4 的真實限制，不是設定問題。
+以下都是目前 v7 的真實限制，不是設定問題。
 
 1. **沒有學習次數與來源權重**。`details` 有讀音、來源、成本、`learned` 與
    `pos`，但沒有次數、時間或來源權重。
@@ -988,7 +1005,7 @@ Windows 是 named pipe，Linux 是 abstract namespace，macOS／其他 unix 是
 |---|---|---|---|
 | 1 | 選字後回 `State` 而不是 `Committed` | 必須補送 `Commit`，否則掉字 | Space／數字選字直接回 `Committed`，或加 `pending: true` |
 | 2 | 沒有候選窗開關旗標 | 數字鍵與 Space 的語意無法預測 | 加 `candidate_window: bool` |
-| 3 | 沒有「這個鍵被吃掉」的回應 | pass-through 只能靠 `preedit` 猜 | 加 `handled: bool` 或 `consumed` |
+| 3 | ~~沒有「這個鍵被吃掉」的回應~~ | 已修（v5）：`State` 一律帶明確 `handled`，不再靠 `preedit` 猜 | — |
 | 4 | ~~`Shutdown` 不檢查握手~~ | 已修：未 hello 只允許 `hello`／`ping`／`health` | 仍需 Linux peer 驗證，見 §2.3 |
 | 5 | 沒有學習次數與來源權重 | 候選窗無法顯示「常用」或信心 | 後續版本加欄位，保持舊 wrapper 可解析 |
 | 6 | `Ready` 沒有通告 `max_frame` 與完整能力 | wrapper 只能猜；能力要另外送 `health` | 加 `max_frame`，`features` 可先沿用 `HealthInfo.capabilities` |
@@ -1003,33 +1020,34 @@ Windows 是 named pipe，Linux 是 abstract namespace，macOS／其他 unix 是
 
 ## 附錄 A：最小往返
 
-以下流程和 `crates/jc-engine/tests/stdio.rs` 的整合測試一致，用
-`--allow-empty-data` 就能重現。
+以下流程和 `crates/jc-engine/tests/stdio.rs` 的整合測試一致（測試送不帶
+`id` 的裸請求），用 `--allow-empty-data` 就能重現；範例顯示 v6 起外殼實際
+送的 `id` 信封形狀。
 
 ```text
-→ [len]"{"op":"hello","protocol":4,"client":"jc-tsf/<version>"}"
-← [len]"{"op":"ready","protocol":4,"engine":"jc-engine <version>","session":1}"
+→ [len]"{"id":1,"op":"hello","protocol":7,"client":"jc-tsf/<version>"}"
+← [len]"{"id":1,"op":"ready","protocol":7,"engine":"jc-engine <version>","session":1}"
 
-→ [len]"{"op":"key","key":{"code":{"kind":"char","value":"ㄇ"},"text":"ㄇ","shift":false}}"
-← [len]"{"op":"state","preedit":"ㄇ","cursor":1,"candidates":[],"cursor_rune":1}"
+→ [len]"{"id":2,"op":"key","key":{"code":{"kind":"char","value":"ㄇ"},"text":"ㄇ","shift":false}}"
+← [len]"{"id":2,"op":"state","preedit":"ㄇ","cursor":1,"candidates":[],"cursor_rune":1}"
 
-→ [len]"{"op":"key","key":{"code":{"kind":"char","value":"ㄚ"},"text":"ㄚ","shift":false}}"
-← [len]"{"op":"state","preedit":"ㄇㄚ","cursor":2,"candidates":[],"cursor_rune":2}"
+→ [len]"{"id":3,"op":"key","key":{"code":{"kind":"char","value":"ㄚ"},"text":"ㄚ","shift":false}}"
+← [len]"{"id":3,"op":"state","preedit":"ㄇㄚ","cursor":2,"candidates":[],"cursor_rune":2}"
 
-→ [len]"{"op":"snapshot"}"
-← [len]"{"op":"state","preedit":"ㄇㄚ","cursor":2,"candidates":[],"cursor_rune":2}"
+→ [len]"{"id":4,"op":"snapshot"}"
+← [len]"{"id":4,"op":"state","preedit":"ㄇㄚ","cursor":2,"candidates":[],"cursor_rune":2}"
 
-→ [len]"{"op":"key","key":{"code":{"kind":"backspace"},"text":null,"shift":false}}"
-← [len]"{"op":"state","preedit":"ㄇ","cursor":1,"candidates":[],"cursor_rune":1}"
+→ [len]"{"id":5,"op":"key","key":{"code":{"kind":"backspace"},"text":null,"shift":false}}"
+← [len]"{"id":5,"op":"state","preedit":"ㄇ","cursor":1,"candidates":[],"cursor_rune":1}"
 
-→ [len]"{"op":"commit"}"
-← [len]"{"op":"committed","text":"ㄇ"}"
+→ [len]"{"id":6,"op":"commit"}"
+← [len]"{"id":6,"op":"committed","text":"ㄇ"}"
 
-→ [len]"{"op":"snapshot"}"
-← [len]"{"op":"state","preedit":"","cursor":0,"candidates":[]}"
+→ [len]"{"id":7,"op":"snapshot"}"
+← [len]"{"id":7,"op":"state","preedit":"","cursor":0,"candidates":[]}"
 
-→ [len]"{"op":"shutdown"}"
-← [len]"{"op":"state","preedit":"","cursor":0,"candidates":[]}"
+→ [len]"{"id":8,"op":"shutdown"}"
+← [len]"{"id":8,"op":"state","preedit":"","cursor":0,"candidates":[]}"
    （引擎回完 State 後結束）
 ```
 

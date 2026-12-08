@@ -55,14 +55,16 @@ repo 內的檔案相對於本 repo 根目錄。同一個資料包目錄的 `mani
 
 | 散布檔案 | 大小 | SHA-256 | 授權條目 |
 |---|---:|---|---|
-| `build-zh/lexicon.bin` | 8,791,416 | `46721ccb95e55c7fc36abd3a351f9191eef087e47bd30b580c5711c05dc30f57` | L-04、L-05、L-06、L-13～L-17、L-28 |
+| `build-zh/lexicon.bin` | 21,789,146 | `0d8069e52460e97160fe669bb57e0e41073e64fde31daa99658294f9e9c50648` | L-04、L-05、L-06、L-13～L-17、L-28 |
 | `build-zh/lm.bin` | 4,766,114 | `353fd25aca9bf80cef0eb23fb6bbc551aa91abd46ee15f07b4d88f231bf858fb` | L-04、L-05、L-06、L-13～L-17 |
 | `build-zh-bigram/lexicon.bin` | 8,791,416 | `46721ccb95e55c7fc36abd3a351f9191eef087e47bd30b580c5711c05dc30f57` | L-04、L-05、L-06、L-13～L-17 |
-| `build-zh-bigram/lm.bin` | 32,879,418 | `10ffd7fccef6b66bfe1efed901117b40a3049d0274eeb24ad0c1385d3c168174` | L-04、L-05、L-06、L-13～L-17、L-28 |
+| `build-zh-bigram/lm.bin` | 40,537,173 | `1beed99d20159521b277f0e09af3915f0278ca22a3c1c3728d97e253445dee3b` | L-04、L-05、L-06、L-13～L-17、L-28 |
 
 `build-zh` 與 `build-zh-bigram` 是 B+ 版本：小麥基底之外另含 BopoMola 合併詞庫層
 （L-28），新詞以自家 LM unigram 計分；逐來源的版本、署名與授權全文見
 [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt)（共 14 個來源）。
+
+資料根 manifest 的 `counts` 現值：entries 650,649、words 608,664、bigrams 7,028,326。
 
 ### 英文詞表
 

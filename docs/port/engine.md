@@ -67,7 +67,7 @@ pipe 時會自行啟動引擎：
 - Windows 用 named pipe，名稱由 `jc_transport::resolve_pipe_name()` 決定，預設
   `jc-ime-<SID 尾段>`；`JC_IME_PIPE` 或
   `HKCU\Software\jc-ime\EnginePipe` 可覆寫。
-- Unix 用 Unix domain socket；手動啟動時可用 `--socket` 指定路徑。
+- Unix 用 AF_UNIX local socket：Linux 是 abstract namespace（無檔案節點），macOS／其他 Unix 是 `/tmp/` 檔案路徑；手動啟動時可用 `--socket` 指定名稱。
 - 訊框是 4-byte 小端長度前綴加 JSON，預設上限 1 MiB。
 - 每條連線一個 worker thread，可並行。
 - `FocusPipe` 用 focus 事件管理連線，斷線後有 120 ms 寬限與重連退避。

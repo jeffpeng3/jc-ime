@@ -1,6 +1,6 @@
 # 目前狀態
 
-最後更新：2026-12-05（對應版本 `0.1.43`）
+最後更新：2026-12-08（對應版本 `0.2.3`）
 
 這一頁只放現況與可查證的事實；版本細節見 [`CHANGELOG.md`](CHANGELOG.md)，模型與
 資料見 [`models.md`](models.md) 與 [`port/data.md`](port/data.md)。
@@ -9,10 +9,10 @@
 
 | 項目 | 現況 |
 |---|---|
-| 版本 | `0.1.43`（`Cargo.toml` 的 `[workspace.package] version`） |
+| 版本 | `0.2.3`（`Cargo.toml` 的 `[workspace.package] version`） |
 | Rust | 1.100.0（`rust-toolchain.toml`） |
 | workspace | 20 個成員，含 `jc-core`、`jc-engine`、`jc-tsf`、`jc-settings-ui`、`jc-cli` |
-| 協定 | `PROTOCOL_VERSION = 4`（v4 凍結） |
+| 協定 | `PROTOCOL_VERSION = 7`（v7 凍結） |
 | 安裝 | Inno Setup per-machine `setup.exe`，x64 與 x86 兩份 TSF DLL |
 
 ## 已接上的路徑
@@ -23,7 +23,7 @@
 | 日文 | Mozc pack v2、統計解碼、逐鍵前綴早退、Jinen v2 small 門檻混合；互動神經等待上限 60 ms，預設 `ja_conversion = live` |
 | Mixed | 注音／英文／日文共用一條切分管線；候選窗語言無關 |
 | 前導字元 | `u` 查 Unicode、`b` 查 Big5 碼位 |
-| 傳輸 | stdio、Unix domain socket、Windows named pipe；每連線一個 worker |
+| 傳輸 | stdio、AF_UNIX local socket（Linux abstract namespace／macOS `/tmp/` 路徑）、Windows named pipe；每連線一個 worker |
 | TSF | 組字、候選窗、滑鼠點選、虛線底線、Direct2D 自繪；x86／x64 |
 | 引擎 | `--supervise` 單一實例與自動重啟；TIP 連不上時按需啟動 |
 | 設定 | `settings.json`、引擎每秒 stat 熱重載、GPUI 設定程式 |
@@ -31,7 +31,7 @@
 
 ## 未完成
 
-- Linux／macOS adapter：`jc-transport` 已支援 Unix domain socket；Fcitx5／IBus／macOS adapter 尚未實作，未來用 `jc-fcitx5`／`jc-ibus`／`jc-macos`。
+- Linux／macOS adapter：`jc-transport` 已支援 AF_UNIX local socket；Fcitx5／IBus／macOS adapter 尚未實作，未來用 `jc-fcitx5`／`jc-ibus`／`jc-macos`。
 - 實機驗證：Windows 安裝、升級、反安裝、UWP／Office 相容性與日常使用。
 - 簽章：目前產出未簽章 `setup.exe`；SmartScreen 與企業白名單會擋。
 - 右文脈：Jinen prompt 只送左文脈，`max_context_chars.right` 目前沒有效果。

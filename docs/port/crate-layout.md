@@ -100,13 +100,13 @@ workspace 目前有 20 個成員。`docs/architecture.md` 寫 19 個，漏了
 |---|---|---|---|
 | 1 | `jc-proto` 依賴 `jc-core`，把整個推論堆疊帶進所有 client | `jc-proto/src/lib.rs` 直接 `pub use jc_core::{Key, KeyCode, Lang, Mode, Snapshot}`、`jc_core::candidate`；`cargo tree -p jc-windows -i candle-core` 與 `cargo tree -p jc-tsf --target x86_64-pc-windows-msvc -i candle-core` 都走 `jc-proto -> jc-core -> jc-model -> candle-core` | TSF DLL、wrapper client、doctor 都建置 candle／tokenizers；Rust linker 可能裁掉未使用的機器碼，但 cargo 仍會編譯整條圖。DLL 大小與 clean build 時間待量測 |
 | 2 | `jc-settings` 為了純規則依賴整個 `jc-core` | `jc-settings/src/profiles.rs`、`profile_rules.rs` 用 `jc_core::inputstyle` | `jc-settings-ui` 的 `cargo tree -p jc-settings-ui -i candle-core` 一樣命中 candle。設定程式不該需要推論後端 |
-| 3 | `jc-windows` 的名稱與實際職責不符 | crate 內是 `LocalSocket`，Windows 用 named pipe、Unix 用 unix domain socket；`jc-engine` 還用它做 server 端的 pipe 名稱解析 | 文件與 README 把 client 說成 Windows 專用，Linux 讀者會以為沒有可用 client。名稱也讓 transport 與平台 adapter 混在一起 |
+| 3 | `jc-windows` 的名稱與實際職責不符 | crate 內是 `LocalSocket`，Windows 用 named pipe、Unix 用 AF_UNIX local socket（Linux abstract namespace、macOS／其他 Unix `/tmp/` 路徑）；`jc-engine` 還用它做 server 端的 pipe 名稱解析 | 文件與 README 把 client 說成 Windows 專用，Linux 讀者會以為沒有可用 client。名稱也讓 transport 與平台 adapter 混在一起 |
 | 4 | 平台 adapter 用 OS 命名，沒有說出 adapter | `jc-linux`、`jc-mac` 是空殼；`jc-windows` 同時被當成 transport 與 Windows 端；沒有 `jc-fcitx5`、`jc-ibus`、`jc-macos` | Linux 可能同時有 fcitx5 與 ibus，一個 `jc-linux` 無法表達差異；讀者也看不出哪個 crate 是平台外殼 |
 | 5 | `jc-model` 把兩個語言模型與共用推論混在一起 | `Role::{ZhSelect, JaRerank}`；`candle/zh.rs` 是中文注音選字，`candle/jinen.rs` 與 `rerank/layout/spm/tokenizer` 是日文；`jc-core` 的 `zh/select.rs`、`ja/rerank.rs` 直接載入模型 | core 直接綁定兩個語言模型；client 又透過 proto 拉進 candle；模型程式無法隨語言獨立演進 |
 | 6 | `jc-core` 不是語言無關，名稱卻像語言無關 | `jc-core/src/mixed.rs` 同時 import `crate::zh` 與 `crate::ja`；`session/core.rs` 直接 match `ZhInputEvent` 與 `RomajiEvent`；`engine/zh.rs`、`engine/ja.rs` 仍把狀態留在 `Session` | 不能只把 `zh/`、`ja/` 搬出去就宣稱 core 語言無關。真正拆分需要先完成語言引擎 P2 |
 | 7 | 中文沒有 runtime crate，名稱不對稱 | 中文在 `jc-core::zh`、`jc-core::engine::zh`、`jc-core::session` 與 `jc-data::zh`；沒有 `jc-zh`。日文有 `jc-jadic`，英文有 `jc-englishpack`，但兩者是建置工具 | 使用者無法從 crate 名稱辨識中文；文件也容易把資料建置器誤當成語言 runtime |
 | 8 | ~~pipe 名稱解析有兩份實作，行為已分叉~~ 已修正 | `jc-windows/src/pipe_name.rs` 支援 `JC_IME_PIPE`、`HKCU\Software\jc-ime\EnginePipe`、SID 尾段；`jc-tsf` 已刪掉自帶的 `server_pipe()`，改呼叫同一個 `resolve_pipe_name()`，並有跨 crate 測試鎖住同名 | 原本使用者只設 registry 覆寫時，引擎與 TSF 會算出不同 pipe 名稱；現在兩端共用同一份規則 |
-| 9 | `jc-linux`／`jc-mac` 是沒有依賴者的空殼 | `cargo metadata` 沒有任何正常依賴指向這兩個 crate；`jc-windows` 的 `LocalSocket` 已經支援 Unix domain socket | 兩個 crate 各自重複 `unix.rs`／`unsupported.rs`，增加 workspace 與文件維護成本，也讓現況看起來像「Linux 沒有 client」 |
+| 9 | `jc-linux`／`jc-mac` 是沒有依賴者的空殼 | `cargo metadata` 沒有任何正常依賴指向這兩個 crate；`jc-windows` 的 `LocalSocket` 已經支援 AF_UNIX local socket | 兩個 crate 各自重複 `unix.rs`／`unsupported.rs`，增加 workspace 與文件維護成本，也讓現況看起來像「Linux 沒有 client」 |
 | 10 | `jc-tsf-smoke` 名稱像測試，實際是出貨診斷工具 | `installer/jc.iss` 把它放進 `[Files]`；`installer/post-install-doctor.ps1` 預設執行它；CI 的安裝 job 用它做 13 項檢查；`scripts/gen-rust-notices.py` 的 `SHIPPED` 也列它 | 名稱會誤導讀者以為它只在測試跑。全 repo 近 40 個檔案提到這個名字，改名成本比一般 crate 高 |
 | 11 | `jc-cli` 同時承擔出貨執行檔與開發工具 | `installer/jc.iss` 安裝 `jc-cli.exe`；`jc-cli` 另外有 `ja-eval`、`ja-cost`、`jinen-eval`、`jinen-gate`、`zh-calibrate`、`candle-zh-check` 六個 bin；`jc-testdata` 放在正常依賴 | `-p jc-cli` 會連開發 bin 一起建置，`installer/build.ps1` 必須用 `--bin` 逐一挑選。產品邊界與開發邊界不清楚 |
 | 12 | `jc-platform` 是文件說在用、程式沒接的契約 crate | 只有 `crates/jc-platform/tests/contract.rs` 使用；`jc-core` 沒有 `jc_platform` 的 `use` | 讀者會以為核心透過 `InputHost` 與 wrapper 互動，實際 `Session` 回傳 `Snapshot`，由 wrapper 自行轉換 |
@@ -167,7 +167,7 @@ workspace 目前有 20 個成員。`docs/architecture.md` 寫 19 個，漏了
 **動機**
 
 `jc-windows` 已經是跨平台 transport 加 client，還包含引擎與 TSF 共用的 pipe
-名稱規則。`jc-transport` 能同時涵蓋 named pipe、Unix domain socket、握手與
+名稱規則。`jc-transport` 能同時涵蓋 named pipe、AF_UNIX local socket、握手與
 名稱解析。若比較偏好 client 視角，`jc-client` 也可接受，但 engine 端也在用
 這個 crate，`jc-transport` 比較準。
 
@@ -280,7 +280,7 @@ adapter 之後有共用程式，再建立 `jc-linux-common`，不要用一個 `j
 
 1. 確認沒有程式依賴：`cargo metadata` 與 `rg "jc_linux|jc_mac"`。
 2. 刪除 `crates/jc-linux/`、`crates/jc-mac/` 與 workspace members。
-3. 文件改成「`jc-transport` 已支援 Unix domain socket；Linux／macOS adapter
+3. 文件改成「`jc-transport` 已支援 AF_UNIX local socket；Linux／macOS adapter
    尚未實作」，並列出預定的 adapter 名稱。
 4. 執行 `cargo metadata`、`cargo check --workspace --all-targets` 與
    `cargo test --workspace`。
