@@ -18,7 +18,8 @@ crate 與模組測試。預設只印指令，不執行。
   --base <ref>   比較基準，預設 main
   --files <path> 直接指定檔案，可重複或逗號分隔；指定後不讀 git
   <path>         也可以直接把檔案路徑放在位置參數
-  --run          執行建議指令
+  --run          執行建議指令；模組 filter 選不到測試（nextest exit 4）時
+                 改用 `cargo nextest run -p <crate>` 全跑，其他非 0 照舊中止
   -h, --help     顯示這段說明
 
 內圈用 `cargo nextest run`；doctest 由 nextest 另外補上 `cargo test --doc`，
@@ -314,6 +315,10 @@ sorted_keys() {
 }
 
 commands=()
+# 模組 filter 指令 → crate。--run 時 nextest 對「filterset 沒選到任何測試」
+# 回 exit 4，只有這裡登記的指令可以把它當成「沒選到」並退回 crate 全跑；
+# cargo test --doc 或沒 filter 的 nextest 拿到 4 仍算失敗。
+declare -A module_filter_crate=()
 if ((workspace)); then
   commands=("cargo nextest run --workspace" "cargo test --workspace --doc")
 else
@@ -325,12 +330,23 @@ else
   while IFS= read -r crate; do
     [[ -n $crate ]] || continue
     [[ -z ${crate_whole[$crate]:-} ]] || continue
+    # nextest 的 filterset：模組路徑用 regex 比對測試全名。同一 crate 的多個
+    # 模組合成一條 -E（`test(/a/)|test(/b/)`），省掉每個模組一次 nextest 啟動。
+    # 模組名稱已驗證只含 [A-Za-z0-9_:]，不會有注入問題。
+    filter=
     while IFS= read -r module; do
       [[ -n $module ]] || continue
-      # nextest 的 filterset：模組路徑用 regex 比對測試全名。每個模組一條
-      # 指令，避免把多個 filter 塞在同一個 -E 裡難以閱讀。
-      commands+=("cargo nextest run -p $crate -E 'test(/$module/)'")
+      if [[ -z $filter ]]; then
+        filter="test(/$module/)"
+      else
+        filter+="|test(/$module/)"
+      fi
     done < <(printf '%s' "${crate_modules[$crate]}" | sort -u)
+    if [[ -n $filter ]]; then
+      command="cargo nextest run -p $crate -E '$filter'"
+      commands+=("$command")
+      module_filter_crate[$command]=$crate
+    fi
     doctest_crates[$crate]=1
   done < <(sorted_keys crate_modules)
 
@@ -405,20 +421,49 @@ fi
 if ((do_run)); then
   echo
   echo '--run：執行上方內圈指令。這不是 gate；gate（checker／CI）要跑完整 workspace。'
+  echo '（模組 filter 選不到測試（nextest exit 4）時會改用 -p <crate> 全跑，補回覆蓋。）'
   if ((${#commands[@]} == 0)); then
     echo '沒有需要執行的 Rust 測試。'
     exit 0
   fi
+  declare -A fallback_seen=()
+  fallback_crates=()
   for command in "${commands[@]}"; do
     echo "+ $command"
     # 用 bash 重新解析一次，讓 `-E 'test(/session::mixed/)'` 的引號生效。
     # command 只由已驗證的 crate／模組／測試名稱組成。
-    if bash -c "$command"; then
-      :
-    else
-      status=$?
-      echo "test-plan: 指令失敗（exit $status）：$command" >&2
-      exit "$status"
+    status=0
+    bash -c "$command" || status=$?
+    if ((status == 0)); then
+      continue
     fi
+    # nextest 的 filterset 沒選到任何測試會 exit 4（「no tests were run」）。
+    # 只有模組 filter 指令（登記在 module_filter_crate）才把 4 當「沒選到」，
+    # 記下 crate，等整輪跑完再退回 crate 全跑，把漏掉的覆蓋補回來。
+    # 其他非 0（exit 1、2、101…）與 cargo test --doc 的 4 都照舊立刻中止。
+    crate=${module_filter_crate[$command]:-}
+    if ((status == 4)) && [[ -n $crate ]]; then
+      echo "test-plan: 模組 filter 沒有符合的測試，改用 -p $crate 全跑：$command"
+      if [[ -z ${crate_whole[$crate]:-} ]] && [[ -z ${fallback_seen[$crate]:-} ]]; then
+        fallback_seen[$crate]=1
+        fallback_crates+=("$crate")
+      fi
+      continue
+    fi
+    echo "test-plan: 指令失敗（exit $status）：$command" >&2
+    exit "$status"
   done
+
+  if ((${#fallback_crates[@]} > 0)); then
+    for crate in "${fallback_crates[@]}"; do
+      command="cargo nextest run -p $crate"
+      echo "+ $command"
+      status=0
+      bash -c "$command" || status=$?
+      if ((status != 0)); then
+        echo "test-plan: 指令失敗（exit $status）：$command" >&2
+        exit "$status"
+      fi
+    done
+  fi
 fi
