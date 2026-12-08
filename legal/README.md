@@ -32,7 +32,11 @@ repo 內的檔案相對於本 repo 根目錄。同一個資料包目錄的 `mani
 | 散布檔案 | 授權條目 |
 |---|---|
 | `LICENSE` | L-00 |
-| `crates/**`、`scripts/**`、`docs/**`、`Cargo.toml`、`Cargo.lock` | L-00 |
+| `crates/**`、`scripts/**`、`docs/**`、`Cargo.toml`、`Cargo.lock`（下列第三方檔案除外） | L-00 |
+| `crates/jc-core/data/opencc/*.txt`、`crates/jc-core/data/opencc/LICENSE` | L-07 |
+| `crates/jc-core/data/big5/big5.bin` | L-32（PSF-2.0；全文待補，見待確認） |
+| `testdata/eval/bopomola/**` | L-34（CC0，逐字取自上游） |
+| `installer/languages/ChineseTraditional.isl` | L-33（只在建置時讀取，不隨安裝包散布） |
 | `legal/**`、`NOTICE`、`README.md` | L-00 |
 
 ### 日文詞典
@@ -181,7 +185,17 @@ Public Domain，`ja/ajimee_200.json` 是 CC-BY-SA-3.0。若要隨產品散布題
 | L-25 | `rinna/japanese-gpt2-xsmall`（Shizuku judge 權重） | rev `8e91527b3276e0565154935e84a08bf0137ed99f`；本地 q8_0 轉檔 | MIT；產生程式 `n-seiji/shizuku-ime` 為 GPL-3.0-or-later | reranker fusion spike | **否，僅本機留存** | `models/external/shizuku-judge/`；[`licenses/MIT.txt`](licenses/MIT.txt) |
 | L-26 | GPUI Kit（`longbridge/gpui-kit`：`gpui-kit`、`gpui-base`、`gpui-component`、`gpui-kit-assets`、`gpui-component-macros`） | `gpui-kit`／`gpui-base`／`gpui-component`／`gpui-kit-assets`／`gpui-component-macros` 皆 0.10.0 | Apache-2.0 | 設定程式的視窗與 UI 元件 | 是（連進 `jc-settings-ui` 執行檔） | `crates/jc-settings-ui/Cargo.toml`；[`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt) |
 | L-27 | GPUI（Zed 的 `gpui-pre`，crate 名 `gpui`，含 `gpui-pre-*` 系列） | `gpui-pre` 0.3.12 | Apache-2.0 | GPUI Kit 的繪圖與視窗底層 | 是（連進 `jc-settings-ui` 執行檔） | `crates/jc-settings-ui/Cargo.toml`；[`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt) |
-| L-28 | BopoMola 合併詞庫層（上游 `Nanako0129/BopoMola`） | commit `b310201fa2c3395e9a5d63eb7ac32b8faf3c872b`（2026-12-06） | 逐檔：CC-BY-SA-4.0（疊加層、名單層、ACG／IT 詞包）、MIT（小麥基底差分、變調）、BSD-3-Clause（name-suggestion-index）、政府資料開放授權條款第 1 版（名單層與 IT 詞包部分資料）、CC0（美妝詞包）；法務結論待法務確認 | 注音詞典與語言模型（B+） | 是 | [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt)、[`licenses/name-suggestion-index-BSD-3-Clause.txt`](licenses/name-suggestion-index-BSD-3-Clause.txt) |
+| L-28 | BopoMola 合併詞庫層（上游 <https://github.com/Nanako0129/BopoMola>） | commit `b310201fa2c3395e9a5d63eb7ac32b8faf3c872b`（2026-12-06） | 逐檔：CC-BY-SA-4.0（疊加層、名單層、ACG／IT 詞包）、MIT（小麥基底差分、變調）、BSD-3-Clause（name-suggestion-index）、政府資料開放授權條款第 1 版（名單層與 IT 詞包部分資料）、CC0（美妝詞包）；法務結論待法務確認 | 注音詞典與語言模型（B+） | 是 | [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt)、[`licenses/name-suggestion-index-BSD-3-Clause.txt`](licenses/name-suggestion-index-BSD-3-Clause.txt) |
+| L-29 | Mozkey（上游 `koyasi777/mozkey`，<https://github.com/koyasi777/mozkey>，Mozc 的 fork） | 行為對照，未鎖 commit；引用點見 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) 第 18 節 | BSD-3-Clause（上游 `LICENSE`，Copyright 2010-2018 Google Inc. 與 contributors） | rollback window、弱負向訊號、feedback 最短長度、神經輸出的驗證順序與預算 | 否（僅行為參考，未複製程式碼） | `crates/jc-core/src/personal/`、`crates/jc-core/src/session/neural.rs`、`crates/jc-cli/src/bin/jinen-gate.rs` |
+| L-30 | vChewing／唯音（前身「威注音」，<https://github.com/vChewing/vChewing-macOS>） | 行為對照，未鎖 commit | 產品 MulanPSL-2.0；核心引擎模組 LGPL-3.0（上游 README 的授權段） | 符號選單的分頁概念、組字中加詞至少兩個字 | 否（僅行為參考，未複製程式碼） | `crates/jc-core/src/symbols.rs`、`crates/jc-core/src/session/misc.rs` |
+| L-31 | RIME `rime-prelude`（<https://github.com/rime/rime-prelude> 的 `symbols.yaml`） | 行為與符號順序對照，未鎖 commit | LGPL-3.0 | 符號選單分類與序列；注音 42 個中 37 個出自 `/zy`、5 個聲調出自 `/sd`；編號 62 個分散在 5 個分類，是否照抄待確認（數法見 NOTICES 第 19 節） | 否（僅參考；若確認照抄需另處理） | `crates/jc-core/src/symbols.rs` |
+| L-32 | CPython 3.12 `big5` codec（<https://github.com/python/cpython/tree/3.12/Modules/cjkcodecs>） | 資料：產生 Big5 → Unicode 查表 | PSF-2.0（全文未附，待法務確認） | `big5.bin` 的 13,710 筆映射；其中 7 個碼位沿用 CP950 映射 | **是（`include_bytes!` 編進 `jc-core`）** | `crates/jc-core/data/big5/big5.bin`、`scripts/gen-big5-table.py` |
+| L-33 | Inno Setup 繁體中文翻譯檔（<https://github.com/jrsoftware/issrc>，GoneTone 維護，6.5.0+） | 建置資源 | Inno Setup license（待法務確認） | `setup.exe` 的繁中介面字串 | 否（只在建置時讀取，不隨安裝包散布） | `installer/languages/ChineseTraditional.isl` |
+| L-34 | BopoMola 評測 fixture（`Nanako0129/BopoMola` 的 `eval/` 子集） | 資料：逐字複製進 repo 的 9 個檔案、845 行 | CC0（上游 `LICENSES/data.md`：`eval/sets/{trap,daily}.txt`、`eval/dev/*.txt`、`eval/learn/cases.tsv`、`eval/probe/s2r-probe.txt` 都是 CC0） | 注音 baseline 的 dev／learn／probe／sets | 否（僅評測，不隨產品散布） | `testdata/eval/bopomola/` |
+
+L-29～L-31 只在程式註解與行為對照中出現，沒有複製程式碼或資料；L-32 是實際編進執行檔的
+衍生查表，L-33 是建置資源，L-34 是 CC0 評測資料。逐項說明與待確認事項見
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) 第 17～19 節。
 
 
 ## 與資料 manifest 的散布對照
