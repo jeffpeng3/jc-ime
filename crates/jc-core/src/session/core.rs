@@ -302,6 +302,17 @@ impl Session {
             .collect()
     }
 
+    /// 游標所在音節的索引；游標在組字結尾時算最後一個音節。
+    ///
+    /// 原始輸入候選的粒度是游標所在的一個音節；沒有音節時回 `None`。
+    pub(super) fn zh_cursor_syllable(&self) -> Option<usize> {
+        let syllables = self.syllables.len();
+        if syllables == 0 {
+            return None;
+        }
+        Some(self.zh_cell().min(syllables - 1))
+    }
+
     /// 在 `at` 插入（`delta = +1`）或刪除（`delta = -1`）音節後平移鎖定。
     ///
     /// 完全在編輯點之前的鎖定不動；完全在之後的平移；被切到的解除。字面的
@@ -3780,32 +3791,15 @@ impl Session {
                 display_first: true,
             })
             .into_candidates();
-        // [1] 固定是原始輸入：同一串 keys 不論由 ↓、↑ 或未開窗的清單
-        // 都看得到它。目前值已由 `show_first()` 排在第一項。
-        let raw = self.zh_keys_for_range(0, syllables.len());
-        if !raw.is_empty() && raw != self.base {
-            let second = self
-                .candidates
-                .get(1)
-                .map(|candidate| candidate.surface.as_str());
-            if second != Some(raw.as_str()) {
-                // 空清單沒有第 2 項可插；放回第 1 項，讓原始輸入仍看得到，
-                // 不 panic 也不吞掉這一鍵（`ji3 ↓ 選0 ↓ 選1 ji3`）。
-                let at = self.candidates.len().min(1);
-                self.candidates.insert(
-                    at,
-                    Candidate::new(raw, reading.clone(), 0, CandidateSource::Literal),
-                );
-            }
+        // 原始輸入候選只在清單不會被修剪時由這裡插入（開窗、有未完成注音
+        // 或片段窗）；修剪路徑由 `trim_zh_candidate_range` 依游標插入。
+        // 粒度是游標所在音節的按鍵，位置照分數，不固定第 2 項。
+        let trimmed = self.edit.is_none() && !self.candidate_window && self.pending.is_empty();
+        if !trimmed {
+            self.insert_cursor_raw_candidate();
         }
         if self.candidates.len() > self.max_candidates() {
             self.candidates.truncate(self.max_candidates());
-        }
-        // 尾端只移除與 `[1]` 相同的重複拆解；不做全域去重。
-        let last = self.candidates.len().saturating_sub(1);
-        if self.candidates.len() > 2 && self.candidates[last].surface == self.candidates[1].surface
-        {
-            self.candidates.pop();
         }
         // 混打管線把一段連續注音當一個片段（`字字`），純注音模式則照詞切。
         // Mixed 的組字字串沿用前者：相鄰同字面、中間沒有空白打斷的片段合併。
@@ -3947,17 +3941,8 @@ impl Session {
                     list.push(item);
                     spans.push(Some((start, end)));
                 }
-                // 原始輸入固定排第二項，和整段清單的規則一致。
-                let raw = self.zh_keys_for_range(start, end - start);
-                if !raw.is_empty() && !list.iter().any(|item| item.surface == raw) {
-                    let reading = self.zh_readings(&self.syllables[start..end]).join(" ");
-                    let at = list.len().min(1);
-                    list.insert(
-                        at,
-                        Candidate::new(raw, reading, 0, CandidateSource::Literal),
-                    );
-                    spans.insert(at, Some((start, end)));
-                }
+                // 原始輸入候選在整個修剪完成後依游標插入（見函式尾端），
+                // 這裡不再固定排第二項。
                 // 整段尾巴差一個符號的完整詞是既有行為（`phoneticWindow`）；
                 // 它涵蓋整段組字，逐項範圍記成 `None`（整段送出），不因
                 // 游標範圍縮小而消失。
@@ -3976,15 +3961,67 @@ impl Session {
             // 每一項的範圍都明記，選字才只送出候選自己的 span。
             list = std::mem::take(&mut self.candidates);
             spans = vec![Some((start, end)); list.len()];
+        } else {
+            // 游標在結尾且範圍就是整段：清單原樣保留；範圍欄位不設，
+            // 選字沿用讀音反推（原本行為）。
+            list = std::mem::take(&mut self.candidates);
         }
         if inject && !list.is_empty() {
             self.merge_syllable_inserts(&mut list, &mut spans, start, end);
         }
         if !list.is_empty() {
             list.truncate(self.max_candidates());
-            spans.truncate(list.len());
             self.candidates = list;
-            self.candidate_spans = Some(spans);
+            if !spans.is_empty() {
+                spans.truncate(self.candidates.len());
+                self.candidate_spans = Some(spans);
+            }
+            // 原始輸入候選：游標所在音節的按鍵，位置照分數。
+            self.insert_cursor_raw_candidate();
+        } else if !self.candidates.is_empty() {
+            // 剝不準（片段邊界對不上）：整段清單原樣保留，原始輸入候選
+            // 照樣接在分數位置。
+            self.insert_cursor_raw_candidate();
+        }
+    }
+
+    /// 把游標所在音節的原始輸入候選插進清單；位置由分數決定。
+    ///
+    /// 按鍵只取游標所在音節（[`Session::zh_syllable_key`]）；按鍵拿不到
+    /// （沒有記錄、Rebuilt 等）時不出這個候選，也不退回整段按鍵。位置照
+    /// 一般候選排序：跳過 [0] 目前值，插在第一項「分數不低於它」的候選之
+    /// 前（`>=`，等分時排在既有候選前面，維持原本「原始輸入靠前」的穩定
+    /// 順序）；分數比它低的候選（學習／rerank 給的負成本）會排在它前面。
+    /// `candidate_spans` 存在時範圍記成該音節自己，選字只送出這一個音節。
+    fn insert_cursor_raw_candidate(&mut self) {
+        let Some(at) = self.zh_cursor_syllable() else {
+            return;
+        };
+        let raw = self.zh_syllable_key(at);
+        if raw.is_empty()
+            || raw == self.base
+            || self.candidates.iter().any(|item| item.surface == raw)
+        {
+            return;
+        }
+        let reading = self.zh_readings(&self.syllables[at..at + 1]).join(" ");
+        let candidate = Candidate::new(raw, reading, 0, CandidateSource::Literal);
+        let position = self
+            .candidates
+            .iter()
+            .skip(1)
+            .position(|item| item.cost >= candidate.cost)
+            .map_or(self.candidates.len(), |offset| offset + 1);
+        self.candidates.insert(position, candidate);
+        if let Some(spans) = self.candidate_spans.as_mut() {
+            spans.insert(position, Some((at, at + 1)));
+        }
+        // 插入後仍守候選上限；原始輸入排在前段，被截掉的是尾端成本最高的。
+        if self.candidates.len() > self.max_candidates() {
+            self.candidates.truncate(self.max_candidates());
+            if let Some(spans) = self.candidate_spans.as_mut() {
+                spans.truncate(self.candidates.len());
+            }
         }
     }
 
@@ -3992,8 +4029,9 @@ impl Session {
     ///
     /// 解碼重用 [`Session::zh_syllable_candidates`]（與 `window_candidates`
     /// 同一條）；同一組讀音只解一次，快取在 [`ZhWindowState::syllable_cands`]，
-    /// 方向鍵往返沿用。每一項的範圍是該音節自己；插入點在推薦段（跳過顯示字
-    /// 與原始輸入）中分數較高的第一項之前，分數相同保持既有順序。
+    /// 方向鍵往返沿用。每一項的範圍是該音節自己；插入點在推薦段（跳過 [0]
+    /// 顯示字；原始輸入候選其後才依分數插入）中分數較高的第一項之前，分數
+    /// 相同保持既有順序。
     fn merge_syllable_inserts(
         &mut self,
         list: &mut Vec<Candidate>,
@@ -4042,9 +4080,9 @@ impl Session {
             }
             let at = list
                 .iter()
-                .skip(2)
+                .skip(1)
                 .position(|item| item.cost > candidate.cost)
-                .map_or(list.len(), |offset| offset + 2);
+                .map_or(list.len(), |offset| offset + 1);
             list.insert(at, candidate);
             spans.insert(at, Some(span));
         }
@@ -4453,27 +4491,31 @@ impl Session {
         )
         .assemble(AssemblyOptions::default())
         .into_candidates();
-        self.insert_ja_raw_candidate(&reading);
         self.last_ja_results = results;
         self.sync_composition_ja();
+        self.insert_ja_raw_candidate();
     }
 
-    /// 日文候選的 `[1]` 固定是原始羅馬字；`[0]` 已由 `show_first()` 排好。
+    /// 日文候選的 `[1]` 固定是游標所在讀音單位的原始羅馬字；`[0]` 已由
+    /// `show_first()` 排好。
     ///
-    /// かな、漢字或変換結果都不影響這一項；原始輸入是同一組 keys 的唯一定義。
-    fn insert_ja_raw_candidate(&mut self, reading: &str) {
-        if reading.is_empty() || reading == self.base {
+    /// かな、漢字或変換結果都不影響這一項；原始輸入只取游標所在的那一個
+    /// 讀音單位（`今日` → `kyou`、`私詩` 的 `詩` → `shi`），不是整串 run。
+    /// 該單位的按鍵拿不到（Rebuilt 等）時不插這一項，不退回整段。
+    fn insert_ja_raw_candidate(&mut self) {
+        let Some((raw, reading)) = self.ja_cursor_raw_candidate() else {
+            return;
+        };
+        if raw.is_empty() || raw == self.base {
             return;
         }
         let second = self
             .candidates
             .get(1)
             .map(|candidate| candidate.surface.as_str());
-        if second != Some(reading) {
-            self.candidates.insert(
-                1,
-                Candidate::new(reading, reading, 0, CandidateSource::Literal),
-            );
+        if second != Some(raw.as_str()) {
+            self.candidates
+                .insert(1, Candidate::new(raw, reading, 0, CandidateSource::Literal));
         }
         if self.candidates.len() > self.max_candidates() {
             self.candidates.truncate(self.max_candidates());
@@ -4483,6 +4525,41 @@ impl Session {
         {
             self.candidates.pop();
         }
+    }
+
+    /// 游標所在日文讀音單位的原始羅馬字與讀音。
+    ///
+    /// 讀音單位沿用 provenance 的切法：一個顯示 unit 的 `reading` 對應它
+    /// 在 `romaji.units()` 涵蓋的かな。游標在結尾時取最後一個 unit。
+    /// unit 沒有按鍵（Rebuilt）、不是日文或 reading 為空時回 `None`，
+    /// 讓呼叫端直接略過原始輸入候選。
+    fn ja_cursor_raw_candidate(&self) -> Option<(String, String)> {
+        let computed = self.compute_units().0;
+        let units = if computed.is_empty() {
+            &self.units
+        } else {
+            &computed
+        };
+        if units.is_empty() {
+            return None;
+        }
+        let rune = self.cursor_runes();
+        let mut at = 0usize;
+        let mut chosen: Option<&DisplayUnit> = None;
+        for unit in units.iter() {
+            let width = unit.surface.chars().count();
+            if rune < at + width {
+                chosen = Some(unit);
+                break;
+            }
+            at += width;
+        }
+        let unit = chosen.or_else(|| units.last())?;
+        if unit.lang != Lang::Ja || unit.meta == DisplayUnitMeta::Rebuilt || unit.keys.is_empty() {
+            return None;
+        }
+        let reading = unit.reading.clone().unwrap_or_else(|| unit.surface.clone());
+        Some((unit.keys.clone(), reading))
     }
 
     /// 弱負向訊號：選了非學習候選時，對前面被跳過的學習詞記一次跳過。
@@ -4660,6 +4737,7 @@ impl Session {
         // 否則片段候選會在移動游標時被縮成一項，選不到第二個候選。
         // 剛用 Space 開好片段候選窗時也一樣，不能讓整句候選蓋掉片段候選。
         let keep_open_candidates = self.candidate_window && !self.candidates.is_empty();
+        let mut insert_raw = false;
         if (plan.convert || self.candidates.is_empty()) && !keep_open_candidates {
             self.last_ja_results = results;
             // 畫面上顯示的是高亮候選；第一個候選必須與逐字変換的結果一致。
@@ -4674,9 +4752,12 @@ impl Session {
                 );
             }
             self.candidates = candidates;
-            self.insert_ja_raw_candidate(reading);
+            insert_raw = true;
         }
         self.sync_composition_ja();
+        if insert_raw {
+            self.insert_ja_raw_candidate();
+        }
     }
 
     /// 把解碼片段轉成輸出字串上的位元組範圍。

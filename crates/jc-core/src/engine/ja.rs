@@ -1088,11 +1088,11 @@ mod tests {
         let engine_candidates =
             engine.candidates(UnitRange::new(0, engine.units().len()), &context);
         let mut expected: Vec<Candidate> = session.candidates().to_vec();
-        // Session 的顯示組裝把 [1] 固定成原始羅馬字（insert_ja_raw_candidate）；
-        // 引擎不做這一步，比對時扣掉它。
+        // Session 的顯示組裝把 [1] 固定成游標讀音單位的原始羅馬字
+        // （insert_ja_raw_candidate）；引擎不做這一步，比對時扣掉它。
         if expected.len() > 1
             && expected[1].source == CandidateSource::Literal
-            && expected[1].surface == "わたし"
+            && expected[1].surface == "watashi"
         {
             expected.remove(1);
         }

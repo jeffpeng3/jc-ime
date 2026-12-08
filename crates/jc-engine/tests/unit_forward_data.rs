@@ -1561,7 +1561,7 @@ fn select_then_backspace_keeps_zh_window_candidates(session: &mut Session, case:
         &candidates[..10],
         [
             "這個我愛你你這個",
-            "5k4ek4ji394su3su35k4ek4",
+            "ek4",
             "這個我愛你妳這個",
             "這個我愛你你這各",
             "這個我愛你擬這個",

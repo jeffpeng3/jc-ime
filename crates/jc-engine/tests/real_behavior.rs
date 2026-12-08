@@ -241,7 +241,11 @@ fn candidates_first_two_and_cap_on_real_data() {
     type_keys(&mut s, "ji394su3");
     let list = surfaces(&s);
     assert_eq!(list[0], "我愛你", "[0] 目前值：{list:?}");
-    assert_eq!(list[1], "ji394su3", "[1] 原始輸入：{list:?}");
+    assert_eq!(list[1], "su3", "[1] 原始輸入只取游標所在音節：{list:?}");
+    assert!(
+        !list.iter().any(|surface| surface == "ji394su3"),
+        "原始輸入不再列整段按鍵：{list:?}"
+    );
 
     // 設定調到 500，真實詞典的清單仍受 200 硬上限約束；放寬設定可以拿到
     // 更多同音候選，但不能突破硬上限。

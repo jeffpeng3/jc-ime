@@ -1216,7 +1216,7 @@ fn class_key_map(keys: &str) -> [Option<char>; 4] {
     map
 }
 
-fn split_zh_keys(raw: &str, keys: &str, count: usize) -> Vec<String> {
+pub(super) fn split_zh_keys(raw: &str, keys: &str, count: usize) -> Vec<String> {
     if count == 0 {
         return Vec::new();
     }
