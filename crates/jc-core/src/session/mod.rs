@@ -391,6 +391,16 @@ pub(super) struct ZhWindowState {
     /// 最後一次實際送去解碼的音節範圍。
     #[allow(dead_code)] // 只給單元測試檢查視窗大小。
     pub(super) span: (usize, usize),
+    /// 組裝完成、尚未依游標範圍修剪的候選清單。
+    ///
+    /// 游標移動只讓修剪失效；重新修剪時從這份清單剝前後的字面，不重新解碼。
+    /// 與 `key` 同生命週期：讀音、鎖定或排序世代一變就隨新 state 失效。
+    pub(super) full: Vec<Candidate>,
+    /// 範圍內各音節的單音節候選快取；索引＝音節，空 Vec＝還沒算。
+    ///
+    /// 游標在最前時清單要含各音節的單音節候選（你／妳）；同一組讀音只解一次，
+    /// 方向鍵往返沿用，不改按鍵手感。
+    pub(super) syllable_cands: Vec<Vec<Candidate>>,
 }
 
 /// 每鍵只重解尾巴（或游標附近）幾個音節。
@@ -616,6 +626,12 @@ pub struct Session {
     /// 候選清單、`CandidateAction.unit_span` 與選字套用都讀這一份，範圍只由
     /// core 算一次（I-7、§8）。
     pub(super) candidate_spans: Option<Vec<Option<(usize, usize)>>>,
+    /// 游標移動後未開窗清單已失效；下一次重建時只重新修剪，不重新解碼。
+    ///
+    /// `ArrowLeft`／`ArrowRight` 只移游標並標記失效（按需重建）；真正需要清單
+    /// 時（同鍵快照、選字、開窗）才用已解碼的假設重新修剪範圍。注音 lane
+    /// 以外或視窗開著時這個標記沒有意義，重建時一併清掉。
+    pub(super) cand_dirty: bool,
     /// 目前日文候選清單是否是整段組字的候選。
     ///
     /// Tab 也可能用自動產生的目前轉換打開候選窗；那種清單不是片段候選，
@@ -873,6 +889,7 @@ impl Session {
             highlighted: 0,
             candidate_window: false,
             candidate_spans: None,
+            cand_dirty: false,
             navigating: false,
             segments: Vec::new(),
             composition: Composition::new(),
