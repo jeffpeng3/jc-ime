@@ -173,15 +173,62 @@ Hugging Face 下載後記下 revision 與 SHA-256。每個檔案都要能對回�
 
 ## 致謝
 
-本專案的輸入法設計、注音與日文題庫、詞典資料與模型，來自前身專案
-[0c-ime](https://github.com/0c-biggo/0c-ime)。`jc-ime` 是它的核心以 Rust
-重寫的版本，功能範圍與品質基準都由它啟發；沒有 0c-ime 累積的題庫與資料，
-這個專案無法在同樣時間內達到可驗證的品質。
+`jc-ime` 是獨立實作。除下列明確標示的資料、模型與前身專案的程式移植外，程式碼沒有
+複製自其他專案；專案名稱與行為描述只作為介面與行為的參考。逐項授權、修改標示與待確認
+事項見 [`legal/THIRD-PARTY-NOTICES.md`](legal/THIRD-PARTY-NOTICES.md) 第 17～19 節。
 
-日文詞典來自 Mozc OSS 3.35.6354（BSD-3-Clause 與 NAIST／IPAdic／ICOT／
-沖繩語料授權）；注音 bigram 來自 libchewing-data（CC-BY-4.0）；簡繁轉換字典
-來自 OpenCC 1.4.2（Apache-2.0）；Jinen v2 來自 `togatogah/jinen-v2-small.gguf`
-（CC-BY-SA-4.0）。0c-ime 同為 AGPL-3.0 授權。
+- **[0c-ime](https://github.com/0c-biggo/0c-ime)**（AGPL-3.0，同一著作權人）：本專案的
+  前身。核心行為、注音與日文題庫、資料流程由它帶入；`jc-tsf` 的 service、候選窗、
+  edit、uielement、keys、session、IPC、privacy、langbar、DLL 註冊等模組是它的
+  `platforms/windows/tsf` 移植，原始檔註解逐檔標出來源。repo 的 `testdata/golden/`
+  也由它帶入。
+- **Mozc OSS `dictionary_oss` 3.35.6354**（BSD-3-Clause AND NAIST-IPAdic AND
+  ICOT；沖繩辭書 Public Domain）：日文詞典。用了 `dictionary00`～`dictionary09`
+  共 1,289,076 列、`id.def` 與連接成本表，去重後是 1,220,427 詞條、983,412 詞面、
+  2,672 個 context；也參考它的詞成本、連接成本與 Viterbi 文節合併行為。
+- **小麥注音 McBopomofo**（MIT）與其上游 **libtabe**（BSD）：注音詞庫。用了
+  `BPMFBase.txt` 26,535 列、`BPMFMappings.txt` 145,603 列、`phrase.occ` 161,806 列、
+  破音字優先表 611 列；也參考兩字以上才加詞、聲調選填、候選翻頁、全形標點與大千鍵位。
+- **libchewing-data 的 `chewing_v4`**（CC-BY-4.0）：注音 bigram。`tsi_unigram.arpa`
+  與 `bigram_p50.arpa` 產出 7,028,326 筆 bigram；符號選單的分類也參考 libchewing
+  的 `symbols.dat`。
+- **OpenCC 1.4.2**（Apache-2.0）：簡繁轉換。repo 內放了 5 個字典共 8,799 行
+  （`TSCharacters`、`TSPhrases`、`TWVariants`、`TWVariantsRevPhrases`、
+  `CJK_Compatibility_Ideographs`）；比對流程照 `tw2s` 的正規化、分段與最長匹配。
+- **BopoMola／善解輸入法**（逐檔 CC-BY-SA-4.0、MIT、BSD-3-Clause、政府資料開放授權
+  條款第 1 版、CC0）：注音詞庫的合併層。用了小麥基底差分、變調 3,021 列、名單層
+  8,554 列、ACG 詞包 45,016 列、IT 詞包 1,021 列、美妝詞包 539 列；合併後 650,649
+  詞條（原 271,170，新詞面 370,643），分數改用自家 LM 計分。repo 的
+  `testdata/eval/bopomola/` 是它的 `eval/` 子集 9 檔 845 行，逐字相同（CC0）。
+- **全字庫 CNS11643**（政府資料開放授權條款第 1 版）：注音屬性與 CNS→Unicode 對照。
+- **CC-CEDICT**（CC-BY-SA-4.0）：注音詞條與拼音，未取釋義。
+- **中文維基百科**（CC-BY-SA-4.0）：文字衍生的詞頻與 n-gram，當語言模型 fallback。
+- **內政部、教育部統計處、健保署、檔案管理局**等政府開放資料（政府資料開放授權條款
+  第 1 版）：地名、學校、醫院與機關名稱。
+- **English Speller Database／SCOWL**（SCOWL permission）：`words.bin` 的 82,015 個
+  英文詞；排序用 ESDB 的 size prior 加自家產品詞先驗。
+- **Jinen v2 small**（CC-BY-SA-4.0）：日文神經轉換的預設模型，72,123,008 bytes 的
+  Q4_K_M GGUF 與 tokenizer；作者 Hitoshi Togasaki，訓練語料部分使用國立國會圖書館
+  書誌資料。
+- **Funmula `0c-sequence-d512`／`0c-punct-d512`**（MIT，第三方模型）：注音選字與注音
+  標點。選字模型以本地轉出的 Q8_0 GGUF（35,515,136 bytes）隨 MSI 散布；標點模型
+  自 2026-11-20 起不再使用，也不散布。
+- **GPUI Kit** 與 **GPUI（Zed）**（Apache-2.0）：`jc-settings-ui` 的視窗、繪圖與 UI
+  元件（`gpui-kit` 等 5 個 crate 0.10.0、`gpui-pre` 0.3.12）。
+- **Mozkey**（BSD-3-Clause）：日文學習與神經轉換的行為參考，包括 rollback window、
+  弱負向訊號、feedback 最短長度與模型輸出的驗證順序；沒有複製程式碼。
+- **vChewing／唯音**（前身「威注音」，MulanPSL-2.0；核心 LGPL-3.0）：符號選單分頁與
+  加詞至少兩個字的行為參考。
+- **RIME `rime-prelude`**（LGPL-3.0）：符號分類與順序的參考；注音 42 個中 37 個出自
+  `/zy`、5 個聲調出自 `/sd`，編號 62 個分散在 5 個分類。是否照抄待確認，見法務稽核
+  第 19 節。
+- **CPython 3.12 `big5` codec**（PSF-2.0，全文與散布方式待確認）：
+  `crates/jc-core/data/big5/big5.bin` 的 13,710 筆 Big5→Unicode 映射由它產生。
+- **Inno Setup 繁體中文翻譯檔**（GoneTone，6.5.0+）：`setup.exe` 的繁中介面字串，
+  只在建置時讀取。
+
+Rust 依賴的授權與全文見 [`legal/RUST-THIRD-PARTY-NOTICES.md`](legal/RUST-THIRD-PARTY-NOTICES.md)；
+完整的散布帳本見 [`legal/README.md`](legal/README.md)。
 
 ## 授權
 
