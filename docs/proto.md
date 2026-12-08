@@ -1,6 +1,6 @@
-# jc-proto 協定規格（v6，凍結）
+# jc-proto 協定規格（v7，凍結）
 
-本文件是 wrapper 與 `jc-engine` 之間的介面契約。**v6 已凍結**：新增欄位必須是
+本文件是 wrapper 與 `jc-engine` 之間的介面契約。**v7 已凍結**：新增欄位必須是
 可忽略的（`Option` 或 `default`），不得改變既有欄位語意；不相容的變更要升到
 下一個版本，並同步更新本文件與 `PROTOCOL_VERSION`。
 
@@ -42,7 +42,12 @@ Windows 的 `--socket` 只取最後一段，掛到 `\\.\pipe\`；`--supervise` �
 
 ## 3. 版本
 
-`PROTOCOL_VERSION = 6`。
+`PROTOCOL_VERSION = 7`。
+
+版本 7 是不相容變更：刪除 `restore` op。使用者決定不做 crash 後的組字恢復：
+引擎重連時外殼把目前的組字 commit 給應用程式再清空（與失焦同一語意），
+之後的按鍵從新 session 開始。舊外殼送的 `restore` 訊框由 `unknown` 接住並回
+`unknown_op`，不會斷線。握手只接受版本 7。
 
 版本 6 把「逾時」與「斷線」解耦：請求與回應多了 `id`（見 §4 的
 `RequestEnvelope`／`ResponseEnvelope`）。外殼幫每個請求配一個單調遞增的
@@ -51,8 +56,8 @@ Windows 的 `--socket` 只取最後一段，掛到 `\\.\pipe\`；`--supervise` �
 等待中的請求相符才處理；較舊的回應是逾時後遲到的，依 `id` 丟棄並記 log，
 不再當成後續請求的答案。因此請求逾時只需要放棄等這一鍵，**不必關連線**，
 session 保留，下一鍵直接可用。沒有請求背景的協定錯誤（`bad_frame`、
-`frame_too_large`）沒有 `id`。舊訊框沒有 `id` 時預設為 0；握手只接受版本 6，
-舊引擎不會回帶 `id`，新外殼無法比對回應，必須明確拒絕。
+`frame_too_large`）沒有 `id`。舊訊框沒有 `id` 時預設為 0；握手只接受目前
+版本，舊引擎不會回帶 `id`，新外殼無法比對回應，必須明確拒絕。
 
 版本 5 起 `State` 一律帶 `committed`（沒有送出時省略）與明確的 `handled`；
 `committed` 回應新增 `post_state`，直接帶 commit 後的完整 `State`。舊 wrapper
@@ -63,9 +68,9 @@ session 保留，下一鍵直接可用。沒有請求背景的協定錯誤（`ba
 
 握手規則：
 
-1. wrapper 先送 `Hello { protocol: 6, client: "<name/version>" }`
+1. wrapper 先送 `Hello { protocol: 7, client: "<name/version>" }`
 2. 引擎比對版本，不同就回 `Error { code: "version_mismatch" }` 並關閉連線
-3. 相同則回 `Ready { protocol: 6, engine: "<name/version>", session: <id> }`
+3. 相同則回 `Ready { protocol: 7, engine: "<name/version>", session: <id> }`
 
 `Ready.session` 是這條連線的 session id，第一條連線從 1 開始；舊引擎沒有這個
 欄位時，反序列化預設為 1。外殼後續送 `close` 時要帶自己的 id，不能共用別條
@@ -88,9 +93,8 @@ session 保留，下一鍵直接可用。沒有請求背景的協定錯誤（`ba
 `id` 與 `op` 並存（`RequestEnvelope`），不帶 `id` 的舊訊框預設為 0。
 
 ```json
-{ "id": 7, "op": "hello", "protocol": 6, "client": "jc-tsf/<version>" }
+{ "id": 7, "op": "hello", "protocol": 7, "client": "jc-tsf/<version>" }
 { "id": 8, "op": "key", "key": { ... } }
-{ "op": "restore", "preedit": "今日はいい", "lane": "ja" }
 { "op": "snapshot" }
 { "op": "commit" }
 { "op": "ping" }
@@ -105,13 +109,14 @@ session 保留，下一鍵直接可用。沒有請求背景的協定錯誤（`ba
 舊的 `{"op":"toggle"}` 已移除，會由 `unknown` 接住並回 `UnknownOp`。
 未定義的 `op` 由 `unknown` 接住並回 `UnknownOp`，不會斷線。
 
-以下是 0c adapter 的擴充 op，自協定版本 3 起提供，v6 仍沿用；每個都是獨立
-variant，不改變既有請求的 JSON 形狀。
+以下是 0c adapter 的擴充 op，自協定版本 3 起提供，沿用至今；每個都是獨立
+variant，不改變既有請求的 JSON 形狀。版本 7 刪除 `restore`：重連時外殼把組字
+commit 給應用程式再清空，不做組字恢復；舊訊框由 `unknown` 接住並回
+`unknown_op`。
 
 | `op` | 狀態 | 回應 | 程式 |
 |---|---|---|---|
 | `ping` | 已實作 | `Acknowledged` | `crates/jc-engine/src/lib.rs` |
-| `restore` | 已實作，用畫面上的 preedit 重建新 session；`lane` 指定後續按鍵的語言路徑 | `State` | 同上 |
 | `health` | 已實作，回連線數、session 數、pid 與能力旗標 | `Health` | 同上 |
 | `close` | 已實作，只允許關自己的 session | `Acknowledged`／`Error` | 同上 |
 | `reset_personal` | 已實作，清空共用學習紀錄並存檔 | `Acknowledged` | 同上 |
@@ -124,34 +129,6 @@ variant，不改變既有請求的 JSON 形狀。
 `unsupported` 與 `unknown_op` 不同：前者代表引擎認得這個 op，但這個版本還沒
 實作；後者是協定完全不認得。
 
-### restore 的 lane 與上限
-
-`restore` 自協定版本 3 起提供，v6 仍沿用，只新增 `lane` 欄位。省略 `lane` 代表
-未指定：引擎依 `preedit` 判斷，純 ASCII 走英文字面（`en`），其餘照舊走注音（`zh`）。
-0.1.43 以前的舊外殼只送 `japanese`：`true` 當成 `lane: "ja"`，`false` 當成
-`lane: "zh"`；`lane` 有值時以 `lane` 為準。`lane` 的值：
-
-| `lane` | 後續按鍵 | 典型來源 |
-|---|---|---|
-| `ja` | 日文羅馬字 lane | 日文組字中的 preedit |
-| `zh` | 注音 lane | 注音組字中的 preedit |
-| `en` | 英文字面，不進注音 | 英文模式或全 ASCII 的 preedit |
-| `mixed` | 混打字面，不進注音 | ASCII 與漢字混合的 preedit |
-
-`en`／`mixed` 的 preedit 原樣放回，不再進按鍵流重播；restore 之後的 ASCII
-按鍵（含聲調鍵）也接成字面，`你k` + `a` 得到 `你ka`，不會被重解成 `你ㄜ`。
-空白會結束組字並提交目前字面，提交內容不含前導空白。
-
-已知限制：外殼的中英 toggle 只改外殼狀態，不送引擎（引擎沒有 `mode`／
-`toggle` op）。restore 之後切到英文再切回中文時，引擎的
-`restore_literal_ascii` 仍會保留到 commit 或 Escape，這段期間字母與聲調鍵
-都繼續接字面。Stage E 會處理這個跨外殼的狀態同步。
-
-`preedit` 上限是 `MAX_RESTORE_BYTES`（256 bytes，與 `MAX_LITERAL_BYTES` 相同）。
-超過時引擎回 `bad_frame`，外殼放棄重建、保留畫面並把按鍵直接送出。舊引擎不認得
-`restore` 時回 `unknown_op`；外殼收到後本次 session 不再嘗試重建，同樣放行按鍵，
-不會卡在重試迴圈。
-
 ### Response
 
 版本 6 起每個回應帶 `id`：引擎從請求原樣回帶（`ResponseEnvelope`）。外殼讀到
@@ -159,7 +136,7 @@ variant，不改變既有請求的 JSON 形狀。
 丟棄並記 log。沒有請求背景的協定錯誤沒有 `id`。
 
 ```json
-{ "id": 7, "op": "ready", "protocol": 6, "engine": "jc-engine/<version>", "session": 1 }
+{ "id": 7, "op": "ready", "protocol": 7, "engine": "jc-engine/<version>", "session": 1 }
 { "id": 8, "op": "state", "preedit": "ㄨㄛˇ", "cursor": 3, "candidates": ["我", "窩"],
   "details": [
     { "reading": "ㄨㄛˇ", "source": "lexicon", "cost": 12 },
@@ -312,7 +289,6 @@ commit 之後的完整 `State`（同樣有 `committed`、`handled` 與清空後�
 |---|---|
 | `hello` | `ready`；版本不符時 `error` 後關線 |
 | `key` | `state`；Enter 且有可提交的文字時 `committed` |
-| `restore` | `state` |
 | `snapshot` | `state` |
 | `commit` | `committed`，`text` 可為空字串 |
 | `ping`／`close`／`reset_personal` | `acknowledged` |
@@ -341,7 +317,7 @@ commit 之後的完整 `State`（同樣有 `committed`、`handled` 與清空後�
 | 神經模型觸發時 | 目標 p50 < 60 ms、互動硬上限 60 ms（批次 180 ms） |
 | 逾時行為 | 回退統計結果，回應不延遲 |
 
-## 7. 已知限制（v6）
+## 7. 已知限制（v7）
 
 1. `Ready` 沒有 `max_frame` 與 `features`。訊框上限只能靠雙方 command line
    一致；能力旗標只能另外送 `health` 讀 `capabilities`。
@@ -388,3 +364,4 @@ commit 之後的完整 `State`（同樣有 `committed`、`handled` 與清空後�
 | 4 擴充 | 2026-12-05 | `State` 新增選填 `output_simplified`：這條 session 目前的字形開關。舊引擎沒有時外殼退回 `health`；沿用版本 4 |
 | 5 | 2026-12-06 | `State` 新增 `committed`；`handled` 改為引擎必填的權威欄位（`null` 只留給舊引擎）；`Committed` 新增 `post_state`（commit 後的完整 `State`） |
 | 6 | 2026-12-08 | 不相容：請求與回應新增 `id`（`RequestEnvelope`／`ResponseEnvelope`，外殼配發、引擎原樣回帶）；外殼依 `id` 丟棄遲到回應，請求逾時不再關連線，session 保留。握手只接受版本 6 |
+| 7 | 2026-12-08 | 不相容：刪除 `restore` op 與 `MAX_RESTORE_BYTES`。使用者決定不做 crash 後的組字恢復：連線失敗時外殼把組字 commit 給應用程式再清空（與失焦同一語意），之後的按鍵從新 session 開始。舊 `restore` 訊框由 `unknown` 接住並回 `unknown_op`。握手只接受版本 7 |

@@ -31,7 +31,7 @@ pub enum DisplayUnitMeta {
     /// 英數、標點與其他字面。
     #[default]
     Literal,
-    /// 由 `restore` 放回的顯示字：沒有原始按鍵流，`keys` 留空。
+    /// 反推不出按鍵流的顯示字：`keys` 留空。
     ///
     /// 這是唯一允許沒有 raw keys 的來源；候選、重播與刪除都不得把它當成
     /// 實際按過的鍵。
@@ -253,9 +253,7 @@ impl Session {
 
     pub(super) fn compute_units(&self) -> (Vec<DisplayUnit>, Vec<(usize, usize)>) {
         let text = self.composed_text();
-        let (mut units, spans) = self.compute_units_raw(&text);
-        let restored = restored_prefix_runes(&self.restored, &text);
-        mark_restored(&mut units, restored);
+        let (units, spans) = self.compute_units_raw(&text);
         (units, spans)
     }
 
@@ -931,36 +929,6 @@ fn rebuilt_unit(ch: char, owner: Owner) -> DisplayUnit {
     )
 }
 
-/// `restore` 放回的 preedit 和目前畫面開頭相同的 rune 數。
-///
-/// restore 沒有按鍵流，這些字元不能假裝有 keys；之後才打的字元接在後面，
-/// 仍保有自己的按鍵。
-fn restored_prefix_runes(restored: &str, text: &str) -> usize {
-    if restored.is_empty() {
-        return 0;
-    }
-    restored
-        .chars()
-        .zip(text.chars())
-        .take_while(|(left, right)| left == right)
-        .count()
-}
-
-/// 把 restore 前綴的 unit 標成 [`DisplayUnitMeta::Rebuilt`]，keys 清空。
-fn mark_restored(units: &mut [DisplayUnit], restored_runes: usize) {
-    if restored_runes == 0 {
-        return;
-    }
-    let mut at = 0usize;
-    for unit in units {
-        if at < restored_runes {
-            unit.keys.clear();
-            unit.meta = DisplayUnitMeta::Rebuilt;
-        }
-        at += unit.surface.chars().count();
-    }
-}
-
 fn literal_unit(ch: char, owner: Owner) -> DisplayUnit {
     DisplayUnit::new(
         ch.to_string(),
@@ -974,8 +942,8 @@ fn literal_unit(ch: char, owner: Owner) -> DisplayUnit {
 
 fn split_zh_units(chars: &[char], segment: &CompSegment, raw: &str) -> Vec<DisplayUnit> {
     let readings: Vec<&str> = segment.reading.split_whitespace().collect();
-    // 沒有原始按鍵（restore、或片段真的拿不到按鍵流）時不反推：整段標
-    // Rebuilt，keys 留空，讓呼叫端知道這不是使用者按過的鍵。
+    // 片段真的拿不到按鍵流時不反推：整段標 Rebuilt，keys 留空，讓呼叫端
+    // 知道這不是使用者按過的鍵。
     if raw.is_empty() || !raw.is_ascii() {
         return chars
             .iter()

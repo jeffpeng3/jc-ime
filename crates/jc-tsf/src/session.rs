@@ -1042,24 +1042,6 @@ fn open_request() -> Value {
     json!({"op": "hello", "protocol": PROTOCOL_VERSION, "client": CLIENT_NAME})
 }
 
-/// 重連重建時要沿用的語言 lane。
-///
-/// 日文由片段標記判斷；英文模式或全 ASCII 的 preedit 走 `en`，其餘走注音。
-/// 混合 ASCII 與漢字時用 `mixed`，不要硬塞進注音 lane。
-fn restore_lane(snapshot: &Snapshot) -> &'static str {
-    if snapshot.japanese {
-        return "ja";
-    }
-    let text = snapshot.text();
-    if snapshot.english || text.is_ascii() {
-        return "en";
-    }
-    if text.bytes().any(|b| b.is_ascii()) {
-        return "mixed";
-    }
-    "zh"
-}
-
 /// 沒有在組字時的聲調鍵要不要交給引擎。
 fn idle_tone_keys(info: &Value) -> bool {
     info["tone_mark_keys"] == "true" || info["mixed_input"] == "true"
@@ -1196,16 +1178,6 @@ fn classify_reply_error(reply: &Value) -> ReplyError {
     }
 }
 
-/// 重連後要重建的畫面：preedit 與它原本的語言 lane。
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct RestoreState {
-    preedit: String,
-    lane: String,
-}
-
-/// 重連重建失敗幾次後放棄，避免每一鍵都卡在同一個 restore。
-const RESTORE_MAX_FAILURES: u8 = 2;
-
 /// bindings／設定值的快取時效；焦點或 Activate 在這段時間內不重問。
 const HEALTH_FRESH: Duration = Duration::from_secs(5);
 
@@ -1266,13 +1238,6 @@ pub struct Session {
     log: Vec<Value>,
     /// 傳輸失敗後，下一次連上先送 display 對齊引擎目前的組字，不重播按鍵。
     align_pending: bool,
-    /// 重連要重建的畫面。成功後仍保留，讓後續斷線可以先 restore 再重播
-    /// 之後的按鍵，不會把已顯示的按鍵當成新輸入。
-    restore_base: Option<RestoreState>,
-    /// restore 連續失敗次數；到 [`RESTORE_MAX_FAILURES`] 就放棄。
-    restore_failures: u8,
-    /// 舊引擎明確回 unknown：本次 session 不再嘗試 restore。
-    restore_unsupported: bool,
     private: bool,
     vocab_keys: bool,
     japanese_cap: bool,
@@ -1335,9 +1300,6 @@ impl Session {
             english_state: Snapshot::default(),
             log: Vec::new(),
             align_pending: false,
-            restore_base: None,
-            restore_failures: 0,
-            restore_unsupported: false,
             private: false,
             vocab_keys: false,
             japanese_cap: false,
@@ -1716,64 +1678,9 @@ impl Session {
                     .unwrap_or("?")
             );
         }
-        if let Some(pending) = self
-            .restore_base
-            .clone()
-            .filter(|_| !self.restore_unsupported)
-        {
-            // 新 session 沒有舊的組字狀態：先 restore 畫面與 lane，再重播
-            // restore 之後的按鍵。重建失敗就保留畫面；連續失敗或舊引擎不
-            // 支援時放棄重建，讓這一鍵直接送出，不能卡在重試迴圈。
-            let reply = self.client.call_key(json!({
-                "op": "restore",
-                "preedit": pending.preedit,
-                "lane": pending.lane,
-            }));
-            let retry_later = match reply {
-                None => self.note_restore_failure("沒有回應"),
-                Some(reply) if reply["ok"].as_bool().unwrap_or(false) => {
-                    let snapshot = parse(&reply);
-                    if snapshot.ok && (pending.preedit.is_empty() || !snapshot.text().is_empty()) {
-                        let mut snapshot = snapshot;
-                        snapshot.japanese = pending.lane == "ja";
-                        zlog!("重建：preedit={} lane={}", snapshot.text(), pending.lane);
-                        self.english_state = snapshot;
-                        self.restore_failures = 0;
-                        false
-                    } else {
-                        self.note_restore_failure("回空組字")
-                    }
-                }
-                Some(reply) => {
-                    let error = reply["error"].as_str().unwrap_or("?");
-                    if error.contains("未知的操作") || error.contains("不支援") {
-                        // 舊引擎沒有 restore：本次 session 不再嘗試，這一鍵
-                        // 直接送到目前（可能是空的）session，至少輸入不會卡住。
-                        zlog_always!("引擎不支援 restore：停用重建，這一鍵直接送出");
-                        self.restore_unsupported = true;
-                        self.restore_base = None;
-                        self.restore_failures = 0;
-                        self.align_pending = false;
-                        false
-                    } else {
-                        self.note_restore_failure(error)
-                    }
-                }
-            };
-            if retry_later {
-                self.id = 0;
-                return false;
-            }
-            if self.restore_base.is_none() && self.id != 0 && !self.client.connected() {
-                // 放棄 restore 時連線已因失敗被關掉：重開一個 session 再送出
-                // 這一鍵，不能只把按鍵丟掉。restore_base 已清空，不會遞迴。
-                self.id = 0;
-                return self.ensure_open();
-            }
-        }
-        // restore 之後才重播；log 只包含 restore 基底之後的按鍵，所以新
-        // session 會得到「restore 的 preedit + 後續按鍵」，不會把已顯示的
-        // 按鍵當成新輸入重送。
+        // 重播只補上斷線前已確認成功的按鍵；斷線當下的組字在失敗那一刻
+        // 就已 commit 給應用程式（[`Session::commit_composition_on_disconnect`]），
+        // 不會進到這裡。
         let log = self.log.clone();
         for req in &log {
             let r = self
@@ -1802,7 +1709,7 @@ impl Session {
                 if snapshot.ok {
                     if self.english_state.composing() && snapshot.text().is_empty() {
                         // 引擎回空但畫面還有組字：保留這一鍵的畫面，下一次
-                        // 按鍵直接送 key，不再重試 restore／對齊。
+                        // 按鍵直接送 key，不再重試對齊。
                         zlog_always!("對齊：引擎回空組字，保留目前畫面；下一次按鍵直接送出");
                         self.align_pending = false;
                         self.id = 0;
@@ -1821,69 +1728,57 @@ impl Session {
         true
     }
 
-    /// restore 失敗一次：保留畫面等下一次按鍵；連續失敗到上限就放棄。
+    /// 連線失敗且目前有組字：把組字 commit 給應用程式一次並清空本地狀態。
     ///
-    /// 回傳 `true` 代表這次先不送出按鍵，下一次再試；`false` 代表放棄重建，
-    /// 呼叫端要繼續把這一鍵送出去。
-    fn note_restore_failure(&mut self, reason: &str) -> bool {
-        self.restore_failures = self.restore_failures.saturating_add(1);
-        if self.restore_failures >= RESTORE_MAX_FAILURES {
-            zlog_always!("重建組字連續失敗（{reason}）：放棄重建，這一鍵直接送出");
-            self.restore_base = None;
-            self.restore_failures = 0;
-            self.align_pending = false;
-            false
-        } else {
-            zlog_always!("重建組字失敗（{reason}）：保留畫面，下一次按鍵再接上");
-            true
+    /// 與失焦同一語意（Windows service 的 `leave_focus` 先送組字再清狀態）：
+    /// 新 session 無法接續舊組字，與其重連後重建畫面，不如直接送出。回傳的
+    /// 快照帶 `commit`，`present()` 會把文字插進文件；`handled=true` 吃掉這一鍵。
+    /// 之後的按鍵從新 session 開始。
+    ///
+    /// 只有連線真的斷了（對端關線、傳輸失敗、連不上或開不了 session）才有意義；
+    /// 版本 6 的逾時保留連線與 session，下一鍵繼續用同一個，不進這裡。沒有組字
+    /// 或連線還活著時回 `None`，呼叫端照舊保留畫面。
+    fn commit_composition_on_disconnect(&mut self) -> Option<Snapshot> {
+        if self.client.connected() || !self.english_state.composing() {
+            return None;
         }
+        // 清掉可能殘留的失敗標記：這一鍵已經決定不重送，也不留給下一次誤觸發。
+        self.client.take_request_not_sent();
+        self.client.take_transport_failure();
+        let preedit = self.english_state.text();
+        zlog_always!(
+            "連線中斷且組字中：commit {} 字組字並清空，下一鍵重開 session",
+            preedit.chars().count()
+        );
+        let snapshot = Snapshot {
+            ok: true,
+            handled: true,
+            english: self.english,
+            commit: preedit,
+            ..Snapshot::default()
+        };
+        self.english_state = Snapshot::default();
+        self.log.clear();
+        self.align_pending = false;
+        self.id = 0;
+        Some(snapshot)
     }
 
-    /// 傳輸失敗（引擎還活著）：丟棄重播紀錄，下一次連上重建畫面。
-    fn note_transport_failure(&mut self) -> bool {
+    /// 傳輸失敗（引擎還活著、連線已關）且沒有組字：丟棄重播紀錄，下一次連上
+    /// 先用 snapshot 對齊組字。有組字時走 [`Session::commit_composition_on_disconnect`]，
+    /// 不進這裡。
+    fn note_transport_failure(&mut self) {
         if !self.client.take_transport_failure() {
-            return false;
+            return;
         }
-        let composing = self.english_state.composing();
-        let preedit = self.english_state.text();
-        let over_limit = preedit.len() > jc_proto::MAX_RESTORE_BYTES;
-        let restore =
-            (composing && !self.restore_unsupported && !over_limit).then(|| RestoreState {
-                preedit: preedit.clone(),
-                lane: restore_lane(&self.english_state).to_string(),
-            });
-        if composing && over_limit {
+        if !self.log.is_empty() {
             zlog_always!(
-                "傳輸失敗：preedit {} bytes 超過 restore 上限 {}，放棄重建，保留畫面並放行按鍵",
-                preedit.len(),
-                jc_proto::MAX_RESTORE_BYTES
+                "傳輸失敗：丟棄 {} 筆重播紀錄，改用 snapshot 對齊",
+                self.log.len()
             );
-            self.align_pending = false;
-        } else if let Some(pending) = &restore {
-            zlog_always!(
-                "傳輸失敗：丟棄 {} 筆重播紀錄，改重建組字 preedit={:?} lane={}",
-                self.log.len(),
-                pending.preedit,
-                pending.lane
-            );
-            self.align_pending = false;
-        } else if composing {
-            zlog_always!("傳輸失敗：restore 已停用，丟棄重播紀錄並放行按鍵");
-            self.align_pending = false;
-        } else {
-            if !self.log.is_empty() {
-                zlog_always!(
-                    "傳輸失敗：丟棄 {} 筆重播紀錄，改用 snapshot 對齊",
-                    self.log.len()
-                );
-            }
-            self.align_pending = true;
         }
         self.log.clear();
-        self.restore_base = restore;
-        // 失敗次數不歸零：restore 一直失敗時要能累積到上限後放棄，不能因為
-        // 每次失敗都重設而無限重試。
-        true
+        self.align_pending = true;
     }
 
     /// 最後一次成功組字快照；沒有組字時回預設值。
@@ -1942,8 +1837,10 @@ impl Session {
             kind == "key" && is_enter_request(&request) && self.english_state.composing();
         let idle = kind == "idle";
         let keep_idle = idle && self.english_state.composing();
-        // 任何按鍵失敗都不能用空 snapshot 讓宿主以為組字結束；保留畫面上的
-        // 組字，下一次按鍵再重連／重建。Enter 額外要求 handled=true。
+        // 按鍵失敗不能用空 snapshot 讓宿主以為組字結束：連線還留著時保留
+        // 畫面上的組字，下一次按鍵再重連；連線真的斷了則把組字 commit 出去
+        // （[`Session::commit_composition_on_disconnect`]）。Enter 額外要求
+        // handled=true。
         let keep_composition = self.english_state.composing();
         // jc 的 State 只有組字片段帶模式，Committed 完全不帶；外殼的中英
         // 模式得自己記住，成功後補回快照。
@@ -1957,6 +1854,13 @@ impl Session {
                 zlog_always!("handle op={kind} 暫時沒有回應：保留組字");
                 self.note_request_failure();
                 return self.keep_or_default(keep_idle);
+            }
+            // 連不上或開不了 session，而畫面上還有組字：引擎已經不在（組字
+            // 代表它幾秒前還在）。把組字 commit 給應用程式再清空，與失焦
+            // 同一語意；之後的按鍵從新 session 開始。
+            if let Some(snapshot) = self.commit_composition_on_disconnect() {
+                self.note_request_failure();
+                return snapshot;
             }
             // 引擎還活著只是這次沒回：不要在同一個按鍵上重試到整體期限，
             // 直接放行，下一次按鍵重連後用 snapshot 對齊。請求還沒送出時
@@ -2012,7 +1916,13 @@ impl Session {
                 self.note_request_failure();
                 return self.keep_or_default(keep_idle);
             }
+            // 請求已送出卻沒有回應：連線真的斷了（不是版本 6 保留連線的逾時）
+            // 且還有組字時，把組字 commit 給應用程式再清空。
             if !self.client.request_not_sent() {
+                if let Some(snapshot) = self.commit_composition_on_disconnect() {
+                    self.note_request_failure();
+                    return snapshot;
+                }
                 self.note_transport_failure();
             }
             zlog_always!("handle op={kind} 引擎沒有回應（忙碌或重啟中）：保留組字，下一鍵再試");
@@ -2102,8 +2012,6 @@ impl Session {
         }
         if !s.commit.is_empty() || kind == "cancel" || !s.composing() {
             self.log.clear();
-            self.restore_base = None;
-            self.restore_failures = 0;
         } else if kind != "output_simplified" {
             self.log.push(request);
         }
@@ -2136,9 +2044,6 @@ impl Session {
     pub fn reset(&mut self) {
         self.log.clear();
         self.align_pending = false;
-        self.restore_base = None;
-        self.restore_failures = 0;
-        self.restore_unsupported = false;
         self.english_state = Snapshot::default();
         if self.id != 0 && self.generation == self.client.generation() {
             let _ = self
@@ -2410,7 +2315,7 @@ mod parse_tests {
         let open = open_request();
         assert_eq!(open["op"], "hello", "adapter 改點一：0c open 改成 jc hello");
         assert_eq!(open["protocol"], PROTOCOL_VERSION);
-        assert_eq!(open["protocol"], 6, "版本 6 起外殼幫請求配 id，握手只收 6");
+        assert_eq!(open["protocol"], 7, "版本 7 刪除 restore op，握手只收 7");
         assert_eq!(open["client"], CLIENT_NAME);
         assert!(open.get("version").is_none());
         assert!(open.get("language").is_none(), "open 不能帶語言：{open}");
@@ -3287,10 +3192,10 @@ mod tests {
         connects: usize,
         hang: bool,
         /// 下一次請求失敗時模擬「對端還活著、只是慢」的逾時，不是關線。
-        /// 版本 6：逾時保留連線與 session，不觸發 restore。
+        /// 版本 6：逾時保留連線與 session，組字也不 commit。
         timeout: bool,
-        /// 接下來幾個請求回傳無法解析的回應：關線並記傳輸失敗，重連後走
-        /// restore 重建。逾時不再觸發這條路，傳輸失敗的覆蓋改由這裡模擬。
+        /// 接下來幾個請求回傳無法解析的回應：關線並記傳輸失敗。逾時不觸發
+        /// 這條路，傳輸失敗的覆蓋改由這裡模擬。
         corrupt_left: usize,
         /// 接下來幾個請求直接不回應。
         fail_left: usize,
@@ -3319,15 +3224,8 @@ mod tests {
         idle_pending: bool,
         /// 下一次 Enter 回空的 State（模擬上游組字已被清掉）。
         enter_drops_composition: bool,
-        /// toggle 清掉的注音，restore 時放回。
+        /// toggle 清掉的注音，切回來時放回。
         cleared_keys: Vec<String>,
-        /// 重連後由 `restore` 重建的畫面與語言 lane。
-        restore_text: String,
-        restore_lane: String,
-        /// 接下來幾個 restore 請求直接失敗（模擬引擎仍忙碌）。
-        restore_fail_left: usize,
-        /// restore 回舊引擎的 unknown，模擬沒有這個 op。
-        restore_unknown: bool,
         /// 下一個請求原樣回這則 reply（模擬引擎錯誤碼）。
         error_replies: Vec<Value>,
         /// State 不帶 `output_simplified`，模擬舊引擎。
@@ -3363,10 +3261,6 @@ mod tests {
                 idle_pending: false,
                 enter_drops_composition: false,
                 cleared_keys: Vec::new(),
-                restore_text: String::new(),
-                restore_lane: String::new(),
-                restore_fail_left: 0,
-                restore_unknown: false,
                 error_replies: Vec::new(),
                 omit_state_simplified: false,
             }
@@ -3395,7 +3289,8 @@ mod tests {
                 return None;
             }
             st.requests.push(request.clone());
-            // 無法解析的回應：串流已錯位，關線並記傳輸失敗；重連後走 restore。
+            // 無法解析的回應：串流已錯位，關線並記傳輸失敗；有組字時外殼
+            // 會把組字 commit 出去。
             if st.corrupt_left > 0 {
                 st.corrupt_left -= 1;
                 drop(st);
@@ -3418,7 +3313,7 @@ mod tests {
                         self.close();
                     } else {
                         // 版本 6：對方還活著只是慢——逾時不關線，連線與 session
-                        // 保留，也不記傳輸失敗；restore 不再被逾時觸發。
+                        // 保留，也不記傳輸失敗；組字也不 commit。
                         self.conn.set_peer_closed_failure(false);
                     }
                     None
@@ -3523,8 +3418,6 @@ mod tests {
                 st.english = st.info["initial_mode"] == "english" || st.start_english;
                 st.keys.clear();
                 st.cleared_keys.clear();
-                st.restore_text.clear();
-                st.restore_lane.clear();
                 if st.ready_wire {
                     // T12d：驗證 session id 流轉時回真正的 jc Ready 訊框。
                     let ready = Response::Ready {
@@ -3538,19 +3431,6 @@ mod tests {
                 Some(json!({"ok": true, "session": st.session, "info": mock_info(st)}))
             }
             "health" => Some(json!({"ok": true, "info": mock_info(st)})),
-            "restore" => {
-                if st.restore_unknown {
-                    return Some(json!({"ok": false, "error": "未知的操作"}));
-                }
-                if st.restore_fail_left > 0 {
-                    st.restore_fail_left -= 1;
-                    return None;
-                }
-                st.restore_text = request["preedit"].as_str().unwrap_or("").to_string();
-                st.restore_lane = request["lane"].as_str().unwrap_or("").to_string();
-                st.keys.clear();
-                Some(json!(toy_state(st)))
-            }
             "mode" => {
                 st.english = request["on"].as_bool().unwrap_or(false);
                 st.keys.clear();
@@ -3622,16 +3502,6 @@ mod tests {
             }
             _ => Some(json!({"ok": true})),
         }
-    }
-
-    /// 指定 preedit 的本地快照（不是日文 lane）。
-    fn ascii_snapshot(text: &str) -> Snapshot {
-        let runes = text.chars().count();
-        parse(&json!({"snapshot": {
-            "handled": true,
-            "preedit": [{"text": text, "style": "normal"}],
-            "cursor": {"rune": runes, "utf16": runes},
-        }}))
     }
 
     /// 日文組字的本地快照；模擬重連前畫面已有非空 preedit。
@@ -3715,25 +3585,9 @@ mod tests {
             .collect();
         let joined = seq.concat();
         let last = st.keys.last().map(String::as_str).unwrap_or("");
-        let restored = st.restore_text.clone();
-        let restored_lane = st.restore_lane.clone();
         // 英文模式的大寫字面：直接交給應用程式（不進自動補全）。
         let passthrough = st.english && last.len() == 1 && last.as_bytes()[0].is_ascii_uppercase();
-        let mut preedit = if !restored.is_empty() {
-            let tail = match restored_lane.as_str() {
-                "ja" => match joined.as_str() {
-                    "k" | "ka" => "か",
-                    "n" => "ん",
-                    _ => "",
-                },
-                "en" | "mixed" => joined.as_str(),
-                _ => match joined.as_str() {
-                    "k" => "ㄜ",
-                    _ => "",
-                },
-            };
-            format!("{restored}{tail}")
-        } else if passthrough {
+        let mut preedit = if passthrough {
             String::new()
         } else if st.english {
             joined.clone()
@@ -3801,13 +3655,7 @@ mod tests {
             vec![jc_proto::SegmentInfo {
                 start: 0,
                 end: cursor,
-                mode: match restored_lane.as_str() {
-                    "ja" => "japanese",
-                    "en" | "mixed" => "english",
-                    _ if st.english => "english",
-                    _ => "zhuyin",
-                }
-                .to_string(),
+                mode: if st.english { "english" } else { "zhuyin" }.to_string(),
                 script: "han".to_string(),
             }]
         };
@@ -5071,6 +4919,8 @@ mod tests {
         assert!(st.lock().unwrap().keys.contains(&"b".to_string()));
     }
 
+    /// 引擎沒了且正在組字：這一刻把組字 commit 給應用程式（不卡按鍵），
+    /// 之後沒有組字，按鍵直接放行給宿主。
     #[test]
     fn engine_that_never_returns_does_not_block_the_key() {
         let (mut s, st) = toy_session();
@@ -5083,9 +4933,12 @@ mod tests {
         s.client
             .set_restart_until_for_test(Instant::now() + Duration::from_millis(30));
         let start = Instant::now();
-        let kept = s.key("g");
+        let committed = s.key("g");
         let waited = start.elapsed();
-        assert!(kept.ok && kept.composing(), "保留畫面上的組字：{kept:?}");
+        assert!(
+            committed.ok && committed.commit == "a",
+            "引擎已經不在：組字 commit 出去，不保留畫面：{committed:?}"
+        );
         assert!(
             waited < Duration::from_millis(100),
             "單次嘗試，不在 UI 執行緒等重啟：{waited:?}"
@@ -5095,8 +4948,11 @@ mod tests {
             "重啟期限留給下一次按鍵，不在這裡耗完"
         );
         let start = Instant::now();
-        let kept = s.key("4");
-        assert!(kept.ok && kept.composing(), "之後仍保留組字：{kept:?}");
+        let next = s.key("4");
+        assert!(
+            !next.ok,
+            "組字已清空：這一鍵放行給宿主，不留在 IME：{next:?}"
+        );
         assert!(!s.available());
         assert!(
             start.elapsed() < Duration::from_millis(100),
@@ -5230,9 +5086,10 @@ mod tests {
         );
     }
 
-    /// 切換期間的計時器不推動重啟、不開新連線，也不丟掉畫面。
+    /// 切換期間的計時器不推動重啟、不開新連線。組字中的按鍵遇到引擎已經
+    /// 不在時，把組字 commit 給應用程式（與失焦同一語意）；計時器照樣不送 idle。
     #[test]
-    fn idle_during_handoff_does_not_open_a_connection_or_drop_composition() {
+    fn idle_during_handoff_does_not_open_a_connection_and_commits_composition() {
         let (mut s, st) = toy_session();
         for k in ["s", "u", "3"] {
             assert!(s.key(k).ok, "{k}");
@@ -5245,14 +5102,14 @@ mod tests {
         }
         let failed = s.key("c");
         assert!(
-            failed.ok && failed.composing(),
-            "失敗要保留畫面：{failed:?}"
+            failed.ok && failed.commit == "你",
+            "引擎已經不在：組字 commit 出去，不保留畫面：{failed:?}"
         );
+        assert!(!failed.composing(), "本地組字要清空");
         assert!(s.client.restart_pending());
         st.lock().unwrap().connects = 0;
         assert!(s.idle_start().is_none(), "重啟中計時器不送 idle");
         assert_eq!(st.lock().unwrap().connects, 0, "計時器不推動重啟");
-        assert!(s.english_state.composing(), "組字保留");
     }
 
     /// 上一次失敗留下失敗狀態，但 transport 仍持有 handle：計時器要照常
@@ -5403,321 +5260,6 @@ mod tests {
         assert!(snap.commit.is_empty(), "不得重送提交");
     }
 
-    /// 重連後用畫面上的 preedit 重建，日文 lane 不能退回注音。
-    #[test]
-    fn reconnect_restores_preedit_and_japanese_lane() {
-        let (mut s, st) = toy_session();
-        assert!(s.key("a").ok);
-        s.english_state = japanese_snapshot("今日はいい");
-        s.log = vec![json!({"type": "key", "key": "k"})];
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 1;
-        }
-        let failed = s.key("n");
-        assert!(failed.ok && failed.composing(), "先保留畫面：{failed:?}");
-        assert_eq!(failed.text(), "今日はいい");
-
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 0;
-            state.requests.clear();
-        }
-        let snap = s.key("ka");
-        assert!(snap.ok && snap.composing(), "{snap:?}");
-        assert_eq!(snap.text(), "今日はいいか", "日文 lane 要接上，不是 ㄜ");
-        assert!(snap.japanese, "重連後仍是日文組字");
-
-        let requests = st.lock().unwrap().requests.clone();
-        let restore = requests
-            .iter()
-            .find(|request| request["op"] == "restore")
-            .expect("重連後要送 restore");
-        assert_eq!(restore["preedit"], "今日はいい");
-        assert_eq!(restore["lane"], "ja");
-    }
-
-    /// 重建失敗時保留畫面；下一次按鍵再接上同一個 preedit 與 lane。
-    #[test]
-    fn restore_failure_keeps_screen_and_next_key_retries() {
-        let (mut s, st) = toy_session();
-        assert!(s.key("a").ok);
-        s.english_state = japanese_snapshot("今日はいい");
-        s.log = vec![json!({"type": "key", "key": "k"})];
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 1;
-        }
-        assert!(s.key("n").composing());
-
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 0;
-            state.restore_fail_left = 1;
-            state.requests.clear();
-        }
-        let kept = s.key("k");
-        assert!(kept.ok && kept.composing(), "重建失敗要保留畫面：{kept:?}");
-        assert_eq!(kept.text(), "今日はいい");
-        assert!(kept.commit.is_empty());
-
-        let snap = s.key("ka");
-        assert!(snap.ok && snap.composing(), "下一次按鍵要成功：{snap:?}");
-        assert_eq!(snap.text(), "今日はいいか");
-        assert!(snap.japanese);
-        let restores = st
-            .lock()
-            .unwrap()
-            .requests
-            .iter()
-            .filter(|request| request["op"] == "restore")
-            .count();
-        assert_eq!(restores, 2, "失敗後下一次按鍵要再重建一次");
-    }
-
-    /// restore 連續失敗 2 次就放棄：第二次失敗時這一鍵要真的送出。
-    #[test]
-    fn restore_gives_up_after_two_failures_and_sends_key() {
-        let (mut s, st) = toy_session();
-        assert!(s.key("a").ok);
-        s.english_state = japanese_snapshot("今日はいい");
-        s.log.clear();
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 1;
-        }
-        assert!(s.key("n").composing());
-
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 0;
-            state.restore_fail_left = 10;
-            state.requests.clear();
-        }
-        let kept = s.key("k");
-        assert!(
-            kept.ok && kept.composing(),
-            "第一次失敗先保留畫面：{kept:?}"
-        );
-        assert_eq!(kept.text(), "今日はいい");
-
-        let sent = s.key("k");
-        assert!(sent.ok, "第二次失敗後按鍵要送出：{sent:?}");
-        let requests = st.lock().unwrap().requests.clone();
-        let ops: Vec<&str> = requests
-            .iter()
-            .filter_map(|request| request["op"].as_str())
-            .collect();
-        assert_eq!(
-            ops.iter().filter(|op| **op == "restore").count(),
-            2,
-            "連續兩次失敗後不再重試：{ops:?}"
-        );
-        assert!(ops.contains(&"key"), "放棄 restore 後按鍵要送出：{ops:?}");
-
-        let requests = st.lock().unwrap().requests.clone();
-        let after = requests
-            .iter()
-            .rposition(|request| request["op"] == "restore")
-            .map(|index| &requests[index + 1..])
-            .unwrap_or_default();
-        assert!(
-            after.iter().any(|request| request["op"] == "key"),
-            "最後一次 restore 之後要送出按鍵：{requests:?}"
-        );
-    }
-
-    /// 舊引擎回 unknown：restore 只嘗試一次，按鍵一定要送出去，不能卡住。
-    #[test]
-    fn old_engine_unknown_restore_still_sends_key() {
-        let (mut s, st) = toy_session();
-        assert!(s.key("a").ok);
-        s.english_state = japanese_snapshot("今日はいい");
-        s.log.clear();
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 1;
-        }
-        assert!(s.key("n").composing());
-
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 0;
-            state.restore_unknown = true;
-            state.requests.clear();
-        }
-        let snap = s.key("k");
-        assert!(snap.ok, "舊引擎也要送出按鍵：{snap:?}");
-        let requests = st.lock().unwrap().requests.clone();
-        let ops: Vec<&str> = requests
-            .iter()
-            .filter_map(|request| request["op"].as_str())
-            .collect();
-        assert!(ops.contains(&"key"), "按鍵要送到引擎：{ops:?}");
-        assert_eq!(
-            ops.iter().filter(|op| **op == "restore").count(),
-            1,
-            "unknown 後不再重試 restore：{ops:?}"
-        );
-        assert!(!ops.contains(&"snapshot"), "不再走空對齊迴圈：{ops:?}");
-
-        let snap = s.key("a");
-        assert!(snap.ok, "下一鍵也要能用：{snap:?}");
-        let requests = st.lock().unwrap().requests.clone();
-        assert_eq!(
-            requests
-                .iter()
-                .filter(|request| request["op"] == "restore")
-                .count(),
-            1,
-            "後續按鍵不得再送 restore：{requests:?}"
-        );
-    }
-
-    /// restore 成功後再斷線：先 restore 再只重播 restore 之後的按鍵，不能把
-    /// 已顯示的按鍵重播成第二次輸入後才提交。
-    #[test]
-    fn disconnect_after_restore_does_not_replay_displayed_keys() {
-        let (mut s, st) = toy_session();
-        assert!(s.key("a").ok);
-        s.english_state = japanese_snapshot("今日はいい");
-        s.log.clear();
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 1;
-        }
-        assert!(s.key("n").composing());
-
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 0;
-        }
-        let typed = s.key("ka");
-        assert_eq!(typed.text(), "今日はいいか");
-        assert_eq!(s.log.len(), 1, "只記錄 restore 之後的按鍵");
-
-        // 第二次斷線：replay 紀錄留著，但 restore 基底仍是 restore 當下的
-        // preedit，重播只補上之後的按鍵。
-        s.client.disconnect_for_test();
-        assert!(s.client.connect(), "模擬新一代連線");
-        st.lock().unwrap().requests.clear();
-        let enter = s.key("Enter");
-        assert_eq!(
-            enter.commit, "今日はいいか",
-            "restore 基底加上之後的按鍵，不能重播成かか或只提交 k"
-        );
-        let requests = st.lock().unwrap().requests.clone();
-        let restore = requests
-            .iter()
-            .find(|request| request["op"] == "restore")
-            .expect("第二次重連也要 restore");
-        assert_eq!(restore["preedit"], "今日はいい", "restore 只放回基底");
-        assert_eq!(restore["lane"], "ja");
-    }
-
-    /// 英文 preedit 用 en lane 重建，下一鍵仍接英文字面。
-    #[test]
-    fn ascii_preedit_restores_with_english_lane() {
-        let (mut s, st) = toy_session();
-        assert!(s.key("a").ok);
-        s.english_state = ascii_snapshot("hello");
-        s.log.clear();
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 1;
-        }
-        assert!(s.key("n").composing());
-
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 0;
-            state.requests.clear();
-        }
-        let snap = s.key("k");
-        assert_eq!(snap.text(), "hellok", "英文 preedit 不得變成 helloㄜ");
-        let requests = st.lock().unwrap().requests.clone();
-        let restore = requests
-            .iter()
-            .find(|request| request["op"] == "restore")
-            .expect("要送 restore");
-        assert_eq!(restore["lane"], "en");
-    }
-
-    /// CJK＋ASCII 的 preedit 要選 mixed lane，restore 後畫面與後續 ASCII 不變。
-    #[test]
-    fn mixed_preedit_restores_with_mixed_lane() {
-        let (mut s, st) = toy_session();
-        assert!(s.key("a").ok);
-        s.english_state = ascii_snapshot("你k");
-        s.log.clear();
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 1;
-        }
-        assert!(s.key("n").composing());
-
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 0;
-            state.requests.clear();
-        }
-        let snap = s.key("a");
-        assert_eq!(snap.text(), "你ka", "restore 的 k 不得變 ㄜ");
-        let requests = st.lock().unwrap().requests.clone();
-        let restore = requests
-            .iter()
-            .find(|request| request["op"] == "restore")
-            .expect("要送 restore");
-        assert_eq!(restore["preedit"], "你k");
-        assert_eq!(restore["lane"], "mixed");
-    }
-
-    /// `restore_lane()` 要把 CJK＋ASCII 判成 mixed，其他維持 en／zh。
-    #[test]
-    fn restore_lane_detects_mixed_text() {
-        assert_eq!(restore_lane(&ascii_snapshot("你k")), "mixed");
-        assert_eq!(restore_lane(&ascii_snapshot("今日はいいk")), "mixed");
-        assert_eq!(restore_lane(&ascii_snapshot("hello")), "en");
-        assert_eq!(restore_lane(&ascii_snapshot("你好")), "zh");
-    }
-
-    /// 超長 preedit：放棄 restore、保留畫面，下一次按鍵仍要能送出。
-    #[test]
-    fn oversized_preedit_abandons_restore_and_sends_key() {
-        let (mut s, st) = toy_session();
-        assert!(s.key("a").ok);
-        let long = "a".repeat(jc_proto::MAX_RESTORE_BYTES + 1);
-        s.english_state = ascii_snapshot(&long);
-        s.log.clear();
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 1;
-        }
-        let writes_before = crate::log::test_write_count();
-        let kept = s.key("k");
-        assert!(kept.ok && kept.composing(), "保留畫面：{kept:?}");
-        assert_eq!(kept.text(), long);
-        assert!(
-            crate::log::test_write_count() > writes_before,
-            "超限要寫進 tsf.log"
-        );
-
-        {
-            let mut state = st.lock().unwrap();
-            state.corrupt_left = 0;
-            state.requests.clear();
-        }
-        let snap = s.key("k");
-        assert!(snap.ok, "超限後按鍵仍要送出：{snap:?}");
-        let requests = st.lock().unwrap().requests.clone();
-        let ops: Vec<&str> = requests
-            .iter()
-            .filter_map(|request| request["op"].as_str())
-            .collect();
-        assert!(ops.contains(&"key"), "按鍵要送出：{ops:?}");
-        assert!(!ops.contains(&"restore"), "不得重試超長 restore：{ops:?}");
-    }
-
     /// R1：真實 `Ready` 沒有 info，重連後要補 health，不能把能力清成 false。
     #[test]
     fn reconnect_refreshes_capabilities_from_health() {
@@ -5757,7 +5299,7 @@ mod tests {
     }
 
     /// R8：align 收到空 snapshot 時保留這一鍵的畫面；下一鍵直接送出，
-    /// 不再重試 restore／對齊而卡住輸入。
+    /// 不再重試對齊而卡住輸入。
     #[test]
     fn align_empty_reply_keeps_preedit_then_next_key_is_sent() {
         let (mut s, st) = toy_session();
@@ -5783,13 +5325,12 @@ mod tests {
         assert!(ops.contains(&"snapshot"), "先走 align：{ops:?}");
         assert!(
             ops.contains(&"key"),
-            "對齊失敗後下一鍵要送出 key，不能卡在 restore：{ops:?}"
+            "對齊失敗後下一鍵要送出 key，不能卡在重試：{ops:?}"
         );
-        assert!(!ops.contains(&"restore"), "不再重試 restore：{ops:?}");
     }
 
     /// 版本 6：按鍵逾時不再斷線——連線、session 與重播紀錄都保留，下一鍵
-    /// 直接送出，沒有 hello／restore／重播。逾時只放棄等這一鍵。
+    /// 直接送出，沒有 hello／重播。逾時只放棄等這一鍵。
     #[test]
     fn transport_timeout_keeps_connection_and_session() {
         let (mut s, st) = toy_session();
@@ -5834,11 +5375,7 @@ mod tests {
             .iter()
             .filter_map(|request| request["op"].as_str())
             .collect();
-        assert_eq!(
-            ops,
-            vec!["key"],
-            "只送按鍵，沒有 hello／restore／重播：{ops:?}"
-        );
+        assert_eq!(ops, vec!["key"], "只送按鍵，沒有 hello／重播：{ops:?}");
         let keys = st.lock().unwrap().keys.clone();
         assert_eq!(
             keys,
@@ -5887,85 +5424,85 @@ mod tests {
         assert_eq!(ops, vec!["key"], "下一鍵只送按鍵：{ops:?}");
     }
 
-    /// 傳輸失敗（引擎回了無法解析的回應，引擎還活著）：丟棄重播紀錄，重連後
-    /// 用 restore 重建畫面。逾時不再觸發這條路，這是剩餘的觸發情境。
+    /// 組字中斷線：把組字 commit 給應用程式一次並清空（與失焦同一語意）；
+    /// 之後的按鍵從新 session 開始，不重播舊組字、也不再送 restore。
     #[test]
-    fn corrupt_reply_restores_instead_of_replaying() {
+    fn disconnect_while_composing_commits_preedit_once() {
         let (mut s, st) = toy_session();
         for k in ["s", "u", "3"] {
             assert!(s.key(k).handled, "{k}");
         }
-        assert_eq!(s.log.len(), 3);
+        assert_eq!(s.english_state.text(), "你");
+        // 對端關線：這一鍵沒有回應。
+        {
+            let mut state = st.lock().unwrap();
+            state.fail_left = 1;
+            state.timeout = false;
+        }
+        let failed = s.key("c");
+        assert!(failed.ok, "失敗仍要回可套用的快照：{failed:?}");
+        assert!(failed.handled, "斷線這一鍵要吃掉，不能交給宿主");
+        assert_eq!(failed.commit, "你", "組字要 commit 一次");
+        assert!(!failed.composing(), "本地組字要清空");
+        assert!(s.log.is_empty(), "重播紀錄要清空");
+
+        // 下一鍵：重連開新 session，從頭開始組字。
+        {
+            let mut state = st.lock().unwrap();
+            state.requests.clear();
+        }
+        let snap = s.key("c");
+        assert!(snap.ok, "下一鍵要能用：{snap:?}");
+        assert!(snap.reconnected, "要重連開新 session");
+        assert!(snap.commit.is_empty(), "不得 commit 第二次");
+        assert_eq!(snap.text(), "ㄏ", "新 session 從頭開始，不重播舊組字");
+        let requests = st.lock().unwrap().requests.clone();
+        let ops: Vec<&str> = requests
+            .iter()
+            .filter_map(|request| request["op"].as_str())
+            .collect();
+        assert!(ops.contains(&"hello"), "下一鍵要開新 session：{ops:?}");
+        assert!(!ops.contains(&"restore"), "restore op 已刪除：{ops:?}");
+    }
+
+    /// 傳輸失敗（引擎回無法解析的回應，引擎還活著）：一樣把組字 commit 一次
+    /// 並清空；重連後新 session 從頭開始，不再重建畫面。
+    #[test]
+    fn corrupt_reply_commits_composition_instead_of_rebuilding() {
+        let (mut s, st) = toy_session();
+        for k in ["s", "u", "3"] {
+            assert!(s.key(k).handled, "{k}");
+        }
         {
             let mut state = st.lock().unwrap();
             state.corrupt_left = 1;
         }
         let writes_before = crate::log::test_write_count();
         let failed = s.key("c");
-        assert!(failed.ok, "失敗仍要回可套用的畫面：{failed:?}");
         assert!(
             crate::log::test_write_count() > writes_before,
             "傳輸失敗要被 zlog_always 記進 tsf.log"
         );
-        assert!(failed.handled, "引擎忙時按鍵仍要吃掉，不能交給宿主");
-        assert!(
-            failed.commit.is_empty() && failed.text() == "你",
-            "傳輸失敗不得提交，且要保留組字：{failed:?}"
-        );
+        assert!(failed.ok, "失敗仍要回可套用的快照：{failed:?}");
+        assert!(failed.handled);
+        assert_eq!(failed.commit, "你", "組字要 commit 一次");
+        assert!(!failed.composing(), "本地組字要清空");
         assert!(s.log.is_empty(), "傳輸失敗後不得保留重播按鍵");
+
         {
             let mut state = st.lock().unwrap();
             state.requests.clear();
         }
         let snap = s.key("c");
         assert!(snap.ok && snap.reconnected, "{snap:?}");
-        assert_eq!(snap.text(), "你", "重連後用 preedit 重建畫面");
+        assert!(snap.commit.is_empty(), "不得 commit 第二次");
+        assert_eq!(snap.text(), "ㄏ", "新 session 從頭開始");
         let requests = st.lock().unwrap().requests.clone();
         let ops: Vec<&str> = requests
             .iter()
             .filter_map(|request| request["op"].as_str())
             .collect();
-        assert_eq!(ops.first(), Some(&"hello"));
-        assert!(
-            ops.contains(&"restore"),
-            "重連後先送 restore 重建組字：{ops:?}"
-        );
-        let restore = requests
-            .iter()
-            .find(|request| request["op"] == "restore")
-            .expect("要送 restore");
-        assert_eq!(restore["preedit"], "你");
-        assert_eq!(restore["lane"], "zh");
-        let keys = st.lock().unwrap().keys.clone();
-        assert_eq!(
-            keys,
-            vec!["c".to_string()],
-            "不得重播失敗前的按鍵：{keys:?}"
-        );
-    }
-
-    #[test]
-    fn peer_closed_keeps_the_replay_log() {
-        let (mut s, st) = toy_session();
-        for k in ["s", "u", "3"] {
-            assert!(s.key(k).handled, "{k}");
-        }
-        {
-            let mut state = st.lock().unwrap();
-            state.fail_left = 1;
-            state.timeout = false;
-        }
-        let first = s.key("c");
-        assert!(
-            first.ok && first.composing(),
-            "關線的這一鍵先保留畫面：{first:?}"
-        );
-        assert_eq!(first.text(), "你");
-        assert_eq!(s.log.len(), 3, "重播紀錄保留給下一次按鍵");
-        let snap = s.key("c");
-        assert!(snap.ok && snap.reconnected, "{snap:?}");
-        assert_eq!(snap.text(), "你ㄏ", "引擎重啟才重播組字");
-        assert!(!s.client.restart_pending(), "接上新引擎就不再等");
+        assert!(!ops.contains(&"restore"), "restore op 已刪除：{ops:?}");
     }
 
     #[test]

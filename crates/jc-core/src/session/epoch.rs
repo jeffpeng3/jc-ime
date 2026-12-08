@@ -3,7 +3,7 @@
 //! epoch 由 [`Session::press`] 入口遞增（不論走哪條分支：提前 return、
 //! 具名鍵、no-op 鍵，每鍵都恰好 +1），非鍵組字入口
 //! （[`Session::choose_candidate`]、[`Session::undo_learning`]、
-//! [`Session::forget_word`]、[`Session::apply_config`]、[`Session::restore`]、
+//! [`Session::forget_word`]、[`Session::apply_config`]、
 //! [`Session::set_mode`]）共用同一個 [`Session::bump_epoch`]，不另設計數器。
 //!
 //! 引擎從 `InputContext::epoch` 蓋 [`StateToken`](crate::engine::StateToken)
@@ -113,16 +113,6 @@ mod tests {
             "前置：↓ 要開候選窗並進入選取模式"
         );
         press_plus_one(&mut s, Key::char('x', false));
-    }
-
-    /// `press_char()` 提前 return：restore 的 en／mixed 字面接字元。
-    #[test]
-    fn branch_restore_literal_ascii_bumps_epoch_once() {
-        let mut s = session();
-        s.restore("hello", "en");
-        assert_eq!(s.preedit(), "hello");
-        press_plus_one(&mut s, Key::char('x', false));
-        assert!(s.preedit().contains('x'), "字面要接在 restore 的字串後面");
     }
 
     /// `press_char()` 提前 return：游標在中間時插入字元。
@@ -284,7 +274,11 @@ mod tests {
     #[test]
     fn branch_ja_lane_grace_bumps_epoch_once() {
         let mut s = session();
-        s.restore("わたし", "ja");
+        // restore 刪除後直接建日文組字：`ja_run`＋字面就是舊 `restore`
+        // ja lane 建立的內部狀態；送出後 `clear_composition()` 收掉
+        // `ja_run`，下一鍵的 grace 分支才走混打。
+        s.ja_run = true;
+        s.literal("わたし");
         s.press(Key::new(KeyCode::Enter, None, false));
         s.commit();
         assert!(s.ja_lane_grace, "前置：送出日文後要裝 grace");
@@ -306,10 +300,6 @@ mod tests {
         assert_eq!(s.epoch(), before + 1, "choose_candidate 要 +1");
 
         let mut s = session();
-        let before = s.epoch();
-        s.restore("hello", "en");
-        assert_eq!(s.epoch(), before + 1, "restore 要 +1");
-
         let before = s.epoch();
         s.set_mode(Mode::Mixed);
         assert_eq!(s.epoch(), before + 1, "set_mode 要 +1");

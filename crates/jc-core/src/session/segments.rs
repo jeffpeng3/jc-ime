@@ -522,13 +522,6 @@ impl Session {
     ///
     /// 回傳 `true` 表示這一鍵已經處理完；`false` 表示仍要交給一般按鍵路徑。
     pub(super) fn segments_press(&mut self, key: &Key) -> bool {
-        // restore 用 en／mixed lane 重建的字面沒有原本的按鍵流：聲調鍵與
-        // 空白都要走一般路徑，照字面接在後面。否則 `3` 會用 `push_literal`
-        // 插到最前面，空白也會變前綴。
-        if self.restore_literal_ascii {
-            self.pending_tone = None;
-            return false;
-        }
         // 日文 lane 的數字不是注音聲調：直接交給 `press_char`，由羅馬字
         // 狀態機判斷接不上而結束推斷、把按鍵交回混打。
         if self.in_ja_lane() {

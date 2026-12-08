@@ -30,21 +30,8 @@ pub mod supervise;
 use jc_proto::message::ProtoError;
 use jc_proto::{
     write_message, ErrorCode, FrameReader, HealthInfo, Request, RequestEnvelope, Response,
-    ResponseEnvelope, MAX_LITERAL_BYTES, MAX_RESTORE_BYTES, PROTOCOL_VERSION,
+    ResponseEnvelope, MAX_LITERAL_BYTES, PROTOCOL_VERSION,
 };
-
-/// restore 的實際 lane：空字串代表舊外殼沒指定，`japanese` 是 0.1.43
-/// 以前的欄位，只在沒有 `lane` 時當別名使用。
-fn effective_restore_lane(lane: &str, japanese: Option<bool>) -> &str {
-    if !lane.is_empty() {
-        return lane;
-    }
-    match japanese {
-        Some(true) => "ja",
-        Some(false) => "zh",
-        None => "",
-    }
-}
 
 /// 回報給 wrapper 的引擎識別字串。
 pub fn engine_label() -> String {
@@ -345,7 +332,7 @@ enum Record {
     Nothing,
     /// 使用者輸入，但不進 replay log（Alt 交給外殼處理）。
     Input,
-    /// 寫進 replay log；`last_key` 由請求類別（key／literal／restore）決定。
+    /// 寫進 replay log；`last_key` 由請求類別（key／literal）決定。
     Request(Request),
 }
 
@@ -765,33 +752,6 @@ impl Engine {
                         apply(
                             session,
                             Request::Literal { text, session: 0 },
-                            Apply::live(),
-                        )
-                    },
-                )
-            }
-            Request::Restore {
-                preedit,
-                lane,
-                japanese,
-            } => {
-                if let Some(response) = check_len("restore", preedit.len(), MAX_RESTORE_BYTES) {
-                    return response;
-                }
-                self.with_current(
-                    Record::Request(Request::Restore {
-                        preedit: preedit.clone(),
-                        lane: lane.clone(),
-                        japanese,
-                    }),
-                    |session| {
-                        apply(
-                            session,
-                            Request::Restore {
-                                preedit,
-                                lane,
-                                japanese,
-                            },
                             Apply::live(),
                         )
                     },
@@ -1371,19 +1331,6 @@ fn apply_request(session: &mut Session, request: Request, policy: Apply) -> Resp
             session.clear_ja_lane_grace();
             applied_state(session.literal(&text), policy)
         }
-        Request::Restore {
-            preedit,
-            lane,
-            japanese,
-        } => {
-            if let Some(response) = check_len("restore", preedit.len(), MAX_RESTORE_BYTES) {
-                return response;
-            }
-            // lane 正規化只留在 `effective_restore_lane` 一份；舊 `japanese`
-            // 別名與新 lane 走同一個入口。
-            let lane = effective_restore_lane(&lane, japanese);
-            applied_state(session.restore(&preedit, lane), policy)
-        }
         Request::Idle { .. } => {
             let before = session.snapshot();
             let after = session.ja_live_idle();
@@ -1560,10 +1507,7 @@ fn check_len(op: &str, len: usize, max: usize) -> Option<Response> {
 
 /// 這次請求是否算一次使用者輸入（health 的 `idle_seconds` 用）。
 fn is_user_input(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::Key { .. } | Request::Literal { .. } | Request::Restore { .. }
-    )
+    matches!(request, Request::Key { .. } | Request::Literal { .. })
 }
 
 fn ownership_error() -> Response {
@@ -1803,7 +1747,7 @@ mod tests {
                 protocol: 3,
                 client: "old".into(),
             }),
-            Response::error(ErrorCode::VersionMismatch, "協定版本不符：客戶端 3，引擎 6")
+            Response::error(ErrorCode::VersionMismatch, "協定版本不符：客戶端 3，引擎 7")
         );
         assert!(old.is_closing(), "舊版握手要收線");
 
@@ -1814,9 +1758,20 @@ mod tests {
                 protocol: 5,
                 client: "v5".into(),
             }),
-            Response::error(ErrorCode::VersionMismatch, "協定版本不符：客戶端 5，引擎 6")
+            Response::error(ErrorCode::VersionMismatch, "協定版本不符：客戶端 5，引擎 7")
         );
         assert!(v5.is_closing(), "版本 5 握手要收線");
+
+        // 版本 6 有 `id` 但還有 `restore` op：同樣拒絕，握手只接受 7。
+        let mut v6 = Engine::new();
+        assert_eq!(
+            v6.handle(Request::Hello {
+                protocol: 6,
+                client: "v6".into(),
+            }),
+            Response::error(ErrorCode::VersionMismatch, "協定版本不符：客戶端 6，引擎 7")
+        );
+        assert!(v6.is_closing(), "版本 6 握手要收線");
 
         let mut current = Engine::new();
         let response = current.handle(Request::Hello {
@@ -2234,14 +2189,6 @@ mod tests {
                     session: 0,
                 },
                 "literal",
-            ),
-            (
-                Request::Restore {
-                    preedit: "a".into(),
-                    lane: "en".into(),
-                    japanese: None,
-                },
-                "restore",
             ),
             (Request::Snapshot, "snapshot"),
             (Request::Commit, "commit"),
@@ -2752,71 +2699,6 @@ mod tests {
         );
     }
 
-    /// 舊外殼的 `japanese` 欄位要當成 lane 的別名，日文才不會掉回注音。
-    #[test]
-    fn restore_lane_accepts_legacy_japanese_alias() {
-        assert_eq!(effective_restore_lane("", Some(true)), "ja");
-        assert_eq!(effective_restore_lane("", Some(false)), "zh");
-        assert_eq!(effective_restore_lane("", None), "");
-        assert_eq!(effective_restore_lane("mixed", Some(true)), "mixed");
-    }
-
-    /// mixed lane 的 CJK＋ASCII preedit 不得在 restore 時被重解。
-    #[test]
-    fn restore_mixed_keeps_ascii_literal() {
-        let mut engine = Engine::new();
-        hello(&mut engine);
-        engine.handle(Request::Restore {
-            preedit: "你k".into(),
-            lane: "mixed".into(),
-            japanese: None,
-        });
-        assert_eq!(engine.composition(), "你k");
-        engine.handle(Request::Key {
-            key: Key::char('a', false),
-        });
-        assert_eq!(engine.composition(), "你ka");
-    }
-
-    /// 省略 lane 的純 ASCII preedit 走英文字面，不是注音。
-    #[test]
-    fn restore_without_lane_keeps_ascii_literal() {
-        let mut engine = Engine::new();
-        hello(&mut engine);
-        engine.handle(Request::Restore {
-            preedit: "hello".into(),
-            lane: String::new(),
-            japanese: None,
-        });
-        assert_eq!(engine.composition(), "hello");
-        engine.handle(Request::Key {
-            key: Key::char('k', false),
-        });
-        assert_eq!(engine.composition(), "hellok");
-    }
-
-    /// restore 的 preedit 上限與 literal 相同，超過要明確拒絕。
-    #[test]
-    fn restore_rejects_oversized_preedit() {
-        let mut engine = Engine::new();
-        hello(&mut engine);
-        let too_long = "a".repeat(MAX_RESTORE_BYTES + 1);
-        let response = engine.handle(Request::Restore {
-            preedit: too_long.clone(),
-            lane: "en".into(),
-            japanese: None,
-        });
-        let Response::Error { code, message } = response else {
-            panic!("超長 restore 要回 bad_frame：{response:?}");
-        };
-        assert_eq!(code, ErrorCode::BadFrame);
-        assert!(
-            message.contains(&too_long.len().to_string()),
-            "訊息要帶實際長度：{message}"
-        );
-        assert_eq!(engine.composition(), "", "超長 restore 不得改動組字");
-    }
-
     #[test]
     fn shutdown_marks_process_exit() {
         let mut engine = Engine::new();
@@ -3157,46 +3039,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn apply_restore_legacy_japanese_alias_matches_new_lane() {
-        let preedit = "にほん";
-        // restore 完再送同一個羅馬字鍵，讓後續按鍵依 lane 分流：
-        // ja 走「にほんあ」，zh 走「にほんㄇ」。只比 restore 當下的
-        // snapshot 看不到 lane 差異。
-        let requests_for = |lane: &str, japanese: Option<bool>| {
-            vec![
-                Request::Restore {
-                    preedit: preedit.into(),
-                    lane: lane.into(),
-                    japanese,
-                },
-                Request::Key {
-                    key: Key::char('a', false),
-                },
-            ]
-        };
-        for (lane, japanese, expected, label) in [
-            ("", Some(true), "にほんあ", "舊 japanese=true"),
-            ("ja", None, "にほんあ", "新 lane=ja"),
-            ("", Some(false), "にほんㄇ", "舊 japanese=false"),
-            ("zh", None, "にほんㄇ", "新 lane=zh"),
-        ] {
-            let requests = requests_for(lane, japanese);
-            let (live, _, _, _) = run_live_and_replay(&format!("restore {label}"), &requests);
-            assert_eq!(live.preedit, expected, "{label} restore 後按鍵要走對 lane");
-            assert_eq!(live.committed, "", "{label} 不得送出");
-        }
-
-        let legacy = requests_for("", Some(true));
-        let lane = requests_for("ja", None);
-        let (legacy_view, _, _, _) = run_live_and_replay("舊 japanese", &legacy);
-        let (lane_view, _, _, _) = run_live_and_replay("新 lane", &lane);
-        assert_eq!(
-            legacy_view, lane_view,
-            "japanese=true 與 lane=ja 必須得到同一個 session 狀態"
-        );
-    }
-
     /// end-to-end：真正的 `replay_into` 也要和 live 走同一個 `apply`。
     #[test]
     fn replay_into_enter_matches_live_session_state() {
@@ -3278,7 +3120,6 @@ mod tests {
                 Request::Hello { .. }
                 | Request::Key { .. }
                 | Request::Literal { .. }
-                | Request::Restore { .. }
                 | Request::Idle { .. }
                 | Request::Snapshot
                 | Request::Commit
@@ -3316,14 +3157,6 @@ mod tests {
                     session: 0,
                 },
                 "literal",
-            ),
-            (
-                Request::Restore {
-                    preedit: "a".into(),
-                    lane: "en".into(),
-                    japanese: None,
-                },
-                "restore",
             ),
             (Request::Idle { session: 0 }, "idle"),
             (Request::Snapshot, "snapshot"),
