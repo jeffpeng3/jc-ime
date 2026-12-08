@@ -6,6 +6,7 @@
 use super::candidate_set::{AssemblyOptions, CandidateSet, SurfaceMatch};
 use super::*;
 use crate::composition::{CompSegment, Owner};
+use crate::engine::zh_candidates::{split_choices, split_tone_key, trim_candidate_tail};
 use crate::lang::Lang;
 use crate::lattice::Lexicon;
 use crate::mixed::{default_english, prototype, English};
@@ -2200,193 +2201,6 @@ impl Session {
         out
     }
 
-    /// 一個注音讀音的詞典候選；不改動工作階段。
-    pub(super) fn zh_syllable_candidates(&self, reading: &str) -> Vec<Candidate> {
-        let units = [reading];
-        let Ok(lattice) = Lattice::build(&units, &self.lexicon, &self.ctx) else {
-            return Vec::new();
-        };
-        let scorer = super::core::zh_scorer(&self.ctx, self.zh_lm.as_deref());
-        let decoder = super::core::zh_decoder(&self.lexicon, &self.ctx, scorer.as_ref());
-        let (hypotheses, _) = decoder.nbest(&lattice, &Locks::new(), false, self.max_candidates());
-        let hypotheses = self.rank_zh_hypotheses(hypotheses, reading);
-        let literal = reading.to_string();
-        let mut out: Vec<Candidate> = Vec::new();
-        for hypothesis in hypotheses {
-            if hypothesis.text == literal {
-                continue;
-            }
-            if out
-                .iter()
-                .any(|candidate| candidate.surface == hypothesis.text)
-            {
-                continue;
-            }
-            out.push(
-                Candidate::new(
-                    hypothesis.text,
-                    reading.to_string(),
-                    hypothesis.cost,
-                    CandidateSource::Lexicon,
-                )
-                // 這個 helper 只解一組讀音；涵蓋的音節數就是讀音數，
-                // 起點由呼叫端依音節索引補（`with_start`）。
-                .with_span(reading.split_whitespace().count().max(1))
-                .with_start(0)
-                .with_language(crate::candidate::LanguageId::Zh),
-            );
-        }
-        out.truncate(self.max_candidates().max(1));
-        out
-    }
-
-    /// 注音候選的固定順序：目前值、原始輸入、其餘推薦排序。
-    ///
-    /// `current` 是組字區已經顯示的字，`raw` 是打出這個讀音的按鍵（選了
-    /// `ㄨㄛˇ` 這種注音字面時，呼叫端從統一管線的 plan 帶來原始按鍵）。第一
-    /// 項永遠是使用者現在看到的字，第二項是原始輸入；英文被誤判成注音、或注音
-    /// 被誤判成其他語言時，直接按 `2` 就能選回原樣。第三項起才接詞典、學習與
-    /// rerank 的推薦結果。
-    pub(super) fn zh_choice_candidates(
-        &self,
-        reading: &str,
-        raw: &str,
-        current: &str,
-        syllable_edit: Option<EditWindow>,
-    ) -> (Vec<Candidate>, Vec<Option<CandidateAction>>) {
-        let raw = raw.to_string();
-        // 這份清單只解一組讀音；用舊 `insert_unit_span` 的規則把讀音對回
-        // 組字尾端的 unit 範圍（注音可能是逐符號，也可能是已轉換的單字）。
-        let (start, end) = self.reading_unit_range(reading);
-        let span = end.saturating_sub(start);
-        let start = syllable_edit.map(|window| window.start).unwrap_or(start);
-        let mut out: Vec<(Candidate, CandidateAction)> = Vec::new();
-        if !current.is_empty() {
-            let literal = current == reading || current == raw || current.is_ascii();
-            out.push((
-                Candidate::new(
-                    current.to_string(),
-                    reading.to_string(),
-                    0,
-                    if literal {
-                        CandidateSource::Literal
-                    } else {
-                        CandidateSource::Lexicon
-                    },
-                )
-                .with_span(span)
-                .with_start(start)
-                .with_language(crate::candidate::LanguageId::Zh),
-                CandidateAction {
-                    insert: current.to_string(),
-                    leftover: String::new(),
-                    force_literal: literal,
-                    // 字面候選（含注音字面）整段凍結成同一個可拆回的單位，
-                    // 游標留在字面尾端，Backspace 才能像舊版一樣刪聲調。
-                    cursor: ChoiceCursor::AfterInsert,
-                    syllable_edit: if literal { None } else { syllable_edit },
-                    ..CandidateAction::default()
-                },
-            ));
-        }
-        if !raw.is_empty() && raw != current {
-            out.push((
-                Candidate::new(
-                    raw.clone(),
-                    reading.to_string(),
-                    0,
-                    CandidateSource::Literal,
-                )
-                .with_span(span)
-                .with_start(start)
-                .with_language(crate::candidate::LanguageId::Zh),
-                CandidateAction {
-                    insert: raw.clone(),
-                    leftover: String::new(),
-                    force_literal: true,
-                    // 原始輸入整段凍結；游標留在尾端。
-                    cursor: ChoiceCursor::AfterInsert,
-                    syllable_edit: None,
-                    ..CandidateAction::default()
-                },
-            ));
-        }
-        // 模糊音跟未開窗的清單一致：目前值、原始輸入之後接推薦。逐字元
-        // 候選窗過去只跑主讀音解碼，↓ 改成逐字元 target 後近音候選消失；
-        // 這裡補回來，位置與未開窗清單相同。
-        let syllable_candidates = self.zh_syllable_candidates(reading);
-        let readings: Vec<String> = reading.split_whitespace().map(str::to_string).collect();
-        for candidate in self.fuzzy_candidates(&readings) {
-            if candidate.surface == current
-                || candidate.surface == raw
-                || syllable_candidates
-                    .iter()
-                    .any(|item| item.surface == candidate.surface)
-                || out
-                    .iter()
-                    .any(|(item, _)| item.surface == candidate.surface)
-            {
-                continue;
-            }
-            let insert_keys = super::units::fuzzy_candidate_keys(&raw, &candidate.reading);
-            let surface = candidate.surface.clone();
-            let mut candidate = candidate;
-            candidate.keys = insert_keys.clone();
-            // 模糊音也是這一個音節範圍內的候選。
-            candidate.span = span;
-            candidate.start = start;
-            candidate.language = crate::candidate::LanguageId::Zh;
-            out.push((
-                candidate,
-                CandidateAction {
-                    insert: surface,
-                    // 模糊音候選有詞典讀音時，套用要換成它自己的 ASCII
-                    // 按鍵（`遭` → `yl4`），不能把字面塞進按鍵流讓 keys
-                    // 變成非 ASCII。沒有讀音時才退回原本的字面凍結。
-                    force_literal: insert_keys.is_none(),
-                    insert_keys,
-                    leftover: String::new(),
-                    cursor: ChoiceCursor::AfterInsert,
-                    syllable_edit: None,
-                    ..CandidateAction::default()
-                },
-            ));
-        }
-        for candidate in syllable_candidates {
-            // [0] 目前值與 [1] 原始輸入已經佔用前兩項；推薦段不再重複
-            // 這兩個字面，但其餘重複（包含中間位置）保持原樣。
-            if candidate.surface == current || candidate.surface == raw {
-                continue;
-            }
-            let mut candidate = candidate;
-            candidate.start = start;
-            out.push((
-                candidate.clone(),
-                CandidateAction {
-                    insert: candidate.surface.clone(),
-                    leftover: String::new(),
-                    force_literal: false,
-                    cursor: ChoiceCursor::AfterInsert,
-                    syllable_edit,
-                    ..CandidateAction::default()
-                },
-            ));
-        }
-        // 注音本身、無聲調按鍵與日文解讀接在推薦排序後面。
-        let (toneless, tone_key) = split_tone_key(&raw);
-        push_decomposition(&mut out, reading, &raw, &toneless, tone_key, span, start);
-        let (mut candidates, mut choices) = split_choices(out);
-        // 實機回報：尾端偶爾又出現一次與 [1] 相同的拆解候選。只移除最後
-        // 那一項，不做全域去重；其他位置的重複仍由既有來源規則處理。
-        trim_duplicate_tail(&mut candidates, &mut choices);
-        // 目前值與原始輸入一定保留；硬上限是 200，只砍尾端推薦。
-        // `max_candidates()` 決定解碼深度，較小的設定不改變「深度＋目前值＋
-        // 原始輸入」的既有清單長度。
-        candidates.truncate(super::DEFAULT_MAX_CANDIDATES);
-        choices.truncate(candidates.len());
-        (candidates, choices)
-    }
-
     /// 把按鍵流 `text` 的前 `at` 個位元組換成目前顯示的轉換結果。
     ///
     /// 只處理切點落在照字面輸出的片段內的情況；注音或日文片段中間需要
@@ -3558,37 +3372,6 @@ impl Session {
     fn decode_kana(&self, kana: &str) -> String {
         kana.to_string()
     }
-
-    /// 已完成的注音讀音轉成字面；`reading` 以空白分隔音節。
-    pub(super) fn decode_reading(&self, reading: &str) -> String {
-        let units: Vec<&str> = reading.split_whitespace().collect();
-        if units.is_empty() {
-            return reading.to_string();
-        }
-        match Lattice::build(&units, &self.lexicon, &self.ctx) {
-            Ok(lattice) => {
-                let decoder = Decoder::new(&self.lexicon, &self.ctx);
-                let (segs, _) = decoder.best(&lattice, &Locks::new(), false);
-                let surface = decoder.conversion(&lattice, &segs, Lang::Zh).surface;
-                // 詞典詞的成本可能高於未知詞，最佳路徑會停在讀音字面。
-                // 有真字時改顯示那條路徑，`ㄨㄢ` 才會是「彎」。
-                let literal: String = units.concat();
-                if surface != literal {
-                    return surface;
-                }
-                let (hypotheses, _) =
-                    decoder.nbest(&lattice, &Locks::new(), false, self.max_candidates().max(1));
-                hypotheses
-                    .into_iter()
-                    .find(|hypothesis| {
-                        hypothesis.text != literal && hypothesis.text.chars().any(is_han)
-                    })
-                    .map(|hypothesis| hypothesis.text)
-                    .unwrap_or(surface)
-            }
-            Err(_) => reading.to_string(),
-        }
-    }
 }
 
 /// 一個切分片段轉成顯示字面後的結果。
@@ -3673,151 +3456,6 @@ pub(super) fn english_candidates(
     learned
 }
 
-/// 把（候選, 動作）清單拆成候選與平行動作；不做全域去重。
-fn split_choices(
-    out: Vec<(Candidate, CandidateAction)>,
-) -> (Vec<Candidate>, Vec<Option<CandidateAction>>) {
-    let mut set = CandidateSet::new(String::new(), usize::MAX, SurfaceMatch::Exact);
-    for (candidate, action) in out {
-        set.push_with_action(candidate, Some(action));
-    }
-    let assembled = set.assemble(AssemblyOptions {
-        display_first: false,
-    });
-    (assembled.candidates, assembled.actions)
-}
-
-/// 移除尾端那一個與第二項相同的候選。
-///
-/// 實機回報候選清單最後一項又出現一次 `[1]` 的拆解（原始輸入／注音字面）。
-/// 只處理最後一項，不動中間或前面的重複：那些由來源與 `split_choices` 的
-/// 規則決定，不能在這裡做全域去重。
-fn trim_duplicate_tail(
-    candidates: &mut Vec<Candidate>,
-    choices: &mut Vec<Option<CandidateAction>>,
-) {
-    let last = candidates.len().saturating_sub(1);
-    if candidates.len() > 2 && candidates[last].surface == candidates[1].surface {
-        candidates.pop();
-        choices.pop();
-    }
-}
-
-/// 候選清單版本：只移除尾端與第二項相同的候選。
-fn trim_candidate_tail(candidates: &mut Vec<Candidate>) {
-    let last = candidates.len().saturating_sub(1);
-    if candidates.len() > 2 && candidates[last].surface == candidates[1].surface {
-        candidates.pop();
-    }
-}
-
-/// 把注音讀音、原始按鍵、無聲調按鍵與日文解讀排進候選。
-fn push_decomposition(
-    out: &mut Vec<(Candidate, CandidateAction)>,
-    reading: &str,
-    raw: &str,
-    raw_toneless: &str,
-    tone_key: Option<char>,
-    span: usize,
-    start: usize,
-) {
-    let push = |out: &mut Vec<(Candidate, CandidateAction)>,
-                surface: String,
-                keys: Option<String>,
-                choice: CandidateAction| {
-        if surface.is_empty() {
-            return;
-        }
-        if out
-            .iter()
-            .any(|(candidate, _)| candidate.surface == surface)
-        {
-            return;
-        }
-        let mut candidate =
-            Candidate::new(surface, reading.to_string(), 0, CandidateSource::Literal)
-                .with_span(span)
-                .with_start(start)
-                .with_language(crate::candidate::LanguageId::Zh);
-        if let Some(keys) = keys {
-            candidate.keys = Some(keys);
-        }
-        out.push((candidate, choice));
-    };
-    push(
-        out,
-        reading.to_string(),
-        Some(raw.to_string()),
-        CandidateAction {
-            insert: reading.to_string(),
-            leftover: String::new(),
-            force_literal: true,
-            // 注音字面整段凍結；游標留在尾端，Backspace 可刪聲調。
-            cursor: ChoiceCursor::AfterInsert,
-            syllable_edit: None,
-            ..CandidateAction::default()
-        },
-    );
-    if !raw.is_empty() {
-        push(
-            out,
-            raw.to_string(),
-            Some(raw.to_string()),
-            CandidateAction {
-                insert: raw.to_string(),
-                leftover: String::new(),
-                force_literal: true,
-                cursor: ChoiceCursor::AfterInsert,
-                syllable_edit: None,
-                ..CandidateAction::default()
-            },
-        );
-    }
-    if !raw_toneless.is_empty() && raw_toneless != raw {
-        push(
-            out,
-            raw_toneless.to_string(),
-            Some(raw_toneless.to_string()),
-            CandidateAction {
-                insert: raw_toneless.to_string(),
-                leftover: tone_key.map(|key| key.to_string()).unwrap_or_default(),
-                force_literal: true,
-                cursor: ChoiceCursor::AfterInsert,
-                syllable_edit: None,
-                ..CandidateAction::default()
-            },
-        );
-    }
-    // 同一串按鍵在日文解讀下成立的かな；聲調鍵原樣留在後面。
-    if !raw_toneless.is_empty() {
-        let config = crate::mixed::Config::default();
-        if let Some((kana, pending)) = crate::mixed::kana_for(raw_toneless, &config, None) {
-            if !kana.is_empty() && pending.is_empty() {
-                let surface = format!(
-                    "{}{}",
-                    kana,
-                    tone_key.map(|key| key.to_string()).unwrap_or_default()
-                );
-                push(
-                    out,
-                    surface.clone(),
-                    Some(raw.to_string()),
-                    CandidateAction {
-                        insert: surface,
-                        leftover: String::new(),
-                        // かな分解也是凍結字面：選了之後按鍵流只剩かな，
-                        // 要靠 `literal_spans` 記下的讀音才拆得回原音節。
-                        force_literal: true,
-                        cursor: ChoiceCursor::AfterInsert,
-                        syllable_edit: None,
-                        ..CandidateAction::default()
-                    },
-                );
-            }
-        }
-    }
-}
-
 /// 一個字面 ASCII 字母 unit；只有這種 unit 可以往右聚成羅馬字音節。
 fn literal_ascii_unit(unit: &DisplayUnit) -> bool {
     unit.meta == DisplayUnitMeta::Literal
@@ -3839,21 +3477,6 @@ fn literal_key_unit(unit: &DisplayUnit) -> bool {
         && !unit.surface.chars().all(char::is_whitespace)
 }
 
-/// 把原始按鍵拆成無聲調按鍵與聲調鍵。
-fn split_tone_key(raw: &str) -> (String, Option<char>) {
-    let Some(last) = raw.chars().last() else {
-        return (String::new(), None);
-    };
-    let is_tone = Keyboard::standard()
-        .symbol(last)
-        .is_some_and(|symbol| class_of(symbol) == Class::Tone);
-    if !is_tone {
-        return (raw.to_string(), None);
-    }
-    let toneless: String = raw.chars().take(raw.chars().count() - 1).collect();
-    (toneless, Some(last))
-}
-
 /// 平假名、片假名與半形片假名。
 fn is_kana(ch: char) -> bool {
     matches!(ch as u32, 0x3040..=0x30ff | 0xff66..=0xff9d)
@@ -3862,6 +3485,7 @@ fn is_kana(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::zh_candidates::trim_duplicate_tail;
     use crate::lattice::{InMemoryLexicon, LexEntry};
     use crate::mixed::Router;
 

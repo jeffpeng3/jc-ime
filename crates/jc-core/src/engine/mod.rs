@@ -38,6 +38,7 @@ mod stub;
 mod r#trait;
 mod units;
 mod zh;
+pub(crate) mod zh_candidates;
 
 pub use actions::{ApplyAction, ApplyOutcome, DeleteOutcome, Dir, IdleOutcome, LanguageSnapshot};
 pub use ascii::AsciiEngine;

@@ -13,7 +13,7 @@ use crate::ja::input::RomajiInput;
 use crate::key::Key;
 use crate::lang::Lang;
 use crate::zh::keyboard::Keyboard;
-use crate::zh::syllable::{class_of, parse_reading, Class, TONE1, UNTONED_MARK};
+use crate::zh::syllable::{class_of, Class, TONE1, UNTONED_MARK};
 
 use super::Session;
 
@@ -630,7 +630,7 @@ impl Session {
     }
 
     /// 目前的待套用顯示快照。
-    pub(super) fn pending_unit_override(&self) -> Option<&UnitSnapshot> {
+    pub(crate) fn pending_unit_override(&self) -> Option<&UnitSnapshot> {
         self.unit_override.as_ref().and_then(UnitOverride::pending)
     }
 
@@ -651,7 +651,7 @@ impl Session {
     }
 
     /// 取走待套用快照；先前的已套用快照先還原，等呼叫端決定是否覆蓋。
-    pub(super) fn take_pending_unit_override(&mut self) -> Option<UnitSnapshot> {
+    pub(crate) fn take_pending_unit_override(&mut self) -> Option<UnitSnapshot> {
         match self.unit_override.take() {
             Some(UnitOverride::Pending { pin, applied }) => {
                 self.unit_override = applied.map(UnitOverride::Applied);
@@ -682,7 +682,7 @@ impl Session {
     ///
     /// 舊 `unit_pin = None` 的語意：離開注音 lane 或音節清空時，待套用快照
     /// 不能再套用，但已寫進顯示的選字要留著。
-    pub(super) fn clear_pending_unit_override(&mut self) {
+    pub(crate) fn clear_pending_unit_override(&mut self) {
         match self.unit_override.take() {
             Some(UnitOverride::Pending { applied, .. }) => {
                 self.unit_override = applied.map(UnitOverride::Applied);
@@ -1261,27 +1261,6 @@ pub(super) fn zh_key_chunks(raw: &str) -> Vec<String> {
         out.push(raw[start..].to_string());
     }
     out
-}
-
-/// 模糊音候選的按鍵：候選自己的讀音對應的正規按鍵。
-///
-/// `raw` 只用來確認 target 真的有原始按鍵流；候選的讀音和使用者打的讀音
-/// 不同，重播必須用能解回候選讀音的正規鍵序。這個結果直接存在
-/// [`crate::Candidate::keys`]，套用端不得再從 `reading`／`surface` 重算。
-pub(super) fn fuzzy_candidate_keys(raw: &str, reading: &str) -> Option<String> {
-    if raw.is_empty() || !raw.is_ascii() {
-        return None;
-    }
-    let syllables = parse_reading(reading);
-    if syllables.is_empty() {
-        return None;
-    }
-    let keyboard = Keyboard::standard();
-    let mut out = String::new();
-    for syllable in syllables {
-        out.push_str(&keyboard.keys(&syllable).ok()?);
-    }
-    Some(out)
 }
 
 fn zh_key_spans(raw: &str) -> Vec<(usize, usize)> {

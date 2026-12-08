@@ -18,7 +18,7 @@ use super::CandidateAction;
 
 /// 字面去重時要比對的形式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SurfaceMatch {
+pub(crate) enum SurfaceMatch {
     /// 完全相同的字串（注音、日文）。
     Exact,
     /// ASCII 大小寫不敏感（混打的英文候選）。
@@ -36,9 +36,9 @@ impl SurfaceMatch {
 
 /// 候選清單的組裝設定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct AssemblyOptions {
+pub(crate) struct AssemblyOptions {
     /// 顯示字是否要移到第一項。混打的一般候選維持原本順序，不啟用。
-    pub(super) display_first: bool,
+    pub(crate) display_first: bool,
 }
 
 impl Default for AssemblyOptions {
@@ -50,16 +50,16 @@ impl Default for AssemblyOptions {
 }
 
 /// 組裝完成的候選與平行動作。
-pub(super) struct AssembledCandidates {
+pub(crate) struct AssembledCandidates {
     /// 候選，順序即顯示順序。
-    pub(super) candidates: Vec<Candidate>,
+    pub(crate) candidates: Vec<Candidate>,
     /// 與 [`Self::candidates`] 平行的套用動作；`None` 代表沿用既有路徑。
-    pub(super) actions: Vec<Option<CandidateAction>>,
+    pub(crate) actions: Vec<Option<CandidateAction>>,
 }
 
 impl AssembledCandidates {
     /// 只要候選清單時使用。
-    pub(super) fn into_candidates(self) -> Vec<Candidate> {
+    pub(crate) fn into_candidates(self) -> Vec<Candidate> {
         self.candidates
     }
 }
@@ -70,7 +70,7 @@ struct CandidateEntry {
 }
 
 /// 一份還在組裝中的候選清單。
-pub(super) struct CandidateSet {
+pub(crate) struct CandidateSet {
     display: String,
     limit: usize,
     matching: SurfaceMatch,
@@ -80,7 +80,7 @@ pub(super) struct CandidateSet {
 
 impl CandidateSet {
     /// 建立空清單；`display` 是最後要排到第一的顯示字。
-    pub(super) fn new(display: impl Into<String>, limit: usize, matching: SurfaceMatch) -> Self {
+    pub(crate) fn new(display: impl Into<String>, limit: usize, matching: SurfaceMatch) -> Self {
         Self {
             display: display.into(),
             limit,
@@ -91,7 +91,7 @@ impl CandidateSet {
     }
 
     /// 以 lane 已排好序的 hypotheses 建立清單。
-    pub(super) fn from_hypotheses(
+    pub(crate) fn from_hypotheses(
         display: impl Into<String>,
         limit: usize,
         matching: SurfaceMatch,
@@ -105,20 +105,20 @@ impl CandidateSet {
     }
 
     /// 第一項的字面；空清單回傳 `None`。
-    pub(super) fn first_surface(&self) -> Option<&str> {
+    pub(crate) fn first_surface(&self) -> Option<&str> {
         self.entries
             .first()
             .map(|entry| entry.candidate.surface.as_str())
     }
 
     /// 這個字面是否已在清單裡。
-    pub(super) fn contains(&self, surface: &str) -> bool {
+    pub(crate) fn contains(&self, surface: &str) -> bool {
         let key = self.matching.key(surface);
         self.seen.contains(&key)
     }
 
     /// 直接加入一項，不檢查重複。
-    pub(super) fn push(&mut self, candidate: Candidate) {
+    pub(crate) fn push(&mut self, candidate: Candidate) {
         self.seen.push(self.matching.key(&candidate.surface));
         self.entries.push(CandidateEntry {
             candidate,
@@ -127,7 +127,7 @@ impl CandidateSet {
     }
 
     /// 加入一項並附上平行動作。
-    pub(super) fn push_with_action(
+    pub(crate) fn push_with_action(
         &mut self,
         candidate: Candidate,
         action: Option<CandidateAction>,
@@ -137,7 +137,7 @@ impl CandidateSet {
     }
 
     /// 字面尚未出現時才加入；回傳是否加入。
-    pub(super) fn push_unique(&mut self, candidate: Candidate) -> bool {
+    pub(crate) fn push_unique(&mut self, candidate: Candidate) -> bool {
         if self.contains(&candidate.surface) {
             return false;
         }
@@ -150,7 +150,7 @@ impl CandidateSet {
     /// 注音模糊音用這條路徑：插在字面讀音候選前面。這裡不做整份去重，
     /// 既有清單裡的重複（例如中間位置）保持原樣；尾端重複由呼叫端依
     /// `[1]` 規則另外處理。回傳實際插入的候選數。
-    pub(super) fn insert_before_unique(
+    pub(crate) fn insert_before_unique(
         &mut self,
         anchor: &str,
         extras: impl IntoIterator<Item = Candidate>,
@@ -194,7 +194,7 @@ impl CandidateSet {
     }
 
     /// 尾端追加 extras，跳過已存在的字面；回傳實際加入的候選數。
-    pub(super) fn append_unique(&mut self, extras: impl IntoIterator<Item = Candidate>) -> usize {
+    pub(crate) fn append_unique(&mut self, extras: impl IntoIterator<Item = Candidate>) -> usize {
         let mut added = 0;
         for candidate in extras {
             if self.push_unique(candidate) {
@@ -205,7 +205,7 @@ impl CandidateSet {
     }
 
     /// 只保留前 `limit` 項；截斷發生在尾端，不改變前面的順序。
-    pub(super) fn truncate(&mut self) {
+    pub(crate) fn truncate(&mut self) {
         if self.entries.len() > self.limit {
             self.entries.truncate(self.limit);
             self.seen = self
@@ -217,7 +217,7 @@ impl CandidateSet {
     }
 
     /// 把顯示字移到第一項；找不到或已經是第一項時不動作。
-    pub(super) fn show_first(&mut self) -> bool {
+    pub(crate) fn show_first(&mut self) -> bool {
         let Some(index) = self
             .entries
             .iter()
@@ -237,7 +237,7 @@ impl CandidateSet {
     ///
     /// 先 `show_first()` 再 `truncate()`：目前值一定留在清單內，截斷只砍
     /// 尾端，不會因為重排而把顯示字砍掉。這裡不做全域去重。
-    pub(super) fn assemble(mut self, options: AssemblyOptions) -> AssembledCandidates {
+    pub(crate) fn assemble(mut self, options: AssemblyOptions) -> AssembledCandidates {
         if options.display_first {
             self.show_first();
         }

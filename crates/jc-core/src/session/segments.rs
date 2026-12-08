@@ -13,8 +13,7 @@
 //! 游標唯一存成顯示字串的 rune 位移：`ZhInput` 的暫存與已完成音節、日文
 //! byte 與混打 rune 都只是換算出來的視圖。任意位置插入與刪除仍未接。
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::lattice::Lexicon;
@@ -253,7 +252,7 @@ impl Session {
     }
 
     /// 注音 lane 的游標音節格。
-    pub(super) fn zh_cell(&self) -> usize {
+    pub(crate) fn zh_cell(&self) -> usize {
         if self.in_zh_lane() {
             let cells = self.syllables.len();
             if self.cursor_rune == Self::MIXED_CURSOR_END
@@ -299,7 +298,7 @@ impl Session {
         self.from_lane_cursor(LaneCursor::Cell(cell));
     }
 
-    pub(super) fn zh_cell_rune(&self, cell: usize) -> usize {
+    pub(crate) fn zh_cell_rune(&self, cell: usize) -> usize {
         let display = self.displayed_base();
         let byte = self
             .cell_byte(&display, cell)
@@ -682,82 +681,6 @@ impl Session {
         true
     }
 
-    /// 尾端差一個注音符號的完整詞候選。
-    ///
-    /// 對照上游 `phoneticWindow`：從每個路徑片段的起點看到整段尾巴，長度 4 到
-    /// 8 個音節，只換一個聲母／介音／韻母，聲調與音節邊界固定。這是明確列出
-    /// 的候選，不會自己改字。
-    pub(super) fn phonetic_candidates(&self, path: &[crate::decode::Seg]) -> Vec<Candidate> {
-        let syllables = &self.syllables;
-        if syllables.len() < 4 {
-            return Vec::new();
-        }
-        let mut out: Vec<Candidate> = Vec::new();
-        for segment in path {
-            let start = segment.start;
-            if start >= syllables.len() {
-                continue;
-            }
-            let length = syllables.len() - start;
-            if !(4..=crate::decode::MAX_WORD_LEN).contains(&length) {
-                continue;
-            }
-            let typed = &syllables[start..];
-            if typed.iter().any(|syllable| !syllable.legal()) {
-                continue;
-            }
-            let replace: String = path
-                .iter()
-                .filter(|seg| seg.start >= start)
-                .map(|seg| seg.word.as_str())
-                .collect();
-            let typed_key = typed
-                .iter()
-                .map(Syllable::as_str)
-                .collect::<Vec<_>>()
-                .join(" ");
-            if self
-                .lexicon
-                .lookup(&typed_key)
-                .iter()
-                .any(|entry| entry.surface == replace)
-            {
-                continue;
-            }
-            for (at, syllable) in typed.iter().enumerate() {
-                for neighbour in phonetic_neighbours(syllable) {
-                    let mut reading: Vec<String> =
-                        typed.iter().map(|item| item.as_str().to_string()).collect();
-                    reading[at] = neighbour.with_tone(syllable.tone()).as_str().to_string();
-                    let key = reading.join(" ");
-                    for entry in self.lexicon.lookup(&key) {
-                        if entry.surface.chars().count() != length
-                            || entry.surface == replace
-                            || out
-                                .iter()
-                                .any(|candidate| candidate.surface == entry.surface)
-                        {
-                            continue;
-                        }
-                        // 近音候選取代整段尾端讀音：`length` 個音節、從 `start` 起。
-                        out.push(
-                            Candidate::new(
-                                entry.surface.clone(),
-                                key.clone(),
-                                entry.cost,
-                                CandidateSource::Lexicon,
-                            )
-                            .with_span(length)
-                            .with_start(start)
-                            .with_language(crate::candidate::LanguageId::Zh),
-                        );
-                    }
-                }
-            }
-        }
-        out
-    }
-
     fn editable_segments(&mut self) -> Option<&mut Vec<Segment>> {
         if self.segment_manual.is_none() {
             self.segment_manual = Some(self.segments.clone());
@@ -807,7 +730,7 @@ impl Session {
 }
 
 /// 把 rune 位置換成 UTF-8 位元組位置；超出長度時回傳字串長度。
-pub(super) fn byte_at_rune(text: &str, pos: usize) -> usize {
+pub(crate) fn byte_at_rune(text: &str, pos: usize) -> usize {
     text.char_indices()
         .nth(pos)
         .map(|(byte, _)| byte)
@@ -939,68 +862,10 @@ fn fuzzy_spellings(reading: &str, left: char, right: char) -> Vec<String> {
     out
 }
 
-/// 只比注音符號：聲調與音節邊界固定，相同讀音不算。
-///
-/// 對照上游 `oneSymbolApart`。
-fn one_symbol_apart(a: &Syllable, b: &Syllable) -> bool {
-    if a.tone() != b.tone() || a == b {
-        return false;
-    }
-    let mut x: Vec<char> = a.base().as_str().chars().collect();
-    let mut y: Vec<char> = b.base().as_str().chars().collect();
-    if x.len() > y.len() {
-        std::mem::swap(&mut x, &mut y);
-    }
-    if y.len() - x.len() > 1 {
-        return false;
-    }
-    let (mut i, mut j, mut edits) = (0, 0, 0);
-    while i < x.len() && j < y.len() {
-        if x[i] == y[j] {
-            i += 1;
-            j += 1;
-            continue;
-        }
-        edits += 1;
-        if edits > 1 {
-            return false;
-        }
-        if x.len() == y.len() {
-            i += 1;
-        }
-        j += 1;
-    }
-    edits + y.len() - j == 1
-}
-
-/// 與指定音節只差一個注音符號的音節表；第一次使用時由音節表建立。
-fn phonetic_neighbours(syllable: &Syllable) -> Vec<Syllable> {
-    static TABLE: OnceLock<HashMap<String, Vec<Syllable>>> = OnceLock::new();
-    let base = syllable.base();
-    TABLE
-        .get_or_init(|| {
-            let inventory = crate::zh::pinyin::inventory();
-            let mut table: HashMap<String, Vec<Syllable>> = HashMap::new();
-            for left in &inventory {
-                for right in &inventory {
-                    if one_symbol_apart(left, right) {
-                        table
-                            .entry(left.as_str().to_string())
-                            .or_default()
-                            .push(right.clone());
-                    }
-                }
-            }
-            table
-        })
-        .get(base.as_str())
-        .cloned()
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::zh_candidates::one_symbol_apart;
     use crate::lattice::LexEntry;
 
     fn lexicon() -> InMemoryLexicon {

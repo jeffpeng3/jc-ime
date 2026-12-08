@@ -52,8 +52,9 @@ impl ConvertBackend for ZhConvertBackend {
         }
         let lattice = Lattice::build(&units, &self.lexicon, &self.ctx)
             .map_err(|error| ConvertError::Backend(error.to_string()))?;
-        let scorer = super::core::zh_scorer(&self.ctx, self.lm.as_deref());
-        let decoder = super::core::zh_decoder(&self.lexicon, &self.ctx, scorer.as_ref());
+        let scorer = crate::engine::zh_candidates::zh_scorer(&self.ctx, self.lm.as_deref());
+        let decoder =
+            crate::engine::zh_candidates::zh_decoder(&self.lexicon, &self.ctx, scorer.as_ref());
         let (segs, _) = decoder.best(&lattice, &Locks::new(), false);
         let converted: Vec<Converted> = segs
             .iter()

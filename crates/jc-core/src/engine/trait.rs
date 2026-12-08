@@ -105,10 +105,16 @@ pub trait LanguageEngine: Send {
 
     /// 對 core 給的 `range` 產生候選，順序即建議順序（§4、I-7）。
     ///
-    /// 可快取但不可改 [`Unit`]；不得放大 `range`。預設空：Phase 3a 的
-    /// 候選仍由 `Session` 的 `CandidateSet` 產生。
+    /// 可快取但不可改 [`Unit`]；不得放大 `range`。`hint` 是學習引擎的事前
+    /// 給分（P8 才接）；預設空。注音 production 由
+    /// [`crate::engine::ZhEngine::assemble_candidates`] 產生。
     #[allow(dead_code)] // Phase 3a 骨架；Phase 4 的開窗流程才會呼叫。
-    fn candidates(&mut self, _range: UnitRange, _ctx: &InputContext<'_>) -> Vec<Candidate> {
+    fn candidates(
+        &mut self,
+        _range: UnitRange,
+        _ctx: &InputContext<'_>,
+        _hint: &LearningHint,
+    ) -> Vec<Candidate> {
         Vec::new()
     }
 
@@ -171,7 +177,7 @@ pub trait LanguageEngine: Send {
         let _ = self.feed(key, ctx);
         let units = self.units().to_vec();
         let range = UnitRange::new(0, units.len());
-        let candidates = self.candidates(range, ctx);
+        let candidates = self.candidates(range, ctx, hint);
         let surface = units
             .iter()
             .map(|unit| unit.surface.as_ref())

@@ -208,7 +208,12 @@ impl LanguageEngine for AsciiEngine {
     ///
     /// 候選只來自 `range` 內 units 的字面，不放大範圍；不改 [`Unit`]。
     /// 選字尚未接引擎，`Session` 的候選仍由 `CandidateSet` 產生。
-    fn candidates(&mut self, range: UnitRange, _ctx: &InputContext<'_>) -> Vec<Candidate> {
+    fn candidates(
+        &mut self,
+        range: UnitRange,
+        _ctx: &InputContext<'_>,
+        _hint: &crate::candidate::LearningHint,
+    ) -> Vec<Candidate> {
         let start = range.start.min(self.units.len());
         let end = range.end.clamp(start, self.units.len());
         let surface: String = self.units[start..end]
@@ -635,7 +640,11 @@ mod tests {
         let mut engine = AsciiEngine::new();
         let context = mid_run_ctx();
         feed_all(&mut engine, "hel", &context);
-        let candidates = engine.candidates(UnitRange::new(0, 3), &context);
+        let candidates = engine.candidates(
+            UnitRange::new(0, 3),
+            &context,
+            &crate::candidate::LearningHint::none(),
+        );
         assert!(!candidates.is_empty());
         assert_eq!(candidates[0].surface, "hel", "字面本身排第一");
         assert_eq!(candidates[0].reading, "");
@@ -655,7 +664,11 @@ mod tests {
         let mut engine = AsciiEngine::new();
         let context = mid_run_ctx();
         feed_all(&mut engine, "hello", &context);
-        let candidates = engine.candidates(UnitRange::new(0, 2), &context);
+        let candidates = engine.candidates(
+            UnitRange::new(0, 2),
+            &context,
+            &crate::candidate::LearningHint::none(),
+        );
         assert_eq!(candidates[0].surface, "he", "候選只能來自 range 內的字面");
         assert!(engine.units().len() == 5, "candidates 不得改 units");
     }
@@ -665,8 +678,20 @@ mod tests {
         let mut engine = AsciiEngine::new();
         let context = mid_run_ctx();
         feed_all(&mut engine, "ab", &context);
-        assert!(engine.candidates(UnitRange::new(2, 2), &context).is_empty());
-        assert!(engine.candidates(UnitRange::new(5, 9), &context).is_empty());
+        assert!(engine
+            .candidates(
+                UnitRange::new(2, 2),
+                &context,
+                &crate::candidate::LearningHint::none()
+            )
+            .is_empty());
+        assert!(engine
+            .candidates(
+                UnitRange::new(5, 9),
+                &context,
+                &crate::candidate::LearningHint::none()
+            )
+            .is_empty());
     }
 
     // ------------------------------------------------------------------
