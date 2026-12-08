@@ -717,7 +717,11 @@ impl Session {
                     let range_units = engine.units().len();
                     let actual_candidates = ordered_surfaces(
                         engine
-                            .candidates(UnitRange::new(0, range_units), &context)
+                            .candidates(
+                                UnitRange::new(0, range_units),
+                                &context,
+                                &crate::candidate::LearningHint::none(),
+                            )
                             .into_iter()
                             .map(|candidate| candidate.surface),
                     );

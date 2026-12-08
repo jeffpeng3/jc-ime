@@ -17,8 +17,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod backends;
-mod cand_pool;
-mod candidate_set;
+pub(crate) mod cand_pool;
+pub(crate) mod candidate_set;
 mod command;
 mod composition;
 mod composition_model;
@@ -29,10 +29,10 @@ mod key_policy;
 pub mod misc;
 mod mixed;
 pub mod neural;
-mod segments;
+pub(crate) mod segments;
 pub mod shadow;
 pub mod symbols;
-mod units;
+pub(crate) mod units;
 
 pub use cand_pool::{candidate_parallel_stats, CandidateParallelStats};
 pub use input_style::{
@@ -543,6 +543,12 @@ pub struct Session {
     ///
     /// 這一輪只用 `interest()` 選出快速路徑；`feed()` 與候選仍走既有 lane。
     pub(super) engines: EngineRegistry,
+    /// 注音候選組裝引擎（P3）。
+    ///
+    /// 與 `engines` 裡的 shadow adapter 分開：這一個是 production 的注音
+    /// 候選入口，`Session::rebuild_zh()` 把工作交給它；shadow 用的 adapter
+    /// 仍只做逐鍵假設比對，不讀寫 session 狀態。
+    pub(super) zh_engine: ZhEngine,
     /// 測試專用：強制走既有 lane 決策，用來對照快速路徑。
     #[cfg(test)]
     pub(super) legacy_routing: bool,
@@ -893,6 +899,7 @@ impl Session {
         let mut session = Self {
             config,
             engines,
+            zh_engine: ZhEngine::new(),
             #[cfg(test)]
             legacy_routing: false,
             zh: ZhInput::standard(),

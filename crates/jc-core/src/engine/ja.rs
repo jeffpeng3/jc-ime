@@ -258,7 +258,12 @@ impl LanguageEngine for JaEngine {
     /// [`JaDecoder::results`]（N-best，解碼器內含詞層重排與統計排序）；局部
     /// 範圍走 [`JaDecoder::candidates`]。引擎不重寫排序，也不做顯示組裝
     /// （原始羅馬字插入、截斷是 core 的候選窗工作，§7.3）。
-    fn candidates(&mut self, range: UnitRange, ctx: &InputContext<'_>) -> Vec<Candidate> {
+    fn candidates(
+        &mut self,
+        range: UnitRange,
+        ctx: &InputContext<'_>,
+        _hint: &crate::candidate::LearningHint,
+    ) -> Vec<Candidate> {
         if ctx.expired() {
             return Vec::new();
         }
@@ -1092,8 +1097,11 @@ mod tests {
             engine.feed(&Key::char(ch, false), &context);
         }
 
-        let engine_candidates =
-            engine.candidates(UnitRange::new(0, engine.units().len()), &context);
+        let engine_candidates = engine.candidates(
+            UnitRange::new(0, engine.units().len()),
+            &context,
+            &crate::candidate::LearningHint::none(),
+        );
         let mut expected: Vec<Candidate> = session.candidates().to_vec();
         // Session 的顯示組裝把 [1] 固定成游標讀音單位的原始羅馬字
         // （insert_ja_raw_candidate）；引擎不做這一步，比對時扣掉它。

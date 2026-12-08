@@ -20,7 +20,7 @@ use crate::decode::Locks;
 use crate::lattice::{InMemoryLexicon, Lattice, Lexicon};
 use crate::score::{ScoreContext, ZhLm};
 
-use super::core::{zh_decoder, zh_scorer};
+use crate::engine::zh_candidates::{zh_decoder, zh_scorer};
 
 /// 每個任務預估超過這個微秒數才值得平行；比 pool 來回成本短的任務留在
 /// 序列路徑。
@@ -72,7 +72,7 @@ pub fn candidate_parallel_stats() -> CandidateParallelStats {
     }
 }
 
-pub(super) fn note_fuzzy_call() {
+pub(crate) fn note_fuzzy_call() {
     FUZZY_CALLS.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -314,7 +314,7 @@ pub(super) fn decode_variant(
 }
 
 /// 用既有 decoder 解一個變體；序列路徑只建立一次 decoder，行為與舊版相同。
-pub(super) fn decode_variant_with(
+pub(crate) fn decode_variant_with(
     decoder: &crate::decode::Decoder<'_>,
     variant: &[String],
     original: &str,
@@ -364,7 +364,7 @@ fn pool() -> Option<&'static Arc<CandidatePool>> {
 ///
 /// 回傳值與 `variants` 等長，每個位置是該變體的最佳候選（或 `None`）。
 /// 呼叫端仍要照序列版順序去重與排序。
-pub(super) fn try_decode_variants(
+pub(crate) fn try_decode_variants(
     variants: &[Vec<String>],
     original: &str,
     lexicon: &Arc<InMemoryLexicon>,

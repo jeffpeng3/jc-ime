@@ -1,9 +1,11 @@
-//! 注音引擎 adapter（Phase 3b shadow）。
+//! 注音引擎 adapter。
 //!
-//! 引擎自己能夠從按鍵算出讀音、產生假設與候選，但**還沒有接進 [`Session`]**：
-//! `Session` 的按鍵路徑、組字畫面與候選窗仍走既有 `press_zh_char()`／
-//! `rebuild_zh()`／`CandidateSet`。這一包不改任何既有行為；`interest()` 仍由
-//! [`Router`] 用於選 lane，其餘方法只在 shadow 比對與單元測試中被呼叫。
+//! Phase 3b 起引擎能從按鍵算出讀音、產生假設與候選；Phase 4 P3 起
+//! production 的注音候選組裝也由引擎執行：[`Self::assemble_candidates`] 呼叫
+//! [`crate::engine::zh_candidates`] 的實作，`Session::rebuild_zh()` 只借出引擎、
+//! 交棒、收回。按鍵路徑、組字畫面與 units 仍由 `Session` 持有，等 P4 再搬。
+//! `interest()` 仍由 [`Router`] 用於選 lane；registry 裡的 shadow adapter 只做
+//! 逐鍵假設比對。
 //!
 //! 兩條不變（任務簡報重點）：
 //!
@@ -171,6 +173,12 @@ pub struct ZhEngine {
     lexicon: Option<Arc<InMemoryLexicon>>,
     /// 建詞格與解碼的成本設定；與 Session 的 `zh_ctx` 同源，未注入時用預設。
     ctx: ScoreContext,
+    /// 最近一次 production 重建產生的候選清單（P3）。
+    ///
+    /// [`Self::assemble_candidates`] 從 `Session` 的注音狀態算出使用者實際
+    /// 看到的那份清單，存在這裡；[`LanguageEngine::candidates`] 對整段 run
+    /// 就回這一份，shadow 或單元測試的引擎沒有重建過時仍走原本的即時解碼。
+    last_candidates: Vec<Candidate>,
 }
 
 impl Default for ZhEngine {
@@ -180,6 +188,28 @@ impl Default for ZhEngine {
 }
 
 impl ZhEngine {
+    /// 執行一次 production 注音候選重建。
+    ///
+    /// Phase 4 P3：`Session` 不再自己組注音候選，改由引擎執行
+    /// [`crate::engine::zh_candidates`] 裡的組裝（詞格解碼、`zh_lm`、個人學習
+    /// 排序、模糊音／近音、原始輸入候選、修剪到游標音節）。`hint` 這一包
+    /// 先忽略，語意等於 [`LearningHint::none`]；P8 再折進成本。
+    pub(crate) fn assemble_candidates(
+        &mut self,
+        session: &mut crate::session::Session,
+        anchor: usize,
+        _hint: &crate::candidate::LearningHint,
+    ) -> Vec<Candidate> {
+        session.rebuild_zh_inner(anchor);
+        self.last_candidates = session.candidates.clone();
+        self.last_candidates.clone()
+    }
+
+    /// 更新 production 重建快取的候選清單。
+    pub(crate) fn set_last_candidates(&mut self, candidates: Vec<Candidate>) {
+        self.last_candidates = candidates;
+    }
+
     /// 建立注音引擎。
     pub fn new() -> Self {
         Self {
@@ -190,6 +220,7 @@ impl ZhEngine {
             run: ZhRun::default(),
             lexicon: None,
             ctx: ScoreContext::default(),
+            last_candidates: Vec::new(),
         }
     }
 
@@ -404,8 +435,19 @@ impl LanguageEngine for ZhEngine {
     ///
     /// 讀音由 keys 即時算出（重點 #1）：把 range 映射到它涵蓋的**已完成**音節，
     /// 經 [`Lattice`] + [`Decoder::nbest`] 解碼。尚未完成的注音不產生候選；
-    /// 不得放大 range。沒有詞典時回空（production 候選仍由 `Session` 產生）。
-    fn candidates(&mut self, range: UnitRange, _ctx: &InputContext<'_>) -> Vec<Candidate> {
+    /// 不得放大 range。production 引擎在 [`Self::assemble_candidates`] 之後
+    /// 對整段 run 回最近一次重建的清單；沒有重建過且沒有詞典時回空。
+    fn candidates(
+        &mut self,
+        range: UnitRange,
+        _ctx: &InputContext<'_>,
+        _hint: &crate::candidate::LearningHint,
+    ) -> Vec<Candidate> {
+        // production 重建過的引擎：整段 run 就是使用者看到的那份清單。
+        if !self.last_candidates.is_empty() && range.start == 0 && range.end >= self.run.units.len()
+        {
+            return self.last_candidates.clone();
+        }
         let Some(lexicon) = self.lexicon.clone() else {
             return Vec::new();
         };
@@ -450,7 +492,7 @@ impl LanguageEngine for ZhEngine {
 
     // `apply()`／`delete()`／`on_idle()` 用 trait 的預設骨架：Unit 不可變、
     // apply 是 delete + insert，但選字與刪除的接線留到 Phase 4（重點 #2）。
-    // 注音候選目前仍由 `Session::rebuild_zh()` 與 `CandidateSet` 驅動。
+    // 候選組裝已在 P3 搬進引擎；units／surface 仍由 `Session` 持有（P4）。
 
     fn commit_unit(&self) -> CommitUnit {
         CommitUnit::Syllable
@@ -463,6 +505,7 @@ impl LanguageEngine for ZhEngine {
     fn reset(&mut self) {
         self.run_keys.clear();
         self.revision = 0;
+        self.last_candidates.clear();
         self.refresh();
     }
 }
@@ -646,19 +689,29 @@ mod tests {
             engine.feed(&Key::char(ch, false), &context);
         }
         // su3 = ㄋㄧˇ = units [ㄋ, ㄧ, ˇ]；range (0, 3)。
-        let candidates = engine.candidates(UnitRange::new(0, 3), &context);
+        let candidates = engine.candidates(
+            UnitRange::new(0, 3),
+            &context,
+            &crate::candidate::LearningHint::none(),
+        );
         let surfaces: Vec<&str> = candidates.iter().map(|c| c.surface.as_str()).collect();
         assert!(surfaces.contains(&"你"), "候選應含「你」：{surfaces:?}");
         assert!(
             candidates.len() >= 2,
             "應有其他同音字（尼／泥）：{surfaces:?}"
         );
-        // 沒有詞典的引擎不產生候選（production 候選仍由 Session 產生）。
+        // 沒有詞典且沒有 production 重建時不產生候選。
         let mut bare = ZhEngine::new();
         for ch in "su3".chars() {
             bare.feed(&Key::char(ch, false), &context);
         }
-        assert!(bare.candidates(UnitRange::new(0, 3), &context).is_empty());
+        assert!(bare
+            .candidates(
+                UnitRange::new(0, 3),
+                &context,
+                &crate::candidate::LearningHint::none()
+            )
+            .is_empty());
     }
 
     /// 驗收 #4：boundary 切在符號邊界（ㄋ|ㄧ），不是半個音節。
@@ -701,7 +754,11 @@ mod tests {
         // 游標在結尾（插入點）。
         assert_eq!(snapshot.cursor, Cursor::new(3, 0));
         // 候選不在快照裡；要由 candidates() 按需取。
-        let candidates = engine.candidates(UnitRange::new(0, 3), &context);
+        let candidates = engine.candidates(
+            UnitRange::new(0, 3),
+            &context,
+            &crate::candidate::LearningHint::none(),
+        );
         assert!(!candidates.is_empty());
     }
 }

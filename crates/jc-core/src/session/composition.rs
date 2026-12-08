@@ -70,7 +70,7 @@ impl Session {
     /// 位移一律以 rune 累加。`base` 是轉換後的顯示字串，`seg.word` 是解碼
     /// 片段；早退路徑可能讓兩者寬度不同（例如 `base` 退回原始注音），用位元組
     /// 累加會切在多 byte 字元中間。
-    pub(super) fn sync_composition_zh(&mut self, readings: &[String], segs: &[crate::decode::Seg]) {
+    pub(crate) fn sync_composition_zh(&mut self, readings: &[String], segs: &[crate::decode::Seg]) {
         let base = self.base.clone();
         let base_runes = crate::output::rune_len(&base);
         let mut literal_offset = self.literal_offset.min(base.len());
@@ -137,7 +137,7 @@ impl Session {
     ///
     /// `User` 標記的讀音起點就是音節索引；超出目前音節數的舊標記會自然被
     /// 丟掉，不需要另外清理。
-    pub(super) fn sync_zh_locks(&mut self) {
+    pub(crate) fn sync_zh_locks(&mut self) {
         let count = self.syllables.len();
         let mut locks = crate::decode::Locks::new();
         for mark in self.composition.user_marks() {
