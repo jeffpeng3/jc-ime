@@ -1,0 +1,438 @@
+//! `prepare()`：把個人資料折成一次排序用的 [`LearningHint`]。
+//!
+//! hint 只放「這次真的可能命中的鍵」，不是整個 store：
+//!
+//! * **surface**：這次可能出現的詞面，權重來自該詞面自己的選取次數。
+//! * **reading**：上述詞面的讀音，權重來自「讀音＋詞面」的次數。
+//! * **context**（注音、英文等）／**clause**（日文）：左文尾端的聚合次數。
+//! * **blocked**：使用者學過「不要」的詞面（`Store::tombstones`）。
+//! * **lane_bias**：跨語言弱偏好，由 `cross_language` 的 primary 與
+//!   transitions 換算成 `f32`。
+//! * **depth**：建議引擎吐幾筆；目前是常數 [`HINT_DEPTH`]。
+//!
+//! 「這次可能出現」有兩條路：
+//!
+//! 1. 按鍵緩衝解出來的讀音。注音用 [`ZhInput`]（production 的組音器）、
+//!    日文用 [`RomajiInput`]（production 的羅馬字組字器），所以解出來的讀音
+//!    與 session 走同一條路。store 裡的讀音是「這個詞自己的讀音」，在整串
+//!    緩衝裡只會是尾端的一段，因此比對用後綴。
+//! 2. 左文尾端。左文表存的是「這個前文之後選過什麼」，所以尾端相同的詞面
+//!    都算可能出現。
+//!
+//! 兩條路都拿不到時（例如緩衝不是單純的注音、左文又是空的）hint 就是空的，
+//! 不會退回「把整個 store 倒進去」。
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::candidate::{BoostKey, BoostKind, LanguageId, LearningHint};
+use crate::engine::Unit;
+use crate::ja::input::{RomajiEvent, RomajiInput};
+use crate::key::Key;
+use crate::zh::input::{ZhInput, ZhInputEvent};
+use crate::zh::keyboard::Keyboard;
+use crate::zh::syllable::Syllable;
+
+use super::events::PendingRecord;
+use super::store::{cut, LearnStore};
+
+/// 建議引擎吐幾筆候選。
+///
+/// 先給常數；P8 接線時換成 `display_cap`（一欄的選字量）。
+pub const HINT_DEPTH: usize = 10;
+
+/// 一次選取折抵多少成本（毫成本）。
+///
+/// 與 [`crate::personal::SKIP_PENALTY`] 同一個量級：個人化排序在
+/// `Store::rank_key` 裡也是用千分之一單位的成本折抵。
+pub const BOOST_UNIT: f32 = 40.0;
+
+/// 一個鍵最多算幾次選取。
+///
+/// 次數再高也不會無限放大 boost：hint 是弱偏好，排序仍由成本決定。
+pub const BOOST_HIT_CAP: u32 = 8;
+
+/// `cross_language.primary` 的每一次選取換算成多少 lane_bias。
+pub const PRIMARY_BIAS: f32 = 0.01;
+
+/// `cross_language.transitions` 的每一次轉換換算成多少 lane_bias。
+pub const TRANSITION_BIAS: f32 = 0.005;
+
+/// lane_bias 上限。
+pub const LANE_BIAS_CAP: f32 = 1.0;
+
+/// 左文尾端：取最後幾個字元。
+///
+/// * 中文：最後 2 個字元（約等於最後 2 個 unit）；
+/// * 日文：最後 1 個字元（還沒有文節切分器，先取最後 1 字；P8 接文節時換掉）；
+/// * 其他：最後 8 個字元。
+///
+/// 尾端一律用**字串**定義，因為 [`crate::candidate::LearnEvent::Committed`]
+/// 只帶 `left: String`；紀錄與查詢兩邊套同一個規則才對得上。
+pub fn text_tail(language: LanguageId, text: &str) -> String {
+    let keep = match language {
+        LanguageId::Zh => 2,
+        LanguageId::Ja => 1,
+        _ => 8,
+    };
+    let mut chars: Vec<char> = text.chars().collect();
+    if chars.len() > keep {
+        chars.drain(..chars.len() - keep);
+    }
+    chars.into_iter().collect()
+}
+
+/// 左文 unit 串接後的尾端。
+pub fn left_tail(language: LanguageId, left: &[Unit]) -> String {
+    let text: String = left.iter().map(|unit| &*unit.surface).collect();
+    text_tail(language, &text)
+}
+
+/// 按鍵緩衝解出來的讀音；不是該語言的單純按鍵時回 `None`。
+///
+/// 注音走 [`ZhInput::standard`]，日文走 [`RomajiInput`]，兩者都是 session
+/// 用的同一條路；其他語言目前沒有讀音可比對。還沒打聲調的暫存音節照原樣
+/// 留在讀音尾端（沒有聲調），所以它不會等於 store 裡有聲調的讀音。
+pub fn buffer_reading(language: LanguageId, keys: &str) -> Option<String> {
+    match language {
+        LanguageId::Zh => zh_buffer_reading(keys),
+        LanguageId::Ja => ja_buffer_reading(keys),
+        _ => None,
+    }
+}
+
+fn zh_buffer_reading(keys: &str) -> Option<String> {
+    if keys.is_empty() {
+        return None;
+    }
+    let mut input = ZhInput::standard();
+    for ch in keys.chars() {
+        match input.press(Key::char(ch, false)) {
+            ZhInputEvent::Consumed | ZhInputEvent::SyllableComplete(_) => {}
+            // 空白會把整串讀音送出、其他鍵不是注音：都不再是單一讀音區段。
+            _ => return None,
+        }
+    }
+    if !zh_keys_match(&input, keys) {
+        return None;
+    }
+    let mut reading = input.reading();
+    let pending = input.pending();
+    if !pending.is_empty() {
+        if !reading.is_empty() {
+            reading.push(' ');
+        }
+        reading.push_str(&pending);
+    }
+    if reading.is_empty() {
+        None
+    } else {
+        Some(reading)
+    }
+}
+
+/// 整串按鍵是否剛好就是這台組音器吃掉的注音鍵。
+///
+/// `ZhInput` 對「同一類別重複」只會忽略後面的符號（混打的 `hello` 也會被吃掉
+/// 一部分），所以把音節反推回按鍵再比一次：反推的結果與原字串不同就不是單純
+/// 的注音區段，這次不縮小範圍。反推用 production 的 [`Keyboard::keys`]，規則
+/// 與 session 一致。
+fn zh_keys_match(input: &ZhInput, keys: &str) -> bool {
+    let keyboard = Keyboard::standard();
+    let mut expected = String::new();
+    for syllable in input.syllables() {
+        let Ok(part) = keyboard.keys(syllable) else {
+            return false;
+        };
+        expected.push_str(&part);
+    }
+    let pending = input.pending();
+    if !pending.is_empty() {
+        let Ok(part) = keyboard.keys(&Syllable::from_raw(pending)) else {
+            return false;
+        };
+        // 還沒打聲調的暫存音節沒有聲調鍵；`keys()` 會補一聲鍵。
+        expected.push_str(part.trim_end());
+    }
+    expected == keys
+}
+
+fn ja_buffer_reading(keys: &str) -> Option<String> {
+    if keys.is_empty() {
+        return None;
+    }
+    let mut input = RomajiInput::new();
+    for ch in keys.chars() {
+        if input.press(Key::char(ch, false)) == RomajiEvent::Rejected {
+            return None;
+        }
+    }
+    let reading: String = input
+        .units()
+        .iter()
+        .map(|unit| unit.as_str())
+        .collect::<Vec<_>>()
+        .join("");
+    if reading.is_empty() {
+        None
+    } else {
+        Some(reading)
+    }
+}
+
+/// store 的讀音是否可能是 `buffer` 這個緩衝裡的一段。
+///
+/// 注音以音節（空白分隔）比對後綴；日文是一串かな，直接比字元後綴；其他
+/// 語言只接受完全相等。
+pub fn reading_matches(language: LanguageId, stored: &str, buffer: &str) -> bool {
+    if stored.is_empty() || buffer.is_empty() {
+        return false;
+    }
+    match language {
+        LanguageId::Zh => {
+            let stored: Vec<&str> = stored.split(' ').collect();
+            let buffer: Vec<&str> = buffer.split(' ').collect();
+            stored.len() <= buffer.len() && buffer[buffer.len() - stored.len()..] == stored[..]
+        }
+        LanguageId::Ja => buffer.ends_with(stored),
+        _ => stored == buffer,
+    }
+}
+
+/// 次數換成 boost 權重。
+fn boost(count: u32) -> f32 {
+    BOOST_UNIT * count.min(BOOST_HIT_CAP) as f32
+}
+
+/// 跨語言弱偏好換算成 lane_bias。
+pub(crate) fn lane_bias(store: &LearnStore, language: LanguageId) -> f32 {
+    if language == LanguageId::Und {
+        return 0.0;
+    }
+    let primary = store.primary(language) as f32;
+    let transitions = store.transitions_into(language) as f32;
+    (primary * PRIMARY_BIAS + transitions * TRANSITION_BIAS).min(LANE_BIAS_CAP)
+}
+
+/// 產生一次 hint。
+pub(crate) fn prepare(
+    store: &LearnStore,
+    pending: &[PendingRecord],
+    language: LanguageId,
+    keys: &str,
+    left: &[Unit],
+    revision: u64,
+) -> LearningHint {
+    let tail = left_tail(language, left);
+    let mut hint = LearningHint::none()
+        .with_lane_bias(lane_bias(store, language))
+        .with_depth(HINT_DEPTH);
+    hint.revision = revision;
+    for record in pending {
+        if record.language != language {
+            continue;
+        }
+        hint = hint.with_boost(
+            BoostKey::new(BoostKind::Surface, record.surface.as_str()),
+            super::events::PENDING_BOOST,
+        );
+    }
+    for surface in store.blocked_surfaces() {
+        hint = hint.with_blocked(BoostKey::new(BoostKind::Surface, surface));
+    }
+    let Some(ns) = store.namespace(language) else {
+        return hint;
+    };
+
+    // 這次可能出現的詞面。
+    let buffer = buffer_reading(language, keys);
+    let mut surfaces: BTreeSet<&str> = BTreeSet::new();
+    if let Some(buffer) = buffer.as_deref() {
+        for key in ns.readings.keys() {
+            let (reading, surface) = cut(key);
+            if reading_matches(language, reading, buffer) {
+                surfaces.insert(surface);
+            }
+        }
+    }
+    if !tail.is_empty() {
+        for key in ns.contexts.keys() {
+            let (context, surface) = cut(key);
+            if context == tail {
+                surfaces.insert(surface);
+            }
+        }
+    }
+
+    let mut readings: BTreeMap<&str, u32> = BTreeMap::new();
+    for (key, entry) in &ns.readings {
+        let (reading, surface) = cut(key);
+        if !surfaces.contains(surface) {
+            continue;
+        }
+        if let Some(buffer) = buffer.as_deref() {
+            if !reading_matches(language, reading, buffer) {
+                continue;
+            }
+        }
+        let slot = readings.entry(reading).or_default();
+        *slot = (*slot).max(entry.count);
+    }
+    for surface in &surfaces {
+        let count = ns.surfaces.get(*surface).map_or(0, |entry| entry.count);
+        if count == 0 {
+            continue;
+        }
+        hint = hint.with_boost(BoostKey::new(BoostKind::Surface, *surface), boost(count));
+    }
+    for (reading, count) in readings {
+        hint = hint.with_boost(BoostKey::new(BoostKind::Reading, reading), boost(count));
+    }
+
+    // 左文：日文的尾端是一個文節，用 clause；其他語言用 context。
+    if !tail.is_empty() {
+        let total = ns
+            .contexts
+            .iter()
+            .filter(|(key, _)| cut(key).0 == tail)
+            .fold(0u32, |sum, (_, entry)| sum.saturating_add(entry.count));
+        if total > 0 {
+            let kind = if language == LanguageId::Ja {
+                BoostKind::Clause
+            } else {
+                BoostKind::Context
+            };
+            hint = hint.with_boost(BoostKey::new(kind, tail.as_str()), boost(total));
+        }
+    }
+    hint
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{LangScript, Provenance, Unit};
+    use crate::personal::PersonalStore;
+    use std::sync::Arc;
+
+    fn unit(surface: &str) -> Unit {
+        Unit {
+            keys: Arc::from(""),
+            surface: Arc::from(surface),
+            lang_script: LangScript::ZhHan,
+            provenance: Provenance::Auto,
+        }
+    }
+
+    #[test]
+    fn text_tail_keeps_per_language_lengths() {
+        assert_eq!(text_tail(LanguageId::Zh, "我們今天"), "今天");
+        assert_eq!(text_tail(LanguageId::Zh, "我"), "我");
+        assert_eq!(text_tail(LanguageId::Ja, "きょうは"), "は");
+        assert_eq!(text_tail(LanguageId::En, "abcdefghijkl"), "efghijkl");
+        assert_eq!(text_tail(LanguageId::Und, "abc"), "abc");
+    }
+
+    #[test]
+    fn left_tail_joins_units_then_takes_tail() {
+        let left = [unit("我"), unit("們"), unit("今"), unit("天")];
+        assert_eq!(left_tail(LanguageId::Zh, &left), "今天");
+        assert_eq!(left_tail(LanguageId::En, &left), "我們今天");
+        assert_eq!(left_tail(LanguageId::Zh, &[]), "");
+    }
+
+    #[test]
+    fn zh_buffer_reading_uses_production_composer() {
+        // 大千排列：j＝ㄨ、i＝ㄛ、3＝ˇ；s＝ㄋ、u＝ㄧ。
+        assert_eq!(
+            buffer_reading(LanguageId::Zh, "ji3"),
+            Some("ㄨㄛˇ".to_string())
+        );
+        assert_eq!(
+            buffer_reading(LanguageId::Zh, "ji3su3"),
+            Some("ㄨㄛˇ ㄋㄧˇ".to_string())
+        );
+        // 還沒打完的音節也算讀音的一部分；暫存音節還沒有聲調。
+        assert_eq!(
+            buffer_reading(LanguageId::Zh, "ji3su"),
+            Some("ㄨㄛˇ ㄋㄧ".to_string())
+        );
+        // 不是單純的注音鍵就不猜。
+        assert_eq!(buffer_reading(LanguageId::Zh, "hello"), None);
+        assert_eq!(buffer_reading(LanguageId::Zh, "ji3 su3"), None);
+        assert_eq!(buffer_reading(LanguageId::Zh, ""), None);
+    }
+
+    #[test]
+    fn ja_buffer_reading_uses_romaji_composer() {
+        assert_eq!(
+            buffer_reading(LanguageId::Ja, "kyou"),
+            Some("きょう".to_string())
+        );
+        assert_eq!(
+            buffer_reading(LanguageId::Ja, "watasi"),
+            Some("わたし".to_string())
+        );
+        assert_eq!(buffer_reading(LanguageId::Ja, ""), None);
+    }
+
+    #[test]
+    fn reading_matches_is_suffix_aware() {
+        assert!(reading_matches(LanguageId::Zh, "ㄙㄨ", "ㄐㄧˇ ㄙㄨ"));
+        assert!(reading_matches(LanguageId::Zh, "ㄐㄧˇ ㄙㄨ", "ㄐㄧˇ ㄙㄨ"));
+        assert!(!reading_matches(LanguageId::Zh, "ㄐㄧˇ", "ㄐㄧˇ ㄙㄨ"));
+        assert!(reading_matches(LanguageId::Ja, "う", "きょう"));
+        assert!(!reading_matches(LanguageId::Ja, "きょ", "きょうは"));
+        assert!(reading_matches(LanguageId::En, "abc", "abc"));
+        assert!(!reading_matches(LanguageId::En, "abc", "xabc"));
+    }
+
+    #[test]
+    fn prepare_only_carries_matching_keys() {
+        let mut store = PersonalStore::new();
+        store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
+        store.note_language_weighted(LanguageId::Zh, "ㄋㄧˇ", "你", "去", 1, 0);
+        let store = LearnStore::new(store);
+        let hint = prepare(&store, &[], LanguageId::Zh, "su3", &[unit("去")], 0);
+        assert_eq!(hint.surface("你"), BOOST_UNIT);
+        assert_eq!(hint.surface("我"), BOOST_UNIT * 2.0, "左文命中就算可能出現");
+        assert_eq!(hint.reading("ㄋㄧˇ"), BOOST_UNIT);
+        assert_eq!(hint.context("去"), BOOST_UNIT * 3.0);
+
+        // 換一個左文、換一個緩衝：只留讀音命中的那一個。
+        let hint = prepare(&store, &[], LanguageId::Zh, "su3", &[unit("你")], 0);
+        assert_eq!(hint.surface("你"), BOOST_UNIT);
+        assert_eq!(hint.surface("我"), 0.0);
+        assert_eq!(hint.context("你"), 0.0);
+    }
+
+    #[test]
+    fn lane_bias_follows_cross_language_counts() {
+        let mut store = PersonalStore::new();
+        store.cross_language.primary.insert("ja".to_string(), 5);
+        store
+            .cross_language
+            .transitions
+            .insert("zh\tja".to_string(), 4);
+        store
+            .cross_language
+            .transitions
+            .insert("ja\tzh".to_string(), 9);
+        let store = LearnStore::new(store);
+        assert!((lane_bias(&store, LanguageId::Ja) - 0.07).abs() < 1e-6);
+        assert!((lane_bias(&store, LanguageId::Zh) - 0.045).abs() < 1e-6);
+        assert_eq!(lane_bias(&store, LanguageId::En), 0.0);
+        assert_eq!(lane_bias(&store, LanguageId::Und), 0.0);
+    }
+
+    #[test]
+    fn blocked_comes_from_tombstones() {
+        let mut store = PersonalStore::new();
+        store.tombstones.insert("壞".to_string());
+        let store = LearnStore::new(store);
+        let hint = prepare(&store, &[], LanguageId::Zh, "ji3", &[], 0);
+        assert!(hint.is_blocked(&BoostKey::new(BoostKind::Surface, "壞")));
+        assert!(!hint.is_blocked(&BoostKey::new(BoostKind::Surface, "好")));
+        assert_eq!(hint.revision, 0);
+        assert_eq!(hint.depth, HINT_DEPTH);
+    }
+}
