@@ -605,16 +605,6 @@ pub struct Session {
     /// 只有這種字面可以在下一個一般按鍵前併回按鍵流，取得自己的插入點；
     /// 一般標點與數字字面仍留在 `literal`，不能提前混進混打規劃。
     pub(super) literal_tail_absorbed: bool,
-    /// `restore` 用 `en`／`mixed` lane 重建後，後續 ASCII 按鍵一律照字面接上。
-    ///
-    /// 新 session 沒有原本的按鍵流，若把 ASCII 交給混打重解，`你k` 會被讀成
-    /// `你ㄜ`；這個旗標讓 restore 之後的英數字元維持字面，直到組字結束。
-    pub(super) restore_literal_ascii: bool,
-    /// `restore` 放回的 preedit；空字串代表目前組字不是 restore 來的。
-    ///
-    /// 沒有原始按鍵流，畫面開頭與這串相同的字元要標成
-    /// [`DisplayUnitMeta::Rebuilt`]，`keys` 留空；之後才打的按鍵不受影響。
-    pub(super) restored: String,
     pub(super) candidates: Vec<Candidate>,
     pub(super) highlighted: usize,
     /// 候選視窗是否由 Tab／方向鍵開啟；數字鍵只在開啟時選字。
@@ -883,8 +873,6 @@ impl Session {
             literal_offset: 0,
             literal_tail: String::new(),
             literal_tail_absorbed: false,
-            restore_literal_ascii: false,
-            restored: String::new(),
             candidates: Vec::new(),
             highlighted: 0,
             candidate_window: false,
@@ -1225,55 +1213,6 @@ impl Session {
         self.clear_composition();
         self.config.mode = mode;
         self.rebuild();
-        self.snapshot()
-    }
-
-    /// 重連後用畫面上的組字重建 session。
-    ///
-    /// 新 session 沒有舊的按鍵流，無法重跑注音或羅馬字狀態機；這裡把
-    /// `preedit` 放回組字，並依 `lane` 指定後續按鍵的語言路徑：
-    ///
-    /// - `ja`：日文羅馬字 lane。
-    /// - `zh`：注音 lane。
-    /// - `en`／`mixed`：放回混打按鍵流，後續字母接成英文字面，不進注音。
-    pub fn restore(&mut self, preedit: &str, lane: &str) -> Snapshot {
-        // 非鍵入口：重連重建組字，§5 epoch +1，舊組字的在飛結果全部過期。
-        self.bump_epoch();
-        self.clear_composition();
-        if preedit.is_empty() {
-            return self.snapshot();
-        }
-        // 先標記再放回字面：`literal()` 內部就會同步 units，晚一步標記
-        // 會先留下一份把 surface 當 keys 的快照。
-        self.restored = preedit.to_string();
-        // 省略 lane 時不看按鍵流：純 ASCII 走英文字面，其餘照舊走注音。
-        let lane = if lane.is_empty() {
-            if preedit.is_ascii() {
-                "en"
-            } else {
-                "zh"
-            }
-        } else {
-            lane
-        };
-        match lane {
-            "ja" => {
-                self.ja_run = true;
-                self.literal(preedit);
-            }
-            "zh" => {
-                self.zh_lane = true;
-                self.literal(preedit);
-            }
-            // 英文與混合字面原樣放回，不再進 AsciiInput 重播：新 session
-            // 沒有原本的按鍵流，`你k` 重播會被解成 `你ㄜ`。改由旗標讓後續
-            // ASCII 也接成字面。
-            _ => {
-                self.literal(preedit);
-                self.restore_literal_ascii = true;
-            }
-        }
-        self.sync_units();
         self.snapshot()
     }
 
@@ -3839,90 +3778,6 @@ mod tests {
         assert!(!snap.preedit.contains('ㄙ'), "n 不能變成注音 ㄙ");
         let snap = s.press(Key::char('a', false));
         assert_eq!(snap.preedit, "な");
-    }
-
-    /// 重連 restore 依 lane 決定後續按鍵：注音接注音、英文接英文字面。
-    #[test]
-    fn test_restore_uses_lane_for_following_keys() {
-        let mut zh = Session::new(SessionConfig::new(Mode::Mixed));
-        assert_eq!(zh.restore("你", "zh").preedit, "你");
-        assert_eq!(
-            zh.press(Key::char('k', false)).preedit,
-            "你ㄜ",
-            "zh lane 要接注音"
-        );
-
-        let mut en = Session::new(SessionConfig::new(Mode::Mixed));
-        assert_eq!(en.restore("hello", "en").preedit, "hello");
-        assert_eq!(
-            en.press(Key::char('k', false)).preedit,
-            "hellok",
-            "en lane 不得變成注音"
-        );
-
-        let mut mixed = Session::new(SessionConfig::new(Mode::Mixed));
-        assert_eq!(mixed.restore("abc", "mixed").preedit, "abc");
-        assert_eq!(
-            mixed.press(Key::char('k', false)).preedit,
-            "abck",
-            "mixed lane 不得變成注音"
-        );
-
-        // CJK 與 ASCII 交錯：restore 當下與後續 ASCII 都要保持字面。
-        let mut mixed = Session::new(SessionConfig::new(Mode::Mixed));
-        assert_eq!(mixed.restore("你k", "mixed").preedit, "你k");
-        assert_eq!(
-            mixed.press(Key::char('a', false)).preedit,
-            "你ka",
-            "restore 的 k 不能被重解"
-        );
-
-        let mut mixed = Session::new(SessionConfig::new(Mode::Mixed));
-        assert_eq!(mixed.restore("a你b", "mixed").preedit, "a你b");
-        assert_eq!(
-            mixed.press(Key::char('k', false)).preedit,
-            "a你bk",
-            "後續 ASCII 也要接字面"
-        );
-
-        let mut mixed = Session::new(SessionConfig::new(Mode::Mixed));
-        assert_eq!(
-            mixed.restore("今日はいいk", "mixed").preedit,
-            "今日はいいk",
-            "日文加 ASCII 尾巴不得被重解"
-        );
-
-        let mut mixed = Session::new(SessionConfig::new(Mode::Mixed));
-        assert_eq!(
-            mixed.restore("k你", "mixed").preedit,
-            "k你",
-            "前置 ASCII 也不得被重解"
-        );
-    }
-
-    /// restore 的 en／mixed 字面：聲調鍵與空白也要接在後面，不能變前綴。
-    #[test]
-    fn test_restore_mixed_tone_and_space_are_literal() {
-        let mut tone = Session::new(SessionConfig::new(Mode::Mixed));
-        assert_eq!(tone.restore("你k", "mixed").preedit, "你k");
-        assert_eq!(
-            tone.press(Key::char('3', false)).preedit,
-            "你k3",
-            "聲調鍵要接字面"
-        );
-
-        let mut space = Session::new(SessionConfig::new(Mode::Mixed));
-        assert_eq!(space.restore("你k", "mixed").preedit, "你k");
-        let snap = space.press(Key::new(KeyCode::Space, None, false));
-        assert!(snap.preedit.is_empty(), "空白不得變前綴：{snap:?}");
-        assert_eq!(space.commit(), "你k", "空白要結束組字，且不含前導空白");
-
-        let mut typed = Session::new(SessionConfig::new(Mode::Mixed));
-        typed.restore("你k", "mixed");
-        for ch in "ji3".chars() {
-            typed.press(Key::char(ch, false));
-        }
-        assert_eq!(typed.preedit(), "你kji3", "字母與聲調鍵都要接字面");
     }
 
     /// 日文 lane 收到數字：結束推斷，把數字交回混打，不當成注音聲調。

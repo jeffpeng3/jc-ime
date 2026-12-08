@@ -1,6 +1,6 @@
 {
   "op": "ready",
-  "protocol": 6,
+  "protocol": 7,
   "engine": "jc-engine/0.1.0",
   "session": 1
 }

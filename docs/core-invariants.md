@@ -223,7 +223,7 @@ epoch 由 Session::press() 入口遞增，每鍵 +1；引擎從 InputContext::ep
 epoch 的擁有權在 `Session`：`press()` 入口遞增一次，不論走哪條分支
 （提前 return、具名鍵、候選窗開著被忽略的 printable 鍵）都算一鍵；
 非鍵的組字變更入口（`choose_candidate`、`undo_learning`、`forget_word`、
-`apply_config`、`restore`、`set_mode`）共用同一個 `bump_epoch()`。
+`apply_config`、`set_mode`）共用同一個 `bump_epoch()`。
 引擎側的 `observe()` 只更新 lane 快照，不負版本責任；`StateToken.epoch`
 一律蓋 `InputContext::epoch`（派工時的 Session epoch）。epoch 不進
 `Snapshot`：不是 wire 資料，golden 比對不受影響。
@@ -280,10 +280,11 @@ epoch 的擁有權在 `Session`：`press()` 入口遞增一次，不論走哪條
 ### I-3 keys 全程保留；不存在沒有 raw 的狀態
 
 - **定義**：每個 `Unit.keys` 非空；整個 composition 的 `State.keys` 是實際按過的
-  按鍵流（扣掉已刪除的部分）。commit、候選、handoff、restore 都不得產生
+  按鍵流（扣掉已刪除的部分）。commit、候選、handoff 都不得產生
   「有 surface 但沒有 keys」的 unit。
 - **為什麼**：刪除與重播需要原始按鍵；`surface` 反推 `keys` 不可逆（C-30）。
-  現況的 `literal_tail`、`restore_literal_ascii` 就是沒有 raw 時的特例。
+  現況的 `literal_tail` 就是沒有 raw 時的特例；真的拿不到按鍵流的片段標
+  `DisplayUnitMeta::Rebuilt`、`keys` 留空，不假裝有按過。
 - **怎麼驗**：
 
   ```text

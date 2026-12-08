@@ -253,15 +253,6 @@ fn request_on(pipe: &mut Pipe, request: Request) -> Response {
         .expect("要有回應")
 }
 
-/// 在管線上送原始 JSON 並讀回一個回應（1:1）；模擬舊外殼欄位用。
-fn send_raw_on(pipe: &mut Pipe, value: &serde_json::Value) -> Response {
-    write_message(&mut pipe.stdin, value, DEFAULT_MAX_FRAME).expect("寫入請求");
-    pipe.stdin.flush().expect("flush 請求");
-    read_message(&mut pipe.stdout, DEFAULT_MAX_FRAME)
-        .expect("讀取回應")
-        .expect("要有回應")
-}
-
 /// 一條活動中的 session。持有管線鎖直到 drop；drop 時送 `Close`。
 pub struct Session<'a> {
     guard: MutexGuard<'a, Pipe>,
@@ -277,11 +268,6 @@ impl Session<'_> {
     /// 送一個請求、讀一個回應。
     pub fn request(&mut self, request: Request) -> Response {
         request_on(&mut self.guard, request)
-    }
-
-    /// 送原始 JSON（模擬舊外殼欄位，如 `japanese`）。
-    pub fn send_raw(&mut self, value: &serde_json::Value) -> Response {
-        send_raw_on(&mut self.guard, value)
     }
 
     /// 送一個按鍵。
@@ -312,15 +298,6 @@ impl Session<'_> {
     /// 套用第 `index` 個候選（Select）。
     pub fn select(&mut self, index: usize) -> Response {
         self.request(Request::Select { index })
-    }
-
-    /// 用畫面上的組字重建（Restore）。
-    pub fn restore(&mut self, preedit: &str, lane: &str, japanese: Option<bool>) -> Response {
-        self.request(Request::Restore {
-            preedit: preedit.into(),
-            lane: lane.into(),
-            japanese,
-        })
     }
 
     /// 原樣附加字面（Literal）。

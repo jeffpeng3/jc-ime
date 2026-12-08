@@ -39,19 +39,20 @@ pub use message::{read_message, read_payload, write_message, FrameReader};
 /// [`RequestEnvelope`]／[`ResponseEnvelope`]）。外殼幫每個請求配一個單調遞增的
 /// `id`，引擎在所有回應（含 Error、Acknowledged、Ready、State、Committed）
 /// 原樣回傳同一個 `id`；外殼據此丟棄遲到的回應，不再把舊回應當成新請求的
-/// 答案。逾時於是只需要放棄等這一鍵，不必關連線重開 session。握手只接受
-/// 版本 6：舊引擎不會回傳 `id`，新外殼無法比對回應。
+/// 答案。逾時於是只需要放棄等這一鍵，不必關連線重開 session。
 ///
-/// 0c adapter 的擴充 op（見 [`Request`]）自版本 3 起提供，v6 仍沿用：新 op
+/// 版本 7 是不相容變更：刪除 `restore` op。使用者決定不做 crash 後的組字
+/// 恢復：引擎重連時外殼把目前的組字 commit 給應用程式再清空（與失焦同一
+/// 語意），之後的按鍵從新 session 開始。舊外殼送的 `restore` 訊框由
+/// [`Request::Unknown`] 接住並回 `UnknownOp`。握手只接受版本 7。
+///
+/// 0c adapter 的擴充 op（見 [`Request`]）自版本 3 起提供：新 op
 /// 都是獨立 variant，既有 hello／key／toggle／snapshot／commit 的 JSON 形狀
 /// 完全不變；不認識新 op 的舊引擎由 [`Request::Unknown`] 收下並回 `UnknownOp`。
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// `literal` op 一次最多附加的位元組數；超過由引擎回 `ok=false`。
 pub const MAX_LITERAL_BYTES: usize = 256;
-/// `restore` 一次最多重建的 preedit 位元組數；與 literal 共用同一個上限，
-/// 避免重連時送出接近 frame 上限、永遠送不出去的字串。
-pub const MAX_RESTORE_BYTES: usize = MAX_LITERAL_BYTES;
 
 /// 一個候選的結構化資訊。
 ///
@@ -321,25 +322,6 @@ pub enum Request {
         /// 0c 信封帶來的 session id；引擎以連線目前的 session 為準。
         #[serde(default, skip_serializing_if = "is_zero_u64")]
         session: u64,
-    },
-    /// 重連後用畫面上的組字重建新 session。
-    ///
-    /// 引擎收到時先清空目前組字，再把 `preedit` 原樣放回組字尾巴；`lane`
-    /// 指定後續按鍵要走哪條語言路徑（`ja`、`zh`、`en`、`mixed`），避免新
-    /// session 從預設注音重新開始。
-    Restore {
-        /// 畫面上目前的組字字串；上限是 [`MAX_RESTORE_BYTES`]。
-        preedit: String,
-        /// 後續按鍵的語言 lane：`ja`、`zh`、`en` 或 `mixed`。
-        ///
-        /// 省略時由核心依 `preedit` 判斷：純 ASCII 走英文字面，其餘照舊
-        /// 走注音。
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        lane: String,
-        /// 0.1.43 以前的舊欄位；`true` 等於 `lane: "ja"`，`false` 等於
-        /// `lane: "zh"`。新外殼不再送這個欄位。
-        #[serde(default, skip_serializing)]
-        japanese: Option<bool>,
     },
     /// 取得目前組字狀態。
     Snapshot,
@@ -780,7 +762,7 @@ mod tests {
             client: "test".into(),
         };
         let text = serde_json::to_string(&hello).unwrap();
-        assert_eq!(text, r#"{"op":"hello","protocol":6,"client":"test"}"#);
+        assert_eq!(text, r#"{"op":"hello","protocol":7,"client":"test"}"#);
         assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), hello);
     }
 
@@ -839,11 +821,19 @@ mod tests {
     }
 
     #[test]
-    fn protocol_version_is_six() {
+    fn protocol_version_is_seven() {
         assert_eq!(
-            PROTOCOL_VERSION, 6,
-            "版本 6 起請求與回應帶 id，逾時不再造成斷線；舊引擎不回 id，握手須拒絕"
+            PROTOCOL_VERSION, 7,
+            "版本 7 刪除 restore op：斷線時外殼把組字 commit 給應用程式；握手只接受 7"
         );
+    }
+
+    #[test]
+    fn restore_op_is_unknown() {
+        // restore op 已刪除：舊訊框由 Unknown 接住並回 UnknownOp，不會斷線。
+        let request: Request =
+            serde_json::from_str(r#"{"op":"restore","preedit":"你k","lane":"mixed"}"#).unwrap();
+        assert_eq!(request, Request::Unknown);
     }
 
     #[test]
@@ -1378,46 +1368,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_string(&hello).unwrap(),
-            r#"{"op":"hello","protocol":6,"client":"old"}"#
-        );
-    }
-
-    #[test]
-    fn restore_accepts_lane_and_legacy_japanese() {
-        let new: Request =
-            serde_json::from_str(r#"{"op":"restore","preedit":"你k","lane":"mixed"}"#).unwrap();
-        match new {
-            Request::Restore {
-                preedit,
-                lane,
-                japanese,
-            } => {
-                assert_eq!(preedit, "你k");
-                assert_eq!(lane, "mixed");
-                assert_eq!(japanese, None);
-            }
-            other => panic!("應是 Restore：{other:?}"),
-        }
-
-        let old: Request =
-            serde_json::from_str(r#"{"op":"restore","preedit":"今日はいい","japanese":true}"#)
-                .unwrap();
-        match old {
-            Request::Restore { lane, japanese, .. } => {
-                assert!(lane.is_empty(), "舊外殼沒有 lane");
-                assert_eq!(japanese, Some(true));
-            }
-            other => panic!("應是 Restore：{other:?}"),
-        }
-        assert_eq!(
-            serde_json::to_string(&Request::Restore {
-                preedit: "x".into(),
-                lane: "ja".into(),
-                japanese: Some(true),
-            })
-            .unwrap(),
-            r#"{"op":"restore","preedit":"x","lane":"ja"}"#,
-            "舊欄位不再序列化"
+            r#"{"op":"hello","protocol":7,"client":"old"}"#
         );
     }
 
@@ -1538,7 +1489,7 @@ mod tests {
         let text = serde_json::to_string(&ready).unwrap();
         assert_eq!(
             text,
-            r#"{"op":"ready","protocol":6,"engine":"jc-engine 0.1.0","session":7}"#
+            r#"{"op":"ready","protocol":7,"engine":"jc-engine 0.1.0","session":7}"#
         );
         assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), ready);
     }

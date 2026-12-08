@@ -134,7 +134,7 @@
 | R-21 | jc-cli | `diff_cmd.rs:433-1166`、`corpus_cmd.rs:1097-1658` | `Case`／`Bucket`／`classify`／`describe` 等約 500 行是複製貼上 | 建議 | 已修 | fb3cc05 | REST C1 |
 | R-22 | jc-cli | `jc-cli/src/data.rs:1-240` | 載入全部委派 `jc_engine::loader`，個人資料用 `PersonalStore`，沒有另寫格式 | 保留 | 保留 | - | REST C3 |
 | R-23 | jc-proto／jc-tsf | `jc-proto/lib.rs:428-473/43`、`jc-tsf/session.rs:518` | `candidates` 與 `details` 靠索引對齊；`cursor` 與 `cursor_rune` 是兩組平行游標 | 建議 | 待處理 | - | REST P1 |
-| R-24 | jc-proto／jc-engine | `jc-proto/lib.rs:303-315`、`jc-engine/lib.rs:36` | `Restore` 的 `lane` 與舊 `japanese` 是同一件事的兩個表示法 | 保留 | 保留 | - | REST P2 |
+| R-24 | jc-proto／jc-engine | `jc-proto/lib.rs:303-315`、`jc-engine/lib.rs:36` | `Restore` 的 `lane` 與舊 `japanese` 是同一件事的兩個表示法 | 作廢 | 已刪（v7） | - | REST P2 |
 | R-25 | installer | `jc.iss:112-175`、`build.ps1:313` 之後、`check-payload.py:96-210`、`validate-linux.sh:137-198` | 同一份 payload 有 4 份檔案清單，靠驗證腳本互相對齊 | 建議 | 已修 | 42be116 | REST I1 |
 | R-26 | installer | `jc.iss:269-716`、`build.ps1`、`jc-tip-register/src/platform.rs:482`、`post-install-doctor.ps1` | Windows 升級／反安裝的停止流程分散 4 處（檔案讓開、停 TSF host、`--stop`、強制結束） | 保留 | 保留 | - | REST I2 |
 | R-27 | installer | `installer/__pycache__/check-payload.cpython-312.pyc` | Python bytecode 進版控，`.gitignore` 沒有 `__pycache__/`、`*.pyc` | 建議 | 已修 | 6883a20 | REST I3 |
@@ -289,15 +289,15 @@
 | T-06 | `ipc_retry.rs:21-50` | 單次 IO 逾時（1 s）與整體 deadline 是 overlapped IO 的必要區分，拿不掉。 |
 | R-14 | `jc-settings` 全體 | 這是量化資料（35 欄位／48 spec key／UI 8 項／18 個死 key），本身不是修改項；保留作為 R-15 的依據，schema 變動時要同步更新數字。 |
 | R-22 | `jc-cli/src/data.rs:1-240` | 只做 CLI 專屬路徑解析、個人資料讀寫與錯誤轉換，載入全部委派 `jc_engine::loader`；這一層是正確的膠水。 |
-| R-24 | `Restore` 的舊 `japanese` 欄位 | 0.1.43 以前的 wrapper 還在用，太早移除會讓舊 DLL 升級後掉回注音。保留到 0.3，並在 doc 標明。 |
+| R-24 | `Restore` 的舊 `japanese` 欄位 | ~~保留到 0.3~~ 作廢（2026-12-08，使用者決策）：協定 v7 整個刪除 `restore` op，重連時把組字 commit 給應用程式再清空；「保留舊欄位」的前提消失。 |
 | R-26 | `installer` 的 Windows 停止與檔案讓開流程 | Windows 檔案鎖與 TSF 註冊的現實限制，不是過度抽象；真正的成本是流程分散。保留，但把 process 清單收斂到 `jc-engine --stop` 一個入口。 |
 | R-29 | `install-smoke`（`ci.yml:1054-1600`） | 唯一驗證 setup.exe、引擎自動啟動、TSF 註冊、語言清單與反安裝的端到端測試，Linux 靜態驗證取代不了；只抽走重複的資料包下載與版本解析。 |
 
 ### 完成條件（保留）
 
 - 這一節的項目不改動程式；只在下列情況重新分類，並在更新記錄寫理由：
-  - 前提消失（例如 C-35 的 P2 決策確定不做 → 轉 `建議` 走 C-22；C-28 的門檻實測失效 → 重新評估）。
-  - 外部契約改變（R-24 的 0.3 門檻到達、R-26 的停止流程收斂完成）。
+  - 前提消失（例如 C-35 的 P2 決策確定不做 → 轉 `建議` 走 C-22；C-28 的門檻實測失效 → 重新評估；R-24 的 op 已隨 v7 刪除 → 作廢）。
+  - 外部契約改變（R-26 的停止流程收斂完成）。
 - 保留項仍然要有位置與理由；不接受只寫「保留」而沒有理由的列。
 
 ## 更新記錄
@@ -309,6 +309,7 @@
 | 2026-12-04 | C-01、T-02、T-11、T-14、T-15、T-18、T-21、T-22、T-23、R-06、R-07、R-08、R-10、R-12、R-15、R-20、R-21、R-25、R-27 | 依 `git log main` 把已完成項目改成 `已修` 並填 commit；C-03／C-04／C-07 的實作在 `core-zh`，尚未併入 `main`，標 `進行中`。 |
 | 2026-12-04 | K-01、K-03 | `crate-layout-p1` 完成 `jc-windows` → `jc-transport` 與刪除 `jc-linux`／`jc-mac`；K-01／K-03 改 `已修`。 |
 | 2026-12-04 | C-06 | 第一階段完成：`unit_pin` 併入 `unit_override` 的階段快照（`UnitOverride::{Pending, Applied}`）；`ja_units` 依完成條件留給 C-14。 |
+| 2026-12-08 | R-24 | 使用者決策：協定 v7 刪除 `restore` op（重連時把組字 commit 給應用程式再清空，與失焦同一語意）。「保留舊 `japanese` 欄位到 0.3」的前提消失，改 `作廢`。 |
 
 ## 更新規則
 

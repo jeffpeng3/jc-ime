@@ -66,15 +66,6 @@ fn type_keys(session: &mut Session, text: &str, case: &Case) {
     }
 }
 
-fn type_text(session: &mut Session, text: &str, case: &Case) -> String {
-    let mut preedit = String::new();
-    for ch in text.chars() {
-        let (now, _) = state(session.key(Key::char(ch, false)), case);
-        preedit = now;
-    }
-    preedit
-}
-
 fn key(session: &mut Session, code: KeyCode) -> Response {
     session.press(code)
 }
@@ -124,31 +115,6 @@ const CASES: &[Case] = &[
         name: "paused_idle_keeps_sentence_neural_on",
         neural: "on",
         run: paused_idle_keeps_sentence,
-    },
-    Case {
-        name: "restore_keeps_japanese_lane",
-        neural: "on",
-        run: restore_keeps_japanese_lane,
-    },
-    Case {
-        name: "restore_keeps_mixed_literal_ascii",
-        neural: "on",
-        run: restore_keeps_mixed_literal_ascii,
-    },
-    Case {
-        name: "restore_mixed_tone_and_space_are_literal",
-        neural: "on",
-        run: restore_mixed_tone_and_space_are_literal,
-    },
-    Case {
-        name: "restore_legacy_japanese_field_keeps_ja_lane",
-        neural: "on",
-        run: restore_legacy_japanese_field_keeps_ja_lane,
-    },
-    Case {
-        name: "restore_keeps_english_lane",
-        neural: "on",
-        run: restore_keeps_english_lane,
     },
     Case {
         name: "idle_keeps_composition_neural_off",
@@ -302,121 +268,4 @@ fn paused_idle_keeps_sentence(session: &mut Session, case: &Case) {
             case.name
         ),
     }
-}
-
-/// 重連後用 restore 重建：preedit 保留，ja lane 仍回日文而不是注音。
-fn restore_keeps_japanese_lane(session: &mut Session, case: &Case) {
-    let reply = session.restore("今日はいい", "ja", None);
-    let (preedit, _) = state(reply, case);
-    assert_eq!(
-        preedit, "今日はいい",
-        "case {}: restore 要保留畫面",
-        case.name
-    );
-
-    let preedit = type_text(session, "ka", case);
-    assert_eq!(
-        preedit, "今日はいいか",
-        "case {}: ja lane 要接上，不是 ㄜ",
-        case.name
-    );
-
-    // 空白 session 重來一次：不帶 ja lane 時 k 仍是注音，證明上面不是巧合。
-    let reply = session.restore("", "zh", None);
-    let (preedit, _) = state(reply, case);
-    assert!(preedit.is_empty(), "case {}", case.name);
-    let preedit = type_text(session, "k", case);
-    assert_eq!(
-        preedit, "ㄜ",
-        "case {}: 沒有 ja lane 時回到預設注音",
-        case.name
-    );
-}
-
-/// mixed lane 的 CJK＋ASCII preedit 要原樣保留，後續 ASCII 也接字面。
-fn restore_keeps_mixed_literal_ascii(session: &mut Session, case: &Case) {
-    for (preedit, ch, expected) in [("你k", "a", "你ka"), ("a你b", "k", "a你bk")] {
-        let reply = session.restore(preedit, "mixed", None);
-        let (restored, _) = state(reply, case);
-        assert_eq!(restored, preedit, "case {}: restore 不得改字", case.name);
-        let typed = type_text(session, ch, case);
-        assert_eq!(
-            typed, expected,
-            "case {}: restore 後的 ASCII 要接字面",
-            case.name
-        );
-    }
-
-    let reply = session.restore("今日はいいk", "mixed", None);
-    let (restored, _) = state(reply, case);
-    assert_eq!(
-        restored, "今日はいいk",
-        "case {}: 日文加 ASCII 尾巴不得被重解",
-        case.name
-    );
-}
-
-/// mixed restore 之後的聲調鍵與空白要照字面處理，不能跑到最前面。
-fn restore_mixed_tone_and_space_are_literal(session: &mut Session, case: &Case) {
-    let restore = |session: &mut Session| {
-        let reply = session.restore("你k", "mixed", None);
-        let (preedit, _) = state(reply, case);
-        assert_eq!(preedit, "你k", "case {}", case.name);
-    };
-
-    restore(session);
-    let typed = type_text(session, "3", case);
-    assert_eq!(
-        typed, "你k3",
-        "case {}: 聲調鍵要接字面，不能變前綴",
-        case.name
-    );
-    restore(session);
-    let typed = type_text(session, "ji3", case);
-    assert_eq!(
-        typed, "你kji3",
-        "case {}: 字母與聲調鍵都要接字面",
-        case.name
-    );
-
-    restore(session);
-    let reply = key(session, KeyCode::Space);
-    let Response::Committed { text, .. } = reply else {
-        panic!("case {}: 空白要結束組字並提交，得到 {reply:?}", case.name);
-    };
-    assert_eq!(text, "你k", "case {}: 提交不得含前導空白", case.name);
-}
-
-/// 舊外殼只送 `japanese: true` 時要當成 ja lane，日文才不會掉回注音。
-fn restore_legacy_japanese_field_keeps_ja_lane(session: &mut Session, case: &Case) {
-    let reply = session.send_raw(&serde_json::json!({
-        "op": "restore",
-        "preedit": "今日はいい",
-        "japanese": true,
-    }));
-    let (preedit, _) = state(reply, case);
-    assert_eq!(preedit, "今日はいい", "case {}", case.name);
-    let preedit = type_text(session, "ka", case);
-    assert_eq!(
-        preedit, "今日はいいか",
-        "case {}: 舊 japanese=true 要映射成 ja lane",
-        case.name
-    );
-}
-
-/// 英文 preedit restore 後要繼續英文字面，不能掉進注音 lane。
-fn restore_keeps_english_lane(session: &mut Session, case: &Case) {
-    let reply = session.restore("hello", "en", None);
-    let (preedit, _) = state(reply, case);
-    assert_eq!(
-        preedit, "hello",
-        "case {}: restore 要保留英文畫面",
-        case.name
-    );
-    let preedit = type_text(session, "k", case);
-    assert_eq!(
-        preedit, "hellok",
-        "case {}: 英文 lane 要接英文字面，不是 helloㄜ",
-        case.name
-    );
 }

@@ -371,15 +371,6 @@ impl Session {
     }
 
     pub(super) fn press_char(&mut self, ch: char, caps: bool) {
-        // restore 用 en／mixed lane 重建的字面：後續 ASCII 照字面接上。
-        // 沒有原本的按鍵流可重播，交給混打會把 `你k` 再解成 `你ㄜ`。
-        if self.restore_literal_ascii && ch.is_ascii() && !ch.is_ascii_control() {
-            if self.insert_mixed_text_at_cursor(&ch.to_string(), true) {
-                return;
-            }
-            self.literal(&ch.to_string());
-            return;
-        }
         // 游標在中間時，ASCII 與直接送來的漢字都插在游標；結尾仍走原本
         // 的接尾端路徑（內含注音／日文 lane 的既有狀態機）。
         if self.insert_char_at_cursor(ch) {
@@ -2776,8 +2767,6 @@ impl Session {
 
     pub(super) fn clear_composition(&mut self) {
         self.ja_run = false;
-        self.restore_literal_ascii = false;
-        self.restored.clear();
         self.pending_commit_keeps_composition = false;
         self.ja_lane_grace = false;
         self.ja_run_keys.clear();
@@ -2936,8 +2925,8 @@ impl Session {
         {
             return None;
         }
-        // restore 放回的字沒有原始 keys，不能和其他 unit 的 keys 串成
-        // 「已釘住」的按鍵流；否則重建會把字面再插一次。
+        // 沒有原始 keys 的 unit（反推不出按鍵流的片段）不能和其他 unit 的
+        // keys 串成「已釘住」的按鍵流；否則重建會把字面再插一次。
         if units.iter().any(|unit| unit.keys.is_empty()) {
             return None;
         }

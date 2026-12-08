@@ -66,10 +66,10 @@ pub struct CompSegment {
     pub meta: SegmentMeta,
     /// 所有權。
     pub owner: Owner,
-    /// 這段片段的原始按鍵；由實際按鍵流建立，restore 時為空。
+    /// 這段片段的原始按鍵；由實際按鍵流建立，拿不到時為空。
     ///
     /// 顯示字反推不出按鍵，所以 keys 必須跟著片段一起帶下去。沒有 keys
-    /// 的片段（restore）只能標 `Rebuilt`，不得用 `reading` 補回。
+    /// 的片段只能標 `Rebuilt`，不得用 `reading` 補回。
     pub keys: String,
 }
 
