@@ -713,6 +713,9 @@ pub struct Session {
     pub(super) shadow_units_checked: usize,
     #[cfg(test)]
     pub(super) shadow_candidates_checked: usize,
+    /// 測試專用：只差 cap 截斷（不是內容差異）而被標記的按鍵數。
+    #[cfg(test)]
+    pub(super) shadow_cap_truncated: usize,
     /// 測試專用：注音視窗快取命中／未命中次數。
     #[cfg(test)]
     pub(super) zh_window_hits: usize,
@@ -959,6 +962,8 @@ impl Session {
             shadow_units_checked: 0,
             #[cfg(test)]
             shadow_candidates_checked: 0,
+            #[cfg(test)]
+            shadow_cap_truncated: 0,
             #[cfg(test)]
             zh_window_hits: 0,
             #[cfg(test)]
