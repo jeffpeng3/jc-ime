@@ -1,0 +1,254 @@
+//! 個人資料的包裝。
+//!
+//! 學習引擎只透過 [`LearnStore`] 讀寫 [`PersonalStore`]，包裝本身不換格式：
+//! `personal.json` 仍是 [`PersonalStore`] 的 serde 形狀，存檔與讀檔都走原本
+//! 的 [`crate::personal::Store::save`]／[`crate::personal::Store::load`]。這裡只是把學習引擎
+//! 需要的查詢與寫入集中成一個介面，避免 `learn` 直接散著改 `Store` 的欄位。
+
+use crate::personal::{LanguageId, LanguageNamespace, PersonalStore};
+
+/// 學習引擎看到的個人資料。
+///
+/// 內部就是一份 [`PersonalStore`]；[`LearnStore::as_store`] 拿到的就是原本
+/// 那份資料，兩者沒有欄位差異。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LearnStore {
+    store: PersonalStore,
+}
+
+impl LearnStore {
+    /// 包住一份既有的個人資料。
+    pub fn new(store: PersonalStore) -> Self {
+        Self { store }
+    }
+
+    /// 取回原本的個人資料；學習引擎沒有另外的欄位要帶走。
+    pub fn into_inner(self) -> PersonalStore {
+        self.store
+    }
+
+    /// 唯讀的個人資料。
+    pub fn as_store(&self) -> &PersonalStore {
+        &self.store
+    }
+
+    /// 可寫的個人資料。
+    ///
+    /// 直接改這份資料時，呼叫端要自己想辦法讓快取失效；
+    /// [`crate::learn::LearningEngine::store_mut`] 會順便遞增 revision。
+    pub fn as_store_mut(&mut self) -> &mut PersonalStore {
+        &mut self.store
+    }
+
+    /// 某個語言的命名空間；沒有學習資料時回 `None`。
+    pub fn namespace(&self, id: LanguageId) -> Option<&LanguageNamespace> {
+        self.store.languages.get(id.as_str())
+    }
+
+    /// 某語言選過這個詞面的次數。
+    pub fn surface_count(&self, id: LanguageId, surface: &str) -> u32 {
+        self.store.language_surface_count(id, surface)
+    }
+
+    /// 某語言在「讀音＋詞面」上被選過的次數。
+    pub fn reading_count(&self, id: LanguageId, reading: &str, surface: &str) -> u32 {
+        self.store.language_reading_count(id, reading, surface)
+    }
+
+    /// 某語言在「左文＋詞面」上被選過的次數。
+    pub fn context_count(&self, id: LanguageId, left: &str, surface: &str) -> u32 {
+        self.store.language_context_count(id, left, surface)
+    }
+
+    /// 某語言的選取總次數。
+    pub fn selections(&self, id: LanguageId) -> u32 {
+        self.store.language_selections(id)
+    }
+
+    /// 這個語言被當成主要語言選過的次數。
+    pub fn primary(&self, id: LanguageId) -> u32 {
+        self.store
+            .cross_language
+            .primary
+            .get(id.as_str())
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// 從其他語言轉進這個語言的次數總和。
+    pub fn transitions_into(&self, id: LanguageId) -> u32 {
+        self.store
+            .cross_language
+            .transitions
+            .iter()
+            .filter(|(key, _)| {
+                key.rsplit_once('\t')
+                    .is_some_and(|(_, to)| to == id.as_str())
+            })
+            .fold(0u32, |sum, (_, count)| sum.saturating_add(*count))
+    }
+
+    /// 這個語言學過「不要」的詞面。
+    ///
+    /// 只回 [`crate::personal::Store::language_tombstones`] 裡這個語言的那一
+    /// 份：中文的「不要」不會封鎖日文的同形詞（I-8：記憶不跨語言）。舊版的
+    /// 全域 tombstone 另外由 [`LearnStore::legacy_blocked_surfaces`] 提供。
+    pub fn blocked_surfaces(&self, id: LanguageId) -> impl Iterator<Item = &str> {
+        self.store
+            .language_tombstones
+            .get(id.as_str())
+            .into_iter()
+            .flat_map(|words| words.iter().map(String::as_str))
+    }
+
+    /// 舊版不分語言的全域 tombstone。
+    ///
+    /// [`crate::personal::Store::tombstones`] 是舊格式留下的欄位；production
+    /// 的忘記／手選路徑仍會寫它。學習引擎**只讀不寫**，讀取時對所有語言生效
+    /// （保留既有使用者行為）。
+    pub fn legacy_blocked_surfaces(&self) -> impl Iterator<Item = &str> {
+        self.store.tombstones.iter().map(String::as_str)
+    }
+
+    /// 在某個語言標記「不要」這個詞面。
+    ///
+    /// 新寫入一律帶語言；舊版全域 `tombstones` 不動。
+    pub fn block(&mut self, id: LanguageId, surface: &str) {
+        if id == LanguageId::Und || surface.is_empty() {
+            return;
+        }
+        self.store
+            .language_tombstones
+            .entry(id.as_str().to_string())
+            .or_default()
+            .insert(surface.to_string());
+    }
+
+    /// 解除某個語言的「不要」；回傳是否真的有這筆。
+    pub fn unblock(&mut self, id: LanguageId, surface: &str) -> bool {
+        let Some(words) = self.store.language_tombstones.get_mut(id.as_str()) else {
+            return false;
+        };
+        let removed = words.remove(surface);
+        if words.is_empty() {
+            self.store.language_tombstones.remove(id.as_str());
+        }
+        removed
+    }
+
+    /// 資料自己的時間；測試與重播靠它得到固定結果。
+    pub fn time(&self) -> i64 {
+        self.store.time
+    }
+
+    /// 記一筆分語言學習。
+    ///
+    /// 直接走 [`crate::personal::Store::note_language_weighted`]：詞面、讀音與左文
+    /// 三張表一起更新，反悔紀錄也一併留在 `Store` 裡。
+    pub fn note(
+        &mut self,
+        id: LanguageId,
+        reading: &str,
+        surface: &str,
+        left: &str,
+        weight: u32,
+        at: i64,
+    ) {
+        self.store
+            .note_language_weighted(id, reading, surface, left, weight, at);
+    }
+
+    /// 反悔最近一筆 [`LearnStore::note`]；回傳是否真的還原。
+    pub fn undo_note(&mut self) -> bool {
+        self.store.undo_language_note()
+    }
+}
+
+/// 「左文\t詞面」與「讀音\t詞面」的鍵。
+///
+/// 個人資料的分語言表用 tab 拼「左文\t詞面」與「讀音\t詞面」；學習引擎讀
+/// 同一份鍵，所以格式與 [`PersonalStore`] 完全一致。
+pub(crate) fn cut(key: &str) -> (&str, &str) {
+    key.split_once('\t').unwrap_or(("", key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 包裝不得改變存檔格式：包裝前後存出來的 JSON 必須逐位元相同。
+    #[test]
+    fn wrapper_does_not_change_saved_bytes() {
+        let mut store = PersonalStore::new();
+        store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "", 1, 0);
+        let mut wrapped = LearnStore::new(store.clone());
+        wrapped.note(LanguageId::Zh, "ㄋㄧˇ", "你", "我", 1, 0);
+
+        // 同一組學習直接寫在 PersonalStore 上，存檔結果必須逐位元相同。
+        store.note_language_weighted(LanguageId::Zh, "ㄋㄧˇ", "你", "我", 1, 0);
+        let direct = serde_json::to_vec_pretty(&store).expect("序列化");
+        let inner = serde_json::to_vec_pretty(wrapped.as_store()).expect("序列化");
+        assert_eq!(direct, inner, "包裝只能轉呼叫，不能另外寫欄位或換格式");
+        // 學習寫入落在原本的欄位上。
+        assert_eq!(wrapped.as_store().languages["zh"].surfaces["你"].count, 1);
+        assert_eq!(wrapped.into_inner().languages.len(), 1);
+    }
+
+    #[test]
+    fn transitions_into_counts_only_arrivals() {
+        let mut store = PersonalStore::new();
+        store
+            .cross_language
+            .transitions
+            .insert("zh\tja".to_string(), 3);
+        store
+            .cross_language
+            .transitions
+            .insert("ja\tzh".to_string(), 5);
+        store
+            .cross_language
+            .transitions
+            .insert("ja\ten".to_string(), 7);
+        let wrapped = LearnStore::new(store);
+        assert_eq!(wrapped.transitions_into(LanguageId::Ja), 3);
+        assert_eq!(wrapped.transitions_into(LanguageId::Zh), 5);
+        assert_eq!(wrapped.transitions_into(LanguageId::En), 7);
+        assert_eq!(wrapped.transitions_into(LanguageId::Und), 0);
+    }
+
+    #[test]
+    fn block_is_per_language_and_legacy_is_read_only() {
+        let mut store = LearnStore::new(PersonalStore::new());
+        store.block(LanguageId::Zh, "不要我");
+        assert_eq!(
+            store.blocked_surfaces(LanguageId::Zh).collect::<Vec<_>>(),
+            ["不要我"]
+        );
+        assert!(store.blocked_surfaces(LanguageId::Ja).next().is_none());
+        assert!(
+            store.legacy_blocked_surfaces().next().is_none(),
+            "新寫入不碰舊的全域欄位"
+        );
+
+        // legacy 全域 tombstone 照舊讀得到，但不在分語言表裡。
+        store.as_store_mut().tombstones.insert("壞".to_string());
+        assert_eq!(store.legacy_blocked_surfaces().collect::<Vec<_>>(), ["壞"]);
+        assert!(store
+            .blocked_surfaces(LanguageId::Zh)
+            .all(|word| word != "壞"));
+
+        assert!(store.unblock(LanguageId::Zh, "不要我"));
+        assert!(!store.unblock(LanguageId::Zh, "不要我"));
+        assert!(
+            store.as_store().language_tombstones.is_empty(),
+            "空的語言表要清掉"
+        );
+    }
+
+    #[test]
+    fn cut_pair_uses_tab() {
+        assert_eq!(cut("我\t窩"), ("我", "窩"));
+        assert_eq!(cut("沒有分隔"), ("", "沒有分隔"));
+        assert_eq!(cut(""), ("", ""));
+    }
+}

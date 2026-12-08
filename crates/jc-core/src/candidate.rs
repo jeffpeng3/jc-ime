@@ -276,15 +276,22 @@ impl BoostKey {
 ///
 /// 這一包只定型別，不實作 `prepare`／`settle`／`observe`。`none()` 是主要
 /// 建構子：沒有任何 boost、`revision` 與 `depth` 都是 0。accessor 對不存在
-/// 的鍵一律回 `0.0`，不 panic。
+/// 的鍵一律回 `0`，不 panic。
+///
+/// **單位**：boost 是「毫成本」，與 [`crate::personal::Store::rank_key`] 的
+/// `lift` 同一個尺度（[`crate::personal::HIT_LIFT`] 起跳、
+/// [`crate::personal::LIFT_CAP`] 上限）。值是要從候選成本**扣掉**的量，越大
+/// 越優先；接線時直接用 `cost - boost`，不需要再換算。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LearningHint {
     /// 學習資料的修訂號；學習引擎更新後遞增。
     pub revision: u64,
     /// 語言本身（不是候選）的偏好強度。
     pub lane_bias: f32,
-    boosts: BTreeMap<BoostKey, f32>,
-    blocked: BTreeSet<BoostKey>,
+    boosts: BTreeMap<BoostKey, i32>,
+    /// 被封鎖的鍵，帶語言；[`LanguageId::Und`] 代表不分語言（legacy 全域
+    /// tombstone，對所有語言都生效）。
+    blocked: BTreeSet<(LanguageId, BoostKey)>,
     /// 這次提示往上追了幾層文脈。
     pub depth: usize,
 }
@@ -295,48 +302,57 @@ impl LearningHint {
         Self::default()
     }
 
-    /// 任一 boost 的權重；沒有時回 `0.0`。
-    fn boost(&self, kind: BoostKind, key: &str) -> f32 {
+    /// 任一 boost 的權重；沒有時回 `0`。
+    fn boost(&self, kind: BoostKind, key: &str) -> i32 {
         self.boosts
             .get(&BoostKey::new(kind, key))
             .copied()
-            .unwrap_or(0.0)
+            .unwrap_or(0)
     }
 
     /// 詞面 boost。
-    pub fn surface(&self, s: &str) -> f32 {
+    pub fn surface(&self, s: &str) -> i32 {
         self.boost(BoostKind::Surface, s)
     }
 
     /// 讀音 boost。
-    pub fn reading(&self, r: &str) -> f32 {
+    pub fn reading(&self, r: &str) -> i32 {
         self.boost(BoostKind::Reading, r)
     }
 
     /// 左文 boost。
-    pub fn context(&self, c: &str) -> f32 {
+    pub fn context(&self, c: &str) -> i32 {
         self.boost(BoostKind::Context, c)
     }
 
     /// 文節 boost。
-    pub fn clause(&self, c: &str) -> f32 {
+    pub fn clause(&self, c: &str) -> i32 {
         self.boost(BoostKind::Clause, c)
     }
 
-    /// 這筆鍵是否被封鎖（不得排出）。
-    pub fn is_blocked(&self, k: &BoostKey) -> bool {
-        self.blocked.contains(k)
+    /// 這筆鍵是否在 `language` 被封鎖（不得排出）。
+    ///
+    /// 帶語言封鎖只擋同一個 namespace；不分語言（[`LanguageId::Und`]）的封鎖
+    /// 擋所有語言，那是舊版全域 tombstone 的讀取路徑。
+    pub fn is_blocked(&self, language: LanguageId, k: &BoostKey) -> bool {
+        self.blocked.contains(&(language, k.clone()))
+            || self.blocked.contains(&(LanguageId::Und, k.clone()))
     }
 
     /// 加上一筆 boost；builder 給測試與學習引擎用。
-    pub fn with_boost(mut self, key: BoostKey, weight: f32) -> Self {
+    ///
+    /// 值是毫成本（與 `rank_key` 的 lift 同單位）。
+    pub fn with_boost(mut self, key: BoostKey, weight: i32) -> Self {
         self.boosts.insert(key, weight);
         self
     }
 
     /// 封鎖一筆鍵；builder 給測試與學習引擎用。
-    pub fn with_blocked(mut self, key: BoostKey) -> Self {
-        self.blocked.insert(key);
+    ///
+    /// `language` 是這個封鎖所屬的 namespace；[`LanguageId::Und`] 表示不分
+    /// 語言（legacy 全域 tombstone）。
+    pub fn with_blocked(mut self, language: LanguageId, key: BoostKey) -> Self {
+        self.blocked.insert((language, key));
         self
     }
 
@@ -478,11 +494,11 @@ mod tests {
         assert_eq!(hint.revision, 0);
         assert_eq!(hint.lane_bias, 0.0);
         assert_eq!(hint.depth, 0);
-        assert_eq!(hint.surface("我"), 0.0);
-        assert_eq!(hint.reading("ㄨㄛˇ"), 0.0);
-        assert_eq!(hint.context("前文"), 0.0);
-        assert_eq!(hint.clause("文節"), 0.0);
-        assert!(!hint.is_blocked(&BoostKey::new(BoostKind::Surface, "我")));
+        assert_eq!(hint.surface("我"), 0);
+        assert_eq!(hint.reading("ㄨㄛˇ"), 0);
+        assert_eq!(hint.context("前文"), 0);
+        assert_eq!(hint.clause("文節"), 0);
+        assert!(!hint.is_blocked(LanguageId::Zh, &BoostKey::new(BoostKind::Surface, "我")));
         assert!(hint.boosts.is_empty());
         assert!(hint.blocked.is_empty());
     }
@@ -490,14 +506,14 @@ mod tests {
     #[test]
     fn learning_hint_accessors_split_by_kind_and_default_to_zero() {
         let key = BoostKey::new(BoostKind::Surface, "台北");
-        let hint = LearningHint::none().with_boost(key.clone(), 1.5);
-        assert_eq!(hint.surface("台北"), 1.5);
+        let hint = LearningHint::none().with_boost(key.clone(), 1500);
+        assert_eq!(hint.surface("台北"), 1500);
         // 同名但不同 kind 不會互相污染。
-        assert_eq!(hint.reading("台北"), 0.0);
-        assert_eq!(hint.context("台北"), 0.0);
-        assert_eq!(hint.clause("台北"), 0.0);
-        // 不存在的鍵回 0.0，不 panic。
-        assert_eq!(hint.surface("不存在"), 0.0);
+        assert_eq!(hint.reading("台北"), 0);
+        assert_eq!(hint.context("台北"), 0);
+        assert_eq!(hint.clause("台北"), 0);
+        // 不存在的鍵回 0，不 panic。
+        assert_eq!(hint.surface("不存在"), 0);
     }
 
     #[test]
@@ -505,15 +521,50 @@ mod tests {
         let hint = LearningHint::none()
             .with_lane_bias(0.25)
             .with_depth(3)
-            .with_boost(BoostKey::new(BoostKind::Reading, "ㄊㄞˊ"), 2.0)
-            .with_blocked(BoostKey::new(BoostKind::Clause, "壞文節"));
+            .with_boost(BoostKey::new(BoostKind::Reading, "ㄊㄞˊ"), 2000)
+            .with_blocked(LanguageId::Zh, BoostKey::new(BoostKind::Clause, "壞文節"));
         assert_eq!(hint.lane_bias, 0.25);
         assert_eq!(hint.depth, 3);
-        assert_eq!(hint.reading("ㄊㄞˊ"), 2.0);
-        assert!(hint.is_blocked(&BoostKey::new(BoostKind::Clause, "壞文節")));
-        assert!(!hint.is_blocked(&BoostKey::new(BoostKind::Clause, "好文節")));
+        assert_eq!(hint.reading("ㄊㄞˊ"), 2000);
+        assert!(hint.is_blocked(LanguageId::Zh, &BoostKey::new(BoostKind::Clause, "壞文節")));
+        assert!(!hint.is_blocked(LanguageId::Zh, &BoostKey::new(BoostKind::Clause, "好文節")));
         // `revision` 只由學習引擎設定，builder 不動它。
         assert_eq!(hint.revision, 0);
+    }
+
+    /// 封鎖帶語言：zh 的封鎖不擋 ja；`Und` 的封鎖擋所有語言（legacy 全域）。
+    #[test]
+    fn learning_hint_blocked_is_language_scoped() {
+        let key = BoostKey::new(BoostKind::Surface, "不要");
+        let scoped = LearningHint::none().with_blocked(LanguageId::Zh, key.clone());
+        assert!(scoped.is_blocked(LanguageId::Zh, &key));
+        assert!(!scoped.is_blocked(LanguageId::Ja, &key));
+        assert!(!scoped.is_blocked(LanguageId::Und, &key));
+
+        let global = LearningHint::none().with_blocked(LanguageId::Und, key.clone());
+        for language in [
+            LanguageId::Und,
+            LanguageId::Zh,
+            LanguageId::Ja,
+            LanguageId::En,
+        ] {
+            assert!(
+                global.is_blocked(language, &key),
+                "legacy 全域封鎖擋 {language:?}"
+            );
+        }
+    }
+
+    /// boost 是「毫成本」：與 `rank_key` 的 lift 同一個尺度（一次命中 1000）。
+    #[test]
+    fn learning_hint_boost_uses_ranker_milli_cost() {
+        let hint = LearningHint::none().with_boost(
+            BoostKey::new(BoostKind::Surface, "我"),
+            crate::personal::HIT_LIFT,
+        );
+        assert_eq!(hint.surface("我"), 1000);
+        // 直接從成本扣掉，不需要換算。
+        assert_eq!(5000 - hint.surface("我"), 4000);
     }
 
     #[test]

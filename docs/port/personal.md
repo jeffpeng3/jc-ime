@@ -20,7 +20,8 @@ JSON、snake_case、`format = 1`。讀到較新的格式回 `PersonalError::Newe
 | `corrections` | 讀音＋左右鄰 → 最近明確選取 |
 | `confirmed` | 多字詞手選紀錄 |
 | `phrases`／`phrase_seen`／`phrase_order` | 個人片語與晉升順序 |
-| `tombstones` | 不再推薦的詞 |
+| `tombstones` | 不再推薦的詞（legacy：不分語言，只讀不寫） |
+| `language_tombstones` | 分語言的「不要」詞面；新寫入一律帶語言，避免跨語言封鎖 |
 | `readings`／`rejects` | 個人讀音與被推翻的自動修正 |
 | `zhuyin_keys` | 前字＋注音符號 → 直接出注音 |
 | `pronouns`／`english` | 人稱代名詞與英文證據 |
