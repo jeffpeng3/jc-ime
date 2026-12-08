@@ -201,7 +201,7 @@ pub struct Hypothesis {
 
 pub struct StateToken {
     pub engine: LanguageId,
-    pub epoch: u64,              // 每收到一鍵 +1
+    pub epoch: u64,              // press() 入口 +1；引擎從 ctx 蓋章
     pub revision: u64,           // 同一鍵內引擎自己的修訂號
 }
 ```
@@ -215,9 +215,18 @@ pub struct StateToken {
 `StateToken` 是版本戳，不是狀態機：
 
 ```text
-epoch 每鍵 +1，回來時 epoch 較舊就丟棄
+epoch 由 Session::press() 入口遞增，每鍵 +1；引擎從 InputContext::epoch 蓋章，不自己遞增
+回來時 epoch 較舊就丟棄
 並行結果只能用這個機制過期，不要另外發明 generation
 ```
+
+epoch 的擁有權在 `Session`：`press()` 入口遞增一次，不論走哪條分支
+（提前 return、具名鍵、候選窗開著被忽略的 printable 鍵）都算一鍵；
+非鍵的組字變更入口（`choose_candidate`、`undo_learning`、`forget_word`、
+`apply_config`、`restore`、`set_mode`）共用同一個 `bump_epoch()`。
+引擎側的 `observe()` 只更新 lane 快照，不負版本責任；`StateToken.epoch`
+一律蓋 `InputContext::epoch`（派工時的 Session epoch）。epoch 不進
+`Snapshot`：不是 wire 資料，golden 比對不受影響。
 
 補充規則：
 
@@ -604,6 +613,7 @@ Phase 之間不要合併成一個 commit：每個階段都要能單獨 revert，
 - 不為舊 golden 保留雙路徑；行為要改就同步更新 `testdata/golden/` 的案例與
   expected，不能只讓新路徑繞過。
 - 不發明第二套版本機制（generation、request id、完成序號）；過期只認
-  `StateToken`。
+  `StateToken`。同步快取有效性金鑰（`zh_rank_epoch`／`ZhWindowKey.rank_epoch`）
+  不屬第二套版本機制：它只在排序資料變動時失效解碼快取，不參與結果過期判斷。
 - 不把 `User` unit 的保護下放給語言；所有權由 core 與 `Composition` 決定。
 - 不用「先按過哪個鍵」的隱藏 lane 狀態決定候選；候選範圍只由游標決定。

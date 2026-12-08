@@ -243,6 +243,52 @@ mod tests {
         assert_eq!(probe::plan_input_count(), 0);
     }
 
+    /// §5：引擎只蓋章。`feed()` 回傳的 `StateToken.epoch` 一律來自
+    /// `ctx.epoch`；`observe()` 只更新 lane 快照，不再自己遞增版本。
+    /// `revision` 仍由引擎維護（同一鍵內的重複結果用它分辨）。
+    #[test]
+    fn feed_stamps_state_token_with_context_epoch() {
+        let mut ctx = InputContext::routing(Mode::Mixed, None, empty_lanes());
+        ctx.epoch = 7;
+
+        let mut zh = ZhEngine::new();
+        zh.observe(&ctx);
+        let h = zh
+            .feed(&Key::char('ㄌ', false), &ctx)
+            .expect("注音引擎要回假設");
+        assert_eq!(h.state_token.epoch, 7, "注音引擎的章要來自 ctx.epoch");
+
+        let mut ja = JaEngine::new();
+        ja.observe(&ctx);
+        let h = ja
+            .feed(&Key::char('a', false), &ctx)
+            .expect("日文引擎要回假設");
+        assert_eq!(h.state_token.epoch, 7, "日文引擎的章要來自 ctx.epoch");
+
+        let mut ascii = AsciiEngine::new();
+        ascii.observe(&ctx);
+        let first = ascii
+            .feed(&Key::char('a', false), &ctx)
+            .expect("ASCII 引擎要回假設");
+        let second = ascii
+            .feed(&Key::char('b', false), &ctx)
+            .expect("ASCII 引擎要回假設");
+        assert_eq!(first.state_token.epoch, 7, "ASCII 引擎的章要來自 ctx.epoch");
+        assert_eq!(second.state_token.epoch, 7, "同一派工版本不變");
+        assert_eq!(
+            second.state_token.revision,
+            first.state_token.revision + 1,
+            "revision 由引擎自己遞增，不屬 Session epoch"
+        );
+
+        let mut prefix = PrefixEngine::new();
+        prefix.observe(&ctx);
+        let h = prefix
+            .feed(&Key::char('`', false), &ctx)
+            .expect("前導引擎要回假設");
+        assert_eq!(h.state_token.epoch, 7, "前導引擎的章要來自 ctx.epoch");
+    }
+
     /// 快速路徑與既有決策的 golden 對照：preedit、候選、游標、commit 都要相同。
     #[test]
     fn fast_path_matches_legacy_for_the_p1_corpus() {

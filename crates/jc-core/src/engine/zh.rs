@@ -161,7 +161,6 @@ fn replay(keys: &str, keyboard: Keyboard) -> ZhRun {
 pub struct ZhEngine {
     id: LanguageId,
     lanes: LaneView,
-    epoch: u64,
     revision: u64,
     /// 這次 run 吃過的原始按鍵（如 `ji3su3`）；reading 由它即時算出，不進 [`Unit`]。
     run_keys: String,
@@ -186,7 +185,6 @@ impl ZhEngine {
         Self {
             id: LanguageId::ZH,
             lanes: LaneView::default(),
-            epoch: 0,
             revision: 0,
             run_keys: String::new(),
             run: ZhRun::default(),
@@ -217,10 +215,11 @@ impl ZhEngine {
             .collect()
     }
 
-    fn token(&self) -> StateToken {
+    /// §5：epoch 由 `Session` 在 `press()` 入口遞增；引擎只從 ctx 蓋章。
+    fn token(&self, ctx: &InputContext<'_>) -> StateToken {
         StateToken {
             engine: self.id,
-            epoch: self.epoch,
+            epoch: ctx.epoch,
             revision: self.revision,
         }
     }
@@ -302,7 +301,6 @@ impl LanguageEngine for ZhEngine {
 
     fn observe(&mut self, ctx: &InputContext<'_>) {
         self.lanes = ctx.lanes;
-        self.epoch = self.epoch.wrapping_add(1);
         // 鍵盤可能隨 lane 改變；重算一次讓 `units()`／`snapshot()` 保持最新。
         self.refresh();
     }
@@ -348,7 +346,7 @@ impl LanguageEngine for ZhEngine {
             surface: self.surface_of(),
             reading: self.reading_of(),
             score: 0,
-            state_token: self.token(),
+            state_token: self.token(ctx),
         })
     }
 
