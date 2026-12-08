@@ -14,6 +14,13 @@ plan() {
   bash scripts/test-plan.sh "$@" >"$OUT"
 }
 
+# 跑 --run 並回傳 exit status；stdout 與 stderr 都收進 $OUT。
+run_plan() {
+  local status=0
+  bash scripts/test-plan.sh "$@" >"$OUT" 2>&1 || status=$?
+  printf '%s' "$status"
+}
+
 expect() {
   local desc=$1 text=$2
   if grep -Fq -- "$text" "$OUT"; then
@@ -33,6 +40,17 @@ reject() {
     fail=1
   else
     printf 'ok   %s\n' "$desc"
+  fi
+}
+
+expect_status() {
+  local desc=$1 want=$2 got=$3
+  if [[ $got == "$want" ]]; then
+    printf 'ok   %s\n' "$desc"
+  else
+    printf 'FAIL %s（預期 exit %s，得到 %s）\n' "$desc" "$want" "$got"
+    sed 's/^/     /' "$OUT"
+    fail=1
   fi
 }
 
@@ -102,12 +120,12 @@ expect '未知路徑跑 workspace' 'cargo nextest run --workspace'
 expect '未知路徑補 doctest' 'cargo test --workspace --doc'
 expect '理由標成無法判斷' 'some/unknown/file.bin → 整個 workspace（無法判斷的路徑）'
 
-echo '== 多個模組各自成一個指令 =='
+echo '== 同一 crate 的多個模組合成一條 -E =='
 plan --files crates/jc-core/src/session/mixed.rs crates/jc-core/src/session/input_style.rs
-expect 'mixed 模組指令' "cargo nextest run -p jc-core -E 'test(/session::mixed/)'"
-expect 'input_style 模組指令' "cargo nextest run -p jc-core -E 'test(/session::input_style/)'"
+expect '同 crate 多模組合成一條 -E' "cargo nextest run -p jc-core -E 'test(/session::input_style/)|test(/session::mixed/)'"
 expect '多個模組只補一次 doctest' 'cargo test -p jc-core --doc'
-reject '不產生合併的舊寫法' 'session::input_style session::mixed'
+reject '不再每個模組一條（mixed）' "-E 'test(/session::mixed/)'"
+reject '不再每個模組一條（input_style）' "-E 'test(/session::input_style/)'"
 
 echo '== src/lib.rs 跑整包 =='
 plan --files crates/jc-core/src/lib.rs
@@ -146,6 +164,68 @@ expect 'run 模式提醒不是 gate' '這不是 gate；gate（checker／CI）要
 expect 'run 模式沒有要跑的測試' '沒有需要執行的 Rust 測試'
 reject 'run 模式不執行 cargo' '+ cargo'
 
+# 用假 cargo 驗 --run 的 exit code 分流：不編譯、不真的跑測試。
+fakebin=$tmp/fakebin
+mkdir -p "$fakebin"
+fake_cargo() {
+  cat >"$fakebin/cargo" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >>"$FAKE_CARGO_LOG"
+case "$*" in
+  nextest\ run\ -p\ jc-core\ -E\ *) exit "${FAKE_NEXTEST_FILTER_STATUS:-4}" ;;
+  nextest\ run\ -p\ jc-core) exit "${FAKE_CRATE_STATUS:-0}" ;;
+  test\ -p\ jc-core\ --doc) exit "${FAKE_DOCTEST_STATUS:-0}" ;;
+  *) exit 0 ;;
+esac
+SH
+  chmod +x "$fakebin/cargo"
+}
+fake_log=$tmp/fake-cargo.log
+run_fake() {
+  : >"$fake_log"
+  PATH="$fakebin:$PATH" FAKE_CARGO_LOG="$fake_log" run_plan "$@"
+}
+
+echo '== --run：模組 filter 選到 0 條（exit 4）退回 crate 全跑 =='
+fake_cargo
+status=$(run_fake --files crates/jc-core/src/session/mixed.rs --run)
+expect_status 'exit 4 fallback 後 exit 0' 0 "$status"
+expect '說明改用 crate 全跑' "test-plan: 模組 filter 沒有符合的測試，改用 -p jc-core 全跑：cargo nextest run -p jc-core -E 'test(/session::mixed/)'"
+if grep -Fxq 'nextest run -p jc-core' "$fake_log"; then
+  printf 'ok   有真的執行 fallback 的 crate 全跑\n'
+else
+  printf 'FAIL 沒有執行 fallback 的 crate 全跑\n'
+  sed 's/^/     /' "$fake_log"
+  fail=1
+fi
+
+echo '== --run：exit 4 只對帶 -E 的 nextest 生效，doctest 的 4 仍算失敗 =='
+fake_cargo
+status=$(FAKE_NEXTEST_FILTER_STATUS=0 FAKE_DOCTEST_STATUS=4 run_fake --files crates/jc-core/src/session/mixed.rs --run)
+expect_status 'doctest exit 4 維持失敗' 4 "$status"
+expect 'doctest exit 4 中止訊息' 'test-plan: 指令失敗（exit 4）：cargo test -p jc-core --doc'
+reject 'doctest exit 4 不走 fallback' '沒有符合的測試'
+
+echo '== --run：其他非 0（exit 1）立刻中止，不當成 fallback =='
+fake_cargo
+status=$(FAKE_NEXTEST_FILTER_STATUS=1 run_fake --files crates/jc-core/src/session/mixed.rs --run)
+expect_status 'exit 1 立刻中止' 1 "$status"
+expect 'exit 1 中止訊息' 'test-plan: 指令失敗（exit 1）：cargo nextest run -p jc-core -E'
+reject 'exit 1 不走 fallback' '沒有符合的測試'
+if grep -Fxq 'nextest run -p jc-core' "$fake_log"; then
+  printf 'FAIL exit 1 之後不該再跑 crate 全跑\n'
+  sed 's/^/     /' "$fake_log"
+  fail=1
+else
+  printf 'ok   exit 1 之後沒有 crate 全跑\n'
+fi
+
+echo '== --run：fallback 的 crate 全跑失敗也要中止 =='
+fake_cargo
+status=$(FAKE_CRATE_STATUS=1 run_fake --files crates/jc-core/src/session/mixed.rs --run)
+expect_status 'fallback 失敗會中止' 1 "$status"
+expect 'fallback 失敗中止訊息' 'test-plan: 指令失敗（exit 1）：cargo nextest run -p jc-core'
+
 echo '== 位置參數也能指定檔案 =='
 plan crates/jc-tsf/src/service.rs
 expect '位置參數走檔案清單' "cargo nextest run -p jc-tsf -E 'test(/service/)'"
@@ -154,6 +234,7 @@ echo '== --help =='
 plan --help
 expect 'help 有用法' '用法：scripts/test-plan.sh'
 expect 'help 說明不是 gate' '這不是 gate'
+expect 'help 說明 exit 4 fallback' '模組 filter 選不到測試'
 
 echo '== git 模式：分支上的變更與未追蹤檔案 =='
 repo=$tmp/repo
