@@ -4,6 +4,21 @@
 `[workspace.package] version`；release workflow 會抓 `## <version>` 段落放進
 GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.md` 可回溯。
 
+## 0.3.1 - 2026-12-09
+
+0.3.0 的 tag 已建立但 CI 未通過、沒有發布；這一版是第一個實際發布的 0.3。
+
+### 內部
+
+- 資料包測試不再要求開發者產物 `build-zh-merged`（0.3.0 CI 失敗的原因之一）。
+- 引擎測試改用獨立的個人資料目錄，不再讀寫開發機或 CI 使用者的學習紀錄
+  （0.3.0 CI 失敗的另一個原因）。
+- `select_range` 測試不再污染使用者的 `personal.json`。
+- 逐鍵成本預算測試改量 CPU time，另留 wall-clock 阻塞網；不再因平行負載偽紅。
+- 全部改用 `panic = unwind`（單一 profile），執行檔在 panic 時印一行 log 後結束；
+  TSF DLL 仍以 `catch_unwind` 保護宿主。Windows 建置少一份依賴圖，代價是
+  執行檔約多 15%（jc-engine 約 +1.5 MB）。
+
 ## 0.3.0 - 2026-12-09
 
 ### 新增
