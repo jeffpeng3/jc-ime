@@ -39,6 +39,10 @@ mod ui_probe;
 
 #[cfg(windows)]
 fn main() -> ExitCode {
+    // release profile 是 panic = unwind（DLL 靠 catch_unwind 保宿主，見
+    // jc_platform::panic_hook 模組註解）；這支執行檔 panic 時改由 hook 記一行
+    // log 後 abort，不印 backtrace。
+    jc_platform::install_panic_hook("jc-tsf-smoke");
     checks::run(std::env::args().skip(1).collect())
 }
 

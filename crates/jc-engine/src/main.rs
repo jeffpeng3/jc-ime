@@ -445,6 +445,11 @@ enum Parsed {
 }
 
 fn main() {
+    // release profile 是 panic = unwind（DLL 靠 catch_unwind 保宿主，見
+    // jc_platform::panic_hook 模組註解）；執行檔 panic 時由 hook 記一行 log
+    // 後 abort，不印 backtrace。
+    jc_platform::install_panic_hook("jc-engine");
+
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
 
     let args: Vec<String> = std::env::args().skip(1).collect();

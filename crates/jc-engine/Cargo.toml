@@ -9,6 +9,7 @@ rust-version.workspace = true
 jc-core = { path = "../jc-core" }
 jc-data = { path = "../jc-data" }
 jc-ja = { path = "../jc-ja" }
+jc-platform = { path = "../jc-platform" }
 jc-proto = { path = "../jc-proto" }
 jc-settings = { path = "../jc-settings" }
 jc-transport = { path = "../jc-transport" }

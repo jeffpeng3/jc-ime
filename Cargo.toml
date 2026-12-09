@@ -23,24 +23,20 @@ members = [
     "crates/jc-zh",
 ]
 
-# 出貨執行檔：strip 符號、thin LTO 換體積。panic = abort 讓執行檔 panic 時
-# 直接結束（不印 backtrace）；只有不被宿主載入、也不靠 catch_unwind 保命的
-# 程式可以吃這個 profile。codegen-units 維持預設 16：實測改成 1 只再少
-# 2～11%（Windows）／10～14%（Linux），wall time 卻多約 20%，以 CI 時間優先。
-[profile.release]
-strip = "symbols"
-lto = "thin"
-panic = "abort"
-
-# TSF DLL 不能 abort：它用 catch_unwind 攔下 COM 邊界的 panic，避免拖垮宿主
-# 程式（explorer、Office 等）。其餘設定沿用 release。
+# 出貨 profile：strip 符號、thin LTO 換體積。panic 維持預設 unwind：TSF DLL
+# 用 catch_unwind 攔下 COM 邊界的 panic 回 HRESULT，不能 abort；單一 profile
+# 也不用在 Windows 多編一份依賴圖。執行檔不被宿主載入，各 bin 在 main 裝
+# jc_platform::install_panic_hook：panic 時印一行 log 後 abort()，結束碼是
+# SIGABRT（134），stderr 不印 backtrace（jc-tsf 不裝，理由見 panic_hook 模組
+# 註解）。codegen-units 維持預設 16：實測改成 1 只再少 2～11%（Windows）／
+# 10～14%（Linux），wall time 卻多約 20%，以 CI 時間優先。
 #
 # 注意：cargo 對 `cdylib + rlib` 的 unit 在 windows-msvc 不會傳 `-C lto=thin`，
 # 所以 DLL 實際只吃到 `strip`，不是 thin LTO；而且 strip 之後 DLL 也沒有
-# backtrace 符號。看到這個 profile 不代表 DLL 有 LTO。
-[profile.tsf]
-inherits = "release"
-panic = "unwind"
+# backtrace 符號。
+[profile.release]
+strip = "symbols"
+lto = "thin"
 
 [workspace.package]
 version = "0.3.0"

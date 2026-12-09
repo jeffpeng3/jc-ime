@@ -779,9 +779,6 @@ jobs:
           foreach ($dir in @(
             'target\x86_64-pc-windows-msvc\release',
             'target\i686-pc-windows-msvc\release',
-            # TSF DLL 改用 tsf profile 後，產物在 tsf 目錄。
-            'target\x86_64-pc-windows-msvc\tsf',
-            'target\i686-pc-windows-msvc\tsf',
             'target\tip-register\x86_64-pc-windows-msvc\release'
           )) {
             if (-not (Test-Path $dir)) {

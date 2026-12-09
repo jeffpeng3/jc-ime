@@ -4287,6 +4287,7 @@ dependencies = [
  "jc-eval",
  "jc-infer",
  "jc-ja",
+ "jc-platform",
  "jc-testdata",
  "jc-zh",
  "serde",
@@ -4336,6 +4337,7 @@ dependencies = [
  "jc-core",
  "jc-data",
  "jc-ja",
+ "jc-platform",
  "jc-proto",
  "jc-settings",
  "jc-testdata",
@@ -4354,6 +4356,7 @@ dependencies = [
 name = "jc-engine-launcher"
 version = "0.3.0"
 dependencies = [
+ "jc-platform",
  "windows-sys 0.61.2",
 ]
 
@@ -4498,6 +4501,7 @@ dependencies = [
 name = "jc-tsf-smoke"
 version = "0.3.0"
 dependencies = [
+ "jc-platform",
  "jc-proto",
  "jc-transport",
  "serde",

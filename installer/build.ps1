@@ -7,11 +7,10 @@
     jc-tip-register）→ 使用或產生資料 manifest → 暫存 payload（程式、資料、
     授權文件）→ check-payload.py → 選用簽章 → ISCC 編 installer/jc.iss。
 
-    兩支 TSF DLL 固定用 `--profile tsf`（繼承 release、panic 保持 unwind）。
-    release profile 是 panic=abort，abort 會讓 catch_unwind 直接失效，DLL 內的
-    panic 就會拖垮載入它的宿主程式（explorer、Office 等）。其餘執行檔不會被
-    宿主載入，也沒有靠 catch_unwind 保命，維持 `--release`。也因為 panic=abort，
-    這些執行檔 panic 時直接結束行程，不會印 backtrace。
+    執行檔與兩支 TSF DLL 都用 `--release` 建置（panic = unwind）。DLL 用
+    `catch_unwind` 攔下 COM 邊界的 panic 回 HRESULT，不能 abort；執行檔不被
+    宿主載入，`main` 裝的 panic hook 印一行 log 後 `abort()`，panic 時直接
+    結束行程，也不會印 backtrace。
 
     版本號取自 workspace Cargo.toml 的 [workspace.package] version，可以是
     pre-release（例如 0.1.0-rc.1）。setup.exe 的 AppVersion 用完整版本，檔名也用
@@ -105,13 +104,9 @@ if ($Configuration -eq 'release') {
     $profileArgs = @('--profile', $Configuration)
 }
 
-# TSF DLL 一律用 tsf profile：release 的 panic=abort 會讓 catch_unwind 失效，
-# 宿主行程的 panic 就沒有東西攔。DLL 的輸出目錄因此是 target/<triple>/tsf。
-$TsfConfiguration = 'tsf'
-$tsfProfileArgs = @('--profile', $TsfConfiguration)
-
 # 實際執行的 cargo 參數只定義一次，建置與錯誤訊息共用，避免兩者不一致。
-# x64 的 jc-tsf 單獨建，才不會吃到執行檔的 release profile。
+# jc-tsf 是 cdylib：執行檔的建置用 --bin 挑 target，DLL 要單獨建，否則不會
+# 被建出來。
 #
 # 只建出貨的 bin：`-p jc-cli` 預設會連 src/bin 下的 jinen-eval、jinen-gate、
 # ja-eval、ja-cost、zh-calibrate、candle-zh-check 一起建置，每個 bin 各自做
@@ -125,10 +120,10 @@ $cargoX64Args = @('build') + $profileArgs + @(
     '--bin', 'jc-engine', '--bin', 'jc-engine-launcher', '--bin', 'jc-cli',
     '--bin', 'jc-settings-ui', '--bin', 'jc-tsf-smoke'
 )
-$cargoTsfX64Args = @('build') + $tsfProfileArgs + @(
+$cargoTsfX64Args = @('build') + $profileArgs + @(
     '--target', $Target, '-p', 'jc-tsf'
 )
-$cargoTsfX86Args = @('build') + $tsfProfileArgs + @(
+$cargoTsfX86Args = @('build') + $profileArgs + @(
     '--target', $TargetX86, '-p', 'jc-tsf'
 )
 $cargoHelperArgs = @('build') + $profileArgs + @(
@@ -169,7 +164,7 @@ Invoke-Checked '建置 workspace 程式' {
 
 # 32 位元的 TSF DLL。TSF 依宿主行程的位元數載入 TIP，沒有這一份，
 # 舊版 Office 等 32 位元程式就看不到輸入法。引擎、CLI 與設定程式只有 x64 版。
-# 兩支 DLL 都用 tsf profile，理由見檔頭。
+# 兩支 DLL 與執行檔用同一組 release profile，理由見檔頭。
 Invoke-Checked '建置 x64 jc-tsf' {
     & cargo @cargoTsfX64Args
 }
@@ -198,8 +193,8 @@ function Resolve-ReleaseDir {
 }
 
 $ReleaseDir = Resolve-ReleaseDir $Target $Configuration (Format-CargoCommand $cargoX64Args)
-$TsfDirX64 = Resolve-ReleaseDir $Target $TsfConfiguration (Format-CargoCommand $cargoTsfX64Args)
-$TsfDirX86 = Resolve-ReleaseDir $TargetX86 $TsfConfiguration (Format-CargoCommand $cargoTsfX86Args)
+$TsfDirX64 = Resolve-ReleaseDir $Target $Configuration (Format-CargoCommand $cargoTsfX64Args)
+$TsfDirX86 = Resolve-ReleaseDir $TargetX86 $Configuration (Format-CargoCommand $cargoTsfX86Args)
 Write-Host "==> 使用 x64 建置輸出 $ReleaseDir"
 Write-Host "==> 使用 x64 TSF 輸出 $TsfDirX64"
 Write-Host "==> 使用 x86 TSF 輸出 $TsfDirX86"
