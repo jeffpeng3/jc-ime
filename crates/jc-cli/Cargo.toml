@@ -12,6 +12,7 @@ jc-data = { path = "../jc-data" }
 jc-engine = { path = "../jc-engine" }
 jc-eval = { path = "../jc-eval" }
 jc-infer = { path = "../jc-infer" }
+jc-platform = { path = "../jc-platform" }
 jc-zh = { path = "../jc-zh" }
 # tokenizer 對照用；tokenizer 本身不需要 ONNX Runtime。
 jc-ja = { path = "../jc-ja" }

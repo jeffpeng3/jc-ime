@@ -14,7 +14,10 @@ path = "src/main.rs"
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+# 只有 windows 的 main 會裝 panic hook；非 Windows 的 main 是印訊息即結束的
+# stub，不依賴 jc-platform。
 [target.'cfg(windows)'.dependencies]
+jc-platform = { path = "../jc-platform" }
 thiserror = { workspace = true }
 sha2 = "0.10"
 windows = { version = "0.62", features = [

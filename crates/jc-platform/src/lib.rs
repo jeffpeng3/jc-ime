@@ -15,10 +15,12 @@
 mod clock;
 mod headless;
 mod host;
+mod panic_hook;
 
 pub use clock::{Clock, FakeScheduler, ManualClock, Scheduler, SystemClock, TimerId};
 pub use headless::{HeadlessHost, NullHost, RecordingHost, RecordingLog};
 pub use host::{HostCall, HostError, HostEvent, InputHost};
+pub use panic_hook::install_panic_hook;
 
 #[cfg(test)]
 mod tests {
