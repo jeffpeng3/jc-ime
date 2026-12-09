@@ -229,7 +229,8 @@ C 外來語人名、D 混打五組，印出轉換次數與 `neural_requests`。�
 ### 預算測試量 CPU time
 
 所有「量執行時間並斷言」的測試（`jc-core` 的 `tone7`、`long_run_latency`、
-`long_run_mixed_latency`、`zh_long_latency`）用 `jc_testdata::cpu` 量**執行緒
+`long_run_mixed_latency`、`zh_long_latency`，以及 session 模組的
+`test_ja_live_per_key_cost_budget`）用 `jc_testdata::cpu` 量**執行緒
 CPU time**：unix 走 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，Windows 走
 `GetThreadTimes`，其他平台退回 wall-clock 只求編譯。wall-clock 仍記錄並印出，
 但不當門檻；斷言失敗時兩個數字都在訊息裡，方便分辨「真的算太久」與「只是被
@@ -240,6 +241,12 @@ CPU time**：unix 走 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，Windows 走
 
 - 共用 helper 只有 `crates/jc-testdata/src/cpu.rs` 一份；測試檔不要自建私有
   `cpu_time` 模組。
+- CPU time 看不到「阻塞型」退化：`thread::sleep` 或同步 IO 不耗 CPU 卻會凍結
+  UI。`session::tests::test_ja_live_per_key_cost_budget` 因此另留一張
+  wall-clock 阻塞網：同一鍵序跑 3 輪、逐鍵取 **min**，min < 100 ms 才過。
+  排程噪音是暫時的，min 濾得掉；真阻塞每輪都會出現。這張網不是延遲門檻
+  （延遲門檻仍是 CPU time），不要把 min 改回單輪 max——單輪 max 在平行負載
+  下會偽失敗（2026-12 紅過三次）。時間斷言同樣只在 release 生效。
 - 新的延遲斷言一律量 CPU time；門檻重標定法：每個測試跑 5 次，記 CPU time
   的 p50／p99／max，預算 = max(max × 1.5, 原預算)。
 - 1ms 的絕對斷言（`long_run_scenarios_stay_within_budget`、
