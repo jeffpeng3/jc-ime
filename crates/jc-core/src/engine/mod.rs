@@ -26,6 +26,7 @@
 mod actions;
 mod ascii;
 mod context;
+pub mod glue;
 mod hypothesis;
 mod id;
 mod ja;
