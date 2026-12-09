@@ -609,13 +609,19 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// 實際 shipped 的兩份資料都應載到 bigram；`--data build-zh` 要靠同層的
-    /// `build-zh-bigram`，`--data build-zh-merged` 則用資料包自己的 `lm.bin`。
+    /// 實際 shipped 的資料應載到 bigram；`--data build-zh` 要靠同層的
+    /// `build-zh-bigram`。`build-zh-merged` 是 `zh-lexmerge` 的開發者產物，
+    /// 不在 shipped 清單、也不進資料包：本機有就一併驗（用資料包自己的
+    /// `lm.bin`），沒有就跳過，不該因它讓 CI 變紅。
     #[test]
     fn shipped_data_packs_load_with_bigram() {
         for rel in ["build-zh", "build-zh-merged"] {
             let Some(dir) = jc_testdata::path(rel) else {
-                jc_testdata::report_missing(&format!("{rel}/lexicon.bin"));
+                if rel == "build-zh-merged" {
+                    jc_testdata::report_optional_missing(&format!("{rel}/lexicon.bin"));
+                } else {
+                    jc_testdata::report_missing(&format!("{rel}/lexicon.bin"));
+                }
                 continue;
             };
             let (resources, bigram) =

@@ -18,20 +18,41 @@ use jc_testdata::token::EngineToken;
 
 mod support;
 
+/// 這個 test binary 已 spawn 的引擎數；個人目錄命名用，避免同行程內撞名。
+static SPAWNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 struct Engine {
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     /// 引擎令牌：持有到這個 handle drop，限制同時活著的引擎數。
     _token: EngineToken,
+    /// 這次 spawn 的空白個人目錄；引擎結束後 best-effort 清掉。
+    personal_dir: std::path::PathBuf,
 }
 
 impl Engine {
     fn spawn(root: &std::path::Path) -> Self {
+        // 隔離學習狀態：引擎預設把 personal.json 寫在 $HOME（或
+        // XDG_STATE_HOME）下，測試引擎若共用它，候選順序就會依賴這台
+        // 機器的學習記錄——本機有「妳」的記錄時測試過、乾淨的 CI
+        // runner 上統計首選是「你」，同一支測試兩邊結果不同。建一個
+        // 空白暫存目錄傳 `--personal-dir`，與 `support::engine::EngineHandle`
+        // 的隔離契約一致。
+        let personal_dir = std::env::temp_dir().join(format!(
+            "jc-backspace-boundary-personal-{}-{}",
+            std::process::id(),
+            SPAWNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        ));
+        let _ = std::fs::remove_dir_all(&personal_dir);
+        std::fs::create_dir_all(&personal_dir).expect("建立空白個人資料目錄");
+
         let mut command = Command::new(env!("CARGO_BIN_EXE_jc-engine"));
         command
             .arg("--data")
             .arg(root)
+            .arg("--personal-dir")
+            .arg(&personal_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -43,6 +64,7 @@ impl Engine {
             input,
             output,
             _token: token,
+            personal_dir,
         };
         let reply = engine.call(Request::Hello {
             protocol: PROTOCOL_VERSION,
@@ -97,6 +119,8 @@ impl Engine {
             Some(0),
             "Shutdown 應以 0 結束"
         );
+        // 引擎已結束，best-effort 清掉這次 spawn 的空白個人目錄。
+        let _ = std::fs::remove_dir_all(&self.personal_dir);
     }
 }
 
@@ -112,14 +136,17 @@ fn state_parts(response: &Response) -> (&str, Option<bool>, &str) {
     }
 }
 
-/// commit 後應該拿到「妳」，且 post_state 的 committed 也是「妳」。
-fn expect_committed_you(response: &Response) {
+/// commit 的文字必須是 `expected`，且 post_state 的 committed 也是它。
+fn expect_committed(response: &Response, expected: &str) {
     match response {
         Response::Committed { text, post_state } => {
-            assert_eq!(text, "妳", "commit 的文字必須是「妳」");
+            assert_eq!(text, expected, "commit 的文字必須是「{expected}」");
             if let Some(post) = post_state {
                 let (preedit, handled, committed) = state_parts(post);
-                assert_eq!(committed, "妳", "post_state 要記住這次送出的「妳」");
+                assert_eq!(
+                    committed, expected,
+                    "post_state 要記住這次送出的「{expected}」"
+                );
                 assert_eq!(preedit, "", "commit 後不該留下組字");
                 assert_eq!(handled, Some(true), "commit 的 post_state 應為 handled");
             }
@@ -166,18 +193,34 @@ fn candidate_index(engine: &mut Engine, surface: &str) -> usize {
     }
 }
 
+/// 目前組字的首選候選。Enter 會送出它；是哪個字取決於資料與學習狀態，
+/// 斷言前先從引擎自己的快照讀出來，不寫死字元。
+fn first_candidate(engine: &mut Engine) -> String {
+    match engine.call(Request::Snapshot) {
+        Response::State { candidates, .. } => candidates
+            .first()
+            .cloned()
+            .unwrap_or_else(|| panic!("候選清單不應為空")),
+        other => panic!("Snapshot 應回 State，得到 {other:?}"),
+    }
+}
+
 fn commit_you(engine: &mut Engine, path: CommitPath) {
     match path {
         CommitPath::Select => {
             type_you_reading(engine);
             let index = candidate_index(engine, "妳");
             let reply = engine.call(Request::Select { index });
-            expect_committed_you(&reply);
+            expect_committed(&reply, "妳");
         }
         CommitPath::Enter => {
             type_you_reading(engine);
+            // Enter 送出目前組字的首選；首選字元是資料＋學習狀態的函數
+            // （空白學習狀態下 ㄋㄧˇ 的首選是「你」，有「妳」學習記錄時
+            // 才是「妳」），斷言的是「commit 與快照首選一致」。
+            let top = first_candidate(engine);
             let reply = engine.press(KeyCode::Enter);
-            expect_committed_you(&reply);
+            expect_committed(&reply, &top);
         }
         CommitPath::WindowEnter => {
             type_you_reading(engine);
@@ -189,7 +232,7 @@ fn commit_you(engine: &mut Engine, path: CommitPath) {
             assert_eq!(committed, "", "套用候選時還沒送出");
             assert_eq!(handled, Some(true), "套用候選是 handled");
             let reply = engine.press(KeyCode::Enter);
-            expect_committed_you(&reply);
+            expect_committed(&reply, "妳");
         }
         CommitPath::LiteralCommit => {
             let literal = engine.call(Request::Literal {
@@ -201,7 +244,7 @@ fn commit_you(engine: &mut Engine, path: CommitPath) {
             assert_eq!(committed, "", "Literal 本身不送出");
             assert_eq!(handled, Some(true), "Literal 是 handled");
             let reply = engine.call(Request::Commit);
-            expect_committed_you(&reply);
+            expect_committed(&reply, "妳");
         }
     }
 }
@@ -268,7 +311,7 @@ fn second_backspace_after_commit_is_not_handled() {
         assert_eq!(
             committed,
             "",
-            "{}：第二次 Backspace 不得重新送出或刪掉已 commit 的「妳」",
+            "{}：第二次 Backspace 不得重新送出或刪掉已 commit 的文字",
             path.label()
         );
     }
