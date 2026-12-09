@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use jc_core::candidate::{BoostKey, BoostKind, LanguageId, LearnEvent, LearningHint};
+use jc_core::learn::writer::{self, LearnOp};
 use jc_core::learn::{hint, LangScript, LearningEngine, Provenance, Unit};
 use jc_core::personal::PersonalStore;
 
@@ -88,7 +89,18 @@ fn public_undo_reports_completeness() {
 #[test]
 fn public_store_roundtrip_and_language_tombstones() {
     let mut store = PersonalStore::new();
-    store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
+    writer::commit(
+        &mut store,
+        &[LearnOp::Namespace {
+            language: LanguageId::Zh,
+            surface: "我".to_string(),
+            reading: "ㄨㄛˇ".to_string(),
+            left: "去".to_string(),
+            weight: 2,
+            at: 0,
+            short: false,
+        }],
+    );
     let mut engine = LearningEngine::new();
     let hint = engine.prepare(&store, LanguageId::Zh, "ji3", &[unit("去")]);
     assert_eq!(hint.surface("我"), hint::BOOST_LIFT_CAP);

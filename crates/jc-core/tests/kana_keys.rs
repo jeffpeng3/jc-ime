@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use jc_core::key::Key;
 use jc_core::lattice::{InMemoryLexicon, LexEntry};
+use jc_core::learn::writer::{self, LearnOp};
 use jc_core::session::{Session, SessionConfig};
 use jc_core::{KeyCode, Mode};
 
@@ -106,16 +107,19 @@ fn learned_katakana_still_returns_to_hiragana() {
         jc_testdata::report_missing("缺少 ja pack，跳過");
         return;
     };
+    let mut ops = Vec::new();
     for _ in 0..40 {
-        config.personal.note_language_weighted(
-            jc_core::personal::LanguageId::Ja,
-            "わ た",
-            "ワタ",
-            "",
-            2,
-            10,
-        );
+        ops.push(LearnOp::Namespace {
+            language: jc_core::personal::LanguageId::Ja,
+            surface: "ワタ".to_string(),
+            reading: "わ た".to_string(),
+            left: String::new(),
+            weight: 2,
+            at: 10,
+            short: false,
+        });
     }
+    writer::commit(&mut config.personal, &ops);
     let mut s = Session::new(config);
     type_keys(&mut s, "wata");
     s.ja_live_idle();

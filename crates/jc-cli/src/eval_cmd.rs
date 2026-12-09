@@ -17,6 +17,7 @@ use jc_core::ja::input::{RomajiEvent, RomajiInput};
 use jc_core::key::{Key, KeyCode};
 use jc_core::lang::Mode;
 use jc_core::lattice::Lattice;
+use jc_core::learn::writer::{self, LearnOp};
 use jc_core::mixed::Router;
 use jc_core::segment::Script;
 use jc_core::session::{RerankOptions, Session, SessionConfig};
@@ -917,14 +918,24 @@ fn apply_seed(config: &mut SessionConfig, seed: Option<&jc_eval::GoldenSeed>) {
     let Some(seed) = seed else {
         return;
     };
+    // 收集成一批有序操作再一次提交（寫入走 learn::writer）；順序與逐筆呼叫相同：
+    // 先全部自訂詞，再全部單字證據。
+    let mut ops: Vec<LearnOp> = Vec::new();
     for vocab in &seed.vocab {
         for reading in &vocab.readings {
-            config.personal.add_vocab(&vocab.text, reading);
+            ops.push(LearnOp::Vocab {
+                word: vocab.text.clone(),
+                reading: Some(reading.clone()),
+            });
         }
     }
     for (word, units) in &seed.unigrams {
-        config.personal.note_seed(word, *units);
+        ops.push(LearnOp::Seed {
+            word: word.clone(),
+            units: *units,
+        });
     }
+    writer::commit(&mut config.personal, &ops);
 }
 
 /// 模糊音配對 id 對應到兩個注音符號；只接受 `select` 模式。

@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use jc_core::lattice::{InMemoryLexicon, LexEntry};
+use jc_core::learn::writer::{self, HierarchyKind, LearnOp};
 use jc_core::personal::{
     english_token, reading_seq, Commit, EnglishCommit, LanguageId, LanguageSelection, Model,
     NoEnglish, NoLexicon, NoLm, Params, PrunePolicy, Seg, Store,
@@ -158,7 +159,15 @@ fn test_forget_removes_evidence_and_passive_cannot_restore() {
 #[test]
 fn test_forget_clears_manual_pick_pin() {
     let mut store = Store::new();
-    store.note_manual("井", "ㄐㄧㄥˇ", 1);
+    writer::commit(
+        &mut store,
+        &[LearnOp::Hierarchy {
+            surface: "井".to_string(),
+            reading: "ㄐㄧㄥˇ".to_string(),
+            syllables: 1,
+            kind: HierarchyKind::Manual,
+        }],
+    );
     assert!(store.is_picked("ㄐㄧㄥˇ", "井"));
     assert_eq!(
         store.rank_key("井", "ㄐㄧㄥˇ", 10).0,

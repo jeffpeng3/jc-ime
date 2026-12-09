@@ -1637,6 +1637,7 @@ pub enum ServeError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jc_core::learn::writer::{self, HierarchyKind, LearnOp};
     use jc_core::Key;
     use jc_proto::message::read_message;
     use std::io::Cursor;
@@ -3557,7 +3558,13 @@ mod tests {
 
     fn make_store(word: &str) -> PersonalStore {
         let mut store = PersonalStore::new();
-        store.note_seed(word, 1.0);
+        writer::commit(
+            &mut store,
+            &[LearnOp::Seed {
+                word: word.to_string(),
+                units: 1.0,
+            }],
+        );
         store
     }
 
@@ -3615,8 +3622,19 @@ mod tests {
         let mut global = make_store("基準詞");
         let baseline = global.clone();
         let mut session = baseline.clone();
-        session.note_seed("基準詞", 0.5);
-        session.note_seed("新詞", 1.0);
+        writer::commit(
+            &mut session,
+            &[
+                LearnOp::Seed {
+                    word: "基準詞".to_string(),
+                    units: 0.5,
+                },
+                LearnOp::Seed {
+                    word: "新詞".to_string(),
+                    units: 1.0,
+                },
+            ],
+        );
 
         personal_merge::merge_learning(&mut global, &baseline, &session);
         assert_eq!(global.uni.get("基準詞").copied(), Some(1.5));
@@ -3636,7 +3654,16 @@ mod tests {
         let mut global = make_store("基準詞");
         let baseline = global.clone();
         let mut session = baseline.clone();
-        assert!(session.forget_in(LanguageId::Zh, "基準詞"));
+        assert!(
+            writer::commit(
+                &mut session,
+                &[LearnOp::Forget {
+                    language: LanguageId::Zh,
+                    word: "基準詞".to_string(),
+                }],
+            )
+            .forget_changed
+        );
         personal_merge::merge_learning(&mut global, &baseline, &session);
         assert!(global.forgotten(LanguageId::Zh, "基準詞"));
         assert!(
@@ -3646,7 +3673,16 @@ mod tests {
 
         let base = global.clone();
         let mut session = global.clone();
-        assert!(session.forget_in(LanguageId::Ja, "日詞"));
+        assert!(
+            writer::commit(
+                &mut session,
+                &[LearnOp::Forget {
+                    language: LanguageId::Ja,
+                    word: "日詞".to_string(),
+                }],
+            )
+            .forget_changed
+        );
         personal_merge::merge_learning(&mut global, &base, &session);
         assert!(global.forgotten(LanguageId::Ja, "日詞"));
         assert!(!global.forgotten(LanguageId::Zh, "日詞"));
@@ -3682,7 +3718,15 @@ mod tests {
         {
             let session = engine.local.sessions.get_mut(&id).unwrap();
             let mut store = session.personal().clone();
-            store.note_manual("井", "ㄐㄧㄥˇ", 1);
+            writer::commit(
+                &mut store,
+                &[LearnOp::Hierarchy {
+                    surface: "井".to_string(),
+                    reading: "ㄐㄧㄥˇ".to_string(),
+                    syllables: 1,
+                    kind: HierarchyKind::Manual,
+                }],
+            );
             session.set_personal_store(store);
         }
 
@@ -3763,7 +3807,13 @@ mod tests {
         {
             let session = engine.local.sessions.get_mut(&id).unwrap();
             let mut store = session.personal().clone();
-            store.note_seed("關閉詞", 2.0);
+            writer::commit(
+                &mut store,
+                &[LearnOp::Seed {
+                    word: "關閉詞".to_string(),
+                    units: 2.0,
+                }],
+            );
             session.set_personal_store(store);
         }
         engine.handle(Request::Close { session: id });

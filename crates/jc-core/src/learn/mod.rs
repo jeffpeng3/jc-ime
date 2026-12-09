@@ -9,8 +9,8 @@
 //!
 //! * [`LearningEngine::prepare`]：Session 走這條，直接讀 `&Store`；
 //! * [`LearningEngine::observe`]：維持 P7 的暫時證據／正式紀錄語意，呼叫端把
-//!   自己的 `&mut Store` 借進來，**Session 這一包仍不呼叫它**（寫入仍直接走
-//!   `personal`）；
+//!   自己的 `&mut Store` 借進來，**Session 這一包仍不呼叫它**；Session 的學習
+//!   寫入一律走 [`writer`]（P3 的單一寫入 API）；
 //! * 引擎只讀 hint 的 `rank`，不讀 boost，所以排序與 P8a 逐位元相同；
 //! * `CrossLanguage` 暫時留在 [`crate::personal`]。
 //!
@@ -22,6 +22,7 @@
 //! ```text
 //! mod.rs     LearningEngine（對外介面；只有快取、暫時證據與 journal）
 //! store.rs   PersonalStore 的查詢 façade 與 tombstone 自由函式（不換格式）
+//! writer.rs  學習的單一寫入 API：一批有序 LearnOp，一次提交（P3）
 //! hint.rs    prepare()：產生 LearningHint
 //! events.rs  observe()／rollback()
 //! cache.rs   revision-based LRU
@@ -57,6 +58,7 @@ pub mod cache;
 pub mod events;
 pub mod hint;
 pub mod store;
+pub mod writer;
 
 use std::sync::Arc;
 
@@ -726,8 +728,8 @@ mod tests {
     #[test]
     fn forget_in_is_per_language_and_legacy_still_read() {
         let mut store = PersonalStore::new();
-        store.note_language(LanguageId::Ja, "い", "井", "", 0);
-        store.note_language(LanguageId::Zh, "ㄐㄧㄥˇ", "井", "", 0);
+        store.note_language_weighted(LanguageId::Ja, "い", "井", "", 1, 0);
+        store.note_language_weighted(LanguageId::Zh, "ㄐㄧㄥˇ", "井", "", 1, 0);
         assert!(store.forget_in(LanguageId::Zh, "井"));
         assert!(
             store.tombstones.is_empty(),

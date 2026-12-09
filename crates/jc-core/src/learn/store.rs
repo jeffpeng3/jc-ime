@@ -4,8 +4,9 @@
 //! [`super::LearningEngine::prepare`]／[`super::LearningEngine::observe`]。
 //! 這個模組只剩兩件事：
 //!
-//! * [`LearnStore`]：唯讀查詢的包裝（測試與查詢用），本身不換格式，
-//!   `personal.json` 仍是 [`PersonalStore`] 的 serde 形狀；
+//! * [`LearnStore`]：查詢的包裝（測試與查詢用），本身不換格式，
+//!   `personal.json` 仍是 [`PersonalStore`] 的 serde 形狀；**唯讀**——
+//!   P3 起寫入一律走 [`super::writer`]，這裡沒有寫入入口；
 //! * [`block`]／[`unblock`]：寫該語言自己的 tombstone 表的自由函式。
 
 use crate::personal::{LanguageId, LanguageNamespace, PersonalStore};
@@ -122,28 +123,6 @@ impl LearnStore {
     pub fn time(&self) -> i64 {
         self.store.time
     }
-
-    /// 記一筆分語言學習。
-    ///
-    /// 直接走 [`crate::personal::Store::note_language_weighted`]：詞面、讀音與左文
-    /// 三張表一起更新，反悔紀錄也一併留在 `Store` 裡。
-    pub fn note(
-        &mut self,
-        id: LanguageId,
-        reading: &str,
-        surface: &str,
-        left: &str,
-        weight: u32,
-        at: i64,
-    ) {
-        self.store
-            .note_language_weighted(id, reading, surface, left, weight, at);
-    }
-
-    /// 反悔最近一筆 [`LearnStore::note`]；回傳是否真的還原。
-    pub fn undo_note(&mut self) -> bool {
-        self.store.undo_language_note()
-    }
 }
 
 /// 「左文\t詞面」與「讀音\t詞面」的鍵。
@@ -187,21 +166,44 @@ pub(crate) fn unblock(store: &mut PersonalStore, id: LanguageId, surface: &str) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::learn::writer;
 
     /// 包裝不得改變存檔格式：包裝前後存出來的 JSON 必須逐位元相同。
+    ///
+    /// P3 起 [`LearnStore`] 唯讀：寫入走 [`writer`]，包裝只包資料。
     #[test]
     fn wrapper_does_not_change_saved_bytes() {
         let mut store = PersonalStore::new();
-        store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "", 1, 0);
-        let mut wrapped = LearnStore::new(store.clone());
-        wrapped.note(LanguageId::Zh, "ㄋㄧˇ", "你", "我", 1, 0);
+        writer::commit(
+            &mut store,
+            &[
+                writer::LearnOp::Namespace {
+                    language: LanguageId::Zh,
+                    surface: "我".to_string(),
+                    reading: "ㄨㄛˇ".to_string(),
+                    left: String::new(),
+                    weight: 1,
+                    at: 0,
+                    short: false,
+                },
+                writer::LearnOp::Namespace {
+                    language: LanguageId::Zh,
+                    surface: "你".to_string(),
+                    reading: "ㄋㄧˇ".to_string(),
+                    left: "我".to_string(),
+                    weight: 1,
+                    at: 0,
+                    short: false,
+                },
+            ],
+        );
+        let wrapped = LearnStore::new(store.clone());
 
-        // 同一組學習直接寫在 PersonalStore 上，存檔結果必須逐位元相同。
-        store.note_language_weighted(LanguageId::Zh, "ㄋㄧˇ", "你", "我", 1, 0);
+        // 同一份學習資料直接存與經包裝存，結果必須逐位元相同。
         let direct = serde_json::to_vec_pretty(&store).expect("序列化");
         let inner = serde_json::to_vec_pretty(wrapped.as_store()).expect("序列化");
-        assert_eq!(direct, inner, "包裝只能轉呼叫，不能另外寫欄位或換格式");
-        // 學習寫入落在原本的欄位上。
+        assert_eq!(direct, inner, "包裝只能包資料，不能另外寫欄位或換格式");
+        // 學習寫入落在原本的欄位上，包裝看得到同一份資料。
         assert_eq!(wrapped.as_store().languages["zh"].surfaces["你"].count, 1);
         assert_eq!(wrapped.into_inner().languages.len(), 1);
     }

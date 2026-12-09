@@ -689,7 +689,7 @@ impl Store {
     }
 
     /// 記一次跳過；回傳目前連續跳過次數。
-    pub fn note_skip(&mut self, word: &str) -> u32 {
+    pub(crate) fn note_skip(&mut self, word: &str) -> u32 {
         if word.is_empty() {
             return 0;
         }
@@ -702,7 +702,7 @@ impl Store {
     }
 
     /// 清掉跳過計數；回傳是否真的有紀錄。
-    pub fn clear_skip(&mut self, word: &str) -> bool {
+    pub(crate) fn clear_skip(&mut self, word: &str) -> bool {
         let removed = self.skips.remove(word).is_some();
         if removed {
             self.touch();
@@ -716,7 +716,7 @@ impl Store {
     }
 
     /// 加入自訂詞讀音。
-    pub fn add_vocab(&mut self, text: &str, reading: &str) {
+    pub(crate) fn add_vocab(&mut self, text: &str, reading: &str) {
         self.vocab
             .entry(text.to_string())
             .or_default()
@@ -737,7 +737,7 @@ impl Store {
     }
 
     /// 刪除自訂詞。
-    pub fn remove_vocab(&mut self, text: &str) -> bool {
+    pub(crate) fn remove_vocab(&mut self, text: &str) -> bool {
         let removed = self.vocab.remove(text).is_some();
         if removed {
             self.touch();
@@ -884,7 +884,7 @@ impl Store {
     ///
     /// 手選是明確訊號，會一併清掉這個詞的跳過計數。`note_manual` 是注音
     /// hierarchy 的入口，語言固定是 `Zh`。
-    pub fn note_manual(&mut self, word: &str, reading: &str, syllables: usize) {
+    pub(crate) fn note_manual(&mut self, word: &str, reading: &str, syllables: usize) {
         self.clear_forgotten(LanguageId::Zh, word);
         self.skips.remove(word);
         if syllables == 1 {
@@ -898,7 +898,7 @@ impl Store {
     }
 
     /// 記下一次被動提交。
-    pub fn note_passive(&mut self, word: &str, reading: &str) {
+    pub(crate) fn note_passive(&mut self, word: &str, reading: &str) {
         let _ = reading;
         if self.forgotten(LanguageId::Zh, word) {
             return;
@@ -910,7 +910,7 @@ impl Store {
     ///
     /// 讀音短於 [`MIN_TRIGGER_LEN`] 時走這條：`evidence_by_word` 有紀錄，
     /// 但 `uni`／`bi`／`ctx` 不動，因此 [`Store::rank_key`] 的折抵維持 0。
-    pub fn note_passive_evidence(&mut self, word: &str, weight: f64) {
+    pub(crate) fn note_passive_evidence(&mut self, word: &str, weight: f64) {
         if self.forgotten(LanguageId::Zh, word) || weight <= 0.0 {
             return;
         }
@@ -933,7 +933,7 @@ impl Store {
     }
 
     /// 以指定次數加入被動證據。
-    pub fn note_seed(&mut self, word: &str, units: f64) {
+    pub(crate) fn note_seed(&mut self, word: &str, units: f64) {
         if self.forgotten(LanguageId::Zh, word) || units <= 0.0 {
             return;
         }
@@ -958,7 +958,7 @@ impl Store {
     /// 與 [`Store::forget`] 的差別只在 tombstone 寫哪張表：legacy 全域
     /// `tombstones` 只讀不寫，新寫入一律帶語言。`id == Und` 沒有語言可帶，
     /// 退回 legacy 全域欄位（既有 `forget` 的行為）。
-    pub fn forget_in(&mut self, id: LanguageId, word: &str) -> bool {
+    pub(crate) fn forget_in(&mut self, id: LanguageId, word: &str) -> bool {
         let changed = self.is_learned(word) || self.is_picked_any(word);
         self.remove_word(word);
         self.skips.remove(word);
@@ -978,7 +978,9 @@ impl Store {
     }
 
     /// 恢復學習：移除 legacy 與所有語言的 tombstone。
-    pub fn relearn(&mut self, word: &str) -> bool {
+    ///
+    /// 外部入口是 [`crate::learn::writer`] 的 `LearnOp::Relearn`。
+    pub(crate) fn relearn(&mut self, word: &str) -> bool {
         let removed = self.clear_forgotten_all(word);
         if removed {
             self.touch();
@@ -1081,7 +1083,7 @@ impl Store {
     ///
     /// 記錄會推進該語言的主要語言計數，並把三張表裁到
     /// [`MAX_LANGUAGE_TABLE`]。同一次記錄可以反悔一次。
-    pub fn note_language_weighted(
+    pub(crate) fn note_language_weighted(
         &mut self,
         id: LanguageId,
         reading: &str,
@@ -1159,23 +1161,17 @@ impl Store {
         self.touch();
     }
 
-    /// 在指定語言記一次選字，權重 1。
-    pub fn note_language(
-        &mut self,
-        id: LanguageId,
-        reading: &str,
-        surface: &str,
-        left: &str,
-        at: i64,
-    ) {
-        self.note_language_weighted(id, reading, surface, left, 1, at);
-    }
-
     /// 在指定語言只記詞面證據，不改讀音與左文表。
     ///
     /// 讀音短於 [`MIN_TRIGGER_LEN`] 時使用：詞面次數照記，但日文重排讀的是
     /// 讀音與左文表，因此候選排序不變。這筆紀錄不進反悔 journal。
-    pub fn note_language_surface(&mut self, id: LanguageId, surface: &str, weight: u32, at: i64) {
+    pub(crate) fn note_language_surface(
+        &mut self,
+        id: LanguageId,
+        surface: &str,
+        weight: u32,
+        at: i64,
+    ) {
         if id == LanguageId::Und || surface.is_empty() || weight == 0 {
             return;
         }
@@ -1229,7 +1225,7 @@ impl Store {
     /// 反悔最近一次 [`Store::note_language_weighted`]；回傳是否真的還原。
     ///
     /// 只還原那一筆加權；記錄時被容量上限淘汰的其他條目不會回來。
-    pub fn undo_language_note(&mut self) -> bool {
+    pub(crate) fn undo_language_note(&mut self) -> bool {
         let Some(note) = self.language_notes.pop() else {
             return false;
         };
@@ -2015,7 +2011,7 @@ mod tests {
     fn test_note_language_keeps_tables_bounded() {
         let mut store = Store::new();
         for index in 0..(MAX_LANGUAGE_TABLE + 20) {
-            store.note_language(LanguageId::Ja, "あ", &format!("語{index}"), "", 1);
+            store.note_language_weighted(LanguageId::Ja, "あ", &format!("語{index}"), "", 1, 1);
         }
         let ns = &store.languages["ja"];
         assert_eq!(ns.surfaces.len(), MAX_LANGUAGE_TABLE);
@@ -2035,7 +2031,7 @@ mod tests {
     fn test_prune_languages_uses_policy_cap() {
         let mut store = Store::new();
         for index in 0..10 {
-            store.note_language(LanguageId::Ja, "あ", &format!("語{index}"), "", 1);
+            store.note_language_weighted(LanguageId::Ja, "あ", &format!("語{index}"), "", 1, 1);
         }
         let policy = PrunePolicy {
             max_word: 4,
