@@ -661,16 +661,22 @@ impl Session {
         if self.literal_spans.is_empty() {
             return plans;
         }
+        let text = self.ascii.typed();
+        // 放不進目前按鍵流的 span 描述的是已經不存在的按鍵（按鍵流被整段
+        // 重播或縮短後 offsets 過期）；在產生端就不幫它們生成字面計畫，
+        // 也不用它們切開既有計畫，否則 `render_latin_plans` 會切片越界。
         let spans: Vec<(usize, usize)> = self
             .literal_spans
             .iter()
             .filter(|literal| literal.start < literal.end)
             .map(|literal| (literal.start, literal.end))
+            .filter(|(start, end)| {
+                *end <= text.len() && text.is_char_boundary(*start) && text.is_char_boundary(*end)
+            })
             .collect();
         if spans.is_empty() {
             return plans;
         }
-        let text = self.ascii.typed();
         let mut out = Vec::with_capacity(plans.len());
         for plan in plans {
             let hits: Vec<(usize, usize)> = spans
