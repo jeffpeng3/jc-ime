@@ -1,19 +1,35 @@
-//! I-1／I-5／I-6／I-7 的跨語言 regression（`docs/core-invariants.md` §6）。
+//! I-1…I-8 的跨語言 regression（`docs/core-invariants.md` §6）。
 //!
-//! 全部走真正的 `jc-engine` 子行程（TSF 外殼的等價路徑）：`Hello` 握手後逐鍵
-//! `Key`、`Snapshot` 取狀態、`Select` 回 `Committed`；每個案例開自己的 session、
-//! 結束 `Close`，不共用 session。失敗訊息一律帶案例名（`case {name}`）。
+//! 編號以 `docs/core-invariants.md` §6 為準：
+//!
+//! ```text
+//! I-1 游標只由 core 改，且永遠是插入點
+//! I-2 Unit 不可變；apply 是 delete + insert
+//! I-3 keys 全程保留；不存在沒有 raw 的狀態
+//! I-4 User unit 不被 auto 覆蓋
+//! I-5 segments 覆蓋整段 preedit
+//! I-6 State 一定帶 committed 與明確 handled
+//! I-7 候選範圍由 core 決定為 cursor..end()
+//! I-8 記憶的 key 是 reading + context
+//! ```
+//!
+//! 全部走真正的 `jc-engine` 路徑，但分成兩條：
+//!
+//! - I-1／I-2／I-4／I-5／I-6／I-7 用 `jc-engine` 子行程（TSF 外殼的等價路徑）：
+//!   `Hello` 握手後逐鍵 `Key`、`Snapshot` 取狀態、`Select` 回 `Committed`；每個案例
+//!   開自己的 session、結束 `Close`，不共用 session。
+//! - I-3（keys 全程保留）與 I-8（記憶）要讀 `Session::units` 與 `Session::personal`，
+//!   協定的 `State` 不帶這些欄位；改用同一份引擎資料的 in-process 路徑
+//!   （`load_engine_data` → `EngineData::session_config(Mode::Mixed)` → 逐鍵
+//!   `Session::press`），資料只載入一次、案例間不共用 session。
+//!
+//! 失敗訊息一律帶案例名（`case {name}`）。
 //!
 //! 需要 `JC_TESTDATA`（引擎要載入注音詞典、LM 與日文 pack）；資料不存在時跳過，
 //! `JC_REQUIRE_DATA=1` 會直接失敗。
 //!
-//! 範圍：
+//! 範圍備註：
 //!
-//! - I-2（apply = delete + insert）與 I-3（User unit 不被 auto 覆蓋）由本包補上：
-//!   `invariants_i2_cases`、`invariants_i3_cases`。注意 `docs/core-invariants.md` §6
-//!   把「User unit 不被 auto 覆蓋」編為 I-4（I-3 是「keys 全程保留」）；本檔沿用
-//!   任務約定的編號，把 User unit 稱作 I-3。
-//! - I-8（記憶 key）仍要等 Phase 4，這一包不寫。
 //! - I-7 的「游標移到最前」案例（`ji3su3 <left>×4` 候選含 我妳／我你／你／妳）在
 //!   main 上尚未成立：游標移動後未開窗清單不重建、範圍 nbest 不出現單音節候選。
 //!   該案例由 cand-cursor 任務的 `crates/jc-core/tests/cand_cursor.rs` 覆蓋，這裡
@@ -21,12 +37,16 @@
 
 mod support;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::OnceLock;
 
 use support::engine::{EngineConfig, EngineHandle, Session};
 
-use jc_core::{Key, KeyCode};
+use jc_core::personal::{LanguageId, PersonalStore};
+use jc_core::session::Session as CoreSession;
+use jc_core::{Key, KeyCode, Mode};
+use jc_engine::loader::EngineData;
 use jc_proto::Response;
 
 static ENGINE: OnceLock<EngineHandle> = OnceLock::new();
@@ -695,12 +715,12 @@ const CASES_I2: &[Case] = &[
     },
 ];
 
-// ---------------------------------------------------------------- I-3
+// ---------------------------------------------------------------- I-4
 
 /// User unit 不被 auto 覆蓋：選字後繼續打字，選過的字 surface 不變。
 /// 協定不暴露 provenance，「surface 不被重轉蓋回」就是 User 承諾的可觀察判準；
 /// 選非首位候選（妳）才有鑑別力——選首位（你）與 auto 相同，蓋掉也看不出來。
-fn i3_selected_surface_survives_typing(session: &mut Session, case: &Case) {
+fn i4_selected_surface_survives_typing(session: &mut Session, case: &Case) {
     let v = type_text(session, "su3", case);
     assert_eq!(v.preedit, "你", "case {}", case.name);
 
@@ -727,7 +747,7 @@ fn i3_selected_surface_survives_typing(session: &mut Session, case: &Case) {
 
 /// User unit 不被 auto 覆蓋：游標移到選過的字前面再打字，
 /// 該字不被重轉，前面的字面也不動。
-fn i3_selected_surface_survives_cursor_move(session: &mut Session, case: &Case) {
+fn i4_selected_surface_survives_cursor_move(session: &mut Session, case: &Case) {
     let v = type_text(session, "ji3su3", case);
     assert_eq!(v.preedit, "我你", "case {}", case.name);
 
@@ -756,7 +776,7 @@ fn i3_selected_surface_survives_cursor_move(session: &mut Session, case: &Case) 
 }
 
 /// User 保護只擋 auto，不擋使用者：選過的字仍可被使用者自己再選改掉。
-fn i3_user_can_reselect_own_unit(session: &mut Session, case: &Case) {
+fn i4_user_can_reselect_own_unit(session: &mut Session, case: &Case) {
     let v = type_text(session, "su3", case);
     assert_eq!(v.preedit, "你", "case {}", case.name);
     let v = view(press(session, KeyCode::Down), case);
@@ -777,7 +797,7 @@ fn i3_user_can_reselect_own_unit(session: &mut Session, case: &Case) {
 }
 
 /// User unit 不被 auto 覆蓋：開關候選窗（重建候選清單）不改選過字的 surface。
-fn i3_selected_surface_survives_window_rebuild(session: &mut Session, case: &Case) {
+fn i4_selected_surface_survives_window_rebuild(session: &mut Session, case: &Case) {
     let v = type_text(session, "su3", case);
     assert_eq!(v.preedit, "你", "case {}", case.name);
     let v = view(press(session, KeyCode::Down), case);
@@ -809,22 +829,510 @@ fn i3_selected_surface_survives_window_rebuild(session: &mut Session, case: &Cas
     assert_segments_exact(&v, &[(0, 1)], case);
 }
 
-const CASES_I3: &[Case] = &[
+const CASES_I4: &[Case] = &[
     Case {
         name: "selected_surface_survives_typing",
-        run: i3_selected_surface_survives_typing,
+        run: i4_selected_surface_survives_typing,
     },
     Case {
         name: "selected_surface_survives_cursor_move",
-        run: i3_selected_surface_survives_cursor_move,
+        run: i4_selected_surface_survives_cursor_move,
     },
     Case {
         name: "user_can_reselect_own_unit",
-        run: i3_user_can_reselect_own_unit,
+        run: i4_user_can_reselect_own_unit,
     },
     Case {
         name: "selected_surface_survives_window_rebuild",
-        run: i3_selected_surface_survives_window_rebuild,
+        run: i4_selected_surface_survives_window_rebuild,
+    },
+];
+
+// ---------------------------------------------------------------- I-3（in-process）
+
+/// in-process 案例：名稱＋在獨立 `Session` 上跑的動作；`data` 是共用的引擎資料，
+/// 需要另開 session（帶入特定 personal store）的案例用它。
+struct CoreCase {
+    name: &'static str,
+    run: fn(&mut CoreSession, &CoreCase, &EngineData),
+}
+
+/// 逐字輸入；不取快照，案例自己讀 `Session` 狀態。
+fn core_type(session: &mut CoreSession, text: &str) {
+    for ch in text.chars() {
+        session.press(Key::char(ch, false));
+    }
+}
+
+fn core_left(session: &mut CoreSession) {
+    session.press(Key::new(KeyCode::ArrowLeft, None, false));
+}
+
+fn core_down(session: &mut CoreSession) {
+    session.press(Key::new(KeyCode::Down, None, false));
+}
+
+fn core_enter(session: &mut CoreSession) {
+    session.press(Key::new(KeyCode::Enter, None, false));
+}
+
+/// 由候選字面找索引；找不到直接失敗（與子行程路徑的 `candidate_index` 同語意）。
+fn core_candidate_index(session: &CoreSession, surface: &str, case: &CoreCase) -> usize {
+    session
+        .candidates()
+        .iter()
+        .position(|candidate| candidate.surface == surface)
+        .unwrap_or_else(|| {
+            panic!(
+                "case {}: 候選清單缺少 {surface}：{:?}",
+                case.name,
+                session
+                    .candidates()
+                    .iter()
+                    .map(|candidate| candidate.surface.as_str())
+                    .collect::<Vec<_>>()
+            )
+        })
+}
+
+/// 開窗後套用候選；套用失敗直接失敗。
+fn core_pick(session: &mut CoreSession, surface: &str, case: &CoreCase) {
+    let index = core_candidate_index(session, surface, case);
+    assert!(
+        session.choose_candidate(index).is_some(),
+        "case {}: choose_candidate({surface}) 套用失敗",
+        case.name
+    );
+}
+
+fn core_surfaces(session: &CoreSession) -> Vec<String> {
+    session
+        .candidates()
+        .iter()
+        .map(|candidate| candidate.surface.clone())
+        .collect()
+}
+
+/// 用同一份引擎資料開一個新的 in-process session；`personal` 可帶入既有學習資料。
+fn core_fresh_session(data: &EngineData, personal: PersonalStore) -> CoreSession {
+    let mut config = data.session_config(Mode::Mixed);
+    config.personal = personal;
+    CoreSession::new(config)
+}
+
+/// I-3：每個 unit 的 keys 非空；keys 串接就是原始按鍵流，不存在沒有 raw 的 unit。
+fn i3_every_unit_keeps_keys(session: &mut CoreSession, case: &CoreCase, _data: &EngineData) {
+    core_type(session, "ji3su3");
+    let units = session.units();
+    assert!(!units.is_empty(), "case {}: 組字要有 unit", case.name);
+    for unit in units {
+        assert!(
+            !unit.keys.is_empty(),
+            "case {}: unit {:?} 的 keys 不能是空",
+            case.name,
+            unit.surface
+        );
+    }
+    let keys: String = units.iter().map(|unit| unit.keys.as_str()).collect();
+    assert_eq!(
+        keys, "ji3su3",
+        "case {}: keys 串接要等於原始按鍵流",
+        case.name
+    );
+    let surface: String = units.iter().map(|unit| unit.surface.as_str()).collect();
+    assert_eq!(
+        surface,
+        session.preedit(),
+        "case {}: surface 串接要等於 preedit",
+        case.name
+    );
+}
+
+/// I-3：選字換掉的 unit，新 unit 的 keys 來自候選（沿用 target 的原始按鍵），
+/// 不是從 surface 反推，也不是空的。
+fn i3_selected_unit_keys_come_from_candidate(
+    session: &mut CoreSession,
+    case: &CoreCase,
+    _data: &EngineData,
+) {
+    core_type(session, "ji3su3");
+    core_down(session);
+    core_pick(session, "妳", case);
+    let units = session.units();
+    assert_eq!(units.len(), 2, "case {}: 選字後仍是兩個 unit", case.name);
+    assert_eq!(
+        units[0].keys, "ji3",
+        "case {}: 未選的 unit keys 原樣保留",
+        case.name
+    );
+    assert_eq!(
+        units[1].surface, "妳",
+        "case {}: 選字換成使用者選的字",
+        case.name
+    );
+    assert_eq!(
+        units[1].keys, "su3",
+        "case {}: 新 unit 的 keys 來自候選（target 的原始按鍵）",
+        case.name
+    );
+}
+
+/// I-3：かな分解候選由建立者明確帶 keys；分解後的 keys 串接仍等於原始按鍵流。
+fn i3_kana_decomposition_keeps_creator_keys(
+    session: &mut CoreSession,
+    case: &CoreCase,
+    _data: &EngineData,
+) {
+    core_type(session, "kyou");
+    core_down(session);
+    core_pick(session, "きょう", case);
+    let units = session.units();
+    assert!(!units.is_empty(), "case {}: 分解後要有 unit", case.name);
+    for unit in units {
+        assert!(
+            !unit.keys.is_empty(),
+            "case {}: 分解 unit {:?} 的 keys 不能是空",
+            case.name,
+            unit.surface
+        );
+    }
+    let keys: String = units.iter().map(|unit| unit.keys.as_str()).collect();
+    assert_eq!(
+        keys, "kyou",
+        "case {}: 分解後的 keys 串接要等於原始按鍵流",
+        case.name
+    );
+    let surface: String = units.iter().map(|unit| unit.surface.as_str()).collect();
+    assert_eq!(
+        surface, "きょう",
+        "case {}: surface 串接要等於 preedit",
+        case.name
+    );
+}
+
+const CASES_I3: &[CoreCase] = &[
+    CoreCase {
+        name: "every_unit_keeps_keys",
+        run: i3_every_unit_keeps_keys,
+    },
+    CoreCase {
+        name: "selected_unit_keys_come_from_candidate",
+        run: i3_selected_unit_keys_come_from_candidate,
+    },
+    CoreCase {
+        name: "kana_decomposition_keeps_creator_keys",
+        run: i3_kana_decomposition_keeps_creator_keys,
+    },
+];
+
+// ---------------------------------------------------------------- I-8（in-process）
+
+/// I-8：apply 後證據先進 store 但還在 rollback 窗口（暫時）；commit 正式送出，
+/// 下一個非撤銷鍵才把學習確認成正式紀錄。
+fn i8_apply_is_transient_then_commit_confirms(
+    session: &mut CoreSession,
+    case: &CoreCase,
+    _data: &EngineData,
+) {
+    core_type(session, "su3");
+    core_left(session);
+    core_down(session);
+    core_pick(session, "妳", case);
+
+    // apply 後：證據已進 store，但 rollback 窗口還開著（暫時證據）。
+    assert_eq!(
+        session.personal().uni.get("妳").copied(),
+        Some(0.75),
+        "case {}: apply 後應記一次手選證據",
+        case.name
+    );
+    assert!(
+        session.personal().has_pending_learning(),
+        "case {}: apply 後應有暫時證據（rollback 窗口）",
+        case.name
+    );
+
+    // commit：正式送出選字的內容。Enter 先把組字收成待提交，commit 取走送出。
+    core_enter(session);
+    session.commit();
+    assert!(
+        session.committed().contains("妳"),
+        "case {}: commit 應送出選字：committed={:?}",
+        case.name,
+        session.committed()
+    );
+    assert_eq!(
+        session.personal().uni.get("妳").copied(),
+        Some(0.75),
+        "case {}: commit 後學習證據仍在",
+        case.name
+    );
+
+    // 下一個非撤銷鍵確認學習：rollback 窗口關閉，紀錄轉為正式。
+    core_left(session);
+    assert!(
+        !session.personal().has_pending_learning(),
+        "case {}: 非撤銷鍵後應結束 rollback 窗口",
+        case.name
+    );
+    assert_eq!(
+        session.personal().uni.get("妳").copied(),
+        Some(0.75),
+        "case {}: 確認後學習紀錄保留",
+        case.name
+    );
+}
+
+/// I-8：commit 後 undo，學習紀錄回滾到 commit 前（不是只把畫面改回去）。
+/// 用被動提交（Enter 直接送出）：commit 前沒有學習紀錄，undo 後應完全回到零。
+fn i8_undo_rolls_back_to_before_commit(
+    session: &mut CoreSession,
+    case: &CoreCase,
+    _data: &EngineData,
+) {
+    // 注音符號：讀音夠長，Enter 直接送出會記一筆被動證據。
+    let keys = "5j4up zj6cl4";
+    core_type(session, keys);
+    assert!(
+        !session.personal().is_learned("注音符號"),
+        "case {}: commit 前不應有學習紀錄",
+        case.name
+    );
+
+    // commit：Enter 送出，被動學習記進 store，rollback 窗口開著。
+    core_enter(session);
+    session.commit();
+    assert!(
+        session.personal().uni.contains_key("注音符號"),
+        "case {}: commit 後應有被動證據",
+        case.name
+    );
+    assert!(
+        session.personal().has_pending_learning(),
+        "case {}: commit 後 rollback 窗口仍開著",
+        case.name
+    );
+
+    // undo：Escape 是撤銷鍵，回滾到 commit 前。
+    session.press(Key::new(KeyCode::Escape, None, false));
+    assert!(
+        !session.personal().has_pending_learning(),
+        "case {}: undo 後應結束 rollback 窗口",
+        case.name
+    );
+    assert!(
+        !session.personal().uni.contains_key("注音符號"),
+        "case {}: undo 應回滾 commit 的學習證據",
+        case.name
+    );
+    assert!(
+        !session.personal().is_learned("注音符號"),
+        "case {}: undo 應回滾學習紀錄",
+        case.name
+    );
+}
+
+/// I-8：學習效果只在排序，不直接替換 Unit surface；候選集合不變，只有順序變。
+/// 這個案例也是「rank 的 lift 改 0」的紅燈標的。
+fn i8_learning_changes_only_ranking(session: &mut CoreSession, case: &CoreCase, data: &EngineData) {
+    // 注音符號：`注音符號`（首位）與 `註音符號`（後段）讀音相同、成本差小於
+    // lift 上限，被動學習累積後能把後段拉前。
+    let keys = "5j4up zj6cl4";
+    core_type(session, keys);
+    let baseline = core_surfaces(session);
+    assert_eq!(
+        baseline[0], "注音符號",
+        "case {}: 學習前首位是 注音符號：{baseline:?}",
+        case.name
+    );
+
+    // 被動學習：反複選同一個非首位候選，每次 +0.25 uni；六次後頂到 lift 上限。
+    let mut store = session.personal().clone();
+    for _ in 0..6 {
+        let mut fresh = core_fresh_session(data, store.clone());
+        core_type(&mut fresh, keys);
+        let index = core_candidate_index(&fresh, "註音符號", case);
+        assert!(
+            fresh.choose_candidate(index).is_some(),
+            "case {}: 被動選字應套用",
+            case.name
+        );
+        fresh.commit();
+        store = fresh.personal().clone();
+    }
+    assert!(
+        store.uni.get("註音符號").copied().unwrap_or(0.0) >= 1.5,
+        "case {}: 學習應累積到 lift 上限：uni={:?}",
+        case.name,
+        store.uni
+    );
+
+    // 學習後的候選清單：集合不變，只有順序變（學習不替換 surface）。
+    let mut learned_session = core_fresh_session(data, store);
+    core_type(&mut learned_session, keys);
+    let learned = core_surfaces(&learned_session);
+    let baseline_set: BTreeSet<&str> = baseline.iter().map(String::as_str).collect();
+    let learned_set: BTreeSet<&str> = learned.iter().map(String::as_str).collect();
+    assert_eq!(
+        baseline_set, learned_set,
+        "case {}: 學習只改排序，候選集合不變：baseline={baseline:?} learned={learned:?}",
+        case.name
+    );
+    assert_eq!(
+        learned[0], "註音符號",
+        "case {}: 學習後的 註音符號 應被拉前：learned={learned:?}",
+        case.name
+    );
+    assert_ne!(
+        baseline[0], "註音符號",
+        "case {}: 學習前 註音符號 不應是首位：baseline={baseline:?}",
+        case.name
+    );
+}
+
+/// I-8：記憶不跨語言；zh 學到的詞只進 zh 的 namespace，ja 學到的詞只進 ja 的
+/// namespace。`lang` 是 namespace，不是排序權重。
+fn i8_memory_does_not_cross_languages(
+    session: &mut CoreSession,
+    case: &CoreCase,
+    data: &EngineData,
+) {
+    // zh：學 風（ㄈㄥ）。
+    let feng = "z/ ";
+    core_type(session, feng);
+    core_left(session);
+    core_down(session);
+    core_pick(session, "風", case);
+    core_enter(session);
+    session.commit();
+    assert!(
+        session
+            .personal()
+            .language_surface_count(LanguageId::Zh, "風")
+            > 0,
+        "case {}: zh 學習應寫進 zh namespace",
+        case.name
+    );
+    assert_eq!(
+        session
+            .personal()
+            .language_surface_count(LanguageId::Ja, "風"),
+        0,
+        "case {}: zh 學習不得寫進 ja namespace",
+        case.name
+    );
+
+    // ja：學 風（kaze）。
+    let mut ja_session = core_fresh_session(data, PersonalStore::new());
+    core_type(&mut ja_session, "kaze");
+    core_down(&mut ja_session);
+    core_pick(&mut ja_session, "風", case);
+    core_enter(&mut ja_session);
+    ja_session.commit();
+    assert!(
+        ja_session
+            .personal()
+            .language_surface_count(LanguageId::Ja, "風")
+            > 0,
+        "case {}: ja 學習應寫進 ja namespace",
+        case.name
+    );
+    assert_eq!(
+        ja_session
+            .personal()
+            .language_surface_count(LanguageId::Zh, "風"),
+        0,
+        "case {}: ja 學習不得寫進 zh namespace",
+        case.name
+    );
+
+    // 同一個詞面在兩個語言各自獨立：zh 的 風 不影響 ja 的 風，反之亦然。
+    assert_ne!(
+        session
+            .personal()
+            .language_surface_count(LanguageId::Zh, "風"),
+        0
+    );
+    assert_ne!(
+        ja_session
+            .personal()
+            .language_surface_count(LanguageId::Ja, "風"),
+        0
+    );
+}
+
+/// I-8：忘記（forget）之後不再被學回來；被動接受不得繞過 tombstone。
+/// 這個案例也是「Store::forgotten 語言判斷改永遠 false」的紅燈標的。
+fn i8_forgotten_not_relearned(session: &mut CoreSession, case: &CoreCase, _data: &EngineData) {
+    // 先手選 你 學起來。
+    core_type(session, "su3");
+    core_left(session);
+    core_down(session);
+    core_pick(session, "你", case);
+    assert!(
+        session.personal().is_learned("你"),
+        "case {}: 手選後應已學習",
+        case.name
+    );
+    session.commit();
+
+    // 忘記：tombstone 只寫 zh，uni／picked 清掉。
+    assert!(
+        session.forget_word("你"),
+        "case {}: forget_word 應回報有變更",
+        case.name
+    );
+    assert!(
+        session.personal().forgotten(LanguageId::Zh, "你"),
+        "case {}: 忘記後 zh 應有 tombstone",
+        case.name
+    );
+    assert!(
+        !session.personal().uni.contains_key("你"),
+        "case {}: 忘記後不該留 uni",
+        case.name
+    );
+
+    // 被動接受：重打同一串按鍵，Enter 送出不選字。tombstone 應擋下這次學習。
+    core_type(session, "su3");
+    core_enter(session);
+    assert!(
+        !session.personal().uni.contains_key("你"),
+        "case {}: 忘記後被動學習不得寫回 uni",
+        case.name
+    );
+    assert!(
+        !session.personal().evidence_by_word.contains_key("你"),
+        "case {}: 忘記後被動學習不得寫回證據",
+        case.name
+    );
+    assert!(
+        !session.personal().is_learned("你"),
+        "case {}: 忘記後不得被學回來",
+        case.name
+    );
+}
+
+const CASES_I8: &[CoreCase] = &[
+    CoreCase {
+        name: "apply_is_transient_then_commit_confirms",
+        run: i8_apply_is_transient_then_commit_confirms,
+    },
+    CoreCase {
+        name: "undo_rolls_back_to_before_commit",
+        run: i8_undo_rolls_back_to_before_commit,
+    },
+    CoreCase {
+        name: "learning_changes_only_ranking",
+        run: i8_learning_changes_only_ranking,
+    },
+    CoreCase {
+        name: "memory_does_not_cross_languages",
+        run: i8_memory_does_not_cross_languages,
+    },
+    CoreCase {
+        name: "forgotten_not_relearned",
+        run: i8_forgotten_not_relearned,
     },
 ];
 
@@ -895,15 +1403,41 @@ fn invariants_i2_cases() {
     }
 }
 
-/// I-3 的全部案例：User unit 不被 auto 覆蓋。
+/// I-4 的全部案例：User unit 不被 auto 覆蓋。
 #[test]
-fn invariants_i3_cases() {
+fn invariants_i4_cases() {
     let Some(root) = data() else {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    for case in CASES_I3 {
+    for case in CASES_I4 {
         let mut session = engine(&root).session();
         (case.run)(&mut session, case);
+    }
+}
+
+/// I-3 的全部案例：keys 全程保留。走 in-process 引擎路徑，每個案例獨立 session。
+#[test]
+fn invariants_i3_cases() {
+    let Some(data) = support::data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    for case in CASES_I3 {
+        let mut session = CoreSession::new(data.session_config(Mode::Mixed));
+        (case.run)(&mut session, case, data);
+    }
+}
+
+/// I-8 的全部案例：記憶。走 in-process 引擎路徑，每個案例獨立 session。
+#[test]
+fn invariants_i8_cases() {
+    let Some(data) = support::data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    for case in CASES_I8 {
+        let mut session = CoreSession::new(data.session_config(Mode::Mixed));
+        (case.run)(&mut session, case, data);
     }
 }
