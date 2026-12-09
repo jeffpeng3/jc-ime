@@ -54,7 +54,7 @@ pub use units::{DisplayUnit, DisplayUnitMeta};
 
 use key_policy::KeyOutcome;
 
-use crate::candidate::{Candidate, CandidateSource};
+use crate::candidate::{Candidate, CandidateSource, LearningHint};
 use crate::composition::Composition;
 use crate::decode::{Decoder, Hypothesis, Locks};
 use crate::emoji::{self, Stat};
@@ -69,6 +69,7 @@ use crate::ja::personal as ja_personal;
 use crate::key::{Key, KeyCode};
 use crate::lang::{Lang, Mode};
 use crate::lattice::{InMemoryLexicon, Lattice};
+use crate::learn::LearningEngine;
 use crate::mixed::{default_english, space_text, English, Spacing};
 use crate::output::{rune_offset, utf16_offset, MenuKind, MenuState, Snapshot};
 use crate::personal::PersonalStore;
@@ -609,6 +610,13 @@ pub struct Session {
     pub(super) base_lexicon: Arc<InMemoryLexicon>,
     /// 個人化學習資料。
     pub(super) personal: PersonalStore,
+    /// 學習引擎（P8a）：持有 `personal` 的快照，`prepare` 把 rank 鍵折進 hint。
+    ///
+    /// 這一包只接「讀」；學習寫入仍走 `personal`（事件留給下一包），因此
+    /// `learning` 的資料在 session 期間是快照，不隨 `personal` 的寫入更新。
+    pub(super) learning: LearningEngine,
+    /// `learning.prepare` 產生、供引擎候選排序讀 `rank` 的提示。
+    pub(super) hint: Arc<LearningHint>,
     pub(super) ctx: ScoreContext,
     pub(super) zh_lm: Option<Arc<crate::score::ZhLm>>,
     /// 注音以外的字面按鍵（標點、英文、直接輸入的注音符號）。
@@ -863,6 +871,12 @@ impl Session {
             .clone()
             .unwrap_or_else(|| Arc::new(InMemoryLexicon::new()));
         let personal = config.personal.clone();
+        // P8a：學習引擎持有 `personal` 的快照，`prepare` 把 rank 鍵折進 hint。
+        // 這一包只接「讀」：不呼叫 observe、寫入仍走 `personal`。rank 是全域的
+        // （與 keys／left 無關），空緩衝即可折進全部 rank 鍵；boost 需要真實
+        // keys／left，但引擎這一包不讀 boost，留給下一包。
+        let mut learning = LearningEngine::new(personal.clone());
+        let hint = learning.prepare(crate::candidate::LanguageId::Zh, "", &[]);
         let lexicon = personal.augment_lexicon(&base_lexicon);
         let zh_lm = config.zh_lm.clone();
         let style = config.style.clone();
@@ -929,6 +943,8 @@ impl Session {
             lexicon,
             base_lexicon,
             personal,
+            learning,
+            hint,
             ctx,
             zh_lm,
             literal: String::new(),
@@ -1100,6 +1116,13 @@ impl Session {
         // P4：注音引擎擁有自己的詞庫，換學習資料時一起同步（同一份 Arc）。
         self.zh_engine.set_lexicon(Arc::clone(&self.lexicon));
         self.config.personal = store.clone();
+        // P8a：學習引擎與 hint 一起換（rank 是 store 的快照；這一包不接事件，
+        // 寫入仍走 `personal`）。
+        self.learning = LearningEngine::new(store.clone());
+        let hint = self
+            .learning
+            .prepare(crate::candidate::LanguageId::Zh, "", &[]);
+        self.hint = hint;
         self.personal = store;
         self.fuzzy_cache.borrow_mut().take();
     }

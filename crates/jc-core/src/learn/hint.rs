@@ -229,6 +229,57 @@ pub(crate) fn lane_bias(store: &LearnStore, language: LanguageId) -> f32 {
     (primary * PRIMARY_BIAS + transitions * TRANSITION_BIAS).min(LANE_BIAS_CAP)
 }
 
+/// 把 store 的 rank 相關鍵折進 hint 的 rank 表（P8a）。
+///
+/// 演算法與 [`crate::personal::Store::rank_key`] 一致，**共用同一組常數**
+/// （[`crate::personal::HIT_LIFT`]／[`crate::personal::LIFT_CAP`]／
+/// [`crate::personal::SKIP_LIMIT`]／[`crate::personal::SKIP_PENALTY`]），不抄
+/// 數字。只放「會被 [`LearningHint::rank`] 查到、且有紀錄」的鍵，不放整個
+/// store：
+///
+/// * `uni`／`skips` 的詞面：`lift`（uni 換毫成本、扣跳過懲罰、clamp）與
+///   `group` 的跳過懲罰（達 [`crate::personal::SKIP_LIMIT`] 次標成 demoted）。
+/// * `vocab`：詞面 → 讀音，重現 `vocab_has_reading` 的釘選。
+/// * `picked`：讀音（單音節）→ 詞面，重現 `is_picked` 的釘選。
+///
+/// 沒有紀錄的鍵由 `rank` 回 [`crate::candidate::RankBoost::default`]，與
+/// `rank_key` 對未知詞的 `(group = 1, lift = 0)` 相同，所以引擎改讀 hint
+/// 之後排序逐位元相同。
+fn populate_rank(hint: &mut LearningHint, store: &LearnStore) {
+    let personal = store.as_store();
+    let mut surfaces: BTreeSet<&str> = BTreeSet::new();
+    for text in personal.uni.keys() {
+        surfaces.insert(text.as_str());
+    }
+    for text in personal.skips.keys() {
+        surfaces.insert(text.as_str());
+    }
+    for text in surfaces {
+        let uni = personal.uni.get(text).copied().unwrap_or(0.0);
+        // 與 rank_key 相同：uni 換成毫成本、扣掉跳過懲罰、clamp、不為負。
+        let lift_base = (uni * f64::from(crate::personal::HIT_LIFT)).round() as i32;
+        let skips = personal.skip_count(text).min(crate::personal::SKIP_LIMIT);
+        let penalty = i32::try_from(skips).unwrap_or(0) * crate::personal::SKIP_PENALTY;
+        let lift = (lift_base.min(crate::personal::LIFT_CAP) - penalty).max(0);
+        hint.rank_lift.insert(text.to_string(), lift);
+        if skips >= crate::personal::SKIP_LIMIT {
+            hint.rank_demoted.insert(text.to_string());
+        }
+    }
+    for (text, readings) in &personal.vocab {
+        hint.rank_vocab
+            .entry(text.clone())
+            .or_default()
+            .extend(readings.iter().cloned());
+    }
+    for (reading, words) in &personal.picked {
+        hint.rank_picked
+            .entry(reading.clone())
+            .or_default()
+            .extend(words.iter().cloned());
+    }
+}
+
 /// 產生一次 hint。
 pub(crate) fn prepare(
     store: &LearnStore,
@@ -243,6 +294,9 @@ pub(crate) fn prepare(
         .with_lane_bias(lane_bias(store, language))
         .with_depth(HINT_DEPTH);
     hint.revision = revision;
+    // rank 是全域的（對齊 rank_key 讀的 uni／skips／vocab／picked），與語言
+    // namespace 無關；在任何 early return 之前折好，引擎一定查得到。
+    populate_rank(&mut hint, store);
     for record in pending {
         if record.language != language {
             continue;
@@ -502,5 +556,93 @@ mod tests {
         assert!(!hint.is_blocked(LanguageId::Zh, &BoostKey::new(BoostKind::Surface, "好")));
         assert_eq!(hint.revision, 0);
         assert_eq!(hint.depth, HINT_DEPTH);
+    }
+
+    /// 乙層等價驗證：固定一份 store，`LearningHint::rank` 與
+    /// `personal::Store::rank_key` 的 `(group, lift)` 必須逐項相同。
+    ///
+    /// 涵蓋釘住（手選 picked、自訂 vocab）、跳過 0/1/3 次、uni 0/0.5/1/9，
+    /// 單音節與多音節讀音；至少 200 組。`rank_key` 回 `(group, cost - lift)`，
+    /// 所以 `lift = cost - rank_key.1`（cost 選在不會飽和的範圍）。
+    #[test]
+    fn rank_matches_rank_key() {
+        let mut store = PersonalStore::new();
+        // uni 0/0.5/1/9 × skips 0/1/3 的詞面。
+        let uni_values = [0.0, 0.5, 1.0, 9.0];
+        let skip_values = [0u32, 1, 3];
+        let mut surfaces: Vec<String> = Vec::new();
+        for (ui, uni) in uni_values.iter().enumerate() {
+            for (si, skips) in skip_values.iter().enumerate() {
+                let surface = format!("詞{ui}_{si}");
+                if *uni > 0.0 {
+                    store.note_seed(&surface, *uni);
+                }
+                for _ in 0..*skips {
+                    store.note_skip(&surface);
+                }
+                surfaces.push(surface);
+            }
+        }
+        // 釘住：手選（picked，單音節 ㄋㄧˇ）與自訂詞（vocab，同一讀音）。
+        store.note_manual("釘手選", "ㄋㄧˇ", 1);
+        store.add_vocab("釘自訂", "ㄋㄧˇ");
+        surfaces.push("釘手選".to_string());
+        surfaces.push("釘自訂".to_string());
+
+        // 讀音：單音節、多音節、與釘選讀音相同／不同。
+        let readings = [
+            "ㄋㄧˇ",
+            "ㄌㄧˊ",
+            "ㄋㄧˇ ㄌㄧˊ",
+            "ㄌㄧˊ ㄗㄨㄛˇ ㄚ",
+            "ㄗㄨㄛˇ",
+        ];
+        let costs = [0i32, 7, 1000];
+
+        // rank 是全域的（與 keys／left 無關），空緩衝即可折進所有 rank 鍵。
+        let hint = prepare(
+            &LearnStore::new(store.clone()),
+            &[],
+            LanguageId::Zh,
+            "",
+            &[],
+            0,
+        );
+
+        let mut compared = 0;
+        for surface in &surfaces {
+            for reading in readings {
+                for cost in costs {
+                    let boost = hint.rank(surface, reading);
+                    let want = store.rank_key(surface, reading, cost);
+                    assert_eq!(
+                        boost.group, want.0,
+                        "group 不同：surface={surface} reading={reading} cost={cost}"
+                    );
+                    // want.1 = cost - lift（不飽和），所以 lift = cost - want.1。
+                    assert_eq!(
+                        boost.lift,
+                        cost - want.1,
+                        "lift 不同：surface={surface} reading={reading} cost={cost}"
+                    );
+                    compared += 1;
+                }
+            }
+        }
+        assert!(compared >= 200, "至少 200 組，實際 {compared}");
+    }
+
+    /// 沒有學習紀錄的鍵：`rank` 回預設 `(group = 1, lift = 0)`，與 `rank_key`
+    /// 對未知詞相同。
+    #[test]
+    fn rank_defaults_match_unknown_word() {
+        let store = LearnStore::new(PersonalStore::new());
+        let hint = prepare(&store, &[], LanguageId::Zh, "", &[], 0);
+        let boost = hint.rank("沒學過", "ㄋㄧˇ");
+        assert_eq!(boost.group, 1);
+        assert_eq!(boost.lift, 0);
+        let want = PersonalStore::new().rank_key("沒學過", "ㄋㄧˇ", 500);
+        assert_eq!(boost.group, want.0);
+        assert_eq!(boost.lift, 500 - want.1);
     }
 }
