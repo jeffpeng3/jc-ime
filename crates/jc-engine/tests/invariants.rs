@@ -9,8 +9,11 @@
 //!
 //! 範圍：
 //!
-//! - I-2／I-3／I-4／I-8 要等 Phase 4（apply=delete+insert、User unit、記憶 key），
-//!   這一包不寫。
+//! - I-2（apply = delete + insert）與 I-3（User unit 不被 auto 覆蓋）由本包補上：
+//!   `invariants_i2_cases`、`invariants_i3_cases`。注意 `docs/core-invariants.md` §6
+//!   把「User unit 不被 auto 覆蓋」編為 I-4（I-3 是「keys 全程保留」）；本檔沿用
+//!   任務約定的編號，把 User unit 稱作 I-3。
+//! - I-8（記憶 key）仍要等 Phase 4，這一包不寫。
 //! - I-7 的「游標移到最前」案例（`ji3su3 <left>×4` 候選含 我妳／我你／你／妳）在
 //!   main 上尚未成立：游標移動後未開窗清單不重建、範圍 nbest 不出現單音節候選。
 //!   該案例由 cand-cursor 任務的 `crates/jc-core/tests/cand_cursor.rs` 覆蓋，這裡
@@ -160,6 +163,36 @@ fn assert_has_mode(view: &View, mode: &str, what: &str, case: &Case) {
         "case {}: {what}要有 {mode} 片段：{:?}",
         case.name,
         view.segments
+    );
+}
+
+/// 由候選字面找索引；找不到直接失敗。候選順序由 core 決定，
+/// 案例不背死數字，也避免清單變動時選錯字。
+fn candidate_index(view: &View, surface: &str, case: &Case) -> usize {
+    view.candidates
+        .iter()
+        .position(|candidate| candidate == surface)
+        .unwrap_or_else(|| {
+            panic!(
+                "case {}: 候選清單缺少 {surface}：{:?}",
+                case.name, view.candidates
+            )
+        })
+}
+
+/// segments 的 (start, end) 必須恰好等於預期清單：數量、順序相同，
+/// 沒有多留的舊片段，也沒有缺漏。
+fn assert_segments_exact(view: &View, ranges: &[(usize, usize)], case: &Case) {
+    let actual: Vec<(usize, usize)> = view
+        .segments
+        .iter()
+        .map(|&(start, end, _)| (start, end))
+        .collect();
+    let want: Vec<(usize, usize)> = ranges.to_vec();
+    assert_eq!(
+        actual, want,
+        "case {}: segments 要恰好是 {want:?}（不能有殘留舊片段）：preedit={:?}",
+        case.name, view.preedit
     );
 }
 
@@ -515,6 +548,286 @@ const CASES_I7: &[Case] = &[
     },
 ];
 
+// ---------------------------------------------------------------- I-2
+
+/// apply = delete + insert：未開窗選字只送出（刪除＋插入）候選涵蓋的音節
+/// group，前面的「我」留在組字區不動；segments 重算後恰好覆蓋新 preedit，
+/// 被刪 group 的舊片段不留下來。
+fn i2_select_commits_only_its_group(session: &mut Session, case: &Case) {
+    let v = type_text(session, "ji3su3", case);
+    assert_eq!(v.preedit, "我你", "case {}", case.name);
+    assert_segments_cover(&v, case);
+
+    let index = candidate_index(&v, "你", case);
+    let (text, post) = expect_committed(select(session, index), case);
+    assert_eq!(text, "你", "case {}: 只送出被選音節的 group", case.name);
+    let v = post_state(post, case);
+    assert_eq!(
+        v.committed, "你",
+        "case {}: post_state 要帶送出的文字",
+        case.name
+    );
+    assert_eq!(
+        v.preedit, "我",
+        "case {}: 只刪掉 su3 那一段，「我」要留在組字區",
+        case.name
+    );
+    assert_segments_cover(&v, case);
+    assert_segments_exact(&v, &[(0, 1)], case);
+}
+
+/// apply = delete + insert：局部送出後繼續打字建立新組字，
+/// segments 恰好是新音節的片段，已刪除 group 沒有殘留舊片段。
+fn i2_select_then_type_no_stale_fragments(session: &mut Session, case: &Case) {
+    let v = type_text(session, "ji3su3", case);
+    let index = candidate_index(&v, "妳", case);
+    let (text, post) = expect_committed(select(session, index), case);
+    assert_eq!(text, "妳", "case {}: 只送出被選音節", case.name);
+    let v = post_state(post, case);
+    assert_eq!(
+        v.preedit, "我",
+        "case {}: 「我」留在組字區，只有 su3 group 被送出",
+        case.name
+    );
+    assert_segments_cover(&v, case);
+    assert_segments_exact(&v, &[(0, 1)], case);
+
+    let v = type_text(session, "su3", case);
+    assert_eq!(
+        v.preedit, "我你",
+        "case {}: 繼續打建立新音節，不被待提交結果吃掉",
+        case.name
+    );
+    assert_segments_cover(&v, case);
+    assert_segments_exact(&v, &[(0, 1), (1, 2)], case);
+
+    let v = type_text(session, "j", case);
+    assert_eq!(v.preedit, "我你ㄨ", "case {}: 未滿音節接在後面", case.name);
+    assert_segments_cover(&v, case);
+    assert_segments_exact(&v, &[(0, 1), (1, 2), (2, 3)], case);
+}
+
+/// apply = delete + insert（P4 groups）：組字含未轉漢字的注音符號（ㄓ）時，
+/// 選取已轉音節的候選只刪那個音節的 group；刪除邊界落在 group 邊界，
+/// 不會切到符號中間，未轉符號原樣留下。
+fn i2_unconverted_syllable_commits_group_boundary(session: &mut Session, case: &Case) {
+    let v = type_text(session, ";528", case);
+    assert_eq!(
+        v.preedit, ";ㄓㄉㄚ",
+        "case {}: 打完按鍵都還是注音符號，尚未轉換",
+        case.name
+    );
+    let v = view(press(session, KeyCode::Space), case);
+    assert_eq!(
+        v.preedit, ";ㄓ搭",
+        "case {}: 空白完成可轉音節，ㄓ 留在組字區當未轉符號",
+        case.name
+    );
+    assert_segments_cover(&v, case);
+
+    let index = candidate_index(&v, "躂", case);
+    let (text, post) = expect_committed(select(session, index), case);
+    assert_eq!(text, "躂", "case {}: 只送出被選音節的 group", case.name);
+    let v = post_state(post, case);
+    assert_eq!(
+        v.preedit, ";ㄓ",
+        "case {}: 只刪「搭」這個 group，未轉的 ㄓ 原樣留下，刪除不落在符號中間",
+        case.name
+    );
+    assert_segments_cover(&v, case);
+    assert_segments_exact(&v, &[(0, 1), (1, 2)], case);
+}
+
+/// apply = delete + insert：連續兩次開窗選字，第二次以第一次的結果為基準
+/// （刪的是第一次插入的 group），前一個音節不動，組字持續可用。
+fn i2_two_selects_second_uses_first_result(session: &mut Session, case: &Case) {
+    let v = type_text(session, "ji3su3", case);
+    assert_eq!(v.preedit, "我你", "case {}", case.name);
+
+    let v = view(press(session, KeyCode::Down), case);
+    let index = candidate_index(&v, "妳", case);
+    let v = view(select(session, index), case);
+    assert_eq!(
+        v.preedit, "我妳",
+        "case {}: 第一次選字只換 su3 的 group",
+        case.name
+    );
+    assert_segments_cover(&v, case);
+    assert_segments_exact(&v, &[(0, 1), (1, 2)], case);
+
+    let v = view(press(session, KeyCode::Down), case);
+    let index = candidate_index(&v, "你", case);
+    let v = view(select(session, index), case);
+    assert_eq!(
+        v.preedit, "我你",
+        "case {}: 第二次選字以第一次的結果（妳）為基準，「我」不動",
+        case.name
+    );
+    assert_segments_cover(&v, case);
+    assert_segments_exact(&v, &[(0, 1), (1, 2)], case);
+
+    let v = type_text(session, "j", case);
+    assert_eq!(
+        v.preedit, "我你ㄨ",
+        "case {}: 兩次選字後組字仍可用",
+        case.name
+    );
+    assert_segments_cover(&v, case);
+    assert_segments_exact(&v, &[(0, 1), (1, 2), (2, 3)], case);
+}
+
+const CASES_I2: &[Case] = &[
+    Case {
+        name: "select_commits_only_its_group",
+        run: i2_select_commits_only_its_group,
+    },
+    Case {
+        name: "select_then_type_no_stale_fragments",
+        run: i2_select_then_type_no_stale_fragments,
+    },
+    Case {
+        name: "unconverted_syllable_commits_group_boundary",
+        run: i2_unconverted_syllable_commits_group_boundary,
+    },
+    Case {
+        name: "two_selects_second_uses_first_result",
+        run: i2_two_selects_second_uses_first_result,
+    },
+];
+
+// ---------------------------------------------------------------- I-3
+
+/// User unit 不被 auto 覆蓋：選字後繼續打字，選過的字 surface 不變。
+/// 協定不暴露 provenance，「surface 不被重轉蓋回」就是 User 承諾的可觀察判準；
+/// 選非首位候選（妳）才有鑑別力——選首位（你）與 auto 相同，蓋掉也看不出來。
+fn i3_selected_surface_survives_typing(session: &mut Session, case: &Case) {
+    let v = type_text(session, "su3", case);
+    assert_eq!(v.preedit, "你", "case {}", case.name);
+
+    let v = view(press(session, KeyCode::Down), case);
+    let index = candidate_index(&v, "妳", case);
+    let v = view(select(session, index), case);
+    assert_eq!(
+        v.preedit, "妳",
+        "case {}: 開窗選字換成使用者選的字",
+        case.name
+    );
+    assert_segments_cover(&v, case);
+
+    let v = type_text(session, "j", case);
+    assert_eq!(
+        v.preedit, "妳ㄨ",
+        "case {}: 選「妳」後打 ㄨ，妳 的 surface 不能被 auto 重轉蓋回「你」",
+        case.name
+    );
+    assert_eq!(v.committed, "", "case {}: 打字沒有送出文字", case.name);
+    assert_segments_cover(&v, case);
+    assert_segments_exact(&v, &[(0, 1), (1, 2)], case);
+}
+
+/// User unit 不被 auto 覆蓋：游標移到選過的字前面再打字，
+/// 該字不被重轉，前面的字面也不動。
+fn i3_selected_surface_survives_cursor_move(session: &mut Session, case: &Case) {
+    let v = type_text(session, "ji3su3", case);
+    assert_eq!(v.preedit, "我你", "case {}", case.name);
+
+    let v = view(press(session, KeyCode::Down), case);
+    let index = candidate_index(&v, "妳", case);
+    let v = view(select(session, index), case);
+    assert_eq!(v.preedit, "我妳", "case {}", case.name);
+
+    let v = view(press(session, KeyCode::ArrowLeft), case);
+    assert_eq!(
+        v.preedit, "我妳",
+        "case {}: 游標移動不改任何 surface",
+        case.name
+    );
+    assert_eq!(v.cursor_rune, 1, "case {}: 游標在「妳」前面", case.name);
+
+    let v = type_text(session, "g", case);
+    assert_eq!(
+        v.preedit, "我ㄕ妳",
+        "case {}: 游標前打字插在游標處，「妳」（User）不被重轉",
+        case.name
+    );
+    assert_eq!(v.cursor_rune, 2, "case {}: 游標停在 ㄕ 之後", case.name);
+    assert_segments_cover(&v, case);
+    assert_segments_exact(&v, &[(0, 1), (1, 2), (2, 3)], case);
+}
+
+/// User 保護只擋 auto，不擋使用者：選過的字仍可被使用者自己再選改掉。
+fn i3_user_can_reselect_own_unit(session: &mut Session, case: &Case) {
+    let v = type_text(session, "su3", case);
+    assert_eq!(v.preedit, "你", "case {}", case.name);
+    let v = view(press(session, KeyCode::Down), case);
+    let index = candidate_index(&v, "妳", case);
+    let v = view(select(session, index), case);
+    assert_eq!(v.preedit, "妳", "case {}", case.name);
+
+    let v = view(press(session, KeyCode::Down), case);
+    let index = candidate_index(&v, "你", case);
+    let v = view(select(session, index), case);
+    assert_eq!(
+        v.preedit, "你",
+        "case {}: 使用者自己再選可以改選過的字，保護不擋使用者操作",
+        case.name
+    );
+    assert_segments_cover(&v, case);
+    assert_segments_exact(&v, &[(0, 1)], case);
+}
+
+/// User unit 不被 auto 覆蓋：開關候選窗（重建候選清單）不改選過字的 surface。
+fn i3_selected_surface_survives_window_rebuild(session: &mut Session, case: &Case) {
+    let v = type_text(session, "su3", case);
+    assert_eq!(v.preedit, "你", "case {}", case.name);
+    let v = view(press(session, KeyCode::Down), case);
+    let index = candidate_index(&v, "妳", case);
+    let v = view(select(session, index), case);
+    assert_eq!(v.preedit, "妳", "case {}", case.name);
+
+    let v = view(press(session, KeyCode::Down), case);
+    assert_eq!(
+        v.preedit, "妳",
+        "case {}: 重開候選窗（重建）不改選過字的 surface",
+        case.name
+    );
+
+    let v = view(press(session, KeyCode::Escape), case);
+    assert_eq!(
+        v.preedit, "妳",
+        "case {}: 關閉候選窗不改選過字的 surface",
+        case.name
+    );
+
+    let v = view(session.state(), case);
+    assert_eq!(
+        v.preedit, "妳",
+        "case {}: snapshot 仍帶選過字的 surface",
+        case.name
+    );
+    assert_segments_cover(&v, case);
+    assert_segments_exact(&v, &[(0, 1)], case);
+}
+
+const CASES_I3: &[Case] = &[
+    Case {
+        name: "selected_surface_survives_typing",
+        run: i3_selected_surface_survives_typing,
+    },
+    Case {
+        name: "selected_surface_survives_cursor_move",
+        run: i3_selected_surface_survives_cursor_move,
+    },
+    Case {
+        name: "user_can_reselect_own_unit",
+        run: i3_user_can_reselect_own_unit,
+    },
+    Case {
+        name: "selected_surface_survives_window_rebuild",
+        run: i3_selected_surface_survives_window_rebuild,
+    },
+];
+
 // ---------------------------------------------------------------- 執行
 
 /// I-1 的全部案例：同一個常駐引擎、每個案例獨立 session。
@@ -564,6 +877,32 @@ fn invariants_i7_cases() {
         return;
     };
     for case in CASES_I7 {
+        let mut session = engine(&root).session();
+        (case.run)(&mut session, case);
+    }
+}
+
+/// I-2 的全部案例：apply = delete + insert。
+#[test]
+fn invariants_i2_cases() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    for case in CASES_I2 {
+        let mut session = engine(&root).session();
+        (case.run)(&mut session, case);
+    }
+}
+
+/// I-3 的全部案例：User unit 不被 auto 覆蓋。
+#[test]
+fn invariants_i3_cases() {
+    let Some(root) = data() else {
+        jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
+        return;
+    };
+    for case in CASES_I3 {
         let mut session = engine(&root).session();
         (case.run)(&mut session, case);
     }
