@@ -622,8 +622,8 @@ pub struct Session {
     pub(super) base_lexicon: Arc<InMemoryLexicon>,
     /// 個人化學習資料。
     pub(super) personal: PersonalStore,
-    /// 學習引擎（P8b）：只持有自己的快取與暫時證據，**不持有 `personal` 的
-    /// 快照**；`prepare_borrowed` 直接借用 `personal` 產生 hint。
+    /// 學習引擎（P2）：只持有自己的快取與暫時證據，**不持有 `personal` 的
+    /// 快照**；`prepare` 直接借用 `personal` 產生 hint。
     ///
     /// 這一包只接「讀」；學習寫入仍走 `personal`（事件留給下一包），所以
     /// `observe` 不被呼叫。
@@ -894,12 +894,12 @@ impl Session {
             .unwrap_or_else(|| Arc::new(InMemoryLexicon::new()));
         let personal = config.personal.clone();
         let personal_revision = personal.revision();
-        // P8b：學習引擎不再持有 `personal` 的快照；`prepare_borrowed` 直接借用
-        // `personal` 讀 rank，`refresh_hint` 因此不必再整份 clone。這一包仍只接
-        // 「讀」：不呼叫 observe、寫入仍走 `personal`。`observe` 的語意與測試保持
-        // P7 不變（Session 不呼叫它）。
-        let mut learning = LearningEngine::new(PersonalStore::new());
-        let hint = learning.prepare_borrowed(&personal, crate::candidate::LanguageId::Zh, "", &[]);
+        // P2：學習引擎不持有 `personal` 的快照（連空殼都不收）；`prepare` 直接
+        // 借用 `personal` 讀 rank，`refresh_hint` 因此不必再整份 clone。這一包仍
+        // 只接「讀」：不呼叫 observe、寫入仍走 `personal`。`observe` 的語意與
+        // 測試保持 P7 不變（Session 不呼叫它）。
+        let mut learning = LearningEngine::new();
+        let hint = learning.prepare(&personal, crate::candidate::LanguageId::Zh, "", &[]);
         let lexicon = personal.augment_lexicon(&base_lexicon);
         let zh_lm = config.zh_lm.clone();
         let style = config.style.clone();
@@ -1150,13 +1150,13 @@ impl Session {
         // P4：注音引擎擁有自己的詞庫，換學習資料時一起同步（同一份 Arc）。
         self.zh_engine.set_lexicon(Arc::clone(&self.lexicon));
         self.config.personal = store.clone();
-        // P8b：學習引擎只留快取與暫時證據，不再持有 store 的快照；hint 直接
-        // 借新 store 算，不 clone。
-        self.learning = LearningEngine::new(PersonalStore::new());
+        // P2：學習引擎只留快取與暫時證據，不持有 store 的快照；hint 直接借新
+        // store 算，不 clone。
+        self.learning = LearningEngine::new();
         let revision = store.revision();
-        self.hint =
-            self.learning
-                .prepare_borrowed(&store, crate::candidate::LanguageId::Zh, "", &[]);
+        self.hint = self
+            .learning
+            .prepare(&store, crate::candidate::LanguageId::Zh, "", &[]);
         self.hint_revision = revision;
         self.personal = store;
         self.fuzzy_cache.borrow_mut().take();
