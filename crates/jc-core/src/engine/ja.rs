@@ -38,8 +38,9 @@ use crate::session::DEFAULT_MAX_CANDIDATES;
 use crate::zh::han::is_han;
 
 use super::{
-    CommitUnit, Cursor, Dir, Hypothesis, InputContext, Interest, LaneView, LangScript,
-    LanguageEngine, LanguageId, LanguageSnapshot, Span, StateToken, StyleHint, Unit, UnitRange,
+    CandidateContext, CandidateOffer, CommitUnit, Cursor, Dir, Hypothesis, InputContext, Interest,
+    LaneView, LangScript, LanguageEngine, LanguageId, LanguageSnapshot, Span, StateToken,
+    StyleHint, SyllableKey, Unit, UnitRange,
 };
 
 /// owned 日文 adapter。
@@ -392,6 +393,68 @@ impl LanguageEngine for JaEngine {
                     .with_language(crate::candidate::LanguageId::Ja)
                 })
                 .collect()
+        }
+    }
+
+    /// 不綁 lane：給一段羅馬字按鍵，日文引擎自己還原かな再解碼。
+    ///
+    /// 與 [`LanguageEngine::candidates`] 共用 [`JaDecoder`]：候選順序、詞層
+    /// 重排與統計排序都在解碼器內，混打不必另外維護一套日文解讀。
+    fn candidates_for(
+        &mut self,
+        keys: &[SyllableKey<'_>],
+        ctx: &CandidateContext<'_>,
+        _hint: &crate::candidate::LearningHint,
+    ) -> CandidateOffer {
+        let raw: String = keys.iter().map(|part| part.keys).collect();
+        if raw.is_empty() || !raw.chars().all(|ch| ch.is_ascii_alphabetic()) {
+            return CandidateOffer::default();
+        }
+        let mut input = RomajiInput::new();
+        for ch in raw.chars() {
+            input.press(Key::char(ch, false));
+        }
+        if !input.pending().is_empty() {
+            return CandidateOffer::default();
+        }
+        let kana: String = input.units().iter().map(|unit| unit.as_str()).collect();
+        if kana.is_empty() {
+            return CandidateOffer::default();
+        }
+        let Some(decoder) = self.decoder.clone() else {
+            return CandidateOffer::default();
+        };
+        let chars: Vec<char> = kana.chars().collect();
+        let ja_ctx = JaContext {
+            left: ctx.left_context.to_string(),
+            right: String::new(),
+        };
+        let span = chars.len();
+        let pos_table = decoder.pos_table();
+        let candidates: Vec<Candidate> = decoder
+            .results(&chars, &ja_ctx, DEFAULT_MAX_CANDIDATES)
+            .into_iter()
+            .map(|result| {
+                let conversion = result.conversion();
+                let mut candidate = Candidate::new(
+                    conversion.surface,
+                    kana.clone(),
+                    conversion.cost,
+                    CandidateSource::Lexicon,
+                )
+                .with_span(span)
+                .with_start(0)
+                .with_language(crate::candidate::LanguageId::Ja);
+                if let (Some(id), Some(table)) = (result.pos_id(), pos_table.clone()) {
+                    candidate = candidate.with_pos(id, table);
+                }
+                candidate
+            })
+            .collect();
+        let choices = vec![None; candidates.len()];
+        CandidateOffer {
+            candidates,
+            choices,
         }
     }
 
@@ -1257,6 +1320,55 @@ mod tests {
     }
 
     fn assert_send<T: Send>() {}
+
+    /// 通用候選入口（不綁 lane）：`watashi` 按鍵片段走同一個解碼器。
+    #[test]
+    fn candidates_for_decodes_a_key_fragment() {
+        use crate::session::{DisplayUnit, SessionConfig};
+        use crate::zh::keyboard::Keyboard;
+
+        let Some(decoder) = engine_decoder() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            return;
+        };
+        let mut engine = JaEngine::with_decoder(Some(decoder));
+        let config = SessionConfig::new(Mode::Mixed);
+        let units: Vec<DisplayUnit> = Vec::new();
+        let cache = std::cell::RefCell::new(None);
+        let ctx = CandidateContext {
+            current: "",
+            raw: "",
+            units: &units,
+            fuzzy_cache: &cache,
+            config: &config,
+            keyboard: Keyboard::standard(),
+            syllable_edit: None,
+            left_context: "",
+        };
+        let offer = engine.candidates_for(
+            &[SyllableKey {
+                keys: "watashi",
+                reading: None,
+            }],
+            &ctx,
+            &crate::candidate::LearningHint::none(),
+        );
+        assert!(
+            offer.candidates.iter().any(|c| c.surface == "私"),
+            "按鍵片段要解出日文候選：{:?}",
+            offer.candidates
+        );
+        // 未完成羅馬字（`k`）不產生候選。
+        let partial = engine.candidates_for(
+            &[SyllableKey {
+                keys: "k",
+                reading: None,
+            }],
+            &ctx,
+            &crate::candidate::LearningHint::none(),
+        );
+        assert!(partial.candidates.is_empty(), "{:?}", partial.candidates);
+    }
 
     /// `Send` 的驗收：`JaEngine` 是 `Send`，可以放進 `Router` 的
     /// `Box<dyn LanguageEngine + Send>`，而且能跨執行緒餵按鍵。

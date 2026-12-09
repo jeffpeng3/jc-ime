@@ -605,6 +605,11 @@ pub struct Session {
     pub(super) mixed_target: Option<MixedTarget>,
     /// 與 [`Session::candidates`] 平行的套用動作；`None` 表示走既有路徑。
     pub(super) mixed_choices: Vec<Option<CandidateAction>>,
+    /// 最近一次混打注音候選用的按鍵片段（`;528 ` 的 `28 `）與原始輸入字面。
+    ///
+    /// shadow 對混打 run 比候選時要用同一段按鍵問引擎；重建時記下來，
+    /// 不從顯示字反推按鍵。
+    pub(super) last_mixed_candidate: Option<(String, String)>,
     /// 使用者把某些原始按鍵固定成字面的範圍（相對 `AsciiInput::typed`）。
     pub(super) literal_spans: Vec<LiteralSpan>,
     /// 游標所在片段的編輯視窗；有值時候選清單只算這一段。
@@ -742,6 +747,11 @@ pub struct Session {
     /// 測試專用：只差 cap 截斷（不是內容差異）而被標記的按鍵數。
     #[cfg(test)]
     pub(super) shadow_cap_truncated: usize,
+    /// 測試專用：人工分叉；加在引擎 hypothesis 的 surface 後面。
+    ///
+    /// 用來驗「畫面對不上引擎字面時要記差異」；production 永遠是 `None`。
+    #[cfg(test)]
+    pub(super) shadow_surface_suffix: Option<String>,
     /// 測試專用：注音視窗快取命中／未命中次數。
     #[cfg(test)]
     pub(super) zh_window_hits: usize,
@@ -956,6 +966,7 @@ impl Session {
             candidate_expanded: false,
             mixed_target: None,
             mixed_choices: Vec::new(),
+            last_mixed_candidate: None,
             literal_spans: Vec::new(),
             edit: None,
             keep_candidates: false,
@@ -1015,6 +1026,8 @@ impl Session {
             shadow_candidates_checked: 0,
             #[cfg(test)]
             shadow_cap_truncated: 0,
+            #[cfg(test)]
+            shadow_surface_suffix: None,
             #[cfg(test)]
             zh_window_hits: 0,
             #[cfg(test)]

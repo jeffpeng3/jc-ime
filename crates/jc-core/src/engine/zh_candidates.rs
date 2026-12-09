@@ -2123,6 +2123,10 @@ pub(crate) fn trim_duplicate_tail(
 }
 
 /// 候選清單版本：只移除尾端與第二項相同的候選。
+///
+/// 只有測試直接呼叫；production 的清單修剪在 `zh_choice_candidates` 內用
+/// [`trim_duplicate_tail`]，混打不再自己修剪。
+#[cfg(test)]
 pub(crate) fn trim_candidate_tail(candidates: &mut Vec<Candidate>) {
     let last = candidates.len().saturating_sub(1);
     if candidates.len() > 2 && candidates[last].surface == candidates[1].surface {

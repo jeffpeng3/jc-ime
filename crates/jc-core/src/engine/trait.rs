@@ -9,10 +9,13 @@
 //! `delete()`、`on_idle()`。目前都是骨架（預設實作或空回傳），Phase 4 的
 //! 引擎實作才會接上 production；這一包不改任何既有行為。
 
+use std::cell::RefCell;
 use std::time::Instant;
 
 use crate::candidate::{Candidate, LearningHint};
 use crate::key::Key;
+use crate::session::{CandidateAction, DisplayUnit, EditWindow, SessionConfig};
+use crate::zh::keyboard::Keyboard;
 
 use super::{
     ApplyAction, ApplyOutcome, CommitUnit, Cursor, DeleteOutcome, Dir, Hypothesis, IdleOutcome,
@@ -103,6 +106,55 @@ impl Rebuild {
     }
 }
 
+/// 一段要解的按鍵，不綁 lane。
+///
+/// 混打管線從自己的狀態算出「這次只要解這幾個按鍵」（例如 `;528 ` 尾巴的
+/// `28 `），連同已知讀音一起交給引擎；`reading` 是切分器／顯示狀態早就
+/// 算好的讀音，`None` 時引擎自己從 `keys` 還原。這讓一段按鍵可以只涵蓋
+/// 組字裡的一個音節，不必是整條 lane 的 run。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SyllableKey<'a> {
+    /// 原始按鍵。
+    pub keys: &'a str,
+    /// 已知讀音；`None` 表示由引擎自己從 `keys` 還原。
+    pub reading: Option<&'a str>,
+}
+
+/// [`LanguageEngine::candidates_for`] 的唯讀輸入。
+///
+/// 混打的目標片段由 `Session` 的顯示狀態決定；這裡借用那些欄位，引擎只讀、
+/// 不改。各引擎只用自己需要的欄位（英數忽略注音欄位，日文只讀左文）。
+pub(crate) struct CandidateContext<'a> {
+    /// 這段按鍵目前的顯示字面：候選的第一項。空字串時由引擎自己解碼。
+    pub current: &'a str,
+    /// 原始輸入候選（第二項）要用的按鍵字面；空字串時用 `keys` 串接。
+    pub raw: &'a str,
+    /// 整段組字的顯示 unit；注音用它把讀音換回 `start`／`span`。
+    pub units: &'a [DisplayUnit],
+    /// 模糊音候選快取（與注音 lane 共用同一份）。
+    pub fuzzy_cache: &'a RefCell<Option<(Vec<String>, Vec<Candidate>)>>,
+    /// Session 設定（學習、模糊音、候選上限）。
+    pub config: &'a SessionConfig,
+    /// 注音鍵盤；由 `keys` 還原讀音時使用。
+    pub keyboard: Keyboard,
+    /// 選字編輯窗（一般單字元音節才有）；混打尾巴的候選沒有。
+    pub syllable_edit: Option<EditWindow>,
+    /// 已送出的左文；日文解碼的 `JaContext::left`。
+    pub left_context: &'a str,
+}
+
+/// [`LanguageEngine::candidates_for`] 的結果。
+///
+/// `choices` 與 `candidates` 等長；注音候選需要各自的套用動作（原始輸入、
+/// 模糊音要換按鍵），英數與日文目前都回 `None`。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CandidateOffer {
+    /// 候選，順序即建議順序。
+    pub candidates: Vec<Candidate>,
+    /// 對應的套用動作。
+    pub choices: Vec<Option<CandidateAction>>,
+}
+
 /// 一個語言引擎。
 ///
 /// P1 註冊的三個 adapter 都是 owned：不借用 `&mut Session`，因此可以放進
@@ -176,6 +228,23 @@ pub trait LanguageEngine: Send {
         _hint: &LearningHint,
     ) -> Vec<Candidate> {
         Vec::new()
+    }
+
+    /// 不綁 lane 的候選入口：給一串按鍵片段，解這段。
+    ///
+    /// 與 [`Self::candidates`] 的差別是範圍：`candidates()` 的 `range` 是
+    /// 引擎自己 run 的 unit 索引，隱含「這條 lane 的 run 就是整段」；
+    /// 這裡直接收一段 `keys`（混打裡可能只是一個音節），由引擎自己還原
+    /// 讀音、解碼並回 `start`／`span`，呼叫端不再維護另一套修剪。
+    ///
+    /// 預設回空：尚未接上的引擎（或控制引擎）不提供這個入口。
+    fn candidates_for(
+        &mut self,
+        _keys: &[SyllableKey<'_>],
+        _ctx: &CandidateContext<'_>,
+        _hint: &LearningHint,
+    ) -> CandidateOffer {
+        CandidateOffer::default()
     }
 
     /// 套用 `Select`，回要換掉的 `range` 與新 units（§4、§7.3）。

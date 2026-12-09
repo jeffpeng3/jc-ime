@@ -6,7 +6,8 @@
 use super::candidate_set::{AssemblyOptions, CandidateSet, SurfaceMatch};
 use super::*;
 use crate::composition::{CompSegment, Owner};
-use crate::engine::zh_candidates::{split_choices, split_tone_key, trim_candidate_tail};
+use crate::engine::zh_candidates::{split_choices, split_tone_key};
+use crate::engine::{CandidateContext, LanguageEngine, SyllableKey};
 use crate::lang::Lang;
 use crate::lattice::Lexicon;
 use crate::mixed::{default_english, prototype, English};
@@ -1618,7 +1619,7 @@ impl Session {
     /// 之後把游標之後相鄰 unit 的 keys 串成 1..=N 個 unit 的 span，越長的
     /// span 越優先。選了只替換該 span，前後 unit 不動。
     fn mixed_candidates_for(
-        &self,
+        &mut self,
         target: &MixedTarget,
     ) -> (Vec<Candidate>, Vec<Option<CandidateAction>>) {
         let anchor = self.unit_index_at_rune(target.rune_start);
@@ -1777,7 +1778,7 @@ impl Session {
     ///
     /// 範圍只由 `target`（顯示字元與 keys）決定；這裡不讀 lane 狀態或文節。
     /// 語言只在選解碼器時用到，而解碼器輸入也從同一組 keys 還原。
-    fn span_candidates(&self, target: &MixedTarget) -> Vec<(Candidate, CandidateAction)> {
+    fn span_candidates(&mut self, target: &MixedTarget) -> Vec<(Candidate, CandidateAction)> {
         let text = self.composed_text();
         let start = Self::rune_byte(&text, target.rune_start);
         let end = text[start..]
@@ -2181,19 +2182,29 @@ impl Session {
                 .filter(|derived| derived == reading)
                 .unwrap_or_else(|| reading.to_string());
             let syllable = target.syllable.or_else(|| self.target_edit_window(target));
-            let (candidates, choices) = self.zh_choice_candidates(
-                &reading,
-                &target.raw,
-                &surface,
-                syllable.map(|start| EditWindow { start, len: 1 }),
-            );
-            let mut result: Vec<(Candidate, CandidateAction)> = candidates
+            let parts = [SyllableKey {
+                keys: &target.raw,
+                reading: Some(&reading),
+            }];
+            let query = CandidateContext {
+                current: &surface,
+                raw: &target.raw,
+                units: &self.units,
+                fuzzy_cache: &self.fuzzy_cache,
+                config: &self.config,
+                keyboard: self.zh.keyboard(),
+                syllable_edit: syllable.map(|start| EditWindow { start, len: 1 }),
+                left_context: &self.committed,
+            };
+            let offer = self.zh_engine.candidates_for(&parts, &query, &self.hint);
+            let mut result: Vec<(Candidate, CandidateAction)> = offer
+                .candidates
                 .into_iter()
-                .zip(choices)
+                .zip(offer.choices)
                 .filter_map(|(candidate, action)| action.map(|action| (candidate, action)))
                 .collect();
-            // 注音候選的範圍就是 target 的 unit 範圍；`zh_choice_candidates`
-            // 已經填過，這裡統一蓋成同一個 target 範圍。
+            // 注音候選的範圍就是 target 的 unit 範圍；引擎已填過，這裡統一
+            // 蓋成同一個 target 範圍。
             stamp(&mut result);
             return result;
         }
@@ -2951,18 +2962,12 @@ impl Session {
         // 待定按鍵還沒清空，但統一管線已經把尾巴判成完成的注音音節
         // （`savul3` 是 `sa`＋`vul3`）。候選要列那個音節的詞，不能只列
         // 原始按鍵；`cands=1` 的字面候選會讓使用者永遠選不到「小」。
-        if let Some((reading, _)) =
-            split.and_then(|(plans, text)| Self::planned_trailing_zh(plans, text))
+        if let Some(keys) =
+            split.and_then(|(plans, text)| Self::planned_trailing_zh_keys(plans, text))
         {
             if self.mixed_rune().min(self.segments.len()) == self.segments.len() {
-                let current = self.decode_reading(&reading);
-                let (mut candidates, choices) =
-                    self.zh_choice_candidates(&reading, &raw, &current, None);
-                trim_candidate_tail(&mut candidates);
-                candidates.truncate(super::DEFAULT_MAX_CANDIDATES);
-                self.candidates = candidates;
-                self.mixed_choices = choices;
-                self.mixed_choices.truncate(self.candidates.len());
+                let raw = self.ascii.pending().to_string();
+                self.fill_zh_candidates_for(&keys, None, &raw, None);
                 return;
             }
         }
@@ -3076,10 +3081,10 @@ impl Session {
         // 片段。這條路不依賴 `AsciiInput` 的 pending 狀態，`ej/ ` 這種
         // 空白當一聲、或前段是 ja 的混合 run 才不會只剩字面候選。
         if self.mixed_rune().min(self.segments.len()) == self.segments.len() {
-            if let Some((reading, raw)) =
-                split.and_then(|(plans, text)| Self::planned_trailing_zh(plans, text))
+            if let Some(keys) =
+                split.and_then(|(plans, text)| Self::planned_trailing_zh_keys(plans, text))
             {
-                self.fill_zh_candidates(reading, raw);
+                self.fill_zh_candidates_for(&keys, None, &keys, None);
                 return;
             }
         }
@@ -3088,7 +3093,7 @@ impl Session {
             .map(|target| target.raw)
             .unwrap_or_default();
         if let Some((_, _, syllable)) = self.mixed_zh_syllable() {
-            self.fill_zh_candidates(syllable.as_str().to_string(), raw);
+            self.fill_zh_candidates_for(&raw, Some(syllable.as_str()), &raw, None);
             return;
         }
         // 按鍵流已經被換成顯示字（注音字面）時，重播 `ascii.typed()` 不再
@@ -3096,17 +3101,17 @@ impl Session {
         self.sync_units();
         if let Some(target) = self.mixed_target_at_cursor() {
             if let Some(reading) = target.reading {
-                self.fill_zh_candidates(reading, target.raw);
+                self.fill_zh_candidates_for(&target.raw, Some(&reading), &target.raw, None);
             }
         }
     }
 
-    /// 最後一個輸出片段是完成的注音時，回傳尾巴那個音節的讀音與按鍵。
+    /// 最後一個輸出片段是完成的注音時，回傳尾巴那個音節的按鍵片段。
     ///
     /// 只認結尾是聲調鍵或空白（一聲）的注音片段；打在音節中間的前綴仍走
     /// 原本的英文／注音前綴候選邏輯。回傳的按鍵只涵蓋尾巴那一個音節，
-    /// 不是整段按鍵流；切不出游標音節的按鍵時回空字串（不出原始輸入候選）。
-    fn planned_trailing_zh(plans: &[crate::mixed::Plan], text: &str) -> Option<(String, String)> {
+    /// 不是整段按鍵流；切不出音節時回 `None`，讀音由引擎自己從按鍵還原。
+    fn planned_trailing_zh_keys(plans: &[crate::mixed::Plan], text: &str) -> Option<String> {
         let plan = plans.last()?;
         if plan.mode != Lang::Zh {
             return None;
@@ -3121,26 +3126,41 @@ impl Session {
             return None;
         }
         let syllables: Vec<&str> = plan.zh.as_deref()?.split_whitespace().collect();
-        let reading = syllables.last()?.to_string();
+        if syllables.is_empty() {
+            return None;
+        }
         // 原始輸入的粒度是游標所在的一個音節，不是整段按鍵流。用注音的
-        // 聲調切點把字面拆回各音節，只取最後那一個；拆不出來就留空，
-        // 讓這一項消失（不退回整段）。
-        let raw = super::units::split_zh_keys(literal, literal, syllables.len())
-            .pop()
-            .unwrap_or_default();
-        Some((reading, raw))
+        // 聲調切點把字面拆回各音節，只取最後那一個；讀音交給引擎還原。
+        super::units::split_zh_keys(literal, literal, syllables.len()).pop()
     }
 
-    /// 用一個注音讀音重建候選：目前值、原始按鍵，再來才是詞典推薦。
-    fn fill_zh_candidates(&mut self, reading: String, raw: String) {
-        // 顯示值取同一段讀音的最佳解；原始按鍵由呼叫端從實際按鍵流帶來，
-        // 不再從讀音反查。兩者都交給共用的 `zh_choice_candidates()`。
-        let current = self.decode_reading(&reading);
-        let (mut candidates, choices) = self.zh_choice_candidates(&reading, &raw, &current, None);
-        trim_candidate_tail(&mut candidates);
-        candidates.truncate(super::DEFAULT_MAX_CANDIDATES);
-        self.candidates = candidates;
-        self.mixed_choices = choices;
+    /// 把一段按鍵交給注音引擎的通用候選入口，接回混打的顯示狀態。
+    ///
+    /// `reading` 是已知讀音（游標音節或 unit provenance）；`None` 時由引擎
+    /// 從 `keys` 還原。`raw` 是原始輸入候選要用的按鍵字面。修剪、目前值、
+    /// 模糊音與 span 都在引擎裡，混打不再自己 `trim` 或另外解一次讀音。
+    fn fill_zh_candidates_for(
+        &mut self,
+        keys: &str,
+        reading: Option<&str>,
+        raw: &str,
+        syllable_edit: Option<EditWindow>,
+    ) {
+        let parts = [SyllableKey { keys, reading }];
+        let query = CandidateContext {
+            current: "",
+            raw,
+            units: &self.units,
+            fuzzy_cache: &self.fuzzy_cache,
+            config: &self.config,
+            keyboard: self.zh.keyboard(),
+            syllable_edit,
+            left_context: &self.committed,
+        };
+        let offer = self.zh_engine.candidates_for(&parts, &query, &self.hint);
+        self.last_mixed_candidate = Some((keys.to_string(), raw.to_string()));
+        self.candidates = offer.candidates;
+        self.mixed_choices = offer.choices;
         self.mixed_choices.truncate(self.candidates.len());
     }
 
@@ -3485,7 +3505,7 @@ fn is_kana(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::zh_candidates::trim_duplicate_tail;
+    use crate::engine::zh_candidates::{trim_candidate_tail, trim_duplicate_tail};
     use crate::lattice::{InMemoryLexicon, LexEntry};
     use crate::mixed::Router;
 

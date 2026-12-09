@@ -11,11 +11,17 @@
 //!   provenance)`。舊路徑這一邊由顯示 unit 推導：注音音節的一個顯示 unit 攤成
 //!   逐符號（與 [`ZhEngine`](crate::engine::ZhEngine) 的 `units()` 同粒度），
 //!   日文與其他 lane 原樣。
-//! - [`CandidatesDiff`]：候選字面**順序**與**共同長度前綴**。引擎這一邊是
-//!   `candidates(range)` 對整段 run 的結果；舊路徑這一邊是同一段 run 的完整
-//!   候選清單（注音取修剪前的 [`Session::zh_window`] 清單，日文取目前清單並
-//!   扣掉 core 自己插入的原始羅馬字候選）。兩邊都保留解碼順序；只有共同長度
+//! - [`CandidatesDiff`]：候選字面**順序**與**共同長度前綴**。注音／日文
+//!   lane 引擎這一邊是 `candidates(range)` 對整段 run 的結果；混打注音 run
+//!   引擎這一邊是 `candidates_for(keys)` 對重建時記下的同一個音節片段。
+//!   舊路徑這一邊是同一段 run 的完整候選清單（注音取修剪前的
+//!   [`Session::zh_window`] 清單，日文取目前清單並扣掉 core 自己插入的原始
+//!   羅馬字候選，混打取目前的清單）。兩邊都保留解碼順序；只有共同長度
 //!   前綴逐項不同才算差異，長度差距本身不算，cap 截斷另外標記。
+//! - [`MismatchDiff`]：畫面的顯示 unit 對不上引擎 hypothesis 的字面。
+//!   混打注音 run 以前對不上就整鍵 `return`（人工分叉時 0 diff）；現在
+//!   記一筆 [`MismatchDiff`]（畫面的 unit 推不出來，units 就不比），
+//!   候選仍用 `last_mixed_candidate` 的按鍵片段照比。
 //!
 //! 新路徑只計算，不採用：[`Session::press`] 的回傳、[`Snapshot`] 與
 //! [`Session::commit`] 完全不變；關閉時 `press()` 在 [`Session::shadow_compare`]
@@ -57,7 +63,9 @@
 //! 的字面。
 
 use crate::composition::Owner;
-use crate::engine::{Hypothesis, LangScript, LanguageId, Provenance, UnitRange};
+use crate::engine::{
+    CandidateContext, Hypothesis, LangScript, LanguageId, Provenance, SyllableKey, UnitRange,
+};
 use crate::key::{Key, KeyCode};
 use crate::lang::Lang;
 use crate::session::mixed::AsciiPiece;
@@ -162,6 +170,22 @@ pub struct UnitsDiff {
     pub actual: Vec<ShadowUnit>,
 }
 
+/// 舊路徑的顯示 unit 對不上引擎假設的字面。
+///
+/// 混打注音 run 的畫面尾端找不到引擎的 `surface`（人工分叉、引擎多一個字、
+/// 顯示管線走鐘）時記這一筆。以前這種情況整鍵 `return`，等於看不到分叉。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MismatchDiff {
+    /// 第幾個被比對的按鍵（從 1 起算）。
+    pub key_index: usize,
+    /// 這條 lane 的引擎 id。
+    pub lane: String,
+    /// 引擎這一鍵假設的顯示字面。
+    pub surface: String,
+    /// 比對當下的畫面；引擎的字面不是它的尾端。
+    pub preedit: String,
+}
+
 /// 候選字面不一致：比**順序**與**共同長度前綴**。
 ///
 /// 兩邊都保持解碼器給的順序（不做集合排序）。只有「共同長度 `n =
@@ -225,6 +249,8 @@ pub enum ShadowDiff {
     Units(UnitsDiff),
     /// 候選字面集合不同。
     Candidates(CandidatesDiff),
+    /// 畫面對不上引擎字面（混打注音 run 的分叉）。
+    Mismatch(MismatchDiff),
 }
 
 impl ShadowDiff {
@@ -234,6 +260,7 @@ impl ShadowDiff {
             Self::Surface(_) => "surface",
             Self::Units(_) => "units",
             Self::Candidates(_) => "candidates",
+            Self::Mismatch(_) => "mismatch",
         }
     }
 
@@ -243,6 +270,7 @@ impl ShadowDiff {
             Self::Surface(diff) => diff.key_index,
             Self::Units(diff) => diff.key_index,
             Self::Candidates(diff) => diff.key_index,
+            Self::Mismatch(diff) => diff.key_index,
         }
     }
 
@@ -252,6 +280,7 @@ impl ShadowDiff {
             Self::Surface(diff) => &diff.lane,
             Self::Units(diff) => &diff.lane,
             Self::Candidates(diff) => &diff.lane,
+            Self::Mismatch(diff) => &diff.lane,
         }
     }
 }
@@ -265,12 +294,14 @@ pub struct ShadowDiffCounts {
     pub units: usize,
     /// [`CandidatesDiff`] 筆數。
     pub candidates: usize,
+    /// [`MismatchDiff`] 筆數；人工分叉時畫面對不上引擎字面。
+    pub mismatch: usize,
 }
 
 impl ShadowDiffCounts {
     /// 三類合計。
     pub fn total(&self) -> usize {
-        self.surface + self.units + self.candidates
+        self.surface + self.units + self.candidates + self.mismatch
     }
 }
 
@@ -517,9 +548,9 @@ impl Session {
     /// 沒看過的前綴，兩邊清單本來就不同。注音取修剪前的完整解碼清單；日文
     /// 取目前清單並扣掉 core 插入的原始羅馬字候選（那不是引擎的輸出）。
     ///
-    /// 混打注音 run（`mixed_zh`）不比候選：那種 run 沒有 `zh_window`，畫面上
-    /// 的清單混了 core 自己插入的原始輸入候選（`su3`、`す3` 等），拿來跟引擎
-    /// 的純解碼清單比只會是假差異。units 仍照比。
+    /// 混打注音 run（`mixed_zh`）用畫面上的候選清單：重建時它已由
+    /// [`LanguageEngine::candidates_for`](crate::engine::LanguageEngine::candidates_for)
+    /// 產生，shadow 拿同一段按鍵再問一次引擎，兩邊逐項比。
     fn shadow_expected_candidates(
         &self,
         lane: LanguageId,
@@ -527,7 +558,11 @@ impl Session {
         mixed_zh: bool,
     ) -> Option<Vec<String>> {
         if mixed_zh {
-            return None;
+            return Some(ordered_surfaces(
+                self.candidates
+                    .iter()
+                    .map(|candidate| candidate.surface.clone()),
+            ));
         }
         let run = self.shadow_run_units(run_surface)?;
         if run.len() != self.units().len() {
@@ -649,12 +684,24 @@ impl Session {
             self.shadow_last_preedit = self.preedit();
             return;
         };
+        #[cfg(test)]
+        let actual = {
+            // 人工分叉：測試可以讓引擎的 surface 多一個字，驗 shadow 記得到。
+            let mut actual = actual;
+            if let Some(suffix) = self.shadow_surface_suffix.as_deref() {
+                actual.surface.push_str(suffix);
+            }
+            actual
+        };
         let key_index = self.shadow_key_index;
         let lane_name = lane.as_str().to_string();
         let preedit = self.preedit();
+        let mut diffs: Vec<ShadowDiff> = Vec::new();
         // 舊路徑這一邊的 surface：普通 lane 是「畫面扣掉引擎沒看過的字面」；
         // 混打注音 run 改用畫面尾端對上引擎 surface 的那一段（同樣是引擎看過
-        // 的範圍），對不上就整鍵跳過。
+        // 的範圍）。對不上時不再整鍵跳過，記一筆 [`MismatchDiff`]，其餘
+        // units／候選照比。
+        let mut surface_mismatch = false;
         let expected_surface = if mixed_zh {
             match self.shadow_run_units(&actual.surface) {
                 Some(run) => run
@@ -662,8 +709,14 @@ impl Session {
                     .map(|unit| unit.surface.as_str())
                     .collect::<String>(),
                 None => {
-                    self.shadow_last_preedit = self.preedit();
-                    return;
+                    surface_mismatch = true;
+                    diffs.push(ShadowDiff::Mismatch(MismatchDiff {
+                        key_index,
+                        lane: lane_name.clone(),
+                        surface: actual.surface.clone(),
+                        preedit: preedit.clone(),
+                    }));
+                    preedit.clone()
                 }
             }
         } else {
@@ -680,8 +733,7 @@ impl Session {
             surface: actual.surface.clone(),
             reading: actual.reading.clone(),
         };
-        let mut diffs: Vec<ShadowDiff> = Vec::new();
-        if expected != got {
+        if !surface_mismatch && expected != got {
             diffs.push(ShadowDiff::Surface(SurfaceDiff {
                 key_index,
                 lane: lane_name.clone(),
@@ -714,17 +766,48 @@ impl Session {
                     }
                 }
                 if let Some(expected_candidates) = expected_candidates {
-                    let range_units = engine.units().len();
-                    let actual_candidates = ordered_surfaces(
-                        engine
-                            .candidates(
-                                UnitRange::new(0, range_units),
-                                &context,
-                                &crate::candidate::LearningHint::none(),
-                            )
-                            .into_iter()
-                            .map(|candidate| candidate.surface),
-                    );
+                    let actual_candidates = if mixed_zh {
+                        // 混打注音 run：用重建時記下的同一段按鍵再問一次
+                        // 通用入口，兩邊都保留解碼順序。
+                        match self.last_mixed_candidate.as_ref() {
+                            Some((keys, raw)) => {
+                                let parts = [SyllableKey {
+                                    keys,
+                                    reading: None,
+                                }];
+                                let query = CandidateContext {
+                                    current: "",
+                                    raw,
+                                    units: &self.units,
+                                    fuzzy_cache: &self.fuzzy_cache,
+                                    config: &self.config,
+                                    keyboard: self.zh.keyboard(),
+                                    syllable_edit: None,
+                                    left_context: &self.committed,
+                                };
+                                ordered_surfaces(
+                                    engine
+                                        .candidates_for(&parts, &query, &self.hint)
+                                        .candidates
+                                        .into_iter()
+                                        .map(|candidate| candidate.surface),
+                                )
+                            }
+                            None => Vec::new(),
+                        }
+                    } else {
+                        let range_units = engine.units().len();
+                        ordered_surfaces(
+                            engine
+                                .candidates(
+                                    UnitRange::new(0, range_units),
+                                    &context,
+                                    &crate::candidate::LearningHint::none(),
+                                )
+                                .into_iter()
+                                .map(|candidate| candidate.surface),
+                        )
+                    };
                     candidates_checked = true;
                     match compare_candidates(&expected_candidates, &actual_candidates) {
                         CandidateVerdict::Match => {}
@@ -793,6 +876,7 @@ impl Session {
                 ShadowDiff::Surface(_) => counts.surface += 1,
                 ShadowDiff::Units(_) => counts.units += 1,
                 ShadowDiff::Candidates(_) => counts.candidates += 1,
+                ShadowDiff::Mismatch(_) => counts.mismatch += 1,
             }
         }
         counts
@@ -957,6 +1041,24 @@ mod tests {
         assert_eq!(opened.shadow_units_checked, 6);
         assert_eq!(opened.shadow_candidates_checked, 6);
 
+        // 混打注音 run 的候選也比：日文 commit 後打 `su3` 由通用入口產生，
+        // shadow 用同一段按鍵重算，正常狀態 0 diff。
+        let mut opened = session(true);
+        type_into(&mut opened, "watashi\n");
+        let before = opened.shadow_candidates_checked;
+        type_into(&mut opened, "su3");
+        assert!(
+            opened.shadow_candidates_checked > before,
+            "混打注音 run 要進候選比對，實際 {} → {}",
+            before,
+            opened.shadow_candidates_checked
+        );
+        assert!(
+            opened.shadow_diffs().is_empty(),
+            "日文 commit 後 su3 的正常狀態不得有差異：{:#?}",
+            opened.shadow_diffs()
+        );
+
         // 日文 lane 也進得了 units／候選比對。
         let mut opened = session(true);
         type_into(&mut opened, "watashi");
@@ -1105,6 +1207,48 @@ mod tests {
         config.personal = personal;
         config.shadow_hypotheses = true;
         Session::new(config)
+    }
+
+    /// 混打注音 run 的人工分叉：引擎 surface 多一個字時要記一筆 mismatch。
+    ///
+    /// 以前 `shadow_run_units` 對不上就整鍵 `return`（人工分叉時 0 diff）；
+    /// 現在畫面對不上引擎字面要留下 [`MismatchDiff`]。
+    #[test]
+    fn mixed_zh_artificial_fork_records_a_diff() {
+        let mut session = session(true);
+        type_into(&mut session, "watashi\n");
+        assert_eq!(
+            session.shadow_diff_counts().total(),
+            0,
+            "前置：日文 lane 正常狀態 0 diff"
+        );
+        // 人工分叉：讓引擎這一鍵的 surface 多一個字，畫面沒有。
+        session.shadow_surface_suffix = Some("叉".to_string());
+        type_into(&mut session, "su3");
+        let counts = session.shadow_diff_counts();
+        assert!(
+            counts.mismatch >= 1,
+            "人工分叉要記 mismatch，不能靜默跳過：{:#?}",
+            session.shadow_diffs()
+        );
+        let last = session
+            .shadow_diffs()
+            .iter()
+            .rev()
+            .find(|diff| diff.kind() == "mismatch")
+            .expect("剛才有 mismatch");
+        let ShadowDiff::Mismatch(diff) = last else {
+            unreachable!();
+        };
+        assert_eq!(diff.lane, "zh");
+        assert!(
+            diff.surface.ends_with('叉'),
+            "mismatch 要留下引擎多出來的字：{diff:?}"
+        );
+        assert!(
+            !diff.preedit.ends_with('叉'),
+            "畫面這一邊不該有那個字：{diff:?}"
+        );
     }
 
     /// 正向對照：真的不一致時要記一筆 surface 差異，不是永遠空。
