@@ -100,6 +100,9 @@ pub struct LearningEngine {
     pending: Pending,
     journal: Journal,
     cache: HintCache,
+    /// `prepare()` 被呼叫的次數；只給測試證明「紀錄沒變就不 prepare」。
+    #[cfg(test)]
+    prepare_calls: usize,
 }
 
 impl LearningEngine {
@@ -113,6 +116,8 @@ impl LearningEngine {
             pending: Pending::default(),
             journal: Journal::default(),
             cache: HintCache::new(),
+            #[cfg(test)]
+            prepare_calls: 0,
         }
     }
 
@@ -126,6 +131,10 @@ impl LearningEngine {
         keys: &str,
         left: &[Unit],
     ) -> Arc<LearningHint> {
+        #[cfg(test)]
+        {
+            self.prepare_calls += 1;
+        }
         let tail = hint::left_tail(language, left);
         let key = CacheKey::new(language, keys, tail, self.revision);
         if let Some(hit) = self.cache.get(&key) {
@@ -278,6 +287,12 @@ impl LearningEngine {
     #[cfg(test)]
     pub(crate) fn pending_records(&self) -> &[PendingRecord] {
         self.pending.records()
+    }
+
+    /// `prepare()` 被呼叫的次數（測試用）。
+    #[cfg(test)]
+    pub(crate) fn prepare_calls(&self) -> usize {
+        self.prepare_calls
     }
 }
 
@@ -661,10 +676,27 @@ mod tests {
         assert_eq!(engine.store(), &loaded);
         let hint = engine.prepare(LanguageId::Zh, "wo3", &[unit("去")]);
         assert_eq!(hint.surface("我"), hint::BOOST_LIFT_CAP);
-        // 引擎沒有另外的存檔欄位。
+        // 引擎沒有另外的存檔欄位；`revision` 是 personal 自己的欄位（hint
+        // 守衛用），不是學習引擎額外寫進去的格式。
         let raw = serde_json::to_value(engine.store()).expect("序列化");
         assert_eq!(raw, serde_json::to_value(&loaded).expect("序列化"));
         assert!(raw.get("learn").is_none());
-        assert!(raw.get("revision").is_none());
+        assert!(
+            raw.get("revision")
+                .and_then(|value| value.as_u64())
+                .is_some(),
+            "revision 是 personal 欄位，round-trip 要保留"
+        );
+        let mut raw_fields = raw.clone();
+        raw_fields.as_object_mut().expect("物件").remove("revision");
+        let mut loaded_fields = serde_json::to_value(&loaded).expect("序列化");
+        loaded_fields
+            .as_object_mut()
+            .expect("物件")
+            .remove("revision");
+        assert_eq!(
+            raw_fields, loaded_fields,
+            "除了新增的 revision 外不得改動任何既有欄位"
+        );
     }
 }

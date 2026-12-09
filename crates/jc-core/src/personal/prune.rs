@@ -82,6 +82,9 @@ impl Store {
         model.store = std::mem::take(self);
         let stats = model.prune_with(policy);
         *self = std::mem::take(&mut model.store);
+        if stats.total() > 0 {
+            self.touch();
+        }
         stats
     }
 }

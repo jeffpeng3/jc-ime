@@ -255,6 +255,7 @@ impl Store {
         entry.usage = (entry.usage + 1.0).min(16.0);
         entry.updated = entry.updated.max(now);
         self.bound_english_pairs();
+        self.touch();
         true
     }
 

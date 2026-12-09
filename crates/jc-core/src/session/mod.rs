@@ -617,6 +617,10 @@ pub struct Session {
     pub(super) learning: LearningEngine,
     /// `learning.prepare` 產生、供引擎候選排序讀 `rank` 的提示。
     pub(super) hint: Arc<LearningHint>,
+    /// `hint` 對應的 `personal.revision()`。
+    ///
+    /// 學習紀錄沒變時 `refresh_hint` 直接跳過：不 clone store、不重建 rank 表。
+    pub(super) hint_revision: u64,
     pub(super) ctx: ScoreContext,
     pub(super) zh_lm: Option<Arc<crate::score::ZhLm>>,
     /// 注音以外的字面按鍵（標點、英文、直接輸入的注音符號）。
@@ -871,6 +875,7 @@ impl Session {
             .clone()
             .unwrap_or_else(|| Arc::new(InMemoryLexicon::new()));
         let personal = config.personal.clone();
+        let personal_revision = personal.revision();
         // P8a：學習引擎持有 `personal` 的快照，`prepare` 把 rank 鍵折進 hint。
         // 這一包只接「讀」：不呼叫 observe、寫入仍走 `personal`。rank 是全域的
         // （與 keys／left 無關），空緩衝即可折進全部 rank 鍵；boost 需要真實
@@ -945,6 +950,7 @@ impl Session {
             personal,
             learning,
             hint,
+            hint_revision: personal_revision,
             ctx,
             zh_lm,
             literal: String::new(),
@@ -1123,6 +1129,7 @@ impl Session {
             .learning
             .prepare(crate::candidate::LanguageId::Zh, "", &[]);
         self.hint = hint;
+        self.hint_revision = store.revision();
         self.personal = store;
         self.fuzzy_cache.borrow_mut().take();
     }
