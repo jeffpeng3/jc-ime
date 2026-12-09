@@ -53,6 +53,7 @@ impl Session {
         self.config = next;
         self.style = self.config.style.clone();
         self.lexicon = personal.augment_lexicon(&base_lexicon);
+        self.zh_engine.set_lexicon(Arc::clone(&self.lexicon));
         self.fuzzy_cache.borrow_mut().take();
         // 聲調閘門的快取（toneless／錯誤提示／模糊音）跟著新設定重建。
         self.install_tone_gate();

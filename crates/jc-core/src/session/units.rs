@@ -101,7 +101,7 @@ pub(crate) enum UnitOverride {
 
 impl UnitOverride {
     /// 目前的已套用快照；待套用階段回傳它帶著的舊快照。
-    fn applied(&self) -> Option<&UnitSnapshot> {
+    pub(crate) fn applied(&self) -> Option<&UnitSnapshot> {
         match self {
             Self::Applied(snapshot) => Some(snapshot),
             Self::Pending { applied, .. } => applied.as_ref(),
@@ -650,21 +650,6 @@ impl Session {
         });
     }
 
-    /// 取走待套用快照；先前的已套用快照先還原，等呼叫端決定是否覆蓋。
-    pub(crate) fn take_pending_unit_override(&mut self) -> Option<UnitSnapshot> {
-        match self.unit_override.take() {
-            Some(UnitOverride::Pending { pin, applied }) => {
-                self.unit_override = applied.map(UnitOverride::Applied);
-                Some(pin)
-            }
-            Some(state @ UnitOverride::Applied(_)) => {
-                self.unit_override = Some(state);
-                None
-            }
-            None => None,
-        }
-    }
-
     /// 只丟掉已套用快照，待套用快照保留。
     ///
     /// 舊 `unit_override = None` 的語意：候選套用後失效只影響已寫進顯示的
@@ -682,14 +667,11 @@ impl Session {
     ///
     /// 舊 `unit_pin = None` 的語意：離開注音 lane 或音節清空時，待套用快照
     /// 不能再套用，但已寫進顯示的選字要留著。
+    ///
+    /// 計算在 [`clear_pending_unit_override`]
+    /// （[`crate::engine::zh_candidates`]，與引擎共用同一份）。
     pub(crate) fn clear_pending_unit_override(&mut self) {
-        match self.unit_override.take() {
-            Some(UnitOverride::Pending { applied, .. }) => {
-                self.unit_override = applied.map(UnitOverride::Applied);
-            }
-            Some(state @ UnitOverride::Applied(_)) => self.unit_override = Some(state),
-            None => {}
-        }
+        crate::engine::zh_candidates::clear_pending_unit_override(&mut self.unit_override)
     }
 
     /// 刪一個只剩顯示 provenance 的字面 unit（`わtaし` 的 t／a）。
@@ -1165,7 +1147,7 @@ fn split_zhuyin_units(
 }
 
 /// 一個注音音節的顯示符號，去掉不顯示的內部記號。
-fn zh_reading_display(reading: &str) -> String {
+pub(crate) fn zh_reading_display(reading: &str) -> String {
     reading
         .chars()
         .filter(|ch| *ch != TONE1 && *ch != UNTONED_MARK)

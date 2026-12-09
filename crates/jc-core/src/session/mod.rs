@@ -118,19 +118,19 @@ pub const DEFAULT_MAX_CANDIDATES: usize = 200;
 pub use crate::output::CANDIDATE_PAGE_SIZE as PAGE_SIZE;
 
 /// 聲調選填最多展開幾種組合；超過就維持原讀音。
-pub(super) const TONELESS_COMBINATIONS: usize = 256;
+pub(crate) const TONELESS_COMBINATIONS: usize = 256;
 
 /// 模糊音最多展開幾種讀音組合。
 pub(super) const FUZZY_COMBINATIONS: usize = 16;
 
 /// 讀音容錯（模糊音／變調／輕聲）合計最多展開的變體數。
-pub(super) const NEAR_COMBINATIONS: usize = FUZZY_COMBINATIONS;
+pub(crate) const NEAR_COMBINATIONS: usize = FUZZY_COMBINATIONS;
 
 /// 三聲變調回推的扣分，單位是 log10，對照 BopoMola `tone3::DELTA_TONE3`。
-pub(super) const TONE3_DELTA_LOG10: f64 = 3.0;
+pub(crate) const TONE3_DELTA_LOG10: f64 = 3.0;
 
 /// 輕聲回推的扣分，單位是 log10，對照 BopoMola `tone3::DELTA_NEUTRAL`。
-pub(super) const NEUTRAL_DELTA_LOG10: f64 = 4.0;
+pub(crate) const NEUTRAL_DELTA_LOG10: f64 = 4.0;
 
 /// 預設開啟的模糊音配對：ㄗ／ㄓ、ㄘ／ㄔ、ㄙ／ㄕ、ㄣ／ㄥ。
 pub const DEFAULT_FUZZY_PAIRS: [(char, char); 4] =
@@ -383,12 +383,12 @@ pub(super) struct MixedTarget {
 /// 只有讀音與鎖定會改變解碼結果；字面、編輯與未完成注音由
 /// [`Session::zh_window_key`] 先排除，不進入這裡。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ZhWindowKey {
-    pub(super) readings: Vec<String>,
-    pub(super) locks: Locks,
+pub(crate) struct ZhWindowKey {
+    pub(crate) readings: Vec<String>,
+    pub(crate) locks: Locks,
     /// 排序資料的世代；學習、忘記或反悔時遞增，讓舊 state 失配但仍保留
     /// 前後已釘住的片段供局部重解。
-    pub(super) rank_epoch: u64,
+    pub(crate) rank_epoch: u64,
 }
 
 /// 上一次注音重建的完整結果，供下一次只重解尾巴視窗。
@@ -397,33 +397,33 @@ pub(super) struct ZhWindowKey {
 /// 視窗外的片段直接沿用，不再送進解碼器。結構性編輯（中間插入／刪除）
 /// 讓前後讀音對不上時退回整段解碼。
 #[derive(Debug, Clone)]
-pub(super) struct ZhWindowState {
-    pub(super) key: ZhWindowKey,
-    pub(super) segments: Vec<crate::decode::Seg>,
+pub(crate) struct ZhWindowState {
+    pub(crate) key: ZhWindowKey,
+    pub(crate) segments: Vec<crate::decode::Seg>,
     /// 已完成音節的顯示 unit 數；未完成注音每次重按時另外接上。
-    pub(super) unit_count: usize,
+    pub(crate) unit_count: usize,
     /// 已完成音節的片段數；未完成注音每次重按時另外接上。
-    pub(super) segment_count: usize,
+    pub(crate) segment_count: usize,
     /// 最後一次實際送去解碼的音節範圍。
     #[allow(dead_code)] // 只給單元測試檢查視窗大小。
-    pub(super) span: (usize, usize),
+    pub(crate) span: (usize, usize),
     /// 組裝完成、尚未依游標範圍修剪的候選清單。
     ///
     /// 游標移動只讓修剪失效；重新修剪時從這份清單剝前後的字面，不重新解碼。
     /// 與 `key` 同生命週期：讀音、鎖定或排序世代一變就隨新 state 失效。
-    pub(super) full: Vec<Candidate>,
+    pub(crate) full: Vec<Candidate>,
     /// 範圍內各音節的單音節候選快取；索引＝音節，空 Vec＝還沒算。
     ///
     /// 游標在最前時清單要含各音節的單音節候選（你／妳）；同一組讀音只解一次，
     /// 方向鍵往返沿用，不改按鍵手感。
-    pub(super) syllable_cands: Vec<Vec<Candidate>>,
+    pub(crate) syllable_cands: Vec<Vec<Candidate>>,
 }
 
 /// 每鍵只重解尾巴（或游標附近）幾個音節。
-pub(super) const ZH_WINDOW_SYLLABLES: usize = 4;
+pub(crate) const ZH_WINDOW_SYLLABLES: usize = 4;
 
 /// 視窗左右再多帶幾個已釘住的音節當語言模型上下文。
-pub(super) const ZH_WINDOW_CONTEXT: usize = 2;
+pub(crate) const ZH_WINDOW_CONTEXT: usize = 2;
 
 /// 一個候選套用後要怎麼改狀態。
 ///
@@ -842,7 +842,7 @@ impl Default for Session {
 
 impl Session {
     /// 混合模式游標代表「在整段結尾」的哨兵值。
-    pub(super) const MIXED_CURSOR_END: usize = usize::MAX;
+    pub(crate) const MIXED_CURSOR_END: usize = usize::MAX;
 
     /// 依設定建立工作階段。
     pub fn new(mut config: SessionConfig) -> Self {
@@ -899,7 +899,14 @@ impl Session {
         let mut session = Self {
             config,
             engines,
-            zh_engine: ZhEngine::new(),
+            // P4：production 注音引擎擁有與 Session 同源的詞庫／ctx／zh_lm，
+            // 組裝（`engine::zh_candidates`）用引擎自己的資源，不再整體借用
+            // `Session`。個人學習換詞庫時由 `set_lexicon` 同步。
+            zh_engine: ZhEngine::new().with_production(
+                Arc::clone(&lexicon),
+                ctx.clone(),
+                zh_lm.clone(),
+            ),
             #[cfg(test)]
             legacy_routing: false,
             zh: ZhInput::standard(),
@@ -1090,6 +1097,8 @@ impl Session {
     /// 自訂詞，只換 `personal` 會讓這些詞在畫面上消失。組字中的其他狀態不動。
     pub fn set_personal_store(&mut self, store: PersonalStore) {
         self.lexicon = store.augment_lexicon(&self.base_lexicon);
+        // P4：注音引擎擁有自己的詞庫，換學習資料時一起同步（同一份 Arc）。
+        self.zh_engine.set_lexicon(Arc::clone(&self.lexicon));
         self.config.personal = store.clone();
         self.personal = store;
         self.fuzzy_cache.borrow_mut().take();

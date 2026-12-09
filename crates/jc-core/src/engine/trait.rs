@@ -41,6 +41,66 @@ pub struct Rebuild {
     pub surface: String,
     /// 照建議順序排好的候選。
     pub candidates: Vec<Candidate>,
+    /// 不可分割的局部送出單位：一個音節一個 group。
+    ///
+    /// 一個音節已轉成漢字時是 1 個 unit；還是注音符號時該音節的每個符號
+    /// 各一個 unit，但同屬一個 group。局部選字只送出整個 group，不切在
+    /// group 中間。不變式見 [`Rebuild::assert_groups_valid`]。
+    pub groups: Vec<UnitRange>,
+}
+
+impl Rebuild {
+    /// 建立一份重建結果並驗 group 不變式（debug build）。
+    #[cfg(test)]
+    pub(crate) fn new(
+        units: Vec<Unit>,
+        surface: String,
+        candidates: Vec<Candidate>,
+        groups: Vec<UnitRange>,
+    ) -> Self {
+        let rebuild = Self {
+            units,
+            surface,
+            candidates,
+            groups,
+        };
+        rebuild.assert_groups_valid();
+        rebuild
+    }
+
+    /// group 不變式：依序覆蓋 `0..units.len()`，之間不重疊、中間不留洞。
+    ///
+    /// 區域送出的正確性靠這份不變式：候選的 unit range 映到「覆蓋它的最小
+    /// group 集合」後，移除的正好是完整音節，不會切在半個音節或漏掉符號。
+    #[allow(dead_code)] // Phase 4 的 core 重建流程才會呼叫。
+    pub fn assert_groups_valid(&self) {
+        debug_assert!(
+            self.groups
+                .iter()
+                .is_sorted_by_key(|group| (group.start, group.end)),
+            "groups 必須依序且不逆序：{:?}",
+            self.groups
+        );
+        let mut at = 0usize;
+        for (index, group) in self.groups.iter().enumerate() {
+            debug_assert!(
+                group.start == at,
+                "group {index} 起點 {} 必須接在前一個 group 結尾 {at}（不重疊、不留洞）",
+                group.start
+            );
+            debug_assert!(
+                group.end > group.start,
+                "group {index} 不得是空範圍 {:?}",
+                group
+            );
+            at = group.end;
+        }
+        debug_assert!(
+            at == self.units.len(),
+            "groups 必須覆蓋全部 {} 個 unit，實際蓋到 {at}",
+            self.units.len()
+        );
+    }
 }
 
 /// 一個語言引擎。
@@ -170,6 +230,7 @@ pub trait LanguageEngine: Send {
     /// 預設實作讓既有 adapter 直接可用：餵 key、取 units、對整段
     /// `0..units.len()` 取候選；`hint` 目前忽略（學習引擎 Phase 5 才接）。
     /// 候選不得放大範圍，`surface` 是 units 串接的字面。
+    /// `groups` 只有注音引擎有意義（一個音節一個 group）；預設不產生。
     #[allow(dead_code)] // Phase 4 的 core 重建流程才會呼叫。
     fn rebuild(&mut self, key: &Key, ctx: &InputContext<'_>, hint: &LearningHint) -> Rebuild {
         let _ = hint;
@@ -186,6 +247,7 @@ pub trait LanguageEngine: Send {
             units,
             surface,
             candidates,
+            groups: Vec::new(),
         }
     }
 
