@@ -2,16 +2,22 @@
 //!
 //! Phase 3c（shadow）：`feed()` 吃羅馬字按鍵、輸出 [`Hypothesis`]；
 //! `candidates()`／`snapshot()`／`boundary()`／`units()` 表達組字狀態。
-//! **不接進 `Session`**：production 的日文路徑仍是 `Session` 的
-//! `press_char_ja()`／`rebuild_ja()`／逐字変換，這個引擎只有測試與日後的
-//! Phase 4 接線會呼叫。
+//!
+//! ja-lane（Phase 4）：production 的日文**候選組裝**搬進引擎——
+//! `Session::rebuild_ja()` 把統計解碼、門檻、神經判定、學習排序與候選清單
+//! 交給 [`JaEngine::assemble_candidates`]（實作在
+//! [`crate::engine::ja_candidates`]），逐字変換路徑的同一組組裝交給
+//! [`JaEngine::assemble_live_candidates`]。按鍵、顯示狀態（`base`／`segments`／
+//! `composition`／`romaji`…）與非同步控制器（[`LiveController`]、Jinen）
+//! 仍由 `Session` 持有；`Session` 只分派與縫合（原始輸入候選、composition
+//! 同步）。shadow 階段註冊在 registry 的引擎仍只做逐鍵假設比對。
 //!
 //! `Send` 的處理：`LiveController`（`ja::live::Controller`）的即時狀態
 //! （`Rc` 的神經鉤子與時鐘、`Box<dyn Converter>`）留在 core（`Session::live`），
 //! 引擎不持有它；引擎只持有 `Arc<JaDecoder>` 與 [`RomajiInput`]，兩者都是
 //! owned 資料，因此 [`JaEngine`] 是 `Send`，可以放進
 //! [`super::Router`] 的 `Box<dyn LanguageEngine + Send>`。live 對引擎而言是
-//! 輸入而不是狀態：Phase 4b 的 `on_idle()` 接線時再決定所有權。
+//! 輸入而不是狀態：引擎只接手 plan 結果送來時的候選組裝。
 //!
 //! reading 不進 [`Unit`]（`docs/core-invariants.md` §3）：讀音每次由
 //! [`RomajiInput`] 即時算出；引擎內部的 `unit_readings` 只是給
@@ -46,7 +52,10 @@ pub struct JaEngine {
     /// 已吃掉的按鍵流；`Hypothesis::span` 的座標真相（I-3）。
     run_keys: String,
     /// 共用的日文解碼器；`None` 時只做原樣輸出（與 `SessionConfig::ja` 同語意）。
-    decoder: Option<Arc<JaDecoder>>,
+    ///
+    /// ja-lane：production 引擎由 `Session::new` 注入，組裝
+    /// （`engine::ja_candidates`）用這一份；shadow 引擎由測試注入。
+    pub(crate) decoder: Option<Arc<JaDecoder>>,
     /// 羅馬字組字器：按鍵 → かな讀音單位。reading 的真相，不寫回 unit。
     romaji: RomajiInput,
     /// 目前顯示 unit（每次 `feed()` 重算）。
@@ -61,6 +70,24 @@ pub struct JaEngine {
     left_context: Arc<str>,
     /// 最近一次上下文的軟／硬預算；[`LanguageSnapshot`] 帶出去。
     deadline: Option<Instant>,
+    /// 最近一次 production 重建的最終候選清單（ja-lane）。
+    ///
+    /// `Session` 縫完原始輸入候選後用
+    /// [`JaEngine::stamp_production_candidates`] 蓋章；
+    /// [`LanguageEngine::candidates`] 對整段 run 就回這份，shadow 或單元
+    /// 測試的引擎沒有重建過時仍走原本的即時解碼。
+    pub(crate) last_candidates: Vec<Candidate>,
+    /// 最近一次 production 重建蓋章的 unit 數。
+    ///
+    /// [`LanguageEngine::candidates`] 的整段守衛用這個數字，不用 shadow 的
+    /// `units.len()`：production 引擎從不被 `feed()`，守衛會退化成「`start == 0`
+    /// 就回整份」。0 表示還沒重建過。
+    pub(crate) last_units: usize,
+    /// 最近一次 production 重建的文節群組
+    /// （[`ja_clause_groups`](super::ja_candidates::ja_clause_groups)）。
+    ///
+    /// 一個文節一個 group，不是每個假名一個；區域送出的正確性靠它。
+    pub(crate) groups: Vec<UnitRange>,
 }
 
 impl Default for JaEngine {
@@ -93,7 +120,29 @@ impl JaEngine {
             best: None,
             left_context: Arc::from(""),
             deadline: None,
+            last_candidates: Vec::new(),
+            last_units: 0,
+            groups: Vec::new(),
         }
+    }
+
+    /// 注入 production 的日文解碼器（ja-lane：引擎擁有組裝資源）。
+    ///
+    /// `Session::new` 呼叫；與 `SessionConfig::ja` 是同一份 `Arc`（rerank
+    /// 開關已在 `Session::new` 內套好），引擎的候選組裝
+    /// （[`JaEngine::assemble_candidates`]）用引擎自己的解碼器，不再借用
+    /// `Session`。`new()` 簽名不變，shadow 與單元測試引擎不受影響。
+    pub(crate) fn with_production(decoder: Option<Arc<JaDecoder>>) -> Self {
+        Self::with_decoder(decoder)
+    }
+
+    /// 最近一次 production 重建的文節群組（一個文節一個 group）。
+    ///
+    /// 局部送出（一個文節整組送出、不切在中間）的依據；目前的候選窗與
+    /// 提交路徑尚未讀它，先由 production 重建蓋章保留。
+    #[allow(dead_code)]
+    pub(crate) fn groups(&self) -> &[UnitRange] {
+        &self.groups
     }
 
     /// §5：epoch 由 `Session` 在 `press()` 入口遞增；引擎只從 ctx 蓋章。
@@ -254,16 +303,31 @@ impl LanguageEngine for JaEngine {
 
     /// 對 core 給的 `range` 產生候選，順序即建議順序（§4、I-7）。
     ///
-    /// 排序沿用 ja 既有 rerank：整段範圍走與 `Session::rebuild_ja()` 同一個
-    /// [`JaDecoder::results`]（N-best，解碼器內含詞層重排與統計排序）；局部
-    /// 範圍走 [`JaDecoder::candidates`]。引擎不重寫排序，也不做顯示組裝
-    /// （原始羅馬字插入、截斷是 core 的候選窗工作，§7.3）。
+    /// production 引擎重建過（[`Self::last_units`] > 0）時只認整段快取：
+    /// 整段 range 回 [`Self::last_candidates`]（`Session` 縫完原始輸入候選
+    /// 後蓋章的最終清單），**局部 range 回空**——快取是整段清單，沒有逐段
+    /// 版本，回整份就是放大 range（違反本文件的承諾）。沒有重建過
+    /// （shadow／單元測試引擎）時走原本的即時解碼。
+    ///
+    /// 即時解碼的排序沿用 ja 既有 rerank：整段範圍走與
+    /// `Session::rebuild_ja()` 同一個 [`JaDecoder::results`]（N-best，解碼器
+    /// 內含詞層重排與統計排序）；局部範圍走 [`JaDecoder::candidates`]。
+    /// 引擎不重寫排序，也不做顯示組裝（原始羅馬字插入、截斷是 core 的候選
+    /// 窗工作，§7.3）。
     fn candidates(
         &mut self,
         range: UnitRange,
         ctx: &InputContext<'_>,
         _hint: &crate::candidate::LearningHint,
     ) -> Vec<Candidate> {
+        if self.last_units > 0 {
+            // production 重建過的引擎：整段 run 就是使用者看到的那份清單；
+            // 局部 range 不放大，回空。
+            if range.start == 0 && range.end >= self.last_units {
+                return self.last_candidates.clone();
+            }
+            return Vec::new();
+        }
         if ctx.expired() {
             return Vec::new();
         }
@@ -403,6 +467,9 @@ impl LanguageEngine for JaEngine {
         self.unit_readings.clear();
         self.clause_ranges.clear();
         self.best = None;
+        self.last_candidates.clear();
+        self.last_units = 0;
+        self.groups.clear();
     }
 }
 

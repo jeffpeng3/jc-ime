@@ -4,11 +4,9 @@
 
 use std::borrow::Cow;
 
-use super::candidate_set::{AssemblyOptions, CandidateSet, SurfaceMatch};
 use super::*;
 use crate::engine::zh_candidates::{zh_decoder, zh_scorer};
 use crate::engine::LanguageEngine;
-use crate::ja::decode::decode_with_gate;
 use crate::lattice::Lattice;
 use crate::score::BigramLm;
 
@@ -2892,6 +2890,7 @@ impl Session {
         self.pending.clear();
         self.last_hypotheses.clear();
         self.last_ja_results.clear();
+        self.ja_engine.reset();
         self.accepted_completion = None;
         self.suggestion = None;
         self.menu = None;
@@ -3243,6 +3242,7 @@ impl Session {
         if self.ja_model_active() {
             self.sync_units();
             self.sync_ja_units();
+            self.stamp_ja_production();
             return;
         }
         // 未完成注音的游標只屬於注音 lane；離開 lane 後不能再留著，
@@ -3377,6 +3377,22 @@ impl Session {
             self.zh_engine
                 .sync_production_units(&self.units, &self.syllables);
         }
+        if self.in_ja_lane() {
+            self.stamp_ja_production();
+        }
+    }
+
+    /// 重建結束後替日文引擎蓋章（ja-lane）。
+    ///
+    /// `sync_units()` 之後呼叫：`assemble_candidates` 執行時 `Session.units`
+    /// 還是這一次重建前的舊快照，unit 數與文節 groups 必須用同步後的結果
+    /// 蓋章，整段守衛才不會拿到上一鍵的數字。候選清單在 `apply_live_plan`
+    /// 與 `rebuild_ja` 已各蓋過一次；這裡再蓋一次，讓快取與 `stamp_candidate_ranges`
+    /// 修剪後的最終清單一致。
+    fn stamp_ja_production(&mut self) {
+        self.ja_engine
+            .sync_production_units(&self.units, &self.segments);
+        self.ja_engine.stamp_production_candidates(&self.candidates);
     }
 
     /// [`Self::reading_unit_match`] 的規則在
@@ -3521,6 +3537,13 @@ impl Session {
         true
     }
 
+    /// 日文重建：分派與縫合。
+    ///
+    /// ja-lane：候選組裝（統計解碼、門檻、神經判定、學習排序、候選清單）
+    /// 在 [`JaEngine::assemble_candidates`](crate::engine::ja_candidates)；
+    /// `Session` 從互相獨位的欄位建 [`JaAssembly`](crate::engine::ja_candidates::JaAssembly)
+    /// 交進引擎，再縫合 composition 同步與原始輸入候選。逐字変換開啟時走
+    /// `rebuild_ja_live()`；沒有解碼器時原樣輸出。
     pub(super) fn rebuild_ja(&mut self) {
         self.pending = self.romaji.pending().to_string();
         let units = self.romaji.units().to_vec();
@@ -3535,107 +3558,39 @@ impl Session {
             return;
         }
         self.ja_delete_surface = None;
-        let Some(decoder) = self.config.ja.clone() else {
+        // 沒有解碼器時日文只做原樣輸出（與 `SessionConfig::ja` 同語意）。
+        if self.config.ja.is_none() {
             self.base = reading;
             self.sync_composition_ja();
             return;
-        };
-        let ctx = JaContext {
-            left: self.committed.clone(),
-            right: String::new(),
-        };
-        let chars: Vec<char> = reading.chars().collect();
-        // 門檻訊號取學習排序前的統計結果，與 gating 實驗一致；學習排序在
-        // 下面才套用，不影響這裡的成本與平均候選數。
-        let (mut results, gate) = decode_with_gate(&decoder, &chars, &ctx, self.max_candidates());
-        self.rank_ja_learning(&mut results, &ctx.left);
-        let Some(best) = results.first() else {
-            self.base = reading;
-            self.sync_composition_ja();
-            return;
-        };
-        let baseline = best.surface();
-        // 門檻沿用 gating 實驗的訊號：只看最前面兩條原始路徑，詞面相同就
-        // 視為沒有備案、一定觸發。這與候選清單的 N-best 分開算。
-        let needs_neural = self.config.ja_neural.enabled && self.config.ja_neural.runtime.is_some();
-        let (statistical_cost, runner_up_cost, mean_candidates) = if needs_neural {
-            (
-                gate.statistical_cost,
-                gate.runner_up_cost,
-                gate.mean_candidates,
-            )
-        } else {
-            (
-                best.conversion().cost,
-                results.get(1).map(|result| result.conversion().cost),
-                1.0,
-            )
-        };
-        // 統計結果先算好；只有門檻命中且通過驗證才換成神經輸出。
-        //
-        // 組字中的未知詞 fallback 會讓半截讀音（例如「きょ」）也產生一條
-        // 路徑；那不是完整轉換，送模型只會每鍵呼叫一次。半截讀音的判定
-        // 放在 `neural::maybe_convert` 內，與逐字変換共用同一條規則。
-        let decision = neural::maybe_convert(
-            &self.config.ja_neural,
-            &NeuralInput {
-                reading: &reading,
-                left: &ctx.left,
-                right: &ctx.right,
-                statistical: &baseline,
-                statistical_cost,
-                runner_up_cost,
-                mean_candidates,
-                epoch: self.epoch,
-            },
-        );
-        let replaced = decision.accepted_surface().map(str::to_string);
-        self.base = replaced.clone().unwrap_or(baseline);
-        self.segments = if replaced.is_some() {
-            // 神經輸出沒有詞邊界；整段當一個文節，避免片段範圍對不上。
-            vec![Segment::new(0, self.base.len(), Lang::Ja, Script::Kana)]
-        } else {
-            best.conversion().segments
-        };
-        let pos_table = decoder.pos_table();
-        let run_units = units.len();
-        let mut hypotheses: Vec<Candidate> = results
-            .iter()
-            .map(|result| {
-                let conversion = result.conversion();
-                let mut candidate = Candidate::new(
-                    conversion.surface,
-                    reading.clone(),
-                    conversion.cost,
-                    CandidateSource::Lexicon,
-                )
-                // 整段日文轉換的候選覆蓋整個 run。
-                .with_span(run_units)
-                .with_start(0)
-                .with_language(crate::candidate::LanguageId::Ja);
-                if let (Some(id), Some(table)) = (result.pos_id(), pos_table.clone()) {
-                    candidate = candidate.with_pos(id, table);
-                }
-                candidate
-            })
-            .collect();
-        if let (Some(surface), Some(candidate)) = (replaced, hypotheses.first_mut()) {
-            // 顯示與提交都走候選清單，第一名必須跟著換；字面已不是原本的
-            // 詞條，詞性一併清掉，避免顯示上一筆的詞性。
-            candidate.surface = surface;
-            candidate.clear_pos();
         }
-        self.candidates = CandidateSet::from_hypotheses(
-            self.base.clone(),
-            self.max_candidates(),
-            SurfaceMatch::Exact,
-            hypotheses,
-        )
-        .assemble(AssemblyOptions::default())
-        .into_candidates();
-        self.last_ja_results = results;
-        self.sync_composition_ja();
-        self.insert_ja_raw_candidate();
+        let mut asm = crate::engine::ja_candidates::JaAssembly {
+            config: &self.config,
+            personal: &self.personal,
+            committed: &self.committed,
+            epoch: self.epoch,
+            reading: &reading,
+            run_units: units.len(),
+            base: &mut self.base,
+            segments: &mut self.segments,
+            candidates: &mut self.candidates,
+            last_ja_results: &mut self.last_ja_results,
+        };
+        let assembled = self.ja_engine.assemble_candidates(&mut asm);
+        match assembled {
+            crate::engine::ja_candidates::JaAssemble::Assembled => {
+                self.sync_composition_ja();
+                self.insert_ja_raw_candidate();
+                // 縫完原始輸入候選的最終清單蓋進引擎快取；整段 `candidates()`
+                // 回這份，區域 range 不回（不放大）。
+                self.ja_engine.stamp_production_candidates(&self.candidates);
+            }
+            // 沒有轉換結果：`base` 已是讀音原樣，只同步 composition，
+            // 不縫原始輸入候選（與搬進引擎前的控制流相同）。
+            crate::engine::ja_candidates::JaAssemble::Fallback => {
+                self.sync_composition_ja();
+            }
+        }
     }
 
     /// 日文候選的 `[1]` 固定是游標所在讀音單位的原始羅馬字；`[0]` 已由
@@ -3741,25 +3696,6 @@ impl Session {
         }
     }
 
-    /// 依共用的日文學習資料重排 N-best；學習關閉時維持統計順序。
-    ///
-    /// 排序之後套用弱負向訊號：被反覆跳過的整句不再自動排第一，但仍在候選
-    /// 清單裡。加上 [`crate::personal::SKIP_LIMIT`] 的判定在個人資料層，這裡
-    /// 只負責把統計排序的第一名往後移一格。
-    pub(super) fn rank_ja_learning(&mut self, results: &mut [JaResult], left: &str) {
-        if !self.config.learning {
-            return;
-        }
-        let learning = ja_personal::UnifiedLearning::new(&self.personal);
-        learning.rank_results(results, left);
-        if results.len() > 1 {
-            let top = results[0].surface().to_string();
-            if self.personal.skip_count(&top) >= crate::personal::SKIP_LIMIT {
-                results.swap(0, 1);
-            }
-        }
-    }
-
     /// 逐字変換開啟時的日文重建：把讀音送進控制器，依決定畫出結果。
     pub(super) fn rebuild_ja_live(&mut self, units: &[Unit]) {
         let reading: String = units.iter().map(Unit::as_str).collect();
@@ -3849,51 +3785,22 @@ impl Session {
             self.cursor_rune = self.cursor_rune.min(self.rune_count());
         }
 
-        let mut candidates = Vec::new();
-        let mut results = Vec::new();
-        if plan.convert {
-            if let Some(decoder) = self.config.ja.clone() {
-                let chars: Vec<char> = reading.chars().collect();
-                // 與 `rebuild_ja_live` 送進控制器的左文一致；鎖定前綴只由
-                // `Live::convert_context()` 補，這裡不能重複加。
-                let ctx = JaContext {
-                    left: self.committed.clone(),
-                    right: String::new(),
-                };
-                results = decoder.results(&chars, &ctx, self.max_candidates());
-                let left = self.committed.clone();
-                let before = results.first().map(|result| result.surface());
-                self.rank_ja_learning(&mut results, &left);
-                // 學習真的翻掉第一名時，改用學習後的首選；否則保留這次
-                // 逐字／神經轉換的結果，不要被統計順序蓋掉。
-                if results.first().map(|result| result.surface()) != before {
-                    if let Some(best) = results.first() {
-                        display = best.surface();
-                    }
-                }
-                let pos_table = decoder.pos_table();
-                let run_units = units.len();
-                candidates = results
-                    .iter()
-                    .map(|result| {
-                        let conversion = result.conversion();
-                        let mut candidate = Candidate::new(
-                            conversion.surface,
-                            reading.to_string(),
-                            conversion.cost,
-                            CandidateSource::Lexicon,
-                        )
-                        // 逐字変換結果覆蓋整個 run。
-                        .with_span(run_units)
-                        .with_start(0)
-                        .with_language(crate::candidate::LanguageId::Ja);
-                        if let (Some(id), Some(table)) = (result.pos_id(), pos_table.clone()) {
-                            candidate = candidate.with_pos(id, table);
-                        }
-                        candidate
-                    })
-                    .collect();
-            }
+        // ja-lane：候選組裝（統計候選、學習排序、顯示覆蓋判定）在引擎；
+        // `Session` 只做 plan 的顯示與縫合。左文與 `rebuild_ja_live` 送進
+        // 控制器的一致；鎖定前綴只由 `Live::convert_context()` 補，這裡不能
+        // 重複加。
+        let view = crate::engine::ja_candidates::JaLiveView {
+            config: &self.config,
+            personal: &self.personal,
+            committed: &self.committed,
+        };
+        let live =
+            self.ja_engine
+                .assemble_live_candidates(&view, reading, units.len(), plan.convert);
+        let mut candidates = live.candidates;
+        let results = live.results;
+        if let Some(surface) = live.display_override {
+            display = surface;
         }
         // 單純重畫（例如左右移動游標）沒有重新轉換，保留上一次的候選清單；
         // 否則片段候選會在移動游標時被縮成一項，選不到第二個候選。
@@ -4081,6 +3988,124 @@ mod tests {
             &crate::candidate::LearningHint::none(),
         );
         assert!(empty.is_empty(), "空範圍不得回整份快取");
+    }
+
+    /// ja-lane：`JaEngine::candidates` 回傳的就是使用者看到的那份清單。
+    ///
+    /// `Session::rebuild_ja()` 把組裝交給引擎；引擎對整段 run 回最近一次
+    /// production 重建（含縫進去的原始輸入候選）的結果，欄位
+    /// （surface／cost／span／start／language）與 session 目前清單逐項相同。
+    #[test]
+    fn ja_engine_candidates_return_the_visible_list() {
+        let Some(decoder) = crate::test_support::ja_decoder() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            return;
+        };
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.ja_only = true;
+        config.ja = Some(decoder);
+        config.max_candidates = 20;
+        let mut s = Session::new(config);
+        for ch in "watashi".chars() {
+            s.press(Key::char(ch, false));
+        }
+        let want: Vec<(String, i32)> = s
+            .candidates()
+            .iter()
+            .map(|candidate| (candidate.surface.clone(), candidate.cost))
+            .collect();
+        assert!(!want.is_empty(), "要有候選才能比");
+        let context = s.input_context();
+        let got = s.ja_engine.candidates(
+            crate::engine::UnitRange::new(0, s.units.len()),
+            &context,
+            &crate::candidate::LearningHint::none(),
+        );
+        let got_pairs: Vec<(String, i32)> = got
+            .iter()
+            .map(|candidate| (candidate.surface.clone(), candidate.cost))
+            .collect();
+        assert_eq!(got_pairs, want, "引擎候選要與 session 清單逐項相同");
+        assert!(
+            got.iter()
+                .all(|candidate| candidate.language == crate::candidate::LanguageId::Ja),
+            "日文候選的學習 namespace 一律是 Ja"
+        );
+    }
+
+    /// ja-lane：groups 是文節，不是每個假名。
+    ///
+    /// `watashihagoonni` 切成 私|は|ご|オン|に 兩個文節；display units 是
+    /// 6 個（私／は／ご／オ／ン／に），groups 要是 `[(0,2), (2,6)]`。
+    #[test]
+    fn ja_engine_groups_are_clauses() {
+        let Some(decoder) = crate::test_support::ja_decoder() else {
+            jc_testdata::report_missing("缺少測試資料：packs/ja-lexicon-mozc-v2.pack");
+            return;
+        };
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.ja_only = true;
+        config.ja = Some(decoder);
+        config.max_candidates = 20;
+        let mut s = Session::new(config);
+        for ch in "watashihagoonni".chars() {
+            s.press(Key::char(ch, false));
+        }
+        assert!(
+            s.units.len() > 2,
+            "要有數個 unit 才能測分組：{}",
+            s.units.len()
+        );
+        let groups = s.ja_engine.groups();
+        let ranges: Vec<(usize, usize)> = groups
+            .iter()
+            .map(|group| (group.start, group.end))
+            .collect();
+        assert_eq!(
+            ranges,
+            vec![(0, 2), (2, 6)],
+            "一個文節一個 group，不切在假名中間"
+        );
+    }
+
+    /// ja-lane：文節邊界對不上 unit 邊界時不猜，groups 留空。
+    #[test]
+    fn ja_engine_groups_reject_misaligned_segments() {
+        use crate::engine::ja_candidates::ja_clause_groups;
+        use crate::lang::Lang;
+        use crate::segment::{Script, Segment};
+        use crate::session::units::DisplayUnit;
+
+        let unit = |surface: &str| DisplayUnit {
+            surface: surface.to_string(),
+            keys: surface.to_string(),
+            reading: Some(surface.to_string()),
+            lang: Lang::Ja,
+            owner: crate::composition::Owner::Auto,
+            meta: crate::session::units::DisplayUnitMeta::Kana,
+        };
+        let units = vec![unit("わ"), unit("た"), unit("し")];
+        // 文節切在音節中間：對不上，不猜。
+        let misaligned = vec![Segment::new(0, 4, Lang::Ja, Script::Kana)];
+        assert!(ja_clause_groups(&units, &misaligned).is_none());
+        // 齊整時逐文節一組。
+        let aligned = vec![Segment::new(0, 9, Lang::Ja, Script::Kana)];
+        assert_eq!(
+            ja_clause_groups(&units, &aligned).map(|groups| groups
+                .iter()
+                .map(|group| (group.start, group.end))
+                .collect::<Vec<_>>()),
+            Some(vec![(0, 3)])
+        );
+        // 文節只蓋到前面兩個 unit：尾巴（未轉換讀音）自成一個 group。
+        let partial = vec![Segment::new(0, 6, Lang::Ja, Script::Kana)];
+        assert_eq!(
+            ja_clause_groups(&units, &partial).map(|groups| groups
+                .iter()
+                .map(|group| (group.start, group.end))
+                .collect::<Vec<_>>()),
+            Some(vec![(0, 2), (2, 3)])
+        );
     }
 
     /// 方向鍵連按 20 次不得重新解碼整個視窗：游標移動只重新修剪已解碼的清單。

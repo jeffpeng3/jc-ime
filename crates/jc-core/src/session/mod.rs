@@ -549,6 +549,13 @@ pub struct Session {
     /// 候選入口，`Session::rebuild_zh()` 把工作交給它；shadow 用的 adapter
     /// 仍只做逐鍵假設比對，不讀寫 session 狀態。
     pub(super) zh_engine: ZhEngine,
+    /// 日文候選組裝引擎（ja-lane）。
+    ///
+    /// 與 `engines` 裡的 shadow adapter 分開：這一個是 production 的日文
+    /// 候選入口，`Session::rebuild_ja()` 把統計解碼、門檻、神經判定、學習
+    /// 排序與候選組裝交給它；`Session` 只分派與縫合（composition 同步、
+    /// 原始輸入候選）。按鍵、顯示狀態與非同步控制器仍由 `Session` 持有。
+    pub(super) ja_engine: JaEngine,
     /// 測試專用：強制走既有 lane 決策，用來對照快速路徑。
     #[cfg(test)]
     pub(super) legacy_routing: bool,
@@ -896,6 +903,9 @@ impl Session {
         };
         engines.register(Box::new(ja_engine));
         engines.register(Box::new(AsciiEngine::new()));
+        // `config` 稍後搬進 struct；production 日文引擎的解碼器先在外面取
+        // 出來（與 `config.ja` 同一份 `Arc`）。
+        let ja_decoder = config.ja.clone();
         let mut session = Self {
             config,
             engines,
@@ -907,6 +917,10 @@ impl Session {
                 ctx.clone(),
                 zh_lm.clone(),
             ),
+            // ja-lane：production 日文引擎擁有與 `SessionConfig::ja` 同一份
+            // 解碼器；組裝（`engine::ja_candidates`）用引擎自己的資源，
+            // `Session` 的顯示狀態經 `JaAssembly` 借用。
+            ja_engine: JaEngine::with_production(ja_decoder),
             #[cfg(test)]
             legacy_routing: false,
             zh: ZhInput::standard(),
