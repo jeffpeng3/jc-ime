@@ -1,0 +1,917 @@
+{
+  "version": 1,
+  "config": {
+    "mode": "ja_only",
+    "max_candidates": 10,
+    "ja_pack": "packs/ja-lexicon-mozc-v2.pack",
+    "ja_particle_rewrite": true,
+    "ja_only": true,
+    "ja_live": true,
+    "ja_neural": false,
+    "learning": true,
+    "ja_live_budget_ms": 0
+  },
+  "cases": [
+    {
+      "id": "watashi",
+      "keys": [
+        "w",
+        "a",
+        "t",
+        "a",
+        "s",
+        "h",
+        "i",
+        "<idle>"
+      ],
+      "steps": [
+        {
+          "key": "w",
+          "preedit": "w",
+          "conversions": 0,
+          "convert": false,
+          "candidates": []
+        },
+        {
+          "key": "a",
+          "preedit": "わ",
+          "conversions": 0,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "わ",
+              "cost": 0
+            },
+            {
+              "surface": "wa",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "t",
+          "preedit": "わt",
+          "conversions": 0,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "わ",
+              "cost": 0
+            },
+            {
+              "surface": "wa",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "a",
+          "preedit": "わた",
+          "conversions": 0,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "わた",
+              "cost": 0
+            },
+            {
+              "surface": "ta",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "s",
+          "preedit": "わたs",
+          "conversions": 0,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "わた",
+              "cost": 0
+            },
+            {
+              "surface": "ta",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "h",
+          "preedit": "わたsh",
+          "conversions": 0,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "わた",
+              "cost": 0
+            },
+            {
+              "surface": "ta",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "i",
+          "preedit": "私",
+          "conversions": 1,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "私",
+              "cost": 0
+            },
+            {
+              "surface": "watashi",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "<idle>",
+          "preedit": "私",
+          "conversions": 2,
+          "convert": true,
+          "candidates": [
+            {
+              "surface": "私",
+              "cost": 3753
+            },
+            {
+              "surface": "watashi",
+              "cost": 0
+            },
+            {
+              "surface": "わたし",
+              "cost": 4871
+            },
+            {
+              "surface": "渡し",
+              "cost": 5277
+            },
+            {
+              "surface": "ワタシ",
+              "cost": 6620
+            },
+            {
+              "surface": "渡",
+              "cost": 7576
+            },
+            {
+              "surface": "ワタし",
+              "cost": 9698
+            },
+            {
+              "surface": "和田市",
+              "cost": 9795
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ki",
+      "keys": [
+        "k",
+        "i",
+        "<idle>"
+      ],
+      "steps": [
+        {
+          "key": "k",
+          "preedit": "k",
+          "conversions": 0,
+          "convert": false,
+          "candidates": []
+        },
+        {
+          "key": "i",
+          "preedit": "き",
+          "conversions": 0,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "き",
+              "cost": 0
+            },
+            {
+              "surface": "ki",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "<idle>",
+          "preedit": "き",
+          "conversions": 1,
+          "convert": true,
+          "candidates": [
+            {
+              "surface": "き",
+              "cost": 3667
+            },
+            {
+              "surface": "ki",
+              "cost": 0
+            },
+            {
+              "surface": "気",
+              "cost": 4313
+            },
+            {
+              "surface": "来",
+              "cost": 4398
+            },
+            {
+              "surface": "機",
+              "cost": 4589
+            },
+            {
+              "surface": "期",
+              "cost": 4759
+            },
+            {
+              "surface": "木",
+              "cost": 5041
+            },
+            {
+              "surface": "器",
+              "cost": 5057
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "texi-shatsu",
+      "keys": [
+        "t",
+        "e",
+        "x",
+        "i",
+        "-",
+        "s",
+        "h",
+        "a",
+        "t",
+        "s",
+        "u",
+        "<idle>"
+      ],
+      "steps": [
+        {
+          "key": "t",
+          "preedit": "t",
+          "conversions": 0,
+          "convert": false,
+          "candidates": []
+        },
+        {
+          "key": "e",
+          "preedit": "て",
+          "conversions": 0,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "て",
+              "cost": 0
+            },
+            {
+              "surface": "te",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "x",
+          "preedit": "てx",
+          "conversions": 0,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "て",
+              "cost": 0
+            },
+            {
+              "surface": "te",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "i",
+          "preedit": "てぃ",
+          "conversions": 0,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "てぃ",
+              "cost": 0
+            },
+            {
+              "surface": "texi",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "-",
+          "preedit": "ティー",
+          "conversions": 1,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "ティー",
+              "cost": 0
+            },
+            {
+              "surface": "-",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "s",
+          "preedit": "ティーs",
+          "conversions": 1,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "ティー",
+              "cost": 0
+            },
+            {
+              "surface": "-",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "h",
+          "preedit": "ティーsh",
+          "conversions": 1,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "ティー",
+              "cost": 0
+            },
+            {
+              "surface": "-",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "a",
+          "preedit": "ティー者",
+          "conversions": 2,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "ティー者",
+              "cost": 0
+            },
+            {
+              "surface": "sha",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "t",
+          "preedit": "ティー者t",
+          "conversions": 2,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "ティー者",
+              "cost": 0
+            },
+            {
+              "surface": "sha",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "s",
+          "preedit": "ティー者ts",
+          "conversions": 2,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "ティー者",
+              "cost": 0
+            },
+            {
+              "surface": "sha",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "u",
+          "preedit": "Tシャツ",
+          "conversions": 3,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "Tシャツ",
+              "cost": 0
+            },
+            {
+              "surface": "tsu",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "<idle>",
+          "preedit": "Tシャツ",
+          "conversions": 4,
+          "convert": true,
+          "candidates": [
+            {
+              "surface": "Tシャツ",
+              "cost": 5394
+            },
+            {
+              "surface": "tsu",
+              "cost": 0
+            },
+            {
+              "surface": "ティーシャツ",
+              "cost": 11250
+            },
+            {
+              "surface": "てぃーシャツ",
+              "cost": 12596
+            },
+            {
+              "surface": "ティー社つ",
+              "cost": 14653
+            },
+            {
+              "surface": "ティー車つ",
+              "cost": 14856
+            },
+            {
+              "surface": "ティーしゃつ",
+              "cost": 14935
+            },
+            {
+              "surface": "てぃーしゃつ",
+              "cost": 15083
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "o-eru",
+      "keys": [
+        "o",
+        "-",
+        "e",
+        "r",
+        "u",
+        "<idle>"
+      ],
+      "steps": [
+        {
+          "key": "o",
+          "preedit": "お",
+          "conversions": 0,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "お",
+              "cost": 0
+            },
+            {
+              "surface": "o",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "-",
+          "preedit": "おー",
+          "conversions": 0,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "おー",
+              "cost": 0
+            },
+            {
+              "surface": "-",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "e",
+          "preedit": "オーエ",
+          "conversions": 1,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "オーエ",
+              "cost": 0
+            },
+            {
+              "surface": "e",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "r",
+          "preedit": "オーエr",
+          "conversions": 1,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "オーエ",
+              "cost": 0
+            },
+            {
+              "surface": "e",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "u",
+          "preedit": "OL",
+          "conversions": 2,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "OL",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "<idle>",
+          "preedit": "OL",
+          "conversions": 3,
+          "convert": true,
+          "candidates": [
+            {
+              "surface": "OL",
+              "cost": 6186
+            },
+            {
+              "surface": "オーエル",
+              "cost": 12240
+            },
+            {
+              "surface": "オー得る",
+              "cost": 12265
+            },
+            {
+              "surface": "おーエル",
+              "cost": 12847
+            },
+            {
+              "surface": "おー得る",
+              "cost": 13328
+            },
+            {
+              "surface": "おーえる",
+              "cost": 13495
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kyouhaiitenkidesu",
+      "keys": [
+        "k",
+        "y",
+        "o",
+        "u",
+        "h",
+        "a",
+        "i",
+        "i",
+        "t",
+        "e",
+        "n",
+        "k",
+        "i",
+        "d",
+        "e",
+        "s",
+        "u",
+        "<idle>"
+      ],
+      "steps": [
+        {
+          "key": "k",
+          "preedit": "k",
+          "conversions": 0,
+          "convert": false,
+          "candidates": []
+        },
+        {
+          "key": "y",
+          "preedit": "ky",
+          "conversions": 0,
+          "convert": false,
+          "candidates": []
+        },
+        {
+          "key": "o",
+          "preedit": "きょ",
+          "conversions": 1,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "きょ",
+              "cost": 0
+            },
+            {
+              "surface": "kyo",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "u",
+          "preedit": "今日",
+          "conversions": 2,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日",
+              "cost": 0
+            },
+            {
+              "surface": "kyou",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "h",
+          "preedit": "今日h",
+          "conversions": 2,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日",
+              "cost": 0
+            },
+            {
+              "surface": "kyou",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "a",
+          "preedit": "今日は",
+          "conversions": 3,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日は",
+              "cost": 0
+            },
+            {
+              "surface": "ha",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "i",
+          "preedit": "今日はい",
+          "conversions": 4,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日はい",
+              "cost": 0
+            },
+            {
+              "surface": "i",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "i",
+          "preedit": "今日はいい",
+          "conversions": 4,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日はいい",
+              "cost": 0
+            },
+            {
+              "surface": "i",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "t",
+          "preedit": "今日はいいt",
+          "conversions": 4,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日はいい",
+              "cost": 0
+            },
+            {
+              "surface": "i",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "e",
+          "preedit": "今日はいいて",
+          "conversions": 5,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日はいいて",
+              "cost": 0
+            },
+            {
+              "surface": "te",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "n",
+          "preedit": "今日はいいてn",
+          "conversions": 5,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日はいいて",
+              "cost": 0
+            },
+            {
+              "surface": "te",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "k",
+          "preedit": "今日は良い点k",
+          "conversions": 6,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日は良い点",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "i",
+          "preedit": "今日は良い天気",
+          "conversions": 7,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日は良い天気",
+              "cost": 0
+            },
+            {
+              "surface": "tenki",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "d",
+          "preedit": "今日は良い天気d",
+          "conversions": 7,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日は良い天気",
+              "cost": 0
+            },
+            {
+              "surface": "tenki",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "e",
+          "preedit": "今日は良い天気で",
+          "conversions": 8,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日は良い天気で",
+              "cost": 0
+            },
+            {
+              "surface": "de",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "s",
+          "preedit": "今日は良い天気でs",
+          "conversions": 8,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日は良い天気で",
+              "cost": 0
+            },
+            {
+              "surface": "de",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "u",
+          "preedit": "今日は良い天気です",
+          "conversions": 9,
+          "convert": false,
+          "candidates": [
+            {
+              "surface": "今日は良い天気です",
+              "cost": 0
+            },
+            {
+              "surface": "su",
+              "cost": 0
+            }
+          ]
+        },
+        {
+          "key": "<idle>",
+          "preedit": "今日は良い天気です",
+          "conversions": 10,
+          "convert": true,
+          "candidates": [
+            {
+              "surface": "今日は良い天気です",
+              "cost": 0
+            },
+            {
+              "surface": "su",
+              "cost": 0
+            },
+            {
+              "surface": "今日はいい天気です",
+              "cost": 13884
+            },
+            {
+              "surface": "今日は良い天気です",
+              "cost": 15416
+            },
+            {
+              "surface": "きょうはいい天気です",
+              "cost": 16023
+            },
+            {
+              "surface": "今日はイイ天気です",
+              "cost": 16062
+            },
+            {
+              "surface": "強はいい天気です",
+              "cost": 16400
+            },
+            {
+              "surface": "今日は好い天気です",
+              "cost": 16434
+            },
+            {
+              "surface": "鏡はいい天気です",
+              "cost": 16470
+            },
+            {
+              "surface": "教はいい天気です",
+              "cost": 16501
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
