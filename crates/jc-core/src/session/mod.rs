@@ -5593,6 +5593,16 @@ mod tests {
     }
 
     /// 逐鍵轉換成本：10／20／40 音節都要落在互動預算內。
+    ///
+    /// 預算斷言量**CPU time**（共用 helper `jc_testdata::cpu`）：逐鍵 `press`
+    /// 是純解碼計算，平行負載下 wall-clock 會被排程拉長而偽失敗（2026-12 在
+    /// gate 紅過三次，單跑都過），所以 wall-clock 一併記錄印出、不當延遲門檻
+    /// ——見 docs/port/testing.md「預算測試量 CPU time」。
+    ///
+    /// 但 CPU time 抓不到「阻塞型」退化：按鍵路徑裡的 `thread::sleep` 或同步
+    /// IO 不耗 CPU 卻會凍結 UI。所以 wall-clock 留一張阻塞網：同一鍵序跑
+    /// [`WALL_ROUNDS`] 輪、逐鍵取 **min**。排程噪音是暫時的，min 濾得掉；真
+    /// 阻塞每輪都會出現。時間斷言只在 release 生效，debug 只驗行為並印數字。
     #[test]
     fn test_ja_live_per_key_cost_budget() {
         let Some(decoder) = crate::test_support::ja_decoder() else {
@@ -5600,40 +5610,80 @@ mod tests {
             return;
         };
         let decoder = Arc::new((*decoder).clone().with_particle_rewrite(true));
+        /// wall-clock 輪數：逐鍵取 min 濾掉排程噪音，保留阻塞網（sleep／IO）。
+        const WALL_ROUNDS: usize = 3;
         let mut table = Vec::new();
         for (label, repeat) in [("10", 2usize), ("20", 4), ("40", 8)] {
-            let mut config = SessionConfig::new(Mode::Mixed);
-            config.ja = Some(Arc::clone(&decoder));
-            config.ja_only = true;
-            config.ja_live = live::Config {
-                enabled: true,
-                idle_delay: std::time::Duration::ZERO,
-                ..live::Config::default()
-            };
-            let mut s = Session::new(config);
             let keys = "watashidesu".repeat(repeat);
-            let mut times = Vec::with_capacity(keys.len());
-            for ch in keys.chars() {
-                let started = std::time::Instant::now();
-                s.press(Key::char(ch, false));
-                times.push(started.elapsed().as_secs_f64() * 1_000.0);
+            let mut cpu_max = std::time::Duration::ZERO;
+            let mut wall_min = vec![std::time::Duration::MAX; keys.chars().count()];
+            let mut first_round = Vec::with_capacity(keys.len());
+            let mut idle = None;
+            for round in 0..WALL_ROUNDS {
+                let mut config = SessionConfig::new(Mode::Mixed);
+                config.ja = Some(Arc::clone(&decoder));
+                config.ja_only = true;
+                config.ja_live = live::Config {
+                    enabled: true,
+                    idle_delay: std::time::Duration::ZERO,
+                    ..live::Config::default()
+                };
+                let mut s = Session::new(config);
+                for (i, ch) in keys.chars().enumerate() {
+                    let wall = std::time::Instant::now();
+                    let cpu_start = jc_testdata::cpu::now();
+                    s.press(Key::char(ch, false));
+                    let cpu = jc_testdata::cpu::elapsed(&cpu_start);
+                    let wall = wall.elapsed();
+                    cpu_max = cpu_max.max(cpu);
+                    wall_min[i] = wall_min[i].min(wall);
+                    if round == 0 {
+                        first_round.push((cpu, wall));
+                    }
+                }
+                if round + 1 == WALL_ROUNDS {
+                    let wall = std::time::Instant::now();
+                    let cpu_start = jc_testdata::cpu::now();
+                    s.ja_live_idle();
+                    idle = Some((jc_testdata::cpu::elapsed(&cpu_start), wall.elapsed()));
+                }
             }
-            let idle_started = std::time::Instant::now();
-            s.ja_live_idle();
-            let idle = idle_started.elapsed().as_secs_f64() * 1_000.0;
-            times.sort_by(f64::total_cmp);
-            let p50 = times[times.len() / 2];
-            let p95 = times[(times.len() * 95 / 100).min(times.len() - 1)];
-            let max = *times.last().expect("有按鍵");
+            let ms = |d: std::time::Duration| d.as_secs_f64() * 1_000.0;
+            let mut cpus: Vec<f64> = first_round.iter().map(|(c, _)| ms(*c)).collect();
+            let mut walls: Vec<f64> = first_round.iter().map(|(_, w)| ms(*w)).collect();
+            cpus.sort_by(f64::total_cmp);
+            walls.sort_by(f64::total_cmp);
+            let pct = |v: &[f64], q: usize| v[(v.len() * q / 100).min(v.len() - 1)];
+            let wall_min_max = *wall_min.iter().max().expect("有按鍵");
+            let (idle_cpu, idle_wall) = idle.expect("最後一輪有量停頓");
             eprintln!(
-                "ja 逐鍵成本 {label} 音節：按鍵 {}，p50 {p50:.2} ms，p95 {p95:.2} ms，max {max:.2} ms，停頓 {idle:.2} ms",
-                times.len()
+                "ja 逐鍵成本 {label} 音節：按鍵 {}，CPU p50 {:.2} ms、p95 {:.2} ms、max {:.2} ms，全輪 CPU max {:.2} ms；wall p50 {:.2} ms、p95 {:.2} ms、max {:.2} ms；wall min-of-{WALL_ROUNDS} max {:.2} ms；停頓 {:.2} ms（CPU {:.2} ms）",
+                keys.chars().count(),
+                pct(&cpus, 50),
+                pct(&cpus, 95),
+                *cpus.last().expect("有按鍵"),
+                ms(cpu_max),
+                pct(&walls, 50),
+                pct(&walls, 95),
+                *walls.last().expect("有按鍵"),
+                ms(wall_min_max),
+                ms(idle_wall),
+                ms(idle_cpu),
             );
-            table.push((label, p50, p95, max, idle));
-            assert!(
-                max < 100.0,
-                "{label} 音節單鍵 {max:.2} ms 超過互動預算 100 ms"
-            );
+            table.push((label, ms(cpu_max), ms(wall_min_max)));
+            #[cfg(not(debug_assertions))]
+            {
+                assert!(
+                    ms(cpu_max) < 100.0,
+                    "{label} 音節單鍵 CPU {:.2} ms 超過互動預算 100 ms",
+                    ms(cpu_max)
+                );
+                assert!(
+                    ms(wall_min_max) < 100.0,
+                    "{label} 音節單鍵 wall-clock min-of-{WALL_ROUNDS} 輪 {:.2} ms 超過互動預算 100 ms：疑似按鍵路徑阻塞（sleep／IO），不是排隊",
+                    ms(wall_min_max)
+                );
+            }
         }
         assert_eq!(table.len(), 3);
     }
