@@ -30,7 +30,6 @@ pub mod misc;
 mod mixed;
 pub mod neural;
 pub(crate) mod segments;
-pub mod shadow;
 pub mod symbols;
 pub(crate) mod units;
 
@@ -46,10 +45,6 @@ pub use neural::{
     DEFAULT_RIGHT_CONTEXT_CHARS, DEFAULT_TIMEOUT_MS, QUALITY_GAP_THRESHOLD,
 };
 pub use segments::tone_mark_keys;
-pub use shadow::{
-    CandidatesDiff, ShadowDiff, ShadowDiffCounts, ShadowHypothesis, ShadowProvenance, ShadowScript,
-    ShadowSide, ShadowUnit, SurfaceDiff, UnitsDiff, SHADOW_DIFF_LIMIT,
-};
 pub use units::{DisplayUnit, DisplayUnitMeta};
 
 use key_policy::KeyOutcome;
@@ -221,16 +216,6 @@ pub struct SessionConfig {
     pub style: InputStyle,
     /// 日文片段假名切換鍵；預設 F7。
     pub ja_toggle_key: KeyCode,
-    /// Phase 4 安全網：每鍵同時跑 `Router::hypothesize` 與舊 rebuild 並比對。
-    ///
-    /// **預設關閉，production 不開。** 開啟時 [`Session::press`] 在既有處理
-    /// 之後對目前 lane 的引擎多跑一次 hypothesis，把結果與 rebuild 的組字
-    /// 對照；`surface`／`reading`、unit 串與候選集合三類不一致分別記入
-    /// [`ShadowDiff`] 環形緩衝（[`SurfaceDiff`]、[`UnitsDiff`]、
-    /// [`CandidatesDiff`]）。新路徑只計算，不採用，[`Snapshot`] 與
-    /// [`Session::commit`] 完全不變。關閉時 `press()` 第一行就跳開，不碰
-    /// 引擎、不複製字串。
-    pub shadow_hypotheses: bool,
 }
 
 /// 固定替身重排設定。
@@ -275,7 +260,6 @@ impl Default for SessionConfig {
             document_context: true,
             style: InputStyle::default(),
             ja_toggle_key: KeyCode::F(7),
-            shadow_hypotheses: false,
         }
     }
 }
@@ -546,16 +530,17 @@ pub struct Session {
     pub(super) engines: EngineRegistry,
     /// 注音候選組裝引擎（P3）。
     ///
-    /// 與 `engines` 裡的 shadow adapter 分開：這一個是 production 的注音
-    /// 候選入口，`Session::rebuild_zh()` 把工作交給它；shadow 用的 adapter
-    /// 仍只做逐鍵假設比對，不讀寫 session 狀態。
+    /// 這是 production 的注音候選入口，`Session::rebuild_zh()` 把工作交給
+    /// 它；`engines` 註冊表裡的注音引擎只做路由的 `interest()` 判斷，不讀寫
+    /// session 狀態。
     pub(super) zh_engine: ZhEngine,
     /// 日文候選組裝引擎（ja-lane）。
     ///
-    /// 與 `engines` 裡的 shadow adapter 分開：這一個是 production 的日文
-    /// 候選入口，`Session::rebuild_ja()` 把統計解碼、門檻、神經判定、學習
-    /// 排序與候選組裝交給它；`Session` 只分派與縫合（composition 同步、
-    /// 原始輸入候選）。按鍵、顯示狀態與非同步控制器仍由 `Session` 持有。
+    /// 這是 production 的日文候選入口，`Session::rebuild_ja()` 把統計解碼、
+    /// 門檻、神經判定、學習排序與候選組裝交給它；`Session` 只分派與縫合
+    /// （composition 同步、原始輸入候選）。按鍵、顯示狀態與非同步控制器仍由
+    /// `Session` 持有。`engines` 註冊表裡的日文引擎只做路由的 `interest()`
+    /// 判斷。
     pub(super) ja_engine: JaEngine,
     /// 測試專用：強制走既有 lane 決策，用來對照快速路徑。
     #[cfg(test)]
@@ -605,11 +590,6 @@ pub struct Session {
     pub(super) mixed_target: Option<MixedTarget>,
     /// 與 [`Session::candidates`] 平行的套用動作；`None` 表示走既有路徑。
     pub(super) mixed_choices: Vec<Option<CandidateAction>>,
-    /// 最近一次混打注音候選用的按鍵片段（`;528 ` 的 `28 `）與原始輸入字面。
-    ///
-    /// shadow 對混打 run 比候選時要用同一段按鍵問引擎；重建時記下來，
-    /// 不從顯示字反推按鍵。
-    pub(super) last_mixed_candidate: Option<(String, String)>,
     /// 使用者把某些原始按鍵固定成字面的範圍（相對 `AsciiInput::typed`）。
     pub(super) literal_spans: Vec<LiteralSpan>,
     /// 游標所在片段的編輯視窗；有值時候選清單只算這一段。
@@ -726,32 +706,6 @@ pub struct Session {
     /// 引擎從 `InputContext::epoch` 蓋 `StateToken` 的章，不自己遞增；
     /// 不進 `Snapshot`（不是 wire 資料，golden 比對不破）。
     pub(super) epoch: u64,
-    /// Phase 4 安全網：目前 shadow 比對的 lane；換 lane 時清空按鍵流。
-    pub(super) shadow_lane: Option<LanguageId>,
-    /// Phase 4 安全網：這條 lane 吃過的按鍵流，每鍵重播給 `hypothesize`。
-    pub(super) shadow_keys: String,
-    /// Phase 4 安全網：這段 lane run 之前、引擎沒看過的字面。
-    pub(super) shadow_prefix: String,
-    /// Phase 4 安全網：上一鍵結束時的畫面；換 lane 時換成 `shadow_prefix`。
-    pub(super) shadow_last_preedit: String,
-    /// Phase 4 安全網：比對過的按鍵數（[`Session::shadow_compared`]）。
-    pub(super) shadow_key_index: usize,
-    /// Phase 4 安全網：不一致的環形緩衝（[`shadow::SHADOW_DIFF_LIMIT`] 筆，
-    /// 超過就丟最舊的）。
-    pub(super) shadow_diffs: Vec<shadow::ShadowDiff>,
-    /// 測試專用：真的比對過 units／候選的按鍵數（證明比對不是永遠跳過）。
-    #[cfg(test)]
-    pub(super) shadow_units_checked: usize,
-    #[cfg(test)]
-    pub(super) shadow_candidates_checked: usize,
-    /// 測試專用：只差 cap 截斷（不是內容差異）而被標記的按鍵數。
-    #[cfg(test)]
-    pub(super) shadow_cap_truncated: usize,
-    /// 測試專用：人工分叉；加在引擎 hypothesis 的 surface 後面。
-    ///
-    /// 用來驗「畫面對不上引擎字面時要記差異」；production 永遠是 `None`。
-    #[cfg(test)]
-    pub(super) shadow_surface_suffix: Option<String>,
     /// 測試專用：注音視窗快取命中／未命中次數。
     #[cfg(test)]
     pub(super) zh_window_hits: usize,
@@ -918,20 +872,11 @@ impl Session {
             None
         };
         let mut engines = EngineRegistry::new();
-        // Phase 4 安全網：shadow 開啟時把與 Session 同源的詞典與解碼器接進
-        // 引擎，否則注音引擎的 `surface` 會退回注音符號、日文引擎根本
-        // 不參與，比對一定不一致。關閉時保持原本的空白引擎，production
-        // 行為與效能不變。
-        let zh_engine = match config.shadow_hypotheses {
-            true => ZhEngine::new().with_lexicon(Arc::clone(&lexicon)),
-            false => ZhEngine::new(),
-        };
-        engines.register(Box::new(zh_engine));
-        let ja_engine = match config.shadow_hypotheses {
-            true => JaEngine::with_decoder(config.ja.clone()),
-            false => JaEngine::new(),
-        };
-        engines.register(Box::new(ja_engine));
+        // 路由用註冊表：三個語言引擎只服務 `interest()` 的快速路徑判斷
+        // （O(1) lane 旗標），不接詞典與解碼器；production 的候選組裝由
+        // `zh_engine`／`ja_engine` 兩個引擎擁有資源。
+        engines.register(Box::new(ZhEngine::new()));
+        engines.register(Box::new(JaEngine::new()));
         engines.register(Box::new(AsciiEngine::new()));
         // `config` 稍後搬進 struct；production 日文引擎的解碼器先在外面取
         // 出來（與 `config.ja` 同一份 `Arc`）。
@@ -966,7 +911,6 @@ impl Session {
             candidate_expanded: false,
             mixed_target: None,
             mixed_choices: Vec::new(),
-            last_mixed_candidate: None,
             literal_spans: Vec::new(),
             edit: None,
             keep_candidates: false,
@@ -1014,20 +958,6 @@ impl Session {
             zh_window: None,
             zh_rank_epoch: 0,
             epoch: 0,
-            shadow_lane: None,
-            shadow_keys: String::new(),
-            shadow_prefix: String::new(),
-            shadow_last_preedit: String::new(),
-            shadow_key_index: 0,
-            shadow_diffs: Vec::new(),
-            #[cfg(test)]
-            shadow_units_checked: 0,
-            #[cfg(test)]
-            shadow_candidates_checked: 0,
-            #[cfg(test)]
-            shadow_cap_truncated: 0,
-            #[cfg(test)]
-            shadow_surface_suffix: None,
             #[cfg(test)]
             zh_window_hits: 0,
             #[cfg(test)]
@@ -1192,19 +1122,12 @@ impl Session {
     /// 左右方向鍵移動候選或組字游標；Home／End 沒有輸入法功能，直接交還
     /// 應用程式。字面尾巴（英文模式或 Shift 字面）存在且沒有補全建議時，
     /// Tab 是 no-op：英文模式是 raw input，沒有東西可以補全。
-    ///
-    /// Phase 4 安全網：回傳前跑一次 [`Session::shadow_compare`]。它只在
-    /// [`SessionConfig::shadow_hypotheses`] 開啟時做事，且只讀狀態、跑
-    /// hypothesis、比較字串；[`Snapshot`] 與組字狀態完全不變。
     pub fn press(&mut self, key: Key) -> Snapshot {
-        let (snapshot, key) = self.press_key(key);
-        self.shadow_compare(&key);
-        snapshot
+        self.press_key(key)
     }
 
-    /// [`Session::press`] 的既有本體；另外回傳正規化後的按鍵（Caps Lock
-    /// 轉小寫、Shift 補大小寫），給 shadow 比對用同一份鍵。
-    fn press_key(&mut self, mut key: Key) -> (Snapshot, Key) {
+    /// [`Session::press`] 的本體；Caps Lock 轉小寫、Shift 補大小寫後分派。
+    fn press_key(&mut self, mut key: Key) -> Snapshot {
         self.key_consumed = true;
         // §5：epoch 在 press() 入口遞增；不論走哪條分支（提前 return、
         // 具名鍵、no-op 鍵）每鍵都恰好 +1。引擎從 ctx 蓋章，不自己遞增。
@@ -1229,7 +1152,7 @@ impl Session {
             if let KeyCode::Char(ch) = key.code {
                 if self.selection_index(ch).is_none() && !matches!(ch, 'j' | 'k') {
                     self.sync_units();
-                    return (self.snapshot(), key);
+                    return self.snapshot();
                 }
             }
         }
@@ -1253,7 +1176,7 @@ impl Session {
         // 這裡攔下，Backspace 不會先被字面尾巴的刪除邏輯吃掉。
         if !key.ctrl && self.prefix_engine_claims(&key) && self.press_prefix_engine(&key) {
             self.rebuild();
-            return (self.snapshot(), key);
+            return self.snapshot();
         }
         // 字面尾巴只刪一個字元，不重算前面的組字；重建會把剩下的英文重新
         // 判成注音或かな。兩個刪除鍵共用同一個可見 rune 位置。
@@ -1280,7 +1203,7 @@ impl Session {
                     self.candidates.clear();
                     self.cursor_rune = if forward { at } else { at - 1 };
                     self.sync_units();
-                    return (self.snapshot(), key);
+                    return self.snapshot();
                 }
             }
         }
@@ -1301,7 +1224,7 @@ impl Session {
                 self.pending_tone = None;
                 self.commit_style_text(ch.to_string());
                 self.rebuild();
-                return (self.snapshot(), key);
+                return self.snapshot();
             }
         }
         if key.ctrl {
@@ -1325,14 +1248,14 @@ impl Session {
             // 組字中的 Shift＋字母是字面：保留未完成的注音與既有片段，只把字面
             // 接在最後。風格已處理的 `shift_letter`（commit／lower）先走原路徑。
             if let Some(text) = Self::shift_literal_output(&key) {
-                return (self.append_shift_literal(&text), key);
+                return self.append_shift_literal(&text);
             }
             if !self.key_preprocess(&key) && self.key_policy(key) == KeyOutcome::Unchanged {
                 // Tab 在沒有補全可用的字面尾巴上是 no-op：不要重建畫面，
                 // 並讓引擎明確回 handled=false。
                 self.key_consumed = false;
                 self.sync_units();
-                return (self.snapshot(), key);
+                return self.snapshot();
             }
         } else {
             self.pending_tone = None;
@@ -1342,7 +1265,7 @@ impl Session {
             self.private = false;
         }
         self.rebuild();
-        (self.snapshot(), key)
+        self.snapshot()
     }
 
     /// 上一次 [`Session::press`] 是否真的處理了這一鍵。

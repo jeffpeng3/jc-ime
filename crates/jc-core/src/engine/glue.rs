@@ -1,6 +1,6 @@
 //! 跨語言詞（字母＋單位字）的資料表、解析器與邊界候選產生。
 //!
-//! P11 的 Composite 候選走這一包：
+//! 跨語言複合候選走這一包：
 //! - [`CrossTables`]：`crates/jc-core/data/cross/` 的兩張表，由
 //!   [`CrossTables::from_embedded`] 以 `include_str!` 編進二進位。
 //! - [`CrossBoundary`]／[`composite_candidates`]：「大寫字母字面＋尾巴已

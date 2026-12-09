@@ -2,12 +2,12 @@
 //!
 //! Phase 3d：`interest()` 對純 ASCII 字面（字母、數字、符號）回 `Claim`；
 //! 注音開頭、日文羅馬字前綴與既有 lane 一律讓出。`feed()` 累積字面 run，
-//! 回 shadow `Hypothesis`（surface = 字面、reading 空）；`candidates()`
-//! 產生字面、大寫變體與常見詞補完；`snapshot()`／`boundary()` 表達字面
-//! units 與 run 邊界。
+//! 回 `Hypothesis`（surface = 字面、reading 空；只有測試路徑呼叫）；
+//! `candidates()` 產生字面、大寫變體與常見詞補完；`snapshot()`／`boundary()`
+//! 表達字面 units 與 run 邊界。
 //!
-//! 這仍然是 shadow：`Session` 的按鍵路徑走 `AsciiInput` 與
-//! `press_char_ascii()`，引擎的輸出只用於 shadow 比對，不改任何行為。
+//! `Session` 的按鍵路徑走 `AsciiInput` 與 `press_char_ascii()`；這個引擎在
+//! registry 裡只服務 `interest()` 的快速路徑判斷，不改任何行為。
 
 use std::sync::Arc;
 
@@ -24,12 +24,12 @@ use super::{
 
 /// owned ASCII adapter。
 #[derive(Debug)]
-#[allow(dead_code)] // `lanes` 是 observe() 留下的 shadow 快照；Phase 4 才讀。
+#[allow(dead_code)] // `lanes` 是 observe() 留下的快照；`interest()` 讀 `ctx.lanes`，這個欄位目前不讀。
 pub struct AsciiEngine {
     id: LanguageId,
     lanes: LaneView,
     revision: u64,
-    /// shadow 累積的字面 run；英文沒有 reading，`Unit` 的 keys 與 surface
+    /// `feed()` 累積的字面 run；英文沒有 reading，`Unit` 的 keys 與 surface
     /// 是同一串直接輸入的字面。
     run: String,
     /// 字面 units：一鍵一個 unit。
@@ -167,7 +167,7 @@ impl LanguageEngine for AsciiEngine {
         Interest::Claim
     }
 
-    /// 吃一鍵，累積字面 run，回目前整段的 shadow 假設。
+    /// 吃一鍵，累積字面 run，回目前整段的假設。
     ///
     /// surface = 直接輸入的字面（含 Shift／Caps 大小寫）；英文沒有 reading，
     /// reading 固定空。非字面按鍵（具名鍵、漢字、不可印字元）回 `None` 放手。
@@ -557,7 +557,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // feed：字面 run 的 shadow 假設。
+    // feed：字面 run 的假設。
     // ------------------------------------------------------------------
 
     #[test]
@@ -624,7 +624,7 @@ mod tests {
         let context = mid_run_ctx();
         feed_all(&mut engine, "hello", &context);
         // 混注音的 `j`：字面上下文由 ASCII engine 接手；注音切分是
-        // Session 混打管線（Phase 4 合併）的責任，shadow 只留字面。
+        // Session 混打管線（Phase 4 合併）的責任，這個引擎只留字面。
         assert_eq!(
             engine.interest(&Key::char('j', false), &context),
             Interest::Claim

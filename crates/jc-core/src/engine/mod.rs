@@ -53,8 +53,7 @@ pub(crate) use prefix::prefix_variants_for_surface;
 pub(crate) use prefix::PrefixEffect;
 pub use prefix::PrefixEngine;
 pub(crate) use r#trait::{CandidateContext, CandidateOffer, SyllableKey};
-#[allow(unused_imports)] // Phase 4 的 core 重建流程才會用 Rebuild。
-pub use r#trait::{EngineKind, LanguageEngine, Rebuild};
+pub use r#trait::{EngineKind, LanguageEngine};
 pub use registry::EngineRegistry;
 pub use router::{Route, Router};
 pub use span::{Span, StateToken};
@@ -81,7 +80,6 @@ pub(crate) mod probe {
         static REBUILDS: Cell<usize> = const { Cell::new(0) };
         static PLANS: Cell<usize> = const { Cell::new(0) };
         static ZH_DECODES: Cell<usize> = const { Cell::new(0) };
-        static HYPOTHESIZES: Cell<usize> = const { Cell::new(0) };
     }
 
     pub(crate) fn note_rebuild() {
@@ -100,19 +98,10 @@ pub(crate) mod probe {
         ZH_DECODES.with(|count| count.set(count.get() + 1));
     }
 
-    /// `EngineRegistry::hypothesize()` 被呼叫几次。
-    ///
-    /// Phase 4 安全網用：證明 `shadow_hypotheses` 關閉時每鍵完全不會跑
-    /// hypothesis，開啟時才跑。
-    pub(crate) fn note_hypothesize() {
-        HYPOTHESIZES.with(|count| count.set(count.get() + 1));
-    }
-
     pub(crate) fn reset() {
         REBUILDS.with(|count| count.set(0));
         PLANS.with(|count| count.set(0));
         ZH_DECODES.with(|count| count.set(0));
-        HYPOTHESIZES.with(|count| count.set(0));
     }
 
     pub(crate) fn rebuild_count() -> usize {
@@ -125,10 +114,6 @@ pub(crate) mod probe {
 
     pub(crate) fn zh_decode_count() -> usize {
         ZH_DECODES.with(Cell::get)
-    }
-
-    pub(crate) fn hypothesize_count() -> usize {
-        HYPOTHESIZES.with(Cell::get)
     }
 }
 
@@ -163,34 +148,6 @@ mod tests {
     ) -> Route {
         let context = InputContext::routing(Mode::Mixed, active, lanes);
         registry.route(&Key::char(ch, false), &context)
-    }
-
-    /// 預設 `rebuild()` 讓既有 adapter 直接可用：餵鍵、取 units、對整段取候選。
-    #[test]
-    fn default_rebuild_uses_adapter_feed_units_and_candidates() {
-        use crate::candidate::LearningHint;
-        let mut engine = AsciiEngine::new();
-        let context = InputContext::routing(Mode::Mixed, None, empty_lanes());
-        let mut last = Rebuild::default();
-        for ch in "hi".chars() {
-            last = engine.rebuild(&Key::char(ch, false), &context, &LearningHint::none());
-        }
-        assert_eq!(last.units.len(), 2, "每個字面一鍵一個 unit");
-        assert_eq!(last.surface, "hi", "surface 是 units 串接的字面");
-        assert!(
-            last.candidates
-                .iter()
-                .any(|candidate| candidate.surface == "hi"),
-            "候選要含整段字面，實際 {:?}",
-            last.candidates
-                .iter()
-                .map(|candidate| candidate.surface.as_str())
-                .collect::<Vec<_>>()
-        );
-        assert!(
-            last.candidates.iter().all(|candidate| candidate.span == 2),
-            "英數候選覆蓋整段 range"
-        );
     }
 
     #[test]

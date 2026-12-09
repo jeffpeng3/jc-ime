@@ -315,6 +315,12 @@ impl Default for RankBoost {
 /// `prepare` 只把「這次會被查到、且有紀錄」的鍵折進來的四張表
 /// （[`LearningHint::rank_lift`] 等），不放整個 store；查不到的鍵回
 /// [`RankBoost::default`]，與 `rank_key` 對未知詞的結果相同。
+///
+/// **boost 讀取端（P8c 才用）**：[`LearningHint::surface`]／[`reading`]／
+/// [`context`]／[`clause`] 這四個 accessor 由學習引擎 `prepare` 填入，但引擎
+/// 的候選排序目前只讀 [`rank`]（P8a），不讀 boost；boost 的讀取端留到 P8c
+/// 接線，因此現在只有測試讀它們。不要因為「沒人讀」就刪：寫入端是學習管線
+/// 的一環，刪掉會改變學習行為。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LearningHint {
     /// 學習資料的修訂號；學習引擎更新後遞增。

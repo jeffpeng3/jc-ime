@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use crate::key::Key;
 
-use super::{Hypothesis, InputContext, LanguageEngine, LanguageId, PrefixEngine, Route, Router};
+use super::{InputContext, LanguageEngine, LanguageId, PrefixEngine, Route, Router};
 
 /// 已註冊的語言引擎集合。
 pub struct EngineRegistry {
@@ -104,20 +104,5 @@ impl EngineRegistry {
     /// 對一鍵做 P1 快速路由。
     pub fn route(&mut self, key: &Key, ctx: &InputContext<'_>) -> Route {
         self.router.route(&mut self.prefix, key, ctx)
-    }
-
-    /// Phase 4 安全網：對一段按鍵流跑 [`Router::hypothesize`]。
-    ///
-    /// 只計算，不採用：[`EngineRegistry`] 與 [`Session`](crate::session::Session)
-    /// 的組字狀態都不變。前導控制引擎不在這個 router 裡，不參與合併。
-    pub(crate) fn hypothesize(
-        &mut self,
-        keys: &str,
-        ctx: &InputContext<'_>,
-        epoch: u64,
-    ) -> Vec<Hypothesis> {
-        #[cfg(test)]
-        crate::engine::probe::note_hypothesize();
-        self.router.hypothesize(keys, ctx, epoch)
     }
 }

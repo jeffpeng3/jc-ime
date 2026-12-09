@@ -1,7 +1,7 @@
 # core 不變式與固定 pipeline
 
 > 狀態：Phase 0 規格，2026-12-06 凍結。基準是 `main` 的 `05b863e`。
-> 這份文件只定義目標與判準；現況對照只出現在 §3 的型別映射與 §9 的遷移表。
+> 這份文件只定義目標與判準；現況對照只出現在 §3 的型別映射。
 > 與 `docs/port/language-engines.md`、程式註解或舊 review 衝突時，以本文件為準；
 > 但使用者約定的行為不變：按鍵手感、候選順序、Enter 語意、游標行為。
 
@@ -88,7 +88,7 @@ pub enum Provenance { Auto, User }
 標點、空白與其他字面。`EnLatin` 不可能搭配注音，`ZhHan` 不可能搭配拉丁字母，這是
 型別層的保證，不需要再放一個 `Script` 欄位去對照。
 
-從現況過渡時，目標型別對應如下；差異在 §9 逐步移除，不要一次改完：
+從現況過渡時，目標型別對應如下；差異隨階段完成逐步移除，不要一次改完：
 
 | 目標 | 現況 | 差異 |
 |---|---|---|
@@ -548,57 +548,52 @@ unit 逐字相同。
   不由插入順序決定。
 - 記憶不得跨語言命中；`lang` 是 namespace，不是排序權重。
 
-## 9. 從現況遷移
+## 9. 終態
 
-現況的路由事實（以 `05b863e` 為準）：
+Phase 4 之後，「引擎 own 候選、學習引擎排序、跨語言複合候選」已接線，
+過渡期的 shadow 安全網與死碼已移除。本節描述現行的終態形狀；§7 的完整
+pipeline（interest → 並行 feed → 合併 → State）仍是目標，按鍵路徑目前仍走
+`Session` 的 lane 狀態機。
 
-| 現況 | 位置 | 現在的用途 |
-|---|---|---|
-| `Session::zh_lane` | `session/mod.rs:637` | 這次組字走純注音狀態機。 |
-| `Session::ja_run` | `session/mod.rs:666` | 混打自動推斷出的日文片段。 |
-| `SessionConfig::ja_only` | `session/mod.rs:139` | 「Mixed 但只走羅馬字」的手動入口。 |
-| `in_zh_lane()`／`in_ja_lane()` | `session/mod.rs:905`／`913` | 三條 lane 的分派依據。 |
-| `try_japanese_run()` | `session/mixed.rs:873` | 把英數 run 開頭改判成日文。 |
-| `press_char()` | `session/core.rs:374` | 先問 router，再分派到 `press_char_zh`／`_ja`／`_ascii`／`_legacy`。 |
+### 引擎 own units／候選
 
-三個 bool 的退場：
+- production 的注音與日文候選組裝在引擎裡：`Session::rebuild_zh()`／
+  `Session::rebuild_ja()` 把統計解碼、門檻、神經判定、學習排序與候選清單
+  交給 `ZhEngine::assemble_candidates`／`JaEngine::assemble_candidates`
+  （實作在 `engine::zh_candidates`／`engine::ja_candidates`）。引擎擁有與
+  Session 同源的詞庫／解碼器／`ctx`／`zh_lm`，不再整體借用 `Session`。
+- 混打候選走引擎的通用入口 `LanguageEngine::candidates_for`：一段按鍵片段
+  由引擎自己還原讀音、解碼並回 `start`／`span`，`Session` 不再另外修剪或
+  解一次讀音。
+- `EngineRegistry` 註冊的三個語言引擎（注音／日文／英數）只服務 `interest()`
+  的 O(1) 快速路徑路由；`feed()`／`Router::hypothesize` 只有測試路徑呼叫。
+  顯示組字狀態（`units`／`segments`／`composition`）與按鍵路徑的所有權仍在
+  `Session`。
 
-| 項目 | 移除階段 | 去處 |
-|---|---|---|
-| `zh_lane` | Phase 4a | 由注音引擎的 `feed` 狀態取代；Session 不再持有 lane，`Claim` 的 sticky 由 router 的合併順序表達。 |
-| `ja_run` | Phase 4b | 由日文引擎對同一串 keys 的假設取代；是不是日文由 merge score 決定，不再由「先前有沒有接手」決定。 |
-| `ja_only` | Phase 4b（lane bool） | 使用者設定永久保留；改成 `InputContext` 的強制偏好（要求 ja 參與），不再是一個 lane bool。不得改變「Mixed 只走羅馬字」的行為。 |
+### 學習引擎
 
-五個 rebuild 函數的退場：
+- `LearningEngine::prepare` 借 `&PersonalStore` 產生 `LearningHint`；`Session`
+  的 `hint` 只在學習紀錄變動時重算（`hint_revision` 快取），沒變不 clone。
+- 引擎的候選排序讀 `LearningHint::rank`（P8a），與 `Store::rank_key` 逐位元
+  相同；`User` 位置與 `cursor..end()` 範圍不可調（§8）。
+- `LearningHint` 的 boost 欄位由 `prepare` 填入（P8b），讀取端留到 P8c 接線，
+  目前只有測試讀它們。
 
-| 函數 | 位置 | 移除階段 | 去處 |
-|---|---|---|---|
-| `rebuild_menu()` | `session/core.rs:1976` | Phase 3 | 選單只是 State 的一種 candidate view，不該有獨立 rebuild。 |
-| `rebuild()` | `session/core.rs:2809` | Phase 3 | 函式本體併入 pipeline 的 `render_state()`；不再用 `if lane` 選路徑。`rebuild_zh()`／`rebuild_ja()` 在 Phase 4 前仍是內部實作，由 `render_state()` 呼叫。 |
-| `rebuild_zh()` | `session/core.rs:3136` | Phase 4a | 注音引擎產生 units／segments，core 只 render。 |
-| `rebuild_ja()` | `session/core.rs:3781` | Phase 4b | 日文引擎產生 units；同步解碼路徑消失。 |
-| `rebuild_ja_live()` | `session/core.rs:3961` | Phase 4b | 改成 `on_idle()` 回 `IdleOutcome`，由 core 套用。 |
+### Composite 節點（跨語言複合候選）
 
-`mixed.rs:2798` 的 `rebuild_mixed()` 不另立編號，跟著 Phase 4c 一起移除；它的
-工作由英數／混打引擎的 `feed` 與 core 的 render 分擔。`press_char_legacy()`（596）、
-`press_char_ja()`（605）、`press_char_zh()`（632）、`press_char_ascii()`（664）在
-Phase 4c 結束時只剩一個 `press_char()` 入口，直接走 §7.1。
+- 大寫字母字面＋注音單位字（`T恤`、`O型`）的邊界候選與複合候選由
+  `engine::glue` 的純函式產生（`CrossBoundary::detect`／`composite_candidates`），
+  在混打的候選組裝於「大寫字母＋已完成注音音節」邊界直接呼叫。
+- 沒有獨立的 Composite 引擎：偵測只看按鍵形狀，解碼一律沿用注音引擎，不另長
+  一份；`EngineKind` 只有 `Language` 與 `Control`。
 
-階段對應：
+### 尚未退場（後續階段）
 
-| 階段 | 內容 | 完成判準 |
-|---|---|---|
-| Phase 1 | 現有 registry 與 shadow adapter（已存在） | `feed`／`candidates`／`apply` 仍不被 production 呼叫。 |
-| Phase 2 hotfix | 不改介面，只修會壞資料的 bug；把 I-1..I-8 寫成紅燈測試或標記 `#[ignore]` 的草案。 | 每個 hotfix 都有對應按鍵序列；不新增 lane 特例。 |
-| Phase 3 Router + shadow | 建固定 pipeline 與 `StateToken`；shadow 每鍵比對新舊 State；parity 通過後刪 `press_char_legacy`、`Route::Fallback`、`rebuild()` 的 lane 分派與 `rebuild_menu()`。 | 同一批 golden 在 shadow 與舊路徑輸出相同；差異為零後才切換權威。 |
-| Phase 4a 注音 | 注音改成 Unit＋`feed`；候選固定 `cursor..end()`；刪 `zh_lane`、`rebuild_zh()`、`mixed_zh_lane_starts`／`continues`、`leave_zh_lane_for_mixed`／`flush_zh_lane_for_mixed`。 | 注音 golden 45/45 不變；同一 keys 有無先按空白都得到同 units。 |
-| Phase 4b 日文 | 日文改成 Unit＋`feed`＋`on_idle`；刪 `ja_run`、`ja_run_keys`、`ja_lane_grace`、`try_japanese_run()`、`leave_ja_run_for_mixed()`、`rebuild_ja()`／`rebuild_ja_live()`；`ja_only` 改成 context 偏好。 | `kka`／`kyou`／`今日は` 等 unit 與跨 lane 候選一致；`ja_only` 行為不變。 |
-| Phase 4c 英文混打 | 英數與混打只剩 hypotheses；`MAX_ENGLISH_CHARS`／`trailing_literal_english` 的凍結規則改成 score；刪 `press_char_ascii()` 與 `rebuild_mixed()`。 | 英文 run、長 run 凍結、`watashiwaㄉㄚˋ...` 混打 golden 不變。 |
-| Phase 5 不變式測試 | 把 I-1..I-8 變成正式測試（`crates/jc-core/tests/invariants_*.rs`），加隨機 keys 的 property／fuzz；刪 shadow、`legacy_routing` 與所有舊 lane 狀態。 | 不變式測試全綠；gate 的 nextest 與 doctest 全綠；沒有 production 讀 `zh_lane`／`ja_run`。 |
-
-Phase 之間不要合併成一個 commit：每個階段都要能單獨 revert，且 golden 差異要能
-單獨說明。Phase 2 的 hotfix 不改介面；Phase 3 的 shadow 不改變權威路徑；Phase 4
-才切換。這個順序是為了讓「行為不變」可以被逐階段驗證，而不是最後才發現。
+- `zh_lane`／`ja_run`／`ja_only` 三個 lane bool 仍是 `Session` 的路由狀態，
+  `in_zh_lane()`／`in_ja_lane()` 仍是分派依據；它們的退場與 §7 完整 pipeline
+  接線屬後續階段，不在這次收尾範圍。
+- `rebuild()`／`rebuild_zh()`／`rebuild_ja()` 仍是 `Session` 的內部重建入口；
+  `rebuild_zh()`／`rebuild_ja()` 把工作交給引擎，但函式與 lane 分派仍在。
 
 ## 10. 明確不做
 
