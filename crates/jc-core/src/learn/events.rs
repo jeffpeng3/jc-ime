@@ -34,6 +34,7 @@
 use std::collections::VecDeque;
 
 use crate::candidate::LanguageId;
+use crate::personal::PersonalStore;
 
 /// 可以回滾的正式紀錄筆數上限。
 ///
@@ -79,7 +80,7 @@ pub(crate) struct JournalEntry {
 ///
 /// 個人資料自己的反悔紀錄（`Store::language_notes`）是 LIFO；這裡只記
 /// 「哪個 seq 留了幾筆」，回滾時照 LIFO 一筆一筆叫
-/// [`super::store::LearnStore::undo_note`]，順序與寫入相反。
+/// [`crate::personal::Store::undo_language_note`]，順序與寫入相反。
 ///
 /// `entries` 最多 [`JOURNAL_CAPACITY`] 筆；被擠掉的放進 `evicted`（也最多
 /// 這麼多筆，只用來算「回不到幾筆」），更早的只留一個計數 `forgotten`。
@@ -118,18 +119,14 @@ impl Journal {
     /// 回傳 `(undone, lost)`：`lost` 是已經被 journal 上限擠掉、落在這次回滾
     /// 範圍裡的紀錄數。`lost > 0` 代表這次只回滾了一部分，呼叫端要讓使用者
     /// 知道。
-    pub(crate) fn rollback_from(
-        &mut self,
-        seq: u64,
-        store: &mut super::store::LearnStore,
-    ) -> (u32, u32) {
+    pub(crate) fn rollback_from(&mut self, seq: u64, store: &mut PersonalStore) -> (u32, u32) {
         let mut undone = 0u32;
         while self.entries.last().is_some_and(|entry| entry.seq >= seq) {
             let Some(entry) = self.entries.pop() else {
                 break;
             };
             for _ in 0..entry.notes {
-                if store.undo_note() {
+                if store.undo_language_note() {
                     undone = undone.saturating_add(1);
                 }
             }
@@ -249,19 +246,19 @@ mod tests {
 
     #[test]
     fn journal_rolls_back_from_seq_in_lifo_order() {
-        let mut store = super::super::store::LearnStore::new(PersonalStore::new());
+        let mut store = PersonalStore::new();
         let mut journal = Journal::default();
         for (seq, surface) in [(1u64, "甲"), (2, "乙"), (3, "丙")] {
-            store.note(LanguageId::Zh, "ㄐㄧㄚˇ", surface, "", 1, 0);
+            store.note_language_weighted(LanguageId::Zh, "ㄐㄧㄚˇ", surface, "", 1, 0);
             journal.record(seq, 1);
         }
         assert_eq!(journal.rollback_from(2, &mut store), (2, 0));
         assert_eq!(journal.len(), 1);
-        assert_eq!(store.surface_count(LanguageId::Zh, "甲"), 1);
-        assert_eq!(store.surface_count(LanguageId::Zh, "乙"), 0);
-        assert_eq!(store.surface_count(LanguageId::Zh, "丙"), 0);
+        assert_eq!(store.language_surface_count(LanguageId::Zh, "甲"), 1);
+        assert_eq!(store.language_surface_count(LanguageId::Zh, "乙"), 0);
+        assert_eq!(store.language_surface_count(LanguageId::Zh, "丙"), 0);
         assert_eq!(journal.rollback_from(1, &mut store), (1, 0));
-        assert_eq!(store.surface_count(LanguageId::Zh, "甲"), 0);
+        assert_eq!(store.language_surface_count(LanguageId::Zh, "甲"), 0);
         assert_eq!(journal.len(), 0);
         assert_eq!(journal.rollback_from(1, &mut store), (0, 0));
     }
@@ -270,15 +267,15 @@ mod tests {
     #[test]
     fn journal_caps_at_store_undo_limit_and_reports_lost() {
         assert_eq!(JOURNAL_CAPACITY, crate::personal::MAX_LANGUAGE_NOTE_UNDO);
-        let mut store = super::super::store::LearnStore::new(PersonalStore::new());
+        let mut store = PersonalStore::new();
         let mut journal = Journal::default();
         for seq in 1..=40u64 {
-            store.note(LanguageId::Zh, "ㄐㄧㄚˇ", &format!("詞{seq}"), "", 1, 0);
+            store.note_language_weighted(LanguageId::Zh, "ㄐㄧㄚˇ", &format!("詞{seq}"), "", 1, 0);
             journal.record(seq, 1);
         }
         assert_eq!(journal.len(), JOURNAL_CAPACITY, "journal 只留 32 筆");
         assert_eq!(
-            store.as_store().language_notes.len(),
+            store.language_notes.len(),
             JOURNAL_CAPACITY,
             "個人資料的反悔紀錄也只有 32 筆"
         );
@@ -286,14 +283,14 @@ mod tests {
         assert_eq!(undone, 32, "只能回滾 32 筆");
         assert_eq!(lost, 8, "前 8 筆已經超出上限");
         assert_eq!(journal.len(), 0);
-        assert_eq!(store.as_store().language_notes.len(), 0);
+        assert_eq!(store.language_notes.len(), 0);
         assert_eq!(
-            store.surface_count(LanguageId::Zh, "詞9"),
+            store.language_surface_count(LanguageId::Zh, "詞9"),
             0,
             "留在 journal 的那 32 筆要真的還原"
         );
         assert_eq!(
-            store.surface_count(LanguageId::Zh, "詞1"),
+            store.language_surface_count(LanguageId::Zh, "詞1"),
             1,
             "超出上限的紀錄還在，只是回不到"
         );
@@ -301,10 +298,10 @@ mod tests {
 
     #[test]
     fn journal_lost_is_zero_for_recent_seq() {
-        let mut store = super::super::store::LearnStore::new(PersonalStore::new());
+        let mut store = PersonalStore::new();
         let mut journal = Journal::default();
         for seq in 1..=40u64 {
-            store.note(LanguageId::Zh, "ㄐㄧㄚˇ", &format!("詞{seq}"), "", 1, 0);
+            store.note_language_weighted(LanguageId::Zh, "ㄐㄧㄚˇ", &format!("詞{seq}"), "", 1, 0);
             journal.record(seq, 1);
         }
         let (undone, lost) = journal.rollback_from(39, &mut store);

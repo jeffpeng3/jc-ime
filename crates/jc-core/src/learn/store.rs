@@ -1,9 +1,12 @@
-//! 個人資料的包裝。
+//! 個人資料的查詢 façade。
 //!
-//! 學習引擎只透過 [`LearnStore`] 讀寫 [`PersonalStore`]，包裝本身不換格式：
-//! `personal.json` 仍是 [`PersonalStore`] 的 serde 形狀，存檔與讀檔都走原本
-//! 的 [`crate::personal::Store::save`]／[`crate::personal::Store::load`]。這裡只是把學習引擎
-//! 需要的查詢與寫入集中成一個介面，避免 `learn` 直接散著改 `Store` 的欄位。
+//! 學習引擎**不持有** [`PersonalStore`]（P2）：資料由呼叫端借進
+//! [`super::LearningEngine::prepare`]／[`super::LearningEngine::observe`]。
+//! 這個模組只剩兩件事：
+//!
+//! * [`LearnStore`]：唯讀查詢的包裝（測試與查詢用），本身不換格式，
+//!   `personal.json` 仍是 [`PersonalStore`] 的 serde 形狀；
+//! * [`block`]／[`unblock`]：寫該語言自己的 tombstone 表的自由函式。
 
 use crate::personal::{LanguageId, LanguageNamespace, PersonalStore};
 
@@ -30,14 +33,6 @@ impl LearnStore {
     /// 唯讀的個人資料。
     pub fn as_store(&self) -> &PersonalStore {
         &self.store
-    }
-
-    /// 可寫的個人資料。
-    ///
-    /// 直接改這份資料時，呼叫端要自己想辦法讓快取失效；
-    /// [`crate::learn::LearningEngine::store_mut`] 會順便遞增 revision。
-    pub fn as_store_mut(&mut self) -> &mut PersonalStore {
-        &mut self.store
     }
 
     /// 某個語言的命名空間；沒有學習資料時回 `None`。
@@ -115,30 +110,12 @@ impl LearnStore {
     ///
     /// 新寫入一律帶語言；舊版全域 `tombstones` 不動。
     pub fn block(&mut self, id: LanguageId, surface: &str) {
-        if id == LanguageId::Und || surface.is_empty() {
-            return;
-        }
-        self.store
-            .language_tombstones
-            .entry(id.as_str().to_string())
-            .or_default()
-            .insert(surface.to_string());
-        self.store.touch();
+        block(&mut self.store, id, surface);
     }
 
     /// 解除某個語言的「不要」；回傳是否真的有這筆。
     pub fn unblock(&mut self, id: LanguageId, surface: &str) -> bool {
-        let Some(words) = self.store.language_tombstones.get_mut(id.as_str()) else {
-            return false;
-        };
-        let removed = words.remove(surface);
-        if words.is_empty() {
-            self.store.language_tombstones.remove(id.as_str());
-        }
-        if removed {
-            self.store.touch();
-        }
-        removed
+        unblock(&mut self.store, id, surface)
     }
 
     /// 資料自己的時間；測試與重播靠它得到固定結果。
@@ -175,6 +152,36 @@ impl LearnStore {
 /// 同一份鍵，所以格式與 [`PersonalStore`] 完全一致。
 pub(crate) fn cut(key: &str) -> (&str, &str) {
     key.split_once('\t').unwrap_or(("", key))
+}
+
+/// 在某個語言標記「不要」這個詞面（寫進 `Store` 自己的 language_tombstones）。
+///
+/// 新寫入一律帶語言；舊版全域 `tombstones` 不動。`id == Und` 或空詞面不寫。
+pub(crate) fn block(store: &mut PersonalStore, id: LanguageId, surface: &str) {
+    if id == LanguageId::Und || surface.is_empty() {
+        return;
+    }
+    store
+        .language_tombstones
+        .entry(id.as_str().to_string())
+        .or_default()
+        .insert(surface.to_string());
+    store.touch();
+}
+
+/// 解除某個語言的「不要」；回傳是否真的有這筆。
+pub(crate) fn unblock(store: &mut PersonalStore, id: LanguageId, surface: &str) -> bool {
+    let Some(words) = store.language_tombstones.get_mut(id.as_str()) else {
+        return false;
+    };
+    let removed = words.remove(surface);
+    if words.is_empty() {
+        store.language_tombstones.remove(id.as_str());
+    }
+    if removed {
+        store.touch();
+    }
+    removed
 }
 
 #[cfg(test)]
@@ -223,31 +230,34 @@ mod tests {
 
     #[test]
     fn block_is_per_language_and_legacy_is_read_only() {
-        let mut store = LearnStore::new(PersonalStore::new());
-        store.block(LanguageId::Zh, "不要我");
+        let mut store = PersonalStore::new();
+        block(&mut store, LanguageId::Zh, "不要我");
+        let wrapped = LearnStore::new(store.clone());
         assert_eq!(
-            store.blocked_surfaces(LanguageId::Zh).collect::<Vec<_>>(),
+            wrapped.blocked_surfaces(LanguageId::Zh).collect::<Vec<_>>(),
             ["不要我"]
         );
-        assert!(store.blocked_surfaces(LanguageId::Ja).next().is_none());
+        assert!(wrapped.blocked_surfaces(LanguageId::Ja).next().is_none());
         assert!(
-            store.legacy_blocked_surfaces().next().is_none(),
+            wrapped.legacy_blocked_surfaces().next().is_none(),
             "新寫入不碰舊的全域欄位"
         );
 
         // legacy 全域 tombstone 照舊讀得到，但不在分語言表裡。
-        store.as_store_mut().tombstones.insert("壞".to_string());
-        assert_eq!(store.legacy_blocked_surfaces().collect::<Vec<_>>(), ["壞"]);
-        assert!(store
+        store.tombstones.insert("壞".to_string());
+        store.touch();
+        let wrapped = LearnStore::new(store.clone());
+        assert_eq!(
+            wrapped.legacy_blocked_surfaces().collect::<Vec<_>>(),
+            ["壞"]
+        );
+        assert!(wrapped
             .blocked_surfaces(LanguageId::Zh)
             .all(|word| word != "壞"));
 
-        assert!(store.unblock(LanguageId::Zh, "不要我"));
-        assert!(!store.unblock(LanguageId::Zh, "不要我"));
-        assert!(
-            store.as_store().language_tombstones.is_empty(),
-            "空的語言表要清掉"
-        );
+        assert!(unblock(&mut store, LanguageId::Zh, "不要我"));
+        assert!(!unblock(&mut store, LanguageId::Zh, "不要我"));
+        assert!(store.language_tombstones.is_empty(), "空的語言表要清掉");
     }
 
     #[test]

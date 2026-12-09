@@ -3149,11 +3149,11 @@ impl Session {
         out
     }
 
-    /// 把最新 `personal` 借給學習引擎並重準備 hint（P8b）。
+    /// 把最新 `personal` 借給學習引擎並重準備 hint（P2）。
     ///
     /// 這一包仍不接事件（`LearningEngine::observe` 不被呼叫），session 內的學習
     /// （選字、忘記、跳過）仍直接寫 `personal`。hint 的 rank 必須跟得上，所以
-    /// 每次重建前用 [`LearningEngine::prepare_borrowed`] 直接借 `personal` 算，
+    /// 每次重建前用 [`LearningEngine::prepare`] 直接借 `personal` 算，
     /// **不再整份複製 store**。引擎讀 `hint.rank` 的順序因此與直接讀
     /// `personal::rank_key` 逐位元相同。
     ///
@@ -3197,7 +3197,7 @@ impl Session {
                 },
             })
             .collect();
-        self.hint = self.learning.prepare_borrowed(
+        self.hint = self.learning.prepare(
             &self.personal,
             crate::candidate::LanguageId::Zh,
             &keys,
