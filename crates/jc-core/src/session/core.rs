@@ -102,7 +102,7 @@ impl Session {
             units: &self.units,
             fuzzy_cache: &self.fuzzy_cache,
             config: &self.config,
-            personal: &self.personal,
+            hint: &self.hint,
         };
         self.zh_engine
             .zh_choice_candidates(reading, raw, current, syllable_edit, &view)
@@ -3141,6 +3141,22 @@ impl Session {
         out
     }
 
+    /// 把最新 `personal` 折進學習引擎並重準備 hint（P8a）。
+    ///
+    /// 這一包不接事件（`LearningEngine::observe` 不被呼叫），session 內的學習
+    /// （選字、忘記、跳過）仍直接寫 `personal`。hint 的 rank 必須跟得上，所以
+    /// 每次重建前從 `personal` 折一份進學習引擎再 `prepare`——引擎讀
+    /// `hint.rank` 的順序因此與直接讀 `personal::rank_key` 逐位元相同。
+    ///
+    /// rank 是全域的（與 keys／left 無關），空緩衝即可折進全部 rank 鍵；boost
+    /// 需要真實 keys／left，但引擎這一包不讀 boost，留給下一包。
+    fn refresh_hint(&mut self) {
+        *self.learning.store_mut() = self.personal.clone();
+        self.hint = self
+            .learning
+            .prepare(crate::candidate::LanguageId::Zh, "", &[]);
+    }
+
     /// 注音候選重建：組裝工作由 [`ZhEngine`](crate::engine::ZhEngine) 執行。
     ///
     /// P4 起引擎不再被 `mem::take` 借出：組裝需要的 `Session` 狀態透過
@@ -3149,9 +3165,10 @@ impl Session {
     /// 候選清單寫回 `self.candidates`。
     pub(super) fn rebuild_zh(&mut self, anchor: usize) {
         use crate::engine::zh_candidates::ZhAssembly;
+        self.refresh_hint();
         let mut assembly = ZhAssembly {
             config: &self.config,
-            personal: &self.personal,
+            hint: &self.hint,
             syllables: &self.syllables,
             zh_syllable_keys: &self.zh_syllable_keys,
             zh: &self.zh,
@@ -3181,11 +3198,7 @@ impl Session {
             suggestion: &mut self.suggestion,
             last_hypotheses: &mut self.last_hypotheses,
         };
-        self.zh_engine.assemble_candidates(
-            anchor,
-            &mut assembly,
-            &crate::candidate::LearningHint::none(),
-        );
+        self.zh_engine.assemble_candidates(anchor, &mut assembly);
     }
 
     /// 游標移動後按需重建：用快取的整段清單重新修剪範圍，不重新解碼。
@@ -3194,9 +3207,10 @@ impl Session {
     /// 視圖（與 [`Session::rebuild_zh`] 同一組欄位借用）。
     pub(super) fn retrim_zh_candidates(&mut self) {
         use crate::engine::zh_candidates::ZhAssembly;
+        self.refresh_hint();
         let mut assembly = ZhAssembly {
             config: &self.config,
-            personal: &self.personal,
+            hint: &self.hint,
             syllables: &self.syllables,
             zh_syllable_keys: &self.zh_syllable_keys,
             zh: &self.zh,

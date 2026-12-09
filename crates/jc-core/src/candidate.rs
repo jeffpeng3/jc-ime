@@ -272,6 +272,34 @@ impl BoostKey {
     }
 }
 
+/// 一個 `(surface, reading)` 的排序折抵：分組與成本 lifts。
+///
+/// 這是 [`LearningHint::rank`] 的結果，也是 [`crate::personal::Store::rank_key`]
+/// 回傳鍵 `(group, cost - lift)` 裡與成本無關的那一半。演算法與 `rank_key`
+/// 一致（共用 [`crate::personal`] 的常數），所以引擎改讀 hint 之後排序逐位元
+/// 相同。
+///
+/// **group**：`0` 釘住（自訂詞／手選單字）、`1` 一般、`2` 被跳過壓後
+/// （連續跳過達 [`crate::personal::SKIP_LIMIT`] 次）。數字越小越前面。
+///
+/// **lift**：從候選成本扣掉毫成本，已含跳過懲罰並 clamp 到
+/// [`crate::personal::LIFT_CAP`] 以下、不得為負。沒有紀錄時是 `0`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RankBoost {
+    /// 候選分組：`0` 釘住、`1` 一般、`2` 被跳過壓後。
+    pub group: u8,
+    /// 成本折抵（毫成本），已含跳過懲罰、已 clamp。
+    pub lift: i32,
+}
+
+/// 沒有學習紀錄時的預設折抵：與 `rank_key` 對未知詞的結果一致
+/// （`group = 1`、`lift = 0`）。
+impl Default for RankBoost {
+    fn default() -> Self {
+        Self { group: 1, lift: 0 }
+    }
+}
+
 /// 一次排序用的學習提示。
 ///
 /// 這一包只定型別，不實作 `prepare`／`settle`／`observe`。`none()` 是主要
@@ -282,6 +310,11 @@ impl BoostKey {
 /// `lift` 同一個尺度（[`crate::personal::HIT_LIFT`] 起跳、
 /// [`crate::personal::LIFT_CAP`] 上限）。值是要從候選成本**扣掉**的量，越大
 /// 越優先；接線時直接用 `cost - boost`，不需要再換算。
+///
+/// **rank（P8a）**：[`LearningHint::rank`] 重現 `rank_key` 的 `(group, lift)`。
+/// `prepare` 只把「這次會被查到、且有紀錄」的鍵折進來的四張表
+/// （[`LearningHint::rank_lift`] 等），不放整個 store；查不到的鍵回
+/// [`RankBoost::default`]，與 `rank_key` 對未知詞的結果相同。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LearningHint {
     /// 學習資料的修訂號；學習引擎更新後遞增。
@@ -294,6 +327,17 @@ pub struct LearningHint {
     blocked: BTreeSet<(LanguageId, BoostKey)>,
     /// 這次提示往上追了幾層文脈。
     pub depth: usize,
+    /// 每個有紀錄詞面的 `lift`（毫成本，已含跳過懲罰、已 clamp）。
+    ///
+    /// 對齊 [`crate::personal::Store::rank_key`] 的 `lift`：`uni` 換成毫成本、
+    /// 扣掉跳過懲罰。`prepare` 只放這次會被查到的鍵，不放整個 store。
+    pub(crate) rank_lift: BTreeMap<String, i32>,
+    /// 被跳過達 [`crate::personal::SKIP_LIMIT`] 次、不釘住時 `group = 2` 的詞面。
+    pub(crate) rank_demoted: BTreeSet<String>,
+    /// 自訂詞：詞面 → 登記的讀音；`rank` 用它重現 `vocab_has_reading`。
+    pub(crate) rank_vocab: BTreeMap<String, BTreeSet<String>>,
+    /// 手選釘選：讀音（單音節）→ 詞面；`rank` 用它重現 `is_picked`。
+    pub(crate) rank_picked: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl LearningHint {
@@ -337,6 +381,40 @@ impl LearningHint {
     pub fn is_blocked(&self, language: LanguageId, k: &BoostKey) -> bool {
         self.blocked.contains(&(language, k.clone()))
             || self.blocked.contains(&(LanguageId::Und, k.clone()))
+    }
+
+    /// 這個 `(surface, reading)` 的排序折抵；重現
+    /// [`crate::personal::Store::rank_key`] 的 `(group, lift)`。
+    ///
+    /// `prepare` 沒折進來的鍵（沒有學習紀錄）回 [`RankBoost::default`]
+    /// （`group = 1`、`lift = 0`），與 `rank_key` 對未知詞的結果相同。引擎
+    /// 的排序鍵仍然是 `(group, cost - lift)`，與 `rank_key` 逐位元一致。
+    ///
+    /// `group`：釘住（自訂詞登記這個讀音，或單音節讀音手選過這個詞面）是
+    /// `0`；被跳過達 [`crate::personal::SKIP_LIMIT`] 次是 `2`；否則 `1`。
+    /// `lift`：`prepare` 已把 `uni` 換成毫成本、扣掉跳過懲罰並 clamp。
+    pub fn rank(&self, surface: &str, reading: &str) -> RankBoost {
+        let lift = self.rank_lift.get(surface).copied().unwrap_or(0);
+        let demoted = self.rank_demoted.contains(surface);
+        // 與 rank_key 相同：單音節讀音才查手選釘選。
+        let single = reading.split_whitespace().count() == 1;
+        let pinned = self
+            .rank_vocab
+            .get(surface)
+            .is_some_and(|readings| readings.contains(reading))
+            || (single
+                && self
+                    .rank_picked
+                    .get(reading)
+                    .is_some_and(|words| words.contains(surface)));
+        let group = if pinned {
+            0
+        } else if demoted {
+            2
+        } else {
+            1
+        };
+        RankBoost { group, lift }
     }
 
     /// 加上一筆 boost；builder 給測試與學習引擎用。

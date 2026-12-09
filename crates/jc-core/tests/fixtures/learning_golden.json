@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "ni3-pinned-lift-skipped",
+      "keys": "su3",
+      "preedit": "你",
+      "candidates": [
+        {
+          "surface": "你",
+          "cost": 0
+        },
+        {
+          "surface": "su3",
+          "cost": 0
+        },
+        {
+          "surface": "泥",
+          "cost": 20
+        },
+        {
+          "surface": "妮",
+          "cost": 5
+        },
+        {
+          "surface": "ㄋㄧˇ",
+          "cost": 8
+        },
+        {
+          "surface": "尼",
+          "cost": 10
+        }
+      ]
+    }
+  ]
+}

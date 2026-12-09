@@ -29,7 +29,6 @@ use crate::composition::{CompSegment, Composition, Owner};
 use crate::decode::{Decoder, Hypothesis, Lock, Locks, Seg};
 use crate::lang::Lang;
 use crate::lattice::{InMemoryLexicon, Lattice, Lexicon};
-use crate::personal::PersonalStore;
 use crate::score::ScoreContext;
 use crate::segment::{Script, Segment};
 use crate::session::candidate_set::{AssemblyOptions, CandidateSet, SurfaceMatch};
@@ -56,8 +55,8 @@ pub(crate) struct ZhAssembly<'a> {
     // ── 唯讀：設定與學習 ──
     /// 設定（`toneless`、`learning`、`rerank`、`fuzzy_pairs`、`max_candidates`）。
     pub config: &'a SessionConfig,
-    /// 個人學習資料（候選排序）。
-    pub personal: &'a PersonalStore,
+    /// 學習提示（候選排序）；`prepare` 已折進 rank 鍵，引擎不再讀 personal。
+    pub hint: &'a LearningHint,
     // ── 唯讀：注音輸入狀態 ──
     /// 已完成音節。
     pub syllables: &'a [Syllable],
@@ -163,8 +162,8 @@ pub(crate) struct ZhChoiceView<'a> {
     pub fuzzy_cache: &'a RefCell<Option<(Vec<String>, Vec<Candidate>)>>,
     /// 設定。
     pub config: &'a SessionConfig,
-    /// 個人學習資料。
-    pub personal: &'a PersonalStore,
+    /// 學習提示（候選排序）；`prepare` 已折進 rank 鍵，引擎不再讀 personal。
+    pub hint: &'a LearningHint,
 }
 
 // ── 注音 lane 的顯示游標鏈 ───────────────────────────────────────────
@@ -465,12 +464,12 @@ impl ZhEngine {
     /// 的顯示狀態透過 [`ZhAssembly`] 借入，引擎的詞庫／ctx／`zh_lm` 由
     /// `Session::new` 注入。重建同時記下涵蓋的 unit 數與音節群組，供
     /// [`LanguageEngine::candidates`](super::LanguageEngine::candidates) 的
-    /// 整段守衛與局部選字使用。`hint` 這一包先忽略（P8 再折進成本）。
+    /// 整段守衛與局部選字使用。學習提示與 [`retrim_zh_candidates`] 一致，
+    /// 隨 [`ZhAssembly`] 帶入（P8a：排序讀 `hint.rank`，引擎不再讀 personal）。
     pub(crate) fn assemble_candidates(
         &mut self,
         anchor: usize,
         assembly: &mut ZhAssembly<'_>,
-        _hint: &LearningHint,
     ) -> Vec<Candidate> {
         self.rebuild_zh_inner(anchor, assembly);
         self.last_candidates = assembly.candidates.clone();
@@ -488,10 +487,16 @@ impl ZhEngine {
         mut hypotheses: Vec<Hypothesis>,
         reading: &str,
         config: &SessionConfig,
-        personal: &PersonalStore,
+        hint: &LearningHint,
     ) -> Vec<Hypothesis> {
         if config.learning {
-            personal.rank_hypotheses(&mut hypotheses, reading);
+            // 與 `personal::rank_hypotheses` 相同的排序鍵 `(group, cost - lift)`；
+            // group／lift 改從 hint 的 rank 來（`prepare` 已折進、與 rank_key
+            // 逐位元相同），引擎不再讀 personal store。
+            hypotheses.sort_by_key(|item| {
+                let boost = hint.rank(&item.text, reading);
+                (boost.group, item.cost.saturating_sub(boost.lift))
+            });
         }
         if let Some(options) = &config.rerank {
             Self::apply_rerank(&mut hypotheses, options);
@@ -810,7 +815,7 @@ impl ZhEngine {
             // 顯示與候選共用同一份排序：nbest → 個人學習 → rerank。
             let (found, _) =
                 decoder.nbest(&lattice, &window_locks, false, max_candidates_in(a.config));
-            let mut found = self.rank_zh_hypotheses(found, &window_reading, a.config, a.personal);
+            let mut found = self.rank_zh_hypotheses(found, &window_reading, a.config, a.hint);
             Self::prefer_dictionary_hypothesis(&mut found, &window_literal);
             let (surface, segments) = if let Some(best) = found.first() {
                 (best.text.clone(), best.segments.clone())
@@ -1324,7 +1329,7 @@ impl ZhEngine {
             let candidates = match cached {
                 Some(candidates) if !candidates.is_empty() => candidates,
                 _ => {
-                    let candidates = self.zh_syllable_candidates(reading, a.config, a.personal);
+                    let candidates = self.zh_syllable_candidates(reading, a.config, a.hint);
                     if let Some(state) = a.zh_window.as_mut() {
                         if let Some(slot) = state.syllable_cands.get_mut(index) {
                             *slot = candidates.clone();
@@ -1391,7 +1396,7 @@ impl ZhEngine {
             units: a.units,
             fuzzy_cache: a.fuzzy_cache,
             config: a.config,
-            personal: a.personal,
+            hint: a.hint,
         };
         let (mut candidates, _) =
             self.zh_choice_candidates(&reading, &raw, &current, Some(edit), &view);
@@ -1695,7 +1700,7 @@ impl ZhEngine {
         &self,
         reading: &str,
         config: &SessionConfig,
-        personal: &PersonalStore,
+        hint: &LearningHint,
     ) -> Vec<Candidate> {
         let Some(lexicon) = self.lexicon.as_ref() else {
             return Vec::new();
@@ -1708,7 +1713,7 @@ impl ZhEngine {
         let decoder = zh_decoder(lexicon, &self.ctx, scorer.as_ref());
         let (hypotheses, _) =
             decoder.nbest(&lattice, &Locks::new(), false, max_candidates_in(config));
-        let hypotheses = self.rank_zh_hypotheses(hypotheses, reading, config, personal);
+        let hypotheses = self.rank_zh_hypotheses(hypotheses, reading, config, hint);
         let literal = reading.to_string();
         let mut out: Vec<Candidate> = Vec::new();
         for hypothesis in hypotheses {
@@ -1814,7 +1819,7 @@ impl ZhEngine {
         // 模糊音跟未開窗的清單一致：目前值、原始輸入之後接推薦。逐字元
         // 候選窗過去只跑主讀音解碼，↓ 改成逐字元 target 後近音候選消失；
         // 這裡補回來，位置與未開窗清單相同。
-        let syllable_candidates = self.zh_syllable_candidates(reading, a.config, a.personal);
+        let syllable_candidates = self.zh_syllable_candidates(reading, a.config, a.hint);
         let readings: Vec<String> = reading.split_whitespace().map(str::to_string).collect();
         for candidate in self.fuzzy_candidates(&readings, a.fuzzy_cache, a.config) {
             if candidate.surface == current
