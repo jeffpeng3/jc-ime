@@ -32,9 +32,9 @@ use crate::zh::keyboard::Keyboard;
 use crate::zh::syllable::{class_of, Class, Composer, Syllable, TONE1};
 
 use super::{
-    CommitUnit, Cursor, Dir, Hypothesis, InputContext, Interest, LaneView, LangScript,
-    LanguageEngine, LanguageId, LanguageSnapshot, Provenance, Span, StateToken, StyleHint, Unit,
-    UnitRange,
+    CandidateContext, CandidateOffer, CommitUnit, Cursor, Dir, Hypothesis, InputContext, Interest,
+    LaneView, LangScript, LanguageEngine, LanguageId, LanguageSnapshot, Provenance, Span,
+    StateToken, StyleHint, SyllableKey, Unit, UnitRange,
 };
 
 /// `candidates()` 預設回報的候選數上限；對齊 Session 候選窗的預設上限。
@@ -590,6 +590,64 @@ impl LanguageEngine for ZhEngine {
             .collect()
     }
 
+    /// 不綁 lane：混打交出一個音節的按鍵，注音引擎自己還原讀音再組裝。
+    ///
+    /// 候選組裝與注音 lane 共用 [`ZhEngine::zh_choice_candidates`]：目前值、
+    /// 原始輸入、模糊音、逐音節候選與拆解都在同一份規則裡，修剪也在那裡，
+    /// 混打不再自己 `trim` 或另外解一次讀音。
+    fn candidates_for(
+        &mut self,
+        keys: &[SyllableKey<'_>],
+        ctx: &CandidateContext<'_>,
+        hint: &crate::candidate::LearningHint,
+    ) -> CandidateOffer {
+        let mut readings: Vec<String> = Vec::new();
+        let mut raw = String::new();
+        for part in keys {
+            raw.push_str(part.keys);
+            let reading = match part.reading {
+                Some(reading) if !reading.is_empty() => reading.to_string(),
+                _ => {
+                    // 沒有已知讀音時由按鍵還原；還沒完成的注音不產生候選。
+                    let run = replay(part.keys, ctx.keyboard);
+                    if !run.pending.is_empty() || run.syllables.is_empty() {
+                        continue;
+                    }
+                    run.syllables
+                        .iter()
+                        .map(|syllable| syllable.as_str().to_string())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                }
+            };
+            if !reading.is_empty() {
+                readings.push(reading);
+            }
+        }
+        if readings.is_empty() {
+            return CandidateOffer::default();
+        }
+        let reading = readings.join(" ");
+        let current = if ctx.current.is_empty() {
+            self.decode_reading(&reading, ctx.config)
+        } else {
+            ctx.current.to_string()
+        };
+        let raw = if ctx.raw.is_empty() { &raw } else { ctx.raw };
+        let view = crate::engine::zh_candidates::ZhChoiceView {
+            units: ctx.units,
+            fuzzy_cache: ctx.fuzzy_cache,
+            config: ctx.config,
+            hint,
+        };
+        let (candidates, choices) =
+            self.zh_choice_candidates(&reading, raw, &current, ctx.syllable_edit, &view);
+        CandidateOffer {
+            candidates,
+            choices,
+        }
+    }
+
     // `apply()`／`delete()`／`on_idle()` 用 trait 的預設骨架：Unit 不可變、
     // apply 是 delete + insert，但選字與刪除的接線留到 Phase 4（重點 #2）。
     // 候選組裝已在 P4 搬進引擎（詞庫／ctx／zh_lm 由引擎擁有，Session 狀態
@@ -815,6 +873,55 @@ mod tests {
                 &crate::candidate::LearningHint::none()
             )
             .is_empty());
+    }
+
+    /// 通用候選入口（不綁 lane）：混打交出 `su3` 片段，注音引擎自己還原
+    /// 讀音並組裝；與注音 lane 的 `candidates()` 同一份清單。
+    #[test]
+    fn candidates_for_solves_a_key_fragment() {
+        use crate::session::SessionConfig;
+
+        let mut engine = ZhEngine::new().with_lexicon(test_lexicon());
+        let config = SessionConfig::new(Mode::Mixed);
+        let units: Vec<DisplayUnit> = Vec::new();
+        let cache = std::cell::RefCell::new(None);
+        let ctx = CandidateContext {
+            current: "",
+            raw: "",
+            units: &units,
+            fuzzy_cache: &cache,
+            config: &config,
+            keyboard: Keyboard::standard(),
+            syllable_edit: None,
+            left_context: "",
+        };
+        let offer = engine.candidates_for(
+            &[SyllableKey {
+                keys: "su3",
+                reading: None,
+            }],
+            &ctx,
+            &crate::candidate::LearningHint::none(),
+        );
+        let surfaces: Vec<&str> = offer
+            .candidates
+            .iter()
+            .map(|c| c.surface.as_str())
+            .collect();
+        assert!(
+            surfaces.contains(&"你"),
+            "按鍵片段要解出注音候選：{surfaces:?}"
+        );
+        // 已知讀音與按鍵還原同一個音節時，結果相同。
+        let with_reading = engine.candidates_for(
+            &[SyllableKey {
+                keys: "su3",
+                reading: Some("ㄋㄧˇ"),
+            }],
+            &ctx,
+            &crate::candidate::LearningHint::none(),
+        );
+        assert_eq!(with_reading.candidates, offer.candidates);
     }
 
     /// 驗收 #4：boundary 切在符號邊界（ㄋ|ㄧ），不是半個音節。

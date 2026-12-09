@@ -86,26 +86,6 @@ impl Session {
         self.zh_engine.decode_reading(reading, &self.config)
     }
 
-    /// 注音候選的固定順序（實作在
-    /// [`ZhEngine::zh_choice_candidates`](crate::engine::ZhEngine)）。
-    pub(crate) fn zh_choice_candidates(
-        &self,
-        reading: &str,
-        raw: &str,
-        current: &str,
-        syllable_edit: Option<EditWindow>,
-    ) -> (Vec<Candidate>, Vec<Option<CandidateAction>>) {
-        use crate::engine::zh_candidates::ZhChoiceView;
-        let view = ZhChoiceView {
-            units: &self.units,
-            fuzzy_cache: &self.fuzzy_cache,
-            config: &self.config,
-            hint: &self.hint,
-        };
-        self.zh_engine
-            .zh_choice_candidates(reading, raw, current, syllable_edit, &view)
-    }
-
     /// 展開讀音容錯變體（實作在
     /// [`ZhEngine::near_variants`](crate::engine::ZhEngine)）；只有測試用
     /// Session 介面呼叫，production 走引擎的模糊音鏈。
@@ -2885,6 +2865,7 @@ impl Session {
         self.literal_offset = 0;
         self.literal_tail.clear();
         self.candidates.clear();
+        self.last_mixed_candidate = None;
         self.close_candidate_ui_keep_layout();
         self.segments.clear();
         self.composition.clear();

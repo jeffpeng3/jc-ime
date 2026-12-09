@@ -17,9 +17,9 @@ use crate::mixed::default_english;
 use crate::zh::han::is_han;
 
 use super::{
-    starts_key, CommitUnit, Cursor, Dir, Hypothesis, InputContext, Interest, LaneView, LangScript,
-    LanguageEngine, LanguageId, LanguageSnapshot, Provenance, Span, StateToken, StyleHint, Unit,
-    UnitRange,
+    starts_key, CandidateContext, CandidateOffer, CommitUnit, Cursor, Dir, Hypothesis,
+    InputContext, Interest, LaneView, LangScript, LanguageEngine, LanguageId, LanguageSnapshot,
+    Provenance, Span, StateToken, StyleHint, SyllableKey, Unit, UnitRange,
 };
 
 /// owned ASCII adapter。
@@ -244,6 +244,47 @@ impl LanguageEngine for AsciiEngine {
             candidate.language = crate::candidate::LanguageId::En;
         }
         out
+    }
+
+    /// 不綁 lane：給一段英數字按鍵，回字面、大小寫變體與常見詞補完。
+    ///
+    /// 與 [`LanguageEngine::candidates`] 同一組規則，只是範圍由 `keys` 直接
+    /// 給，不必先有引擎自己的 run；混打的英文片段因此不用另寫一份。
+    fn candidates_for(
+        &mut self,
+        keys: &[SyllableKey<'_>],
+        _ctx: &CandidateContext<'_>,
+        _hint: &crate::candidate::LearningHint,
+    ) -> CandidateOffer {
+        let surface: String = keys.iter().map(|part| part.keys).collect();
+        if surface.is_empty() {
+            return CandidateOffer::default();
+        }
+        let mut candidates: Vec<Candidate> = Vec::new();
+        push_literal_candidate(&mut candidates, surface.clone(), 0);
+        let upper = surface.to_uppercase();
+        if upper != surface {
+            push_literal_candidate(&mut candidates, upper, 1);
+        }
+        for candidate in default_english().completion_candidates(&surface, WORD_LIMIT) {
+            if !candidates
+                .iter()
+                .any(|kept| kept.surface == candidate.surface)
+            {
+                candidates.push(candidate);
+            }
+        }
+        let span = surface.chars().count();
+        for candidate in &mut candidates {
+            candidate.span = span;
+            candidate.start = 0;
+            candidate.language = crate::candidate::LanguageId::En;
+        }
+        let choices = vec![None; candidates.len()];
+        CandidateOffer {
+            candidates,
+            choices,
+        }
     }
 
     /// owned 快照：字面 units、游標在 run 尾端。
@@ -760,5 +801,56 @@ mod tests {
         assert!(engine.units().is_empty());
         let hypothesis = engine.feed(&Key::char('c', false), &context).unwrap();
         assert_eq!(hypothesis.surface, "c");
+    }
+
+    /// 通用候選入口（不綁 lane）：字面、大寫變體與常見詞補完。
+    #[test]
+    fn candidates_for_returns_literal_and_words() {
+        use crate::session::{DisplayUnit, SessionConfig};
+        use crate::zh::keyboard::Keyboard;
+
+        let mut engine = AsciiEngine::new();
+        let config = SessionConfig::new(Mode::Mixed);
+        let units: Vec<DisplayUnit> = Vec::new();
+        let cache = std::cell::RefCell::new(None);
+        let ctx = CandidateContext {
+            current: "",
+            raw: "",
+            units: &units,
+            fuzzy_cache: &cache,
+            config: &config,
+            keyboard: Keyboard::standard(),
+            syllable_edit: None,
+            left_context: "",
+        };
+        let offer = engine.candidates_for(
+            &[SyllableKey {
+                keys: "hel",
+                reading: None,
+            }],
+            &ctx,
+            &crate::candidate::LearningHint::none(),
+        );
+        assert_eq!(offer.candidates[0].surface, "hel", "字面本身排第一");
+        assert!(
+            offer.candidates.iter().any(|c| c.surface == "HEL"),
+            "要有大寫變體：{:?}",
+            offer.candidates
+        );
+        assert!(
+            offer.candidates.iter().any(|c| c.surface == "hello"),
+            "要有常見詞補完：{:?}",
+            offer.candidates
+        );
+        // 空片段不出候選。
+        let empty = engine.candidates_for(
+            &[SyllableKey {
+                keys: "",
+                reading: None,
+            }],
+            &ctx,
+            &crate::candidate::LearningHint::none(),
+        );
+        assert!(empty.candidates.is_empty());
     }
 }

@@ -51,6 +51,7 @@ pub use ja::JaEngine;
 pub(crate) use prefix::prefix_variants_for_surface;
 pub(crate) use prefix::PrefixEffect;
 pub use prefix::PrefixEngine;
+pub(crate) use r#trait::{CandidateContext, CandidateOffer, SyllableKey};
 #[allow(unused_imports)] // Phase 4 的 core 重建流程才會用 Rebuild。
 pub use r#trait::{EngineKind, LanguageEngine, Rebuild};
 pub use registry::EngineRegistry;
