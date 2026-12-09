@@ -29,6 +29,7 @@ mod context;
 mod hypothesis;
 mod id;
 mod ja;
+pub(crate) mod ja_candidates;
 mod prefix;
 mod registry;
 mod router;
