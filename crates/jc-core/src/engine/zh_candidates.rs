@@ -626,7 +626,7 @@ impl ZhEngine {
     /// 自己的（`Session::new` 注入）。沒有詞庫時不組裝，呼叫端維持現狀。
     pub(crate) fn rebuild_zh_inner(&self, anchor: usize, a: &mut ZhAssembly<'_>) {
         let Some(lexicon) = self.lexicon.as_ref() else {
-            // 沒有詞庫（shadow／單元測試引擎）：不組裝。production 引擎在
+            // 沒有詞庫（單元測試引擎）：不組裝。production 引擎在
             // `Session::new` 就注入詞庫，不會走這裡。
             return;
         };

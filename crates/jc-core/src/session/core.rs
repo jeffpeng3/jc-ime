@@ -2865,7 +2865,6 @@ impl Session {
         self.literal_offset = 0;
         self.literal_tail.clear();
         self.candidates.clear();
-        self.last_mixed_candidate = None;
         self.close_candidate_ui_keep_layout();
         self.segments.clear();
         self.composition.clear();
@@ -3675,20 +3674,13 @@ impl Session {
         }
     }
 
-    /// 游標所在日文讀音單位的原始羅馬字與讀音。
+    /// 游標所在日文讀音單位的原始羅馬字、讀音與它在 run 內的 unit 索引。
     ///
     /// 讀音單位沿用 provenance 的切法：一個顯示 unit 的 `reading` 對應它
     /// 在 `romaji.units()` 涵蓋的かな。游標在結尾時取最後一個 unit。
     /// unit 沒有按鍵（Rebuilt）、不是日文或 reading 為空時回 `None`，
-    /// 讓呼叫端直接略過原始輸入候選。
-    pub(super) fn ja_cursor_raw_candidate(&self) -> Option<(String, String)> {
-        self.ja_cursor_raw_unit()
-            .map(|(_, raw, reading)| (raw, reading))
-    }
-
-    /// [`Self::ja_cursor_raw_candidate`] 加上該讀音單位在 run 內的 unit 索引。
-    ///
-    /// `span`/`start` 要填真正的範圍；索引與游標判定共用同一份 provenance 掃描。
+    /// 讓呼叫端直接略過原始輸入候選。`span`/`start` 要填真正的範圍；
+    /// 索引與游標判定共用同一份 provenance 掃描。
     fn ja_cursor_raw_unit(&self) -> Option<(usize, String, String)> {
         let computed = self.compute_units().0;
         let units = if computed.is_empty() {
@@ -3993,7 +3985,7 @@ mod tests {
 
     /// P4：整段守衛用真正的 units 數；局部 range 不得回整份快取。
     ///
-    /// production 引擎從不被 `feed()`，舊守衛讀 shadow 的 `run.units`（恆空）
+    /// production 引擎從不被 `feed()`，舊守衛讀引擎的 `run.units`（恆空）
     /// 退化成「`start == 0` 就回整份」。改用重建蓋章的 `last_units` 後：
     /// 整段回快取、局部回空（快取只有整段版本，回整份就是放大 range）。
     #[test]

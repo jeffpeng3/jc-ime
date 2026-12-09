@@ -128,7 +128,7 @@ impl Router {
     /// 這一鍵的參與者（`Maybe` 或 `Claim`），依 [`LanguageId`] 排序。
     ///
     /// 只問 `interest()`，不跑 `feed()`；前導控制引擎不在這個 router 裡。
-    #[allow(dead_code)] // Phase 3a 骨架；shadow 比對才會呼叫。
+    #[allow(dead_code)] // production 路由走 `route()`；這個查詢只有測試呼叫。
     pub fn interest(&self, key: &Key, ctx: &InputContext<'_>) -> Vec<LanguageId> {
         let mut ids: Vec<LanguageId> = self
             .engines
@@ -154,7 +154,7 @@ impl Router {
     ///
     /// `observe()` 不在這裡呼叫：按鍵狀態的推進屬於 `Session` 的按鍵路徑；
     /// 引擎在 `feed()` 裡自己蓋 [`super::StateToken`]。
-    #[allow(dead_code)] // Phase 3a 骨架；shadow 比對才會呼叫。
+    #[allow(dead_code)] // production 不走這條；合併規則由本模組的測試鎖住。
     pub fn hypothesize(
         &mut self,
         keys: &str,

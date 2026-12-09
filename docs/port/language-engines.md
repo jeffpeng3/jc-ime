@@ -654,10 +654,12 @@ let engine = registry.get_mut(id);
 let hypothesis = engine.feed(&key, &ctx);
 ```
 
-P1 的實作只做到「選 lane」：`Route::Fast(id)` 之後由
-`Session::press_char_zh()`／`press_char_ja()`／`press_char_ascii()` 執行既有
-lane；`feed()`／`candidates()`／`apply()` 仍是 shadow／stub，production 不
-呼叫 `feed()`。P2 把 lane 狀態搬進 adapter 後才切換成上面的 `feed()`。
+P1 的實作只做到「選 lane」（歷史基準；其後候選組裝已搬進引擎）：
+`Route::Fast(id)` 之後由 `Session::press_char_zh()`／`press_char_ja()`／
+`press_char_ascii()` 執行既有 lane。當時 `feed()`／`candidates()`／`apply()`
+都是 stub、production 不呼叫 `feed()`；現在 `candidates()`／`candidates_for()`
+已由引擎 own，但按鍵路由仍由 `Session` 的 lane 狀態機執行，`feed()` 只有測試
+路徑（`Router::hypothesize`）呼叫。
 
 - 不建立執行緒、不複製 `InputContext`、不跑其他引擎。
 - 只有 `feed()` 回 `None` 且 `release()` 有值時，才把 released keys 加目前
@@ -1040,8 +1042,8 @@ key.code == Char('`') 且 !key.ctrl    -> Claim
 | `Invalid` | Backspace | 一字一字刪 raw；raw 只剩 `` `u ``／`` `b `` 時再退就整段取消。 |
 | `Invalid` | 其他字元 | 接進 raw 並回 `Display`。 |
 
-前導引擎不參與最短路徑 DP；`feed()` 只產生 shadow `Hypothesis`，真正的畫面
-仍由 `Session` 的 `PrefixEffect` 分支執行。
+前導引擎不參與最短路徑 DP；`feed()` 只產生 `Hypothesis`（非 production 路徑），
+真正的畫面仍由 `Session` 的 `PrefixEffect` 分支執行。
 
 ### 7.5 解析與插入
 

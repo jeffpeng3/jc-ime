@@ -3082,8 +3082,8 @@ impl Session {
     /// 也不跨過英文片段去猜前面中文的詞。沒有注音音節時不產生候選。
     fn rebuild_mixed_zh_candidates(&mut self, split: Option<(&[crate::mixed::Plan], &str)>) {
         // 跨語言邊界：大寫字母字面＋尾巴已完成的注音音節 → 邊界候選與
-        // 複合候選（EngineKind::Composite 的分類）。解不出任何複合候選時
-        // 不接手，維持原本的候選路徑。
+        // 複合候選（[`crate::engine::glue`] 的純函式，不是獨立引擎）。
+        // 解不出任何複合候選時不接手，維持原本的候選路徑。
         if self.fill_cross_boundary_candidates() {
             return;
         }
@@ -3218,7 +3218,6 @@ impl Session {
             self.candidates.push(candidate);
             self.mixed_choices.push(None);
         }
-        self.last_mixed_candidate = Some((boundary.syllable_keys.clone(), boundary.syllable_keys));
         true
     }
 
@@ -3246,7 +3245,6 @@ impl Session {
             left_context: &self.committed,
         };
         let offer = self.zh_engine.candidates_for(&parts, &query, &self.hint);
-        self.last_mixed_candidate = Some((keys.to_string(), raw.to_string()));
         self.candidates = offer.candidates;
         self.mixed_choices = offer.choices;
         self.mixed_choices.truncate(self.candidates.len());

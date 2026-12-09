@@ -14,8 +14,8 @@
 //! * 引擎只讀 hint 的 `rank`，不讀 boost，所以排序與 P8a 逐位元相同；
 //! * `CrossLanguage` 暫時留在 [`crate::personal`]。
 //!
-//! 所以 production 行為零變化：`candidate_golden`、`bopomola` 與 shadow 的
-//! 結果都與接線前相同。
+//! 所以 production 行為零變化：`candidate_golden` 與 `bopomola` 的結果
+//! 都與接線前相同。
 //!
 //! # 組成
 //!

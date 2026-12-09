@@ -87,9 +87,10 @@ workspace 目前有 20 個成員。`docs/architecture.md` 寫 19 個，漏了
 3. 中文沒有 Rust 的 pack 建置器。日文有 `jc-jadic`，英文有
    `jc-englishpack`；中文目前靠 `jc-cli` 與 shell script。
 4. `jc-model` 同時包含中文與日文模型，讓「每個語言有自己的 crate」更難看出來。
-5. `jc-core` 名稱看起來語言無關，實際包含注音、日文與 Mixed。語言引擎介面
-   `LanguageEngine` 目前是 P1 shadow，`feed()` 與 `candidates()` 還沒接手，所以
-   不能只用名稱推論 core 已經語言無關。
+5. `jc-core` 名稱看起來語言無關，實際包含注音、日文與 Mixed。語言引擎已 own
+   候選組裝（`candidates_for`／`candidates`／`assemble_candidates`），但 `Session`
+   仍直接 match 注音／羅馬字事件、持有 lane 狀態與按鍵分派，所以不能只用名稱
+   推論 core 已經語言無關。
 
 ## 問題清單
 
@@ -413,10 +414,11 @@ language -> core，core 不能再依賴 language。D 的 `jc-wire` 可以讓語�
 
 **風險**
 
-高。`session` 內有大量直接語言分支，mixed 路由同時依賴 zh 與 ja；語言引擎
-目前只是 P1 shadow，`feed()`、`candidates()`、`apply()` 還沒接手。一次搬完
-會很難定位行為回歸。建議照上面的階段做，每一步都保留統計解碼與 golden 測試。
-建置時間可能因 crate 變多而增加，待量測。
+高。`session` 內有大量直接語言分支，mixed 路由同時依賴 zh 與 ja；語言引擎已
+own 候選組裝（`candidates_for`／`candidates`／`assemble_candidates`），但按鍵路由、
+lane 狀態與顯示組字仍在 `Session`。一次搬完會很難定位行為回歸。建議照上面的
+階段做，每一步都保留統計解碼與 golden 測試。建置時間可能因 crate 變多而增加，
+待量測。
 
 ### G. `jc-model` 消失，拆成 `jc-infer` 加語言模型（合併／拆分，P2）
 

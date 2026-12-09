@@ -10,7 +10,7 @@
 //! [`JaEngine::assemble_live_candidates`]。按鍵、顯示狀態（`base`／`segments`／
 //! `composition`／`romaji`…）與非同步控制器（[`LiveController`]、Jinen）
 //! 仍由 `Session` 持有；`Session` 只分派與縫合（原始輸入候選、composition
-//! 同步）。shadow 階段註冊在 registry 的引擎仍只做逐鍵假設比對。
+//! 同步）。註冊在 registry 的日文引擎只做路由的 `interest()` 判斷。
 //!
 //! `Send` 的處理：`LiveController`（`ja::live::Controller`）的即時狀態
 //! （`Rc` 的神經鉤子與時鐘、`Box<dyn Converter>`）留在 core（`Session::live`），
@@ -45,7 +45,7 @@ use super::{
 
 /// owned 日文 adapter。
 #[derive(Debug)]
-#[allow(dead_code)] // shadow 階段：production 路由只讀 `lanes`；其餘欄位由測試餵。
+#[allow(dead_code)] // production 路由只讀 `lanes`；`feed()`／run 欄位只有測試路徑餵。
 pub struct JaEngine {
     id: LanguageId,
     lanes: LaneView,
@@ -55,7 +55,7 @@ pub struct JaEngine {
     /// 共用的日文解碼器；`None` 時只做原樣輸出（與 `SessionConfig::ja` 同語意）。
     ///
     /// ja-lane：production 引擎由 `Session::new` 注入，組裝
-    /// （`engine::ja_candidates`）用這一份；shadow 引擎由測試注入。
+    /// （`engine::ja_candidates`）用這一份；測試引擎由測試注入。
     pub(crate) decoder: Option<Arc<JaDecoder>>,
     /// 羅馬字組字器：按鍵 → かな讀音單位。reading 的真相，不寫回 unit。
     romaji: RomajiInput,
@@ -75,12 +75,12 @@ pub struct JaEngine {
     ///
     /// `Session` 縫完原始輸入候選後用
     /// [`JaEngine::stamp_production_candidates`] 蓋章；
-    /// [`LanguageEngine::candidates`] 對整段 run 就回這份，shadow 或單元
-    /// 測試的引擎沒有重建過時仍走原本的即時解碼。
+    /// [`LanguageEngine::candidates`] 對整段 run 就回這份，單元測試的引擎
+    /// 沒有重建過時仍走原本的即時解碼。
     pub(crate) last_candidates: Vec<Candidate>,
     /// 最近一次 production 重建蓋章的 unit 數。
     ///
-    /// [`LanguageEngine::candidates`] 的整段守衛用這個數字，不用 shadow 的
+    /// [`LanguageEngine::candidates`] 的整段守衛用這個數字，不用 `feed()` 的
     /// `units.len()`：production 引擎從不被 `feed()`，守衛會退化成「`start == 0`
     /// 就回整份」。0 表示還沒重建過。
     pub(crate) last_units: usize,
@@ -105,8 +105,9 @@ impl JaEngine {
 
     /// 建立日文引擎並接上解碼器；`None` 與 [`JaEngine::new`] 相同。
     ///
-    /// shadow 階段由測試與日後的 Phase 4 接線呼叫；`Session::new()` 仍然
-    /// 註冊無解碼器的 [`JaEngine::new`]，production 行為不變。
+    /// production 的 ja_engine 由 `Session::new` 經 [`JaEngine::with_production`]
+    /// 接線；registry 註冊的引擎用無解碼器的 [`JaEngine::new`]，production
+    /// 路由行為不變。
     pub fn with_decoder(decoder: Option<Arc<JaDecoder>>) -> Self {
         Self {
             id: LanguageId::JA,
@@ -132,7 +133,7 @@ impl JaEngine {
     /// `Session::new` 呼叫；與 `SessionConfig::ja` 是同一份 `Arc`（rerank
     /// 開關已在 `Session::new` 內套好），引擎的候選組裝
     /// （[`JaEngine::assemble_candidates`]）用引擎自己的解碼器，不再借用
-    /// `Session`。`new()` 簽名不變，shadow 與單元測試引擎不受影響。
+    /// `Session`。`new()` 簽名不變，單元測試引擎不受影響。
     pub(crate) fn with_production(decoder: Option<Arc<JaDecoder>>) -> Self {
         Self::with_decoder(decoder)
     }
@@ -147,7 +148,7 @@ impl JaEngine {
     }
 
     /// §5：epoch 由 `Session` 在 `press()` 入口遞增；引擎只從 ctx 蓋章。
-    #[allow(dead_code)] // shadow token；hypothesis() 與 router 的合併會用。
+    #[allow(dead_code)] // 只有 `feed()`（測試路徑）會蓋章。
     fn token(&self, ctx: &InputContext<'_>) -> StateToken {
         StateToken {
             engine: self.id,
@@ -173,7 +174,7 @@ impl JaEngine {
 
     /// 重算衍生狀態：units、每個 unit 的讀音與文節邊界。
     ///
-    /// 只在 `feed()` 接受按鍵後呼叫；shadow 階段這是唯一的狀態推進點，
+    /// 只在 `feed()` 接受按鍵後呼叫；這是引擎唯一的狀態推進點，
     /// 因此快取永遠與 `RomajiInput` 一致。
     fn refresh(&mut self) {
         self.units.clear();
@@ -308,7 +309,7 @@ impl LanguageEngine for JaEngine {
     /// 整段 range 回 [`Self::last_candidates`]（`Session` 縫完原始輸入候選
     /// 後蓋章的最終清單），**局部 range 回空**——快取是整段清單，沒有逐段
     /// 版本，回整份就是放大 range（違反本文件的承諾）。沒有重建過
-    /// （shadow／單元測試引擎）時走原本的即時解碼。
+    /// （單元測試引擎）時走原本的即時解碼。
     ///
     /// 即時解碼的排序沿用 ja 既有 rerank：整段範圍走與
     /// `Session::rebuild_ja()` 同一個 [`JaDecoder::results`]（N-best，解碼器
