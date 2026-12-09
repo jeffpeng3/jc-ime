@@ -2962,10 +2962,14 @@ impl Session {
         // 待定按鍵還沒清空，但統一管線已經把尾巴判成完成的注音音節
         // （`savul3` 是 `sa`＋`vul3`）。候選要列那個音節的詞，不能只列
         // 原始按鍵；`cands=1` 的字面候選會讓使用者永遠選不到「小」。
+        // R1 放寬的形狀（大寫字母＋完整注音尾巴）例外：候選只由邊界路徑
+        // 產生，這裡照 base 的字面候選路徑走。
         if let Some(keys) =
             split.and_then(|(plans, text)| Self::planned_trailing_zh_keys(plans, text))
         {
-            if self.mixed_rune().min(self.segments.len()) == self.segments.len() {
+            if self.mixed_rune().min(self.segments.len()) == self.segments.len()
+                && !self.relaxed_uppercase_boundary()
+            {
                 let raw = self.ascii.pending().to_string();
                 self.fill_zh_candidates_for(&keys, None, &raw, None);
                 return;
@@ -3083,6 +3087,13 @@ impl Session {
         if self.fill_cross_boundary_candidates() {
             return;
         }
+        // R1 放寬的形狀（大寫字母＋完整注音尾巴）但游標不在結尾：邊界候選
+        // 路徑已經接手過（清單原狀），後面的 planned／游標音節／unit target
+        // 路徑不得接手——統一管線把尾巴切成注音片段後，這些路徑會把 base
+        // 上沒有候選的形狀冒出注音候選。
+        if self.relaxed_uppercase_boundary() {
+            return;
+        }
         // 游標在結尾時直接問統一管線：已完成注音的尾巴就是最後一個注音
         // 片段。這條路不依賴 `AsciiInput` 的 pending 狀態，`ej/ ` 這種
         // 空白當一聲、或前段是 ja 的混合 run 才不會只剩字面候選。
@@ -3140,6 +3151,20 @@ impl Session {
         super::units::split_zh_keys(literal, literal, syllables.len()).pop()
     }
 
+    /// 按鍵流是否為 R1 放寬的跨語言形狀：1–2 個大寫字母＋完整注音音節尾巴。
+    ///
+    /// 這種形狀的候選只由 [`Self::fill_cross_boundary_candidates`] 產生；
+    /// planned 尾巴、游標音節與 unit target 路徑不得接手（統一管線把尾巴
+    /// 切成注音片段後，這些路徑會把 base 上沒有候選的形狀冒出注音候選）。
+    fn relaxed_uppercase_boundary(&self) -> bool {
+        let typed = self.ascii.typed();
+        let Some(boundary) = crate::engine::glue::CrossBoundary::detect(typed, self.zh.keyboard())
+        else {
+            return false;
+        };
+        crate::mixed::zh_tail_is_complete(&boundary.syllable_keys)
+    }
+
     /// 跨語言邊界候選：大寫字母字面＋尾巴已完成的注音音節。
     ///
     /// 偵測到邊界時，候選清單是「該音節的注音候選＋複合候選」：注音候選
@@ -3178,8 +3203,12 @@ impl Session {
         let composites =
             crate::engine::glue::composite_candidates(&boundary, &offer.candidates, &self.hint);
         if composites.is_empty() {
-            // 沒有單位字：不產生 composite，維持原本行為。
-            return false;
+            // 沒有單位字：不產生 composite。但 R1 放寬的形狀（尾巴是完整音節）
+            // 仍算「已處理」：統一管線把尾巴切成注音片段後，一般注音候選路徑
+            // （planned、游標音節）不得接手這個形狀——base 上這種形狀沒有候選，
+            // 候選清單維持原狀（空）。尾巴不完整的邊界（`Tv`）不接手，維持
+            // 原本行為。
+            return crate::mixed::zh_tail_is_complete(&boundary.syllable_keys);
         }
         self.candidates = offer.candidates;
         self.mixed_choices = offer.choices;
