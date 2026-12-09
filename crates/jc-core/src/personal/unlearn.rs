@@ -93,6 +93,11 @@ impl Model {
             &before.tombstones,
             &after.tombstones,
         );
+        merge_language_sets(
+            &mut self.store.language_tombstones,
+            &before.language_tombstones,
+            &after.language_tombstones,
+        );
         merge_set(&mut self.store.readings, &before.readings, &after.readings);
         merge_map(
             &mut self.store.confirmed,
@@ -251,9 +256,9 @@ impl Model {
         self.store.phrase_seen.retain(|phrase, _| !has(phrase));
     }
 
-    /// 恢復學習：移除 tombstone。
+    /// 恢復學習：移除 legacy 與所有語言的 tombstone。
     pub fn relearn(&mut self, word: &str) -> bool {
-        self.store.tombstones.remove(word)
+        self.store.clear_forgotten_all(word)
     }
 
     /// 一次恢復多個詞。
@@ -276,14 +281,22 @@ impl Model {
         self.change_bi(left, before, 0.0);
     }
 
-    /// 不再學習的詞。
+    /// 不再學習的詞（legacy 與所有語言的聯集，去重）。
     pub fn forgotten(&self) -> Vec<String> {
-        self.store.tombstones.iter().cloned().collect()
+        let mut out: BTreeSet<String> = self.store.tombstones.clone();
+        for words in self.store.language_tombstones.values() {
+            out.extend(words.iter().cloned());
+        }
+        out.into_iter().collect()
     }
 
     /// 不再學習的詞數。
     pub fn forgotten_count(&self) -> usize {
-        self.store.tombstones.len()
+        let mut out: BTreeSet<&str> = self.store.tombstones.iter().map(String::as_str).collect();
+        for words in self.store.language_tombstones.values() {
+            out.extend(words.iter().map(String::as_str));
+        }
+        out.len()
     }
 }
 
@@ -428,6 +441,22 @@ fn merge_set(cur: &mut BTreeSet<String>, before: &BTreeSet<String>, after: &BTre
             cur.insert(key);
         }
     }
+}
+
+fn merge_language_sets(
+    cur: &mut BTreeMap<String, BTreeSet<String>>,
+    before: &BTreeMap<String, BTreeSet<String>>,
+    after: &BTreeMap<String, BTreeSet<String>>,
+) {
+    let languages: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+    for language in languages {
+        let empty = BTreeSet::new();
+        let b = before.get(language).unwrap_or(&empty);
+        let a = after.get(language).unwrap_or(&empty);
+        let entry = cur.entry(language.clone()).or_default();
+        merge_set(entry, b, a);
+    }
+    cur.retain(|_, words| !words.is_empty());
 }
 
 /// 建一個「字串是否含任一詞」的判斷器。

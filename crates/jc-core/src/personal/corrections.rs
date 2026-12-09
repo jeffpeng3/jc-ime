@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::zh::syllable::Syllable;
 
 use super::evidence::decay;
-use super::{cut_pair, pair, reading_key, Model, Seg, DAY_SECONDS};
+use super::{cut_pair, pair, reading_key, LanguageId, Model, Seg, DAY_SECONDS};
 
 /// 新更正對不相符文字最多施加的成本。
 pub const CORRECTION_COST: f64 = 8.0;
@@ -206,7 +206,7 @@ impl Model {
                 let Some(old) = self.store.corrections.get(&key).cloned() else {
                     continue;
                 };
-                if self.store.tombstones.contains(&old.word) {
+                if self.store.forgotten(LanguageId::Zh, &old.word) {
                     continue;
                 }
                 let old_chars: Vec<char> = old.word.chars().collect();
@@ -372,7 +372,7 @@ impl Model {
         let mut have = false;
         let now = self.store.time;
         let mut apply = |i: usize, key: &str, correction: &Correction| {
-            if self.store.tombstones.contains(&correction.word) {
+            if self.store.forgotten(LanguageId::Zh, &correction.word) {
                 return;
             }
             let chars: Vec<char> = correction.word.chars().collect();
@@ -475,7 +475,7 @@ impl Model {
             .map(|correction| (correction.clone(), super::reading_seq(&correction.reading)))
             .collect();
         for (correction, reading) in records {
-            if self.store.tombstones.contains(&correction.word) {
+            if self.store.forgotten(LanguageId::Zh, &correction.word) {
                 continue;
             }
             for i in 0..syls.len() {

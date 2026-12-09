@@ -56,6 +56,11 @@ pub fn merge_learning(global: &mut PersonalStore, base: &PersonalStore, other: &
         &other.phrase_order,
     );
     union_set(&mut global.tombstones, &base.tombstones, &other.tombstones);
+    merge_language_tombstones(
+        &mut global.language_tombstones,
+        &base.language_tombstones,
+        &other.language_tombstones,
+    );
     union_set(&mut global.readings, &base.readings, &other.readings);
     delta_u32_map(&mut global.rejects, &base.rejects, &other.rejects);
     delta_usage_map(&mut global.confirmed, &base.confirmed, &other.confirmed);
@@ -164,6 +169,27 @@ fn union_set(global: &mut BTreeSet<String>, base: &BTreeSet<String>, other: &BTr
             global.insert(item.clone());
         }
     }
+}
+
+/// 分語言的 tombstone 逐語言聯集。
+///
+/// 舊版只合併 legacy `tombstones`，per-language 的忘記在 Close 後會消失。
+/// 這裡把每個語言的新增詞面併進共用 store，空的語言集合直接移除。
+fn merge_language_tombstones(
+    global: &mut BTreeMap<String, BTreeSet<String>>,
+    base: &BTreeMap<String, BTreeSet<String>>,
+    other: &BTreeMap<String, BTreeSet<String>>,
+) {
+    for (language, words) in other {
+        let base_words = base.get(language);
+        let entry = global.entry(language.clone()).or_default();
+        for word in words {
+            if !base_words.is_some_and(|base| base.contains(word)) {
+                entry.insert(word.clone());
+            }
+        }
+    }
+    global.retain(|_, words| !words.is_empty());
 }
 
 fn union_vec(global: &mut Vec<String>, base: &[String], other: &[String]) {

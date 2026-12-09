@@ -2772,12 +2772,21 @@ impl Session {
         let Some(candidate) = self.candidates.get(self.highlighted).cloned() else {
             return;
         };
+        // tombstone 只寫這個候選自己的語言（I-8：zh 的「不要」不擋 ja）；候選
+        // 沒帶語言時（`Und`）退回目前 lane 判斷，最後才預設注音。
+        let language = if candidate.language != crate::candidate::LanguageId::Und {
+            candidate.language
+        } else if self.in_ja_lane() {
+            crate::personal::LanguageId::Ja
+        } else {
+            crate::personal::LanguageId::Zh
+        };
         let changed = if self.personal.is_vocab(&candidate.surface) {
             self.personal.remove_vocab(&candidate.surface);
             self.refresh_lexicon();
             true
         } else if self.personal.is_learned(&candidate.surface) {
-            self.personal.forget(&candidate.surface)
+            self.personal.forget_in(language, &candidate.surface)
         } else {
             false
         };
@@ -3140,29 +3149,60 @@ impl Session {
         out
     }
 
-    /// 把最新 `personal` 折進學習引擎並重準備 hint（P8a）。
+    /// 把最新 `personal` 借給學習引擎並重準備 hint（P8b）。
     ///
-    /// 這一包不接事件（`LearningEngine::observe` 不被呼叫），session 內的學習
+    /// 這一包仍不接事件（`LearningEngine::observe` 不被呼叫），session 內的學習
     /// （選字、忘記、跳過）仍直接寫 `personal`。hint 的 rank 必須跟得上，所以
-    /// 每次重建前從 `personal` 折一份進學習引擎再 `prepare`——引擎讀
-    /// `hint.rank` 的順序因此與直接讀 `personal::rank_key` 逐位元相同。
+    /// 每次重建前用 [`LearningEngine::prepare_borrowed`] 直接借 `personal` 算，
+    /// **不再整份複製 store**。引擎讀 `hint.rank` 的順序因此與直接讀
+    /// `personal::rank_key` 逐位元相同。
     ///
-    /// rank 是全域的（與 keys／left 無關），空緩衝即可折進全部 rank 鍵；boost
-    /// 需要真實 keys／left，但引擎這一包不讀 boost，留給下一包。
+    /// rank 是全域的（與 keys／left 無關），所以先折好；boost 需要真實的按鍵
+    /// 緩衝與左文單位，這裡填真的（`zh_syllable_keys` 串起來、`units` 轉成引擎
+    /// 的 [`crate::engine::Unit`]）——但引擎這一包仍只讀 rank，boost 不影響排序。
     ///
     /// 學習紀錄沒變時直接回傳：`personal.revision()` 由所有寫入入口單調遞增，
     /// 同一個 revision 代表同一份資料，不需要 clone（5000 筆約 0.8ms）再重建
-    /// rank 表（約 9ms）。`store_mut()` 遞增的是學習引擎自己的 revision（快取
-    /// 鍵），這裡的守衛只看 `personal`，所以不會被它弄成每次都失效。
+    /// rank 表（約 9ms）。
     fn refresh_hint(&mut self) {
         let revision = self.personal.revision();
         if self.hint_revision == revision {
             return;
         }
-        *self.learning.store_mut() = self.personal.clone();
-        self.hint = self
-            .learning
-            .prepare(crate::candidate::LanguageId::Zh, "", &[]);
+        // 真實的按鍵緩衝：目前注音 lane 各音節的原始按鍵接起來。
+        let keys: String = self.zh_syllable_keys.concat();
+        // 真實的左文單位：把目前組字 units 轉成引擎的 Unit。只有 hint 的 boost
+        // 會用到 surface／keys；引擎這一包不讀 boost，所以不影響排序。
+        let left: Vec<crate::engine::Unit> = self
+            .units
+            .iter()
+            .map(|unit| crate::engine::Unit {
+                keys: std::sync::Arc::from(unit.keys.as_str()),
+                surface: std::sync::Arc::from(unit.surface.as_str()),
+                lang_script: match unit.meta {
+                    super::units::DisplayUnitMeta::Zhuyin => crate::engine::LangScript::ZhBopomofo,
+                    super::units::DisplayUnitMeta::Kana => crate::engine::LangScript::JaKana,
+                    super::units::DisplayUnitMeta::Han => {
+                        if unit.lang == Lang::Ja {
+                            crate::engine::LangScript::JaHan
+                        } else {
+                            crate::engine::LangScript::ZhHan
+                        }
+                    }
+                    _ => crate::engine::LangScript::Literal,
+                },
+                provenance: match unit.owner {
+                    crate::composition::Owner::User => crate::engine::Provenance::User,
+                    crate::composition::Owner::Auto => crate::engine::Provenance::Auto,
+                },
+            })
+            .collect();
+        self.hint = self.learning.prepare_borrowed(
+            &self.personal,
+            crate::candidate::LanguageId::Zh,
+            &keys,
+            &left,
+        );
         self.hint_revision = revision;
     }
 
@@ -4969,7 +5009,7 @@ mod tests {
     /// hint-cache：學習紀錄沒變時，連續 rebuild 不得再 clone／prepare。
     ///
     /// 5000 筆 `uni` 是 checker 量到 11ms/鍵的那個大小；舊行為每次 rebuild
-    /// 都 `personal.clone()` 後重建 rank 表，這裡用 `prepare_calls` 直接證明
+    /// 都整份複製 store 後重建 rank 表，這裡用 `prepare_calls` 直接證明
     /// 守衛讓 100 次 rebuild 只剩 0 次新的 prepare。
     #[test]
     fn rebuild_does_not_prepare_when_learning_store_is_unchanged() {

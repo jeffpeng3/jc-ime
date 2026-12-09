@@ -617,10 +617,11 @@ pub struct Session {
     pub(super) base_lexicon: Arc<InMemoryLexicon>,
     /// 個人化學習資料。
     pub(super) personal: PersonalStore,
-    /// 學習引擎（P8a）：持有 `personal` 的快照，`prepare` 把 rank 鍵折進 hint。
+    /// 學習引擎（P8b）：只持有自己的快取與暫時證據，**不持有 `personal` 的
+    /// 快照**；`prepare_borrowed` 直接借用 `personal` 產生 hint。
     ///
-    /// 這一包只接「讀」；學習寫入仍走 `personal`（事件留給下一包），因此
-    /// `learning` 的資料在 session 期間是快照，不隨 `personal` 的寫入更新。
+    /// 這一包只接「讀」；學習寫入仍走 `personal`（事件留給下一包），所以
+    /// `observe` 不被呼叫。
     pub(super) learning: LearningEngine,
     /// `learning.prepare` 產生、供引擎候選排序讀 `rank` 的提示。
     pub(super) hint: Arc<LearningHint>,
@@ -883,12 +884,12 @@ impl Session {
             .unwrap_or_else(|| Arc::new(InMemoryLexicon::new()));
         let personal = config.personal.clone();
         let personal_revision = personal.revision();
-        // P8a：學習引擎持有 `personal` 的快照，`prepare` 把 rank 鍵折進 hint。
-        // 這一包只接「讀」：不呼叫 observe、寫入仍走 `personal`。rank 是全域的
-        // （與 keys／left 無關），空緩衝即可折進全部 rank 鍵；boost 需要真實
-        // keys／left，但引擎這一包不讀 boost，留給下一包。
-        let mut learning = LearningEngine::new(personal.clone());
-        let hint = learning.prepare(crate::candidate::LanguageId::Zh, "", &[]);
+        // P8b：學習引擎不再持有 `personal` 的快照；`prepare_borrowed` 直接借用
+        // `personal` 讀 rank，`refresh_hint` 因此不必再整份 clone。這一包仍只接
+        // 「讀」：不呼叫 observe、寫入仍走 `personal`。`observe` 的語意與測試保持
+        // P7 不變（Session 不呼叫它）。
+        let mut learning = LearningEngine::new(PersonalStore::new());
+        let hint = learning.prepare_borrowed(&personal, crate::candidate::LanguageId::Zh, "", &[]);
         let lexicon = personal.augment_lexicon(&base_lexicon);
         let zh_lm = config.zh_lm.clone();
         let style = config.style.clone();
@@ -1136,14 +1137,14 @@ impl Session {
         // P4：注音引擎擁有自己的詞庫，換學習資料時一起同步（同一份 Arc）。
         self.zh_engine.set_lexicon(Arc::clone(&self.lexicon));
         self.config.personal = store.clone();
-        // P8a：學習引擎與 hint 一起換（rank 是 store 的快照；這一包不接事件，
-        // 寫入仍走 `personal`）。
-        self.learning = LearningEngine::new(store.clone());
-        let hint = self
-            .learning
-            .prepare(crate::candidate::LanguageId::Zh, "", &[]);
-        self.hint = hint;
-        self.hint_revision = store.revision();
+        // P8b：學習引擎只留快取與暫時證據，不再持有 store 的快照；hint 直接
+        // 借新 store 算，不 clone。
+        self.learning = LearningEngine::new(PersonalStore::new());
+        let revision = store.revision();
+        self.hint =
+            self.learning
+                .prepare_borrowed(&store, crate::candidate::LanguageId::Zh, "", &[]);
+        self.hint_revision = revision;
         self.personal = store;
         self.fuzzy_cache.borrow_mut().take();
     }
@@ -2055,17 +2056,39 @@ impl Session {
     }
 
     /// 撤銷與某個詞有關的學習；供 `forget` 協定請求使用。
+    ///
+    /// tombstone 只寫這個詞所屬語言的表（I-8：zh 的「不要」不擋 ja）；legacy
+    /// 全域 `tombstones` 仍可被讀取（既有使用者資料），但不再由這裡寫入。
     pub fn forget_word(&mut self, word: &str) -> bool {
         // 非鍵入口：學習資料可能變，§5 epoch +1，在飛的結果全部過期。
         self.bump_epoch();
         self.personal.accept_learning();
-        let changed = self.personal.forget(word);
+        let language = self.forget_language_of(word);
+        let changed = self.personal.forget_in(language, word);
         if changed {
             self.clear_candidate_highlight();
             // 排名資料變了，讓視窗 key 失配但保留前後已釘住的片段。
             self.zh_rank_epoch = self.zh_rank_epoch.wrapping_add(1);
         }
         changed
+    }
+
+    /// 決定 `forget_word` 要寫哪個語言的 tombstone。
+    ///
+    /// 先看哪個語言的 namespace 真的有這個詞面；注音 hierarchy（`is_learned`）
+    /// 一律算成 `Zh`。都沒有時預設 `Zh`，避免把注音的「不要」誤寫成不分語言的
+    /// 全域而擋到日文。
+    fn forget_language_of(&self, word: &str) -> crate::personal::LanguageId {
+        use crate::personal::LanguageId;
+        if self.personal.language_surface_count(LanguageId::Zh, word) > 0
+            || self.personal.is_learned(word)
+        {
+            LanguageId::Zh
+        } else if self.personal.language_surface_count(LanguageId::Ja, word) > 0 {
+            LanguageId::Ja
+        } else {
+            LanguageId::Zh
+        }
     }
 }
 
@@ -2760,6 +2783,65 @@ mod tests {
             forgotten.candidates[0].surface, "景",
             "忘記的井要移出第一群"
         );
+    }
+
+    /// P8b：Session 的忘記只寫該語言自己的 tombstone（I-8），legacy 全域
+    /// `tombstones` 不再由 forget 寫入（但舊資料仍可讀，見 learn 的測試）。
+    #[test]
+    fn test_forget_word_writes_language_tombstone_not_legacy() {
+        use crate::personal::LanguageId;
+
+        let mut config = SessionConfig::new(Mode::Mixed);
+        let mut personal = PersonalStore::new();
+        personal.note_manual("井", "ㄐㄧㄥˇ", 1);
+        config.personal = personal;
+        let mut s = Session::new(config);
+
+        assert!(s.forget_word("井"));
+        assert!(
+            s.personal().tombstones.is_empty(),
+            "forget 不再寫 legacy 全域 tombstone"
+        );
+        assert!(
+            s.personal()
+                .language_tombstones
+                .get(LanguageId::Zh.as_str())
+                .is_some_and(|words| words.contains("井")),
+            "注音的「不要」寫進 zh 的 tombstone 表"
+        );
+        assert!(
+            !s.personal()
+                .language_tombstones
+                .contains_key(LanguageId::Ja.as_str()),
+            "zh forget 不碰 ja 的 tombstone 表"
+        );
+        assert!(
+            s.personal().forgotten(LanguageId::Zh, "井"),
+            "讀取端要看得到 zh tombstone"
+        );
+        assert!(
+            !s.personal().forgotten(LanguageId::Ja, "井"),
+            "zh forget 不擋 ja 的同形詞"
+        );
+
+        // 被動學習不能把忘記的詞學回來。
+        let mut personal = s.personal().clone();
+        personal.note_passive("井", "ㄐㄧㄥˇ");
+        personal.note_passive_evidence("井", personal.passive_weight());
+        personal.note_seed("井", 1.0);
+        s.set_personal_store(personal);
+        assert!(!s.personal().is_learned("井"), "忘記後被動學習不得再寫 uni");
+        assert!(
+            !s.personal().evidence_by_word.contains_key("井"),
+            "忘記後短讀音也不得寫證據"
+        );
+
+        // 手動再選一次：清掉 zh tombstone，字可以再學。
+        let mut personal = s.personal().clone();
+        personal.note_manual("井", "ㄐㄧㄥˇ", 1);
+        s.set_personal_store(personal);
+        assert!(!s.personal().forgotten(LanguageId::Zh, "井"));
+        assert!(s.personal().is_learned("井"), "手選可以再學");
     }
 
     #[test]

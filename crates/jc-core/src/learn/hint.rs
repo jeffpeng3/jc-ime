@@ -39,8 +39,10 @@ use crate::zh::input::{ZhInput, ZhInputEvent};
 use crate::zh::keyboard::Keyboard;
 use crate::zh::syllable::Syllable;
 
+use crate::personal::PersonalStore;
+
 use super::events::PendingRecord;
-use super::store::{cut, LearnStore};
+use super::store::cut;
 
 /// 建議引擎吐幾筆候選。
 ///
@@ -220,12 +222,25 @@ fn boost(count: u32) -> i32 {
 }
 
 /// 跨語言弱偏好換算成 lane_bias。
-pub(crate) fn lane_bias(store: &LearnStore, language: LanguageId) -> f32 {
+pub(crate) fn lane_bias(store: &PersonalStore, language: LanguageId) -> f32 {
     if language == LanguageId::Und {
         return 0.0;
     }
-    let primary = store.primary(language) as f32;
-    let transitions = store.transitions_into(language) as f32;
+    let primary = store
+        .cross_language
+        .primary
+        .get(language.as_str())
+        .copied()
+        .unwrap_or(0) as f32;
+    let transitions = store
+        .cross_language
+        .transitions
+        .iter()
+        .filter(|(key, _)| {
+            key.rsplit_once('\t')
+                .is_some_and(|(_, to)| to == language.as_str())
+        })
+        .fold(0u32, |sum, (_, count)| sum.saturating_add(*count)) as f32;
     (primary * PRIMARY_BIAS + transitions * TRANSITION_BIAS).min(LANE_BIAS_CAP)
 }
 
@@ -245,8 +260,7 @@ pub(crate) fn lane_bias(store: &LearnStore, language: LanguageId) -> f32 {
 /// 沒有紀錄的鍵由 `rank` 回 [`crate::candidate::RankBoost::default`]，與
 /// `rank_key` 對未知詞的 `(group = 1, lift = 0)` 相同，所以引擎改讀 hint
 /// 之後排序逐位元相同。
-fn populate_rank(hint: &mut LearningHint, store: &LearnStore) {
-    let personal = store.as_store();
+fn populate_rank(hint: &mut LearningHint, personal: &PersonalStore) {
     let mut surfaces: BTreeSet<&str> = BTreeSet::new();
     for text in personal.uni.keys() {
         surfaces.insert(text.as_str());
@@ -282,7 +296,7 @@ fn populate_rank(hint: &mut LearningHint, store: &LearnStore) {
 
 /// 產生一次 hint。
 pub(crate) fn prepare(
-    store: &LearnStore,
+    store: &PersonalStore,
     pending: &[PendingRecord],
     language: LanguageId,
     keys: &str,
@@ -306,14 +320,19 @@ pub(crate) fn prepare(
             super::events::PENDING_BOOST,
         );
     }
-    for surface in store.blocked_surfaces(language) {
+    for surface in store
+        .language_tombstones
+        .get(language.as_str())
+        .into_iter()
+        .flat_map(|words| words.iter().map(String::as_str))
+    {
         hint = hint.with_blocked(language, BoostKey::new(BoostKind::Surface, surface));
     }
-    for surface in store.legacy_blocked_surfaces() {
+    for surface in store.tombstones.iter().map(String::as_str) {
         // 舊版全域 tombstone 沒有語言：讀取時對所有語言生效（只讀不寫）。
         hint = hint.with_blocked(LanguageId::Und, BoostKey::new(BoostKind::Surface, surface));
     }
-    let Some(ns) = store.namespace(language) else {
+    let Some(ns) = store.languages.get(language.as_str()) else {
         return hint;
     };
 
@@ -465,7 +484,6 @@ mod tests {
         let mut store = PersonalStore::new();
         store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
         store.note_language_weighted(LanguageId::Zh, "ㄋㄧˇ", "你", "去", 1, 0);
-        let store = LearnStore::new(store);
         let hint = prepare(&store, &[], LanguageId::Zh, "su3", &[unit("去")], 0);
         assert_eq!(hint.surface("你"), BOOST_UNIT, "一次命中一千毫成本");
         assert_eq!(
@@ -518,7 +536,6 @@ mod tests {
             .cross_language
             .transitions
             .insert("ja\tzh".to_string(), 9);
-        let store = LearnStore::new(store);
         assert!((lane_bias(&store, LanguageId::Ja) - 0.07).abs() < 1e-6);
         assert!((lane_bias(&store, LanguageId::Zh) - 0.045).abs() < 1e-6);
         assert_eq!(lane_bias(&store, LanguageId::En), 0.0);
@@ -534,7 +551,6 @@ mod tests {
             .entry(LanguageId::Zh.as_str().to_string())
             .or_default()
             .insert("不要我".to_string());
-        let store = LearnStore::new(store);
         let hint = prepare(&store, &[], LanguageId::Zh, "ji3", &[], 0);
         let key = BoostKey::new(BoostKind::Surface, "不要我");
         assert!(hint.is_blocked(LanguageId::Zh, &key), "zh 的「不要」擋 zh");
@@ -545,7 +561,6 @@ mod tests {
 
         let mut store = PersonalStore::new();
         store.tombstones.insert("壞".to_string());
-        let store = LearnStore::new(store);
         let hint = prepare(&store, &[], LanguageId::Zh, "ji3", &[], 0);
         let key = BoostKey::new(BoostKind::Surface, "壞");
         assert!(hint.is_blocked(LanguageId::Zh, &key));
@@ -600,14 +615,7 @@ mod tests {
         let costs = [0i32, 7, 1000];
 
         // rank 是全域的（與 keys／left 無關），空緩衝即可折進所有 rank 鍵。
-        let hint = prepare(
-            &LearnStore::new(store.clone()),
-            &[],
-            LanguageId::Zh,
-            "",
-            &[],
-            0,
-        );
+        let hint = prepare(&store, &[], LanguageId::Zh, "", &[], 0);
 
         let mut compared = 0;
         for surface in &surfaces {
@@ -636,7 +644,7 @@ mod tests {
     /// 對未知詞相同。
     #[test]
     fn rank_defaults_match_unknown_word() {
-        let store = LearnStore::new(PersonalStore::new());
+        let store = PersonalStore::new();
         let hint = prepare(&store, &[], LanguageId::Zh, "", &[], 0);
         let boost = hint.rank("沒學過", "ㄋㄧˇ");
         assert_eq!(boost.group, 1);

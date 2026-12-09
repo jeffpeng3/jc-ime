@@ -1,15 +1,18 @@
 //! 學習引擎：把散在 core 各處的學習收成一個元件。
 //!
-//! 這個模組產生 [`LearningHint`]，讓引擎把學習結果折進成本；**這一包只建立
-//! 元件，不接線**：
+//! 這個模組產生 [`LearningHint`]，讓引擎把學習結果折進成本。P8a 起
+//! [`crate::session::Session`] 在每次重建候選前用 hint 的 `rank` 排序；P8b 把
+//! `prepare` 改成**借用**呼叫端自己的 `PersonalStore`（不再 clone），並把
+//! `refresh_hint` 的 boost 填上真實 keys／left：
 //!
-//! * [`crate::session::Session`] 不呼叫 [`LearningEngine`]；
-//! * 引擎不讀 hint（`LanguageEngine::rebuild` 仍收到
-//!   [`LearningHint::none`]）；
-//! * `CrossLanguage` 暫時留在 [`crate::personal`]，P8 才搬。
+//! * [`LearningEngine::prepare_borrowed`]：Session 走這條，直接讀 `&Store`；
+//! * [`LearningEngine::observe`]：維持 P7 的暫時證據／正式紀錄語意，**Session
+//!   這一包仍不呼叫它**（寫入仍直接走 `personal`）；
+//! * 引擎只讀 hint 的 `rank`，不讀 boost，所以排序與 P8a 逐位元相同；
+//! * `CrossLanguage` 暫時留在 [`crate::personal`]。
 //!
 //! 所以 production 行為零變化：`candidate_golden`、`bopomola` 與 shadow 的
-//! 結果都與沒有這個模組時相同。
+//! 結果都與接線前相同。
 //!
 //! # 組成
 //!
@@ -141,7 +144,7 @@ impl LearningEngine {
             return hit;
         }
         let hint = Arc::new(hint::prepare(
-            &self.store,
+            self.store.as_store(),
             self.pending.records(),
             language,
             keys,
@@ -160,13 +163,49 @@ impl LearningEngine {
         left: &[Unit],
     ) -> Arc<LearningHint> {
         Arc::new(hint::prepare(
-            &self.store,
+            self.store.as_store(),
             self.pending.records(),
             language,
             keys,
             left,
             self.revision,
         ))
+    }
+
+    /// 借用呼叫端自己的個人資料產生 hint（P8b：`Session` 走這條）。
+    ///
+    /// 和 [`LearningEngine::prepare`] 的差別只有資料來源：這裡不持有、也不
+    /// clone 一份 `PersonalStore`，直接用呼叫端傳進來的 `&PersonalStore` 讀
+    /// rank 與 boost。快取 key 的 revision 用資料自己的 [`PersonalStore::revision`]
+    /// （所有學習寫入都會遞增它），所以資料一變舊 entry 自然不命中；`pending`
+    /// 是引擎自己的暫時證據，`Session` 這一包不呼叫 `observe`，所以是空的。
+    pub fn prepare_borrowed(
+        &mut self,
+        store: &PersonalStore,
+        language: LanguageId,
+        keys: &str,
+        left: &[Unit],
+    ) -> Arc<LearningHint> {
+        #[cfg(test)]
+        {
+            self.prepare_calls += 1;
+        }
+        let tail = hint::left_tail(language, left);
+        let revision = store.revision();
+        let key = CacheKey::new(language, keys, tail, revision);
+        if let Some(hit) = self.cache.get(&key) {
+            return hit;
+        }
+        let hint = Arc::new(hint::prepare(
+            store,
+            self.pending.records(),
+            language,
+            keys,
+            left,
+            revision,
+        ));
+        self.cache.insert(key, Arc::clone(&hint));
+        hint
     }
 
     /// apply 後的暫時證據；commit 才升級；undo 回滾。
@@ -657,6 +696,89 @@ mod tests {
         assert_eq!(
             *after,
             *engine.prepare_uncached(LanguageId::Zh, "wo3", &[unit("去")])
+        );
+    }
+
+    /// P8b：借用 store 的 `prepare_borrowed` 與用引擎自己 store 的 `prepare`
+    /// 對同一份資料逐欄相同（拿掉 clone 不能改變 hint）。
+    #[test]
+    fn prepare_borrowed_matches_prepare_on_same_store() {
+        let mut store = PersonalStore::new();
+        store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
+        store.note_manual("你", "ㄋㄧˇ", 1);
+        let left = [unit("去")];
+
+        let mut owned = LearningEngine::new(store.clone());
+        let expected = owned.prepare(LanguageId::Zh, "ji3", &left);
+
+        let mut borrowed = LearningEngine::new(PersonalStore::new());
+        let got = borrowed.prepare_borrowed(&store, LanguageId::Zh, "ji3", &left);
+
+        // `prepare` 的 revision 是引擎自己的計數，`prepare_borrowed` 用 store 的
+        // revision；比較內容時忽略這個簿記欄位，其餘必須逐欄相同。
+        let mut expected = (*expected).clone();
+        expected.revision = got.revision;
+        assert_eq!(*got, expected, "借用與自有 store 的 hint 必須逐欄相同");
+        assert_eq!(got.revision, store.revision());
+        assert_eq!(
+            *got,
+            *borrowed.prepare_borrowed(&store, LanguageId::Zh, "ji3", &left)
+        );
+    }
+
+    /// P8b：`prepare_borrowed` 拿真實 keys／left 會填 boost，但 `rank` 與
+    /// 空緩衝完全相同（引擎只讀 rank，排序不變）。
+    #[test]
+    fn borrowed_prepare_fills_boost_without_changing_rank() {
+        let mut store = PersonalStore::new();
+        store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
+
+        let mut empty = LearningEngine::new(PersonalStore::new());
+        let no_keys = empty.prepare_borrowed(&store, LanguageId::Zh, "", &[]);
+        let mut real = LearningEngine::new(PersonalStore::new());
+        let with_keys = real.prepare_borrowed(&store, LanguageId::Zh, "ji3", &[unit("去")]);
+
+        assert_eq!(no_keys.surface("我"), 0, "空緩衝不填 boost");
+        assert!(with_keys.surface("我") > 0, "真實按鍵緩衝命中詞面 boost");
+        assert!(with_keys.context("去") > 0, "真實左文命中 context boost");
+        assert_eq!(
+            with_keys.rank("我", "ㄨㄛˇ"),
+            no_keys.rank("我", "ㄨㄛˇ"),
+            "rank 與 keys／left 無關，排序不變"
+        );
+    }
+
+    /// P8b：`Store::forget_in` 只寫該語言的 tombstone；zh forget 之後 ja 的
+    /// hint 不受影響，legacy 全域 tombstone 仍讀得到（擋所有語言）。
+    #[test]
+    fn forget_in_is_per_language_and_legacy_still_read() {
+        let mut store = PersonalStore::new();
+        store.note_language(LanguageId::Ja, "い", "井", "", 0);
+        store.note_language(LanguageId::Zh, "ㄐㄧㄥˇ", "井", "", 0);
+        assert!(store.forget_in(LanguageId::Zh, "井"));
+        assert!(
+            store.tombstones.is_empty(),
+            "新 forget 不寫 legacy 全域 tombstone"
+        );
+        assert!(store
+            .language_tombstones
+            .get("zh")
+            .is_some_and(|words| words.contains("井")));
+
+        let key = BoostKey::new(BoostKind::Surface, "井");
+        let mut engine = LearningEngine::new(PersonalStore::new());
+        let zh = engine.prepare_borrowed(&store, LanguageId::Zh, "", &[]);
+        let ja = engine.prepare_borrowed(&store, LanguageId::Ja, "", &[]);
+        assert!(zh.is_blocked(LanguageId::Zh, &key), "zh forget 擋 zh");
+        assert!(!ja.is_blocked(LanguageId::Ja, &key), "zh forget 不擋 ja");
+
+        // legacy 全域 tombstone 仍是既有資料：讀取時擋所有語言。
+        store.tombstones.insert("壞".to_string());
+        store.touch();
+        let legacy = engine.prepare_borrowed(&store, LanguageId::Ja, "", &[]);
+        assert!(
+            legacy.is_blocked(LanguageId::Ja, &BoostKey::new(BoostKind::Surface, "壞")),
+            "legacy 全域 tombstone 照舊擋 ja"
         );
     }
 
