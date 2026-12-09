@@ -14,18 +14,42 @@ use jc_testdata::token::EngineToken;
 
 mod support;
 
+/// 這個 test binary 已 spawn 的引擎數；個人目錄命名用，避免同行程內撞名。
+static SPAWNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 建一個空白暫存個人目錄並回傳路徑；呼叫端要在引擎結束後清掉。
+///
+/// 隔離學習狀態：沒傳 `--personal-dir` 時引擎會讀寫 `$HOME`（或
+/// XDG_STATE_HOME）下的 personal.json——載入開發機已有的學習記錄，
+/// 也會把測試送出的 commit 寫回去，結果因此依賴機器狀態。與
+/// `support::engine::EngineHandle` 的隔離契約一致：一律傳空白暫存目錄。
+fn temp_personal_dir() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "jc-select-range-personal-{}-{}",
+        std::process::id(),
+        SPAWNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("建立空白個人資料目錄");
+    dir
+}
+
 fn data() -> Option<std::path::PathBuf> {
     jc_testdata::root()
 }
 
-fn spawn(root: &std::path::Path) -> (Child, EngineToken) {
+fn spawn(root: &std::path::Path) -> (Child, EngineToken, std::path::PathBuf) {
+    let personal_dir = temp_personal_dir();
     let mut command = Command::new(env!("CARGO_BIN_EXE_jc-engine"));
     command
         .args(["--data", &root.to_string_lossy()])
+        .arg("--personal-dir")
+        .arg(&personal_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    support::engine::spawn_engine(&mut command)
+    let (child, token) = support::engine::spawn_engine(&mut command);
+    (child, token, personal_dir)
 }
 
 fn hello(child: &mut Child) -> BufReader<std::process::ChildStdout> {
@@ -87,7 +111,11 @@ fn type_text(child: &mut Child, output: &mut BufReader<std::process::ChildStdout
     }
 }
 
-fn shutdown(mut child: Child, mut output: BufReader<std::process::ChildStdout>) {
+fn shutdown(
+    mut child: Child,
+    mut output: BufReader<std::process::ChildStdout>,
+    personal_dir: std::path::PathBuf,
+) {
     if let Some(input) = child.stdin.as_mut() {
         let _ = write_message(input, &Request::Shutdown, DEFAULT_MAX_FRAME);
         let _ = input.flush();
@@ -95,6 +123,8 @@ fn shutdown(mut child: Child, mut output: BufReader<std::process::ChildStdout>) 
     }
     drop(child.stdin.take());
     let _ = child.wait();
+    // 引擎已結束，best-effort 清掉這次 spawn 的空白個人目錄。
+    let _ = std::fs::remove_dir_all(personal_dir);
 }
 
 fn state_fields(response: &Response) -> (&str, &str) {
@@ -115,7 +145,7 @@ fn select_commits_only_the_candidate_range() {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let (mut child, _token) = spawn(&root);
+    let (mut child, _token, personal_dir) = spawn(&root);
     let mut out = hello(&mut child);
     type_text(&mut child, &mut out, ";528");
     key(&mut child, &mut out, Key::new(KeyCode::Space, None, false));
@@ -149,7 +179,7 @@ fn select_commits_only_the_candidate_range() {
         panic!("select 後按 9 應回 State，得到 {reply:?}");
     };
     assert_eq!(*handled, Some(true), "9 要明確標成 handled");
-    shutdown(child, out);
+    shutdown(child, out, personal_dir);
 }
 
 /// 單一音節組字選字：整段送出，與原本行為相同。
@@ -159,7 +189,7 @@ fn select_single_syllable_commits_it() {
         jc_testdata::report_missing("缺少測試資料：JC_TESTDATA");
         return;
     };
-    let (mut child, _token) = spawn(&root);
+    let (mut child, _token, personal_dir) = spawn(&root);
     let mut out = hello(&mut child);
     type_text(&mut child, &mut out, "su3");
     let response = select(&mut child, &mut out, 0);
@@ -173,5 +203,5 @@ fn select_single_syllable_commits_it() {
     assert!(!text.is_empty(), "單一音節要送出該音節");
     assert_eq!(committed, text.as_str());
     assert_eq!(preedit, "", "單一音節送出後組字清空");
-    shutdown(child, out);
+    shutdown(child, out, personal_dir);
 }
