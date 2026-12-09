@@ -901,6 +901,30 @@ impl Store {
         changed
     }
 
+    /// 忘記一個詞，tombstone 只寫該語言自己的表（I-8：zh 的「不要」不擋 ja）。
+    ///
+    /// 與 [`Store::forget`] 的差別只在 tombstone 寫哪張表：legacy 全域
+    /// `tombstones` 只讀不寫，新寫入一律帶語言。`id == Und` 沒有語言可帶，
+    /// 退回 legacy 全域欄位（既有 `forget` 的行為）。
+    pub fn forget_in(&mut self, id: LanguageId, word: &str) -> bool {
+        let changed = self.is_learned(word) || self.is_picked_any(word);
+        self.remove_word(word);
+        self.skips.remove(word);
+        let inserted = if id == LanguageId::Und {
+            self.tombstones.insert(word.to_string())
+        } else {
+            self.language_tombstones
+                .entry(id.as_str().to_string())
+                .or_default()
+                .insert(word.to_string())
+        };
+        let changed = changed || inserted;
+        if changed {
+            self.touch();
+        }
+        changed
+    }
+
     /// 恢復學習。
     pub fn relearn(&mut self, word: &str) -> bool {
         let removed = self.tombstones.remove(word);
