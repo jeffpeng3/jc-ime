@@ -3077,6 +3077,12 @@ impl Session {
     /// 顯示仍由統一管線決定；候選只取游標所在的那一個音節，不列整串詞，
     /// 也不跨過英文片段去猜前面中文的詞。沒有注音音節時不產生候選。
     fn rebuild_mixed_zh_candidates(&mut self, split: Option<(&[crate::mixed::Plan], &str)>) {
+        // 跨語言邊界：大寫字母字面＋尾巴已完成的注音音節 → 邊界候選與
+        // 複合候選（EngineKind::Composite 的分類）。解不出任何複合候選時
+        // 不接手，維持原本的候選路徑。
+        if self.fill_cross_boundary_candidates() {
+            return;
+        }
         // 游標在結尾時直接問統一管線：已完成注音的尾巴就是最後一個注音
         // 片段。這條路不依賴 `AsciiInput` 的 pending 狀態，`ej/ ` 這種
         // 空白當一聲、或前段是 ja 的混合 run 才不會只剩字面候選。
@@ -3132,6 +3138,59 @@ impl Session {
         // 原始輸入的粒度是游標所在的一個音節，不是整段按鍵流。用注音的
         // 聲調切點把字面拆回各音節，只取最後那一個；讀音交給引擎還原。
         super::units::split_zh_keys(literal, literal, syllables.len()).pop()
+    }
+
+    /// 跨語言邊界候選：大寫字母字面＋尾巴已完成的注音音節。
+    ///
+    /// 偵測到邊界時，候選清單是「該音節的注音候選＋複合候選」：注音候選
+    /// 與純注音路徑同一份（注音引擎的通用候選入口），複合候選由
+    /// [`crate::engine::glue::composite_candidates`] 產生（字母＋單位字，
+    /// cost = 邊界最佳單字候選 + δ，不搶第一名）。
+    ///
+    /// 回傳 `false` 表示不接手：沒有邊界、音節解不出候選（未完成），或
+    /// 解出的字沒有一個尾端是單位字——這時維持原本的候選路徑，不產生任何
+    /// composite，也不動清單。游標不在結尾時不找邊界：邊界就在按鍵流尾巴。
+    fn fill_cross_boundary_candidates(&mut self) -> bool {
+        if self.mixed_rune().min(self.segments.len()) != self.segments.len() {
+            return false;
+        }
+        let typed = self.ascii.typed().to_string();
+        let Some(boundary) = crate::engine::glue::CrossBoundary::detect(&typed, self.zh.keyboard())
+        else {
+            return false;
+        };
+        // 注音引擎從按鍵還原讀音並解碼；解不出候選代表音節還沒完成。
+        let parts = [SyllableKey {
+            keys: &boundary.syllable_keys,
+            reading: None,
+        }];
+        let query = CandidateContext {
+            current: "",
+            raw: &boundary.syllable_keys,
+            units: &self.units,
+            fuzzy_cache: &self.fuzzy_cache,
+            config: &self.config,
+            keyboard: self.zh.keyboard(),
+            syllable_edit: None,
+            left_context: &self.committed,
+        };
+        let offer = self.zh_engine.candidates_for(&parts, &query, &self.hint);
+        let composites =
+            crate::engine::glue::composite_candidates(&boundary, &offer.candidates, &self.hint);
+        if composites.is_empty() {
+            // 沒有單位字：不產生 composite，維持原本行為。
+            return false;
+        }
+        self.candidates = offer.candidates;
+        self.mixed_choices = offer.choices;
+        self.mixed_choices.truncate(self.candidates.len());
+        // 複合候選接在邊界候選後面：不搶第一名；學習 boost 折抵成本。
+        for candidate in composites {
+            self.candidates.push(candidate);
+            self.mixed_choices.push(None);
+        }
+        self.last_mixed_candidate = Some((boundary.syllable_keys.clone(), boundary.syllable_keys));
+        true
     }
 
     /// 把一段按鍵交給注音引擎的通用候選入口，接回混打的顯示狀態。

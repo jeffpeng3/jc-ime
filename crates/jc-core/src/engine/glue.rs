@@ -1,8 +1,11 @@
-//! 跨語言詞（字母＋單位字）的資料表與解析器。
+//! 跨語言詞（字母＋單位字）的資料表、解析器與邊界候選產生。
 //!
-//! 這一包只落地資料與解析，**不接引擎**：P11 的 Composite 才會用到
-//! [`CrossTables`]。資料放在 `crates/jc-core/data/cross/`，由
-//! [`CrossTables::from_embedded`] 以 `include_str!` 編進二進位。
+//! P11 的 Composite 候選走這一包：
+//! - [`CrossTables`]：`crates/jc-core/data/cross/` 的兩張表，由
+//!   [`CrossTables::from_embedded`] 以 `include_str!` 編進二進位。
+//! - [`CrossBoundary`]／[`composite_candidates`]：「大寫字母字面＋尾巴已
+//!   完成的注音音節」邊界的偵測與複合候選產生。偵測只看按鍵形狀；音節是
+//!   否完成、解出什麼字由呼叫端用注音引擎判斷（不改三引擎內部解碼）。
 //!
 //! 兩張表：
 //! - `letters.tsv`：26 個大寫字母 → 台灣唸字母的注音讀法（字母名第一聲，不標調）。
@@ -14,9 +17,12 @@
 //!
 //! 多字單位：比對尾端後綴時一律取**最長**的單位（[`CrossTables::longest_unit_suffix`]），
 //! 所以 `A罩杯` 會命中 `罩杯` 而不是單字 `罩`，`O型腿` 會命中 `型腿` 而不是 `腿`。
-#![allow(dead_code)] // P11 Composite 才會使用；這一包先落地資料與解析器。
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use crate::candidate::{Candidate, CandidateSource, LanguageId, LearningHint};
+use crate::zh::keyboard::Keyboard;
 
 /// 內建的字母表（`crates/jc-core/data/cross/letters.tsv`）。
 const EMBEDDED_LETTERS: &str = include_str!("../../data/cross/letters.tsv");
@@ -88,6 +94,7 @@ impl CrossTables {
     }
 
     /// 查單位規格。
+    #[allow(dead_code)] // 公開查詢保留給呼叫端；目前只有測試直接使用。
     pub fn unit(&self, s: &str) -> Option<&UnitSpec> {
         self.units.get(s)
     }
@@ -108,6 +115,147 @@ impl CrossTables {
         }
         None
     }
+}
+
+/// 內建兩張表的共用實例：邊界候選只在字母邊界狀態計算，解析一次就夠。
+pub fn embedded() -> &'static CrossTables {
+    static TABLES: OnceLock<CrossTables> = OnceLock::new();
+    TABLES.get_or_init(CrossTables::from_embedded)
+}
+
+/// 複合候選的 δ 加權：`cost = 該邊界最佳單字候選 + 這個值`。
+///
+/// 比注音單字候選之間的正常成本差距大，複合候選不搶同一邊界的第一名；
+/// 學習 boost（[`LearningHint::rank`] 的 lift）可以折抵，學過的詞面
+/// （例如 `T恤`）成本會降回來。
+pub const COMPOSITE_COST_DELTA: i32 = 2000;
+
+/// 一個偵測到的跨語言邊界：大寫字母字面＋尾巴已完成的注音音節。
+///
+/// 例：`Shift+T + ㄒㄩˋ` 的按鍵流 `Tvm4` 是 `letters="T"`＋
+/// `syllable_keys="vm4"`。音節是否「已完成」不由這裡判斷：本型別只看
+/// 按鍵形狀，呼叫端用注音引擎還原讀音、解不出候選就不是完成的音節。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CrossBoundary {
+    /// 字母字面：1–2 個大寫 ASCII 字母，如 `T`、`AB`。
+    pub letters: String,
+    /// 注音音節的原始按鍵（按鍵流尾巴的注音符號鍵 run），如 `vm4`、`5l41o `。
+    pub syllable_keys: String,
+}
+
+impl CrossBoundary {
+    /// 從按鍵流偵測邊界：尾巴是注音符號鍵 run、前面是 1–2 個大寫字母。
+    ///
+    /// 只看按鍵形狀，不查詞典：`typed` 結尾必須是注音符號鍵（`keyboard`
+    /// 查得到符號），再往前是 1–2 個大寫 ASCII 字母；其他形狀（小寫英文接
+    /// 注音、純注音、三個以上字母）都回 `None`，維持原本的混打路徑。
+    pub fn detect(typed: &str, keyboard: Keyboard) -> Option<Self> {
+        if typed.is_empty() {
+            return None;
+        }
+        // 尾巴 run：從尾端往左，最長的注音符號鍵後綴。
+        let mut start = typed.len();
+        for (at, ch) in typed.char_indices().rev() {
+            if keyboard.symbol(ch).is_some() {
+                start = at;
+            } else {
+                break;
+            }
+        }
+        if start == typed.len() {
+            // 結尾不是注音符號鍵：沒有注音尾巴。
+            return None;
+        }
+        let letters = &typed[..start];
+        let count = letters.chars().count();
+        if !(1..=2).contains(&count) {
+            return None;
+        }
+        if !letters.chars().all(|ch| ch.is_ascii_uppercase()) {
+            return None;
+        }
+        Some(Self {
+            letters: letters.to_string(),
+            syllable_keys: typed[start..].to_string(),
+        })
+    }
+
+    /// 字母的注音讀音：每個字母查 [`CrossTables::letter`] 串起來。
+    ///
+    /// `T` → `ㄊㄧ`；`AB` → `ㄟㄅㄧ`。查不到的字母跳過（資料只收大寫，
+    /// [`CrossBoundary::detect`] 已保證是大寫字母，正常不會發生）。
+    pub fn letter_reading(&self, tables: &CrossTables) -> String {
+        self.letters
+            .chars()
+            .filter_map(|ch| tables.letter(ch))
+            .collect()
+    }
+}
+
+/// 產生邊界複合候選：字母＋注音解出的單位字詞。
+///
+/// `decoded` 是注音引擎對 [`CrossBoundary::syllable_keys`] 解出的候選
+/// （順序即引擎順序）。對每個詞典詞面用 [`CrossTables::longest_unit_suffix`]
+/// 做尾端比對：解出「恤」或「襯恤」都能接，只要尾端單位允許的字母前綴長度
+/// 符合 [`CrossBoundary::letters`] 的字母數（`罩杯` 只允許 1，`型` 允許 1、2）。
+///
+/// 每筆複合候選：
+/// - `surface` = 字母＋詞面（`T`＋`恤` → `T恤`）；
+/// - `reading` = 字母讀音＋該詞的讀音（`ㄊㄧ`＋`ㄒㄩˋ` → `ㄊㄧㄒㄩˋ`）；
+/// - `keys` = 字母的原按鍵＋音節按鍵（`T`＋`vm4` → `Tvm4`）；
+/// - `cost` = 該邊界最佳單字候選（詞典候選的最小 cost）＋
+///   [`COMPOSITE_COST_DELTA`]，再折抵 [`LearningHint::rank`] 的 lift；
+/// - `source` 用既有的 [`CandidateSource::Lexicon`]，不新增 variant。
+///
+/// `span`／`start` 不在這裡填：呼叫端（混打候選組裝）重建後由統一的
+/// `stamp_candidate_ranges` 蓋成整段。沒有單位字尾的詞面不產生候選，
+/// 全部不匹配時回空清單——呼叫端據此維持原本行為。
+pub fn composite_candidates(
+    boundary: &CrossBoundary,
+    decoded: &[Candidate],
+    hint: &LearningHint,
+) -> Vec<Candidate> {
+    let tables = embedded();
+    let prefix_len = boundary.letters.chars().count();
+    // 該邊界最佳單字候選：詞典候選的最小 cost；沒有詞典候選時不產生複合。
+    let Some(best) = decoded
+        .iter()
+        .filter(|candidate| candidate.source == CandidateSource::Lexicon)
+        .map(|candidate| candidate.cost)
+        .min()
+    else {
+        return Vec::new();
+    };
+    let base = best.saturating_add(COMPOSITE_COST_DELTA);
+    let letter_reading = boundary.letter_reading(tables);
+    let mut out: Vec<Candidate> = Vec::new();
+    for candidate in decoded {
+        if candidate.source != CandidateSource::Lexicon {
+            continue;
+        }
+        let Some((_unit, spec)) = tables.longest_unit_suffix(&candidate.surface) else {
+            continue;
+        };
+        if !spec.allows_prefix(prefix_len) {
+            continue;
+        }
+        let surface = format!("{}{}", boundary.letters, candidate.surface);
+        if out.iter().any(|kept| kept.surface == surface) {
+            continue;
+        }
+        let reading = format!("{letter_reading}{}", candidate.reading);
+        let keys = format!("{}{}", boundary.letters, boundary.syllable_keys);
+        let boost = hint.rank(&surface, &reading);
+        let cost = base.saturating_sub(boost.lift);
+        out.push(
+            Candidate::new(surface, reading, cost, CandidateSource::Lexicon)
+                .with_keys(keys)
+                .with_language(LanguageId::Zh),
+        );
+    }
+    // 複合候選之間依成本排序；位置由呼叫端接在邊界候選後面，不搶第一名。
+    out.sort_by_key(|candidate| candidate.cost);
+    out
 }
 
 /// 跨語言資料解析失敗。
@@ -177,6 +325,7 @@ pub enum CrossError {
 
 impl CrossError {
     /// 出錯的行號（從 1 開始）。
+    #[allow(dead_code)] // 公開查詢保留給呼叫端；目前只有測試直接使用。
     pub fn line(&self) -> usize {
         match self {
             CrossError::Format { line, .. }
@@ -466,5 +615,165 @@ mod tests {
         let err = CrossTables::parse("A\tㄟ\n", units).unwrap_err();
         assert_eq!(err.line(), 2);
         assert!(matches!(err, CrossError::UnitLength { line: 2, .. }));
+    }
+
+    // ------------------------------------------------------------------
+    // 邊界偵測（CrossBoundary::detect）
+    // ------------------------------------------------------------------
+
+    fn keyboard() -> Keyboard {
+        Keyboard::standard()
+    }
+
+    #[test]
+    fn detect_finds_uppercase_letter_plus_zhuyin_tail() {
+        let cases = [
+            ("Tvm4", "T", "vm4"),
+            ("Aqu04", "A", "qu04"),
+            ("A5l41o ", "A", "5l41o "),
+            ("Ovu/6", "O", "vu/6"),
+            ("ABvu/6", "AB", "vu/6"),
+        ];
+        for (typed, letters, syllable_keys) in cases {
+            let boundary = CrossBoundary::detect(typed, keyboard())
+                .unwrap_or_else(|| panic!("{typed:?} 應該偵測到邊界"));
+            assert_eq!(boundary.letters, letters, "{typed:?}");
+            assert_eq!(boundary.syllable_keys, syllable_keys, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn detect_rejects_non_boundary_shapes() {
+        // 純注音（沒有字母前綴）、小寫英文接注音、三個字母、結尾非注音符號鍵、
+        // 空字串：都不是跨語言邊界。
+        // 注意：`T4x`、`T4 ` 這種按鍵形狀是邊界（字母＋注音符號鍵尾巴），
+        // 音節解不解得出來由呼叫端用引擎判斷，不在 detect 責任裡。
+        for typed in [
+            "ji3su3", "helloji3", "su3", "vm4", "ABCvu/6", "T", "Tvm4!", "AB", "", "tv m",
+        ] {
+            assert!(
+                CrossBoundary::detect(typed, keyboard()).is_none(),
+                "{typed:?} 不應該偵測到邊界"
+            );
+        }
+    }
+
+    #[test]
+    fn letter_reading_concatenates_letters() {
+        let boundary = CrossBoundary {
+            letters: "T".to_string(),
+            syllable_keys: "vm4".to_string(),
+        };
+        assert_eq!(boundary.letter_reading(embedded()), "ㄊㄧ");
+        let boundary = CrossBoundary {
+            letters: "AB".to_string(),
+            syllable_keys: "vu/6".to_string(),
+        };
+        assert_eq!(boundary.letter_reading(embedded()), "ㄟㄅㄧ");
+    }
+
+    // ------------------------------------------------------------------
+    // 邊界候選產生（composite_candidates）
+    // ------------------------------------------------------------------
+
+    fn decoded(surface: &str, reading: &str, cost: i32) -> Candidate {
+        Candidate::new(surface, reading, cost, CandidateSource::Lexicon)
+    }
+
+    #[test]
+    fn composite_uses_longest_unit_suffix_and_delta() {
+        let boundary = CrossBoundary {
+            letters: "T".to_string(),
+            syllable_keys: "vm4".to_string(),
+        };
+        // ㄒㄩˋ 的解碼候選：最佳單字 續 10888；恤 13284 尾端是單位字。
+        let candidates = [
+            decoded("續", "ㄒㄩˋ", 10888),
+            decoded("旭", "ㄒㄩˋ", 11679),
+            decoded("恤", "ㄒㄩˋ", 13284),
+        ];
+        let out = composite_candidates(&boundary, &candidates, &LearningHint::none());
+        assert_eq!(out.len(), 1, "只有 恤 尾端是單位字：{out:?}");
+        let candidate = &out[0];
+        assert_eq!(candidate.surface, "T恤");
+        assert_eq!(
+            candidate.reading, "ㄊㄧㄒㄩˋ",
+            "reading = 字母讀音＋音節讀音"
+        );
+        assert_eq!(candidate.keys.as_deref(), Some("Tvm4"), "keys = 原按鍵");
+        assert_eq!(candidate.source, CandidateSource::Lexicon);
+        assert_eq!(
+            candidate.cost,
+            10888 + COMPOSITE_COST_DELTA,
+            "cost = 最佳單字候選 + δ"
+        );
+    }
+
+    #[test]
+    fn composite_respects_prefix_length() {
+        // 罩杯 只允許 1 個字母前綴：A罩杯 產生，AB罩杯 不產生。
+        let boundary = CrossBoundary {
+            letters: "A".to_string(),
+            syllable_keys: "5l41o ".to_string(),
+        };
+        let candidates = [decoded("罩杯", "ㄓㄠˋ ㄅㄟ", 14702)];
+        let out = composite_candidates(&boundary, &candidates, &LearningHint::none());
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].surface, "A罩杯");
+
+        let boundary = CrossBoundary {
+            letters: "AB".to_string(),
+            syllable_keys: "5l41o ".to_string(),
+        };
+        let out = composite_candidates(&boundary, &candidates, &LearningHint::none());
+        assert!(out.is_empty(), "罩杯 不允許 2 字母前綴：{out:?}");
+
+        // 型 允許 1、2：O型 與 AB型 都產生。
+        let boundary = CrossBoundary {
+            letters: "AB".to_string(),
+            syllable_keys: "vu/6".to_string(),
+        };
+        let candidates = [decoded("型", "ㄒㄧㄥˊ", 9524)];
+        let out = composite_candidates(&boundary, &candidates, &LearningHint::none());
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].surface, "AB型");
+        assert_eq!(out[0].cost, 9524 + COMPOSITE_COST_DELTA);
+    }
+
+    #[test]
+    fn composite_empty_without_unit_suffix_or_lexicon() {
+        let boundary = CrossBoundary {
+            letters: "T".to_string(),
+            syllable_keys: "vu0 ".to_string(),
+        };
+        // ㄒㄧㄢ 解出的字沒有單位字尾。
+        let candidates = [
+            decoded("先", "ㄒㄧㄢ", 9024),
+            decoded("鮮", "ㄒㄧㄢ", 11868),
+        ];
+        assert!(composite_candidates(&boundary, &candidates, &LearningHint::none()).is_empty());
+        // 沒有詞典候選（只有字面）時也不產生。
+        let literal = Candidate::new("先", "ㄒㄧㄢ", 0, CandidateSource::Literal);
+        assert!(composite_candidates(&boundary, &[literal], &LearningHint::none()).is_empty());
+    }
+
+    #[test]
+    fn composite_learning_lift_offsets_delta() {
+        let boundary = CrossBoundary {
+            letters: "T".to_string(),
+            syllable_keys: "vm4".to_string(),
+        };
+        let candidates = [decoded("續", "ㄒㄩˋ", 10888), decoded("恤", "ㄒㄩˋ", 13284)];
+        // rank_lift 是 prepare 折進來的詞面折抵表；這裡直接塞一個lift驗折抵。
+        let mut hint = LearningHint::none();
+        hint.rank_lift.insert("T恤".to_string(), 5000);
+        let out = composite_candidates(&boundary, &candidates, &hint);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].surface, "T恤");
+        assert_eq!(
+            out[0].cost,
+            10888 + COMPOSITE_COST_DELTA - 5000,
+            "學習 boost 應折抵成本"
+        );
     }
 }
