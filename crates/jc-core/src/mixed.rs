@@ -662,16 +662,92 @@ fn is_token_rune(r: char) -> bool {
 /// `:` `!` `?` 永遠是符號。
 const SYMBOL_PUNCT: &str = ".,;:/-!?";
 
-/// 切分器接受的輸入：全小寫英數與 run 內標點。
+/// 切分器接受的輸入：全小寫英數與 run 內標點，或 R1 放寬的形狀
+/// （1–2 個大寫 ASCII 字母＋完整注音音節尾巴，見 [`uppercase_zh_tail`]）。
 ///
-/// 大寫、全角與其他符號一律不交給切分器，避免它把 ASCII 大小寫混排當成注音。
+/// 全角與其他符號一律不交給切分器。大寫只有尾巴構成完整注音音節時才放行；
+/// `Tv`、`TV`、`TVer`、`ABv` 的尾巴不完整，仍走字面路徑，英文輸入不受影響。
+/// 放寬的形狀不進 [`crate::mixed_latin::split`]（DP 文法解析不了大寫字母），
+/// 由 [`push_run_text`]／[`push_latin_segment`] 攔下，照按鍵形狀直接切成
+/// 「字母 En 字面＋尾巴注音」。
 fn is_latin_split_input(text: &str) -> bool {
-    !text.is_empty()
+    (!text.is_empty()
         && !has_fullwidth_alnum(text)
         && !text.chars().any(|c| c.is_ascii_uppercase())
         && text.chars().all(|c| {
             c.is_ascii_lowercase() || c.is_ascii_digit() || c == ' ' || SYMBOL_PUNCT.contains(c)
-        })
+        }))
+        || uppercase_zh_tail(text).is_some()
+}
+
+/// R1 放寬：`text` 是否為「1–2 個大寫 ASCII 字母＋完整注音音節尾巴」。
+///
+/// 回傳（字母結尾的位元組位移, 尾巴的注音讀音，空白分隔）。尾巴完整性用
+/// [`crate::zh::input::ZhInput`] 的按鍵規則判斷，不看字串長度：每個鍵都要是
+/// 注音鍵、最後一鍵完成音節（聲調鍵 3/4/6/7 或空白當一聲），且每個完成的
+/// 音節都在音節表內。`Tv`（無聲調）、`TVer`（ㄍㄐ 同類取代後停在未完成）、
+/// `Tv4`（ㄒˋ 不在音節表）都不切。
+fn uppercase_zh_tail(text: &str) -> Option<(usize, String)> {
+    let keyboard = Keyboard::standard();
+    // 尾巴 run：從尾端往左最長的注音符號鍵後綴（與
+    // [`crate::engine::glue::CrossBoundary::detect`] 同一形狀）。
+    let mut start = text.len();
+    for (at, ch) in text.char_indices().rev() {
+        if keyboard.symbol(ch).is_some() {
+            start = at;
+        } else {
+            break;
+        }
+    }
+    if start == 0 || start == text.len() {
+        return None;
+    }
+    let letters = &text[..start];
+    let count = letters.chars().count();
+    if !(1..=2).contains(&count) || !letters.chars().all(|ch| ch.is_ascii_uppercase()) {
+        return None;
+    }
+    let mut input = crate::zh::input::ZhInput::standard();
+    let mut completed = false;
+    for ch in text[start..].chars() {
+        let event = input.press(Key::char(ch, false));
+        if event == crate::zh::input::ZhInputEvent::Ignored {
+            return None;
+        }
+        completed = matches!(event, crate::zh::input::ZhInputEvent::SyllableComplete(_));
+    }
+    if !completed {
+        return None;
+    }
+    let syllables = input.syllables();
+    if syllables.is_empty() || !syllables.iter().all(|syllable| syllable.legal()) {
+        return None;
+    }
+    let reading = syllables
+        .iter()
+        .map(|syllable| syllable.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some((start, reading))
+}
+
+/// 尾巴注音符號鍵 run 是否構成完整音節（[`uppercase_zh_tail`] 的同一份規則）。
+///
+/// 混打候選組裝用它區分「放寬的跨語言邊界」與一般注音尾巴：放寬形狀的候選
+/// 只由邊界路徑產生，一般注音候選路徑不接手。
+pub(crate) fn zh_tail_is_complete(keys: &str) -> bool {
+    let mut input = crate::zh::input::ZhInput::standard();
+    let mut completed = false;
+    for ch in keys.chars() {
+        let event = input.press(Key::char(ch, false));
+        if event == crate::zh::input::ZhInputEvent::Ignored {
+            return false;
+        }
+        completed = matches!(event, crate::zh::input::ZhInputEvent::SyllableComplete(_));
+    }
+    completed
+        && !input.syllables().is_empty()
+        && input.syllables().iter().all(|syllable| syllable.legal())
 }
 
 /// 去掉詞尾不屬於詞的標點，回傳（本體, 尾端標點）。
@@ -2660,6 +2736,14 @@ fn push_token_run(
     }
     if next.starts_with(' ') {
         let text = format!("{run} ");
+        // R1 放寬：尾巴以空白當一聲收尾（`5l41o `）。space_is_first_tone 靠
+        // DP 解析，讀不了大寫字母，放寬的形狀另行檢查；字母留字面、尾巴注音。
+        if uppercase_zh_tail(&text).is_some() {
+            push_run_text(
+                atoms, &text, offset, lookup, cfg, split_lex, last_lang, trace,
+            );
+            return offset + text.len();
+        }
         let lexicon: &dyn crate::mixed_latin::SplitLexicon =
             split_lex.unwrap_or(&crate::mixed_latin::NoLexicon);
         if crate::mixed_latin::space_is_first_tone(
@@ -2693,6 +2777,13 @@ fn push_run_text(
     let lexicon: &dyn crate::mixed_latin::SplitLexicon =
         split_lex.unwrap_or(&crate::mixed_latin::NoLexicon);
     if is_latin_split_input(text) {
+        // R1 放寬的形狀：DP 文法解析不了大寫字母，不交給切分器；字母留 En
+        // 字面、尾巴照按鍵形狀變成注音片段。
+        if let Some((letters_end, reading)) = uppercase_zh_tail(text) {
+            push_uppercase_zh_pieces(atoms, text, offset, letters_end, &reading);
+            *last_lang = Some(crate::mixed_latin::SplitLang::Zh);
+            return;
+        }
         if let Some(split) = crate::mixed_latin::split(text, &opts, lexicon) {
             if let Some(trace) = trace.as_deref_mut() {
                 trace.runs.push(RunView::new(text, &split));
@@ -2855,6 +2946,44 @@ fn zh_key_base(keys: &str) -> Option<String> {
     (!base.is_empty()).then_some(base)
 }
 
+/// R1 放寬的「大寫字母＋完整注音尾巴」寫成兩個 atom：字母留 En 字面，尾巴
+/// 是注音片段。讀音是 [`uppercase_zh_tail`] 還原的注音符號；`zh_done` 全為
+/// `false`——尾巴照未完成注音顯示（注音符號、逐符號 unit），不提早轉成漢字，
+/// 選字由候選完成（與純注音打一半的外觀一致）。
+fn push_uppercase_zh_pieces(
+    atoms: &mut Vec<Atom>,
+    text: &str,
+    offset: usize,
+    letters_end: usize,
+    reading: &str,
+) {
+    atoms.push(Atom {
+        start: offset,
+        end: offset + letters_end,
+        script: Script::Latin,
+        mode: Some(Lang::En),
+        kind: AtomKind::Word,
+        kana: None,
+        zh: None,
+        zh_done: Vec::new(),
+        verbatim: false,
+        plain_lower: false,
+    });
+    let syllables = reading.split_whitespace().count();
+    atoms.push(Atom {
+        start: offset + letters_end,
+        end: offset + text.len(),
+        script: Script::Latin,
+        mode: Some(Lang::Zh),
+        kind: AtomKind::Word,
+        kana: None,
+        zh: Some(reading.to_string()),
+        zh_done: vec![false; syllables],
+        verbatim: false,
+        plain_lower: false,
+    });
+}
+
 /// 把 DP 的片段轉成 atom；`text` 是片段所在的原始輸入。
 fn push_split_pieces(
     atoms: &mut Vec<Atom>,
@@ -2949,6 +3078,12 @@ fn push_latin_segment(
     let lexicon: &dyn crate::mixed_latin::SplitLexicon =
         split_lex.unwrap_or(&crate::mixed_latin::NoLexicon);
     if is_latin_split_input(core) {
+        // R1 放寬的形狀：與 [`push_run_text`] 同一條規則，字母留字面、尾巴注音。
+        if let Some((letters_end, reading)) = uppercase_zh_tail(core) {
+            push_uppercase_zh_pieces(atoms, core, offset, letters_end, &reading);
+            *last_lang = Some(crate::mixed_latin::SplitLang::Zh);
+            return;
+        }
         if let Some(split) = crate::mixed_latin::split(core, &opts, lexicon) {
             if !split.is_empty() {
                 if let Some(trace) = trace {
