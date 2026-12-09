@@ -12,6 +12,9 @@ data/
 !/crates/jc-core/data/opencc/**
 !/crates/jc-core/data/big5/
 !/crates/jc-core/data/big5/**
+# 跨語言詞的字母／單位表（P11）：純資料、體積小，跟 jc-core 一起進版控。
+!/crates/jc-core/data/cross/
+!/crates/jc-core/data/cross/**
 !/testdata/golden/zh/data/
 !/testdata/golden/zh/data/**
 # BopoMola 評測集的產生讀音：由小麥注音詞庫（MIT）的 to_syllables 產生，是詞庫的
