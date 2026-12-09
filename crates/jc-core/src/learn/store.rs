@@ -103,9 +103,10 @@ impl LearnStore {
 
     /// 舊版不分語言的全域 tombstone。
     ///
-    /// [`crate::personal::Store::tombstones`] 是舊格式留下的欄位；production
-    /// 的忘記／手選路徑仍會寫它。學習引擎**只讀不寫**，讀取時對所有語言生效
-    /// （保留既有使用者行為）。
+    /// [`crate::personal::Store::tombstones`] 是舊格式留下的欄位；舊版忘記與
+    /// 既有使用者資料仍會用到。學習引擎**只讀不寫**，讀取時對所有語言生效
+    /// （保留既有使用者行為）。新寫入走 per-language 的
+    /// [`LearnStore::blocked_surfaces`]。
     pub fn legacy_blocked_surfaces(&self) -> impl Iterator<Item = &str> {
         self.store.tombstones.iter().map(String::as_str)
     }

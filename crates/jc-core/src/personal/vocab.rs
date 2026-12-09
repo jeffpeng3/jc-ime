@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{pair, reading_key, reading_seq, Commit, Model, Seg};
+use super::{pair, reading_key, reading_seq, Commit, LanguageId, Model, Seg};
 use crate::zh::syllable::Syllable;
 
 /// 自訂詞的批次變更。
@@ -75,7 +75,7 @@ impl Model {
                 before,
                 after: Some(text.clone()),
             });
-            self.store.tombstones.remove(text);
+            self.store.clear_forgotten(LanguageId::Zh, text);
         }
         self.vocab_changed(&batch);
         batch
@@ -133,7 +133,7 @@ impl Model {
                 }
                 continue;
             };
-            self.store.tombstones.remove(after);
+            self.store.clear_forgotten(LanguageId::Zh, after);
             let readings = self.store.vocab.get(after).cloned().unwrap_or_default();
             for reading in readings {
                 let syls = reading_seq(&reading);

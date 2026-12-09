@@ -423,7 +423,9 @@ impl Session {
                 || !lock.matched.is_empty()
                 || at + lock.len > limit
                 || lock.word.chars().count() != lock.len
-                || self.personal.is_forgotten(&lock.word)
+                || self
+                    .personal
+                    .forgotten(crate::personal::LanguageId::Zh, &lock.word)
             {
                 continue;
             }

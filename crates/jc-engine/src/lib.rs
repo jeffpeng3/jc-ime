@@ -3630,6 +3630,126 @@ mod tests {
     }
 
     #[test]
+    fn personal_merge_keeps_language_tombstones() {
+        use jc_core::personal::LanguageId;
+
+        let mut global = make_store("基準詞");
+        let baseline = global.clone();
+        let mut session = baseline.clone();
+        assert!(session.forget_in(LanguageId::Zh, "基準詞"));
+        personal_merge::merge_learning(&mut global, &baseline, &session);
+        assert!(global.forgotten(LanguageId::Zh, "基準詞"));
+        assert!(
+            !global.forgotten(LanguageId::Ja, "基準詞"),
+            "zh tombstone 不跨語言"
+        );
+
+        let base = global.clone();
+        let mut session = global.clone();
+        assert!(session.forget_in(LanguageId::Ja, "日詞"));
+        personal_merge::merge_learning(&mut global, &base, &session);
+        assert!(global.forgotten(LanguageId::Ja, "日詞"));
+        assert!(!global.forgotten(LanguageId::Zh, "日詞"));
+    }
+
+    #[test]
+    fn shift_delete_forget_survives_close_and_reopen() {
+        use jc_core::lattice::{InMemoryLexicon, LexEntry};
+        use jc_core::personal::LanguageId;
+        use jc_core::zh::keyboard::Keyboard;
+
+        let dir = temp_data_dir("forget-persist");
+        let mut lexicon = InMemoryLexicon::new();
+        lexicon.push(LexEntry::new("井", "ㄐㄧㄥˇ", 5, 0));
+        lexicon.push(LexEntry::new("景", "ㄐㄧㄥˇ", 0, 0));
+        let lexicon = Arc::new(lexicon);
+        let factory_lexicon = Arc::clone(&lexicon);
+        let mut engine = Engine::with_factory(
+            Arc::new(move || {
+                Session::new(SessionConfig {
+                    zh_lexicon: Some(Arc::clone(&factory_lexicon)),
+                    ..Default::default()
+                })
+            }),
+            Some(dir.clone()),
+        );
+        engine.load_personal();
+        hello(&mut engine);
+        let id = engine.session_ids()[0];
+
+        // 模擬這一節 session 內剛學到「井」；共用 store 仍是空的，
+        // baseline 因此沒有 uni，Close 後檔案只會留下 tombstone。
+        {
+            let session = engine.local.sessions.get_mut(&id).unwrap();
+            let mut store = session.personal().clone();
+            store.note_manual("井", "ㄐㄧㄥˇ", 1);
+            session.set_personal_store(store);
+        }
+
+        let keyboard = Keyboard::standard();
+        for syllable in jc_core::zh::syllable::parse_reading("ㄐㄧㄥˇ") {
+            for ch in keyboard.keys(&syllable).expect("音節有按鍵").chars() {
+                engine.handle(Request::Key {
+                    key: Key::char(ch, false),
+                });
+            }
+        }
+        engine.handle(Request::Key {
+            key: Key::new(KeyCode::Down, None, false),
+        });
+        let Response::State { candidates, .. } = engine.handle(Request::Snapshot) else {
+            panic!("Snapshot 應回 State");
+        };
+        assert_eq!(
+            candidates.first().map(String::as_str),
+            Some("井"),
+            "學過的井要先出現才忘得掉"
+        );
+        engine.handle(Request::Key {
+            key: Key::new(KeyCode::Delete, None, true),
+        });
+        let Response::State {
+            preedit,
+            candidates,
+            ..
+        } = engine.handle(Request::Snapshot)
+        else {
+            panic!("Snapshot 應回 State");
+        };
+        assert_eq!(preedit, "景", "忘記後畫面回到系統詞頻");
+        assert_eq!(
+            candidates.first().map(String::as_str),
+            Some("景"),
+            "被忘記的井不能再排第一"
+        );
+        engine.handle(Request::Close { session: id });
+
+        let saved = PersonalStore::load(&dir.join("personal.json")).unwrap();
+        assert!(
+            saved.forgotten(LanguageId::Zh, "井"),
+            "Close 後 personal.json 要留下 zh tombstone"
+        );
+        assert!(!saved.forgotten(LanguageId::Ja, "井"), "zh forget 不跨語言");
+        assert!(!saved.uni.contains_key("井"), "忘記後不該留 uni 權重");
+        assert!(!saved.is_learned("井"));
+
+        // 重開只讀 personal.json；新 session 拿到的 seed 已有 tombstone。
+        let reopen_lexicon = Arc::clone(&lexicon);
+        let mut reopened = Engine::with_factory(
+            Arc::new(move || {
+                Session::new(SessionConfig {
+                    zh_lexicon: Some(Arc::clone(&reopen_lexicon)),
+                    ..Default::default()
+                })
+            }),
+            Some(dir),
+        );
+        reopened.load_personal();
+        assert!(reopened.personal_store().forgotten(LanguageId::Zh, "井"));
+        assert!(!reopened.personal_store().is_learned("井"));
+    }
+
+    #[test]
     fn personal_flush_writes_prefixed_file_on_close() {
         let dir = temp_data_dir("close");
         let mut engine = Engine::with_factory(

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::evidence::decay;
-use super::{Model, Store, DAY_SECONDS};
+use super::{LanguageId, Model, Store, DAY_SECONDS};
 
 /// 最多保留幾筆英文觀察。
 pub const MAX_ENGLISH_OBSERVATIONS: usize = 1024;
@@ -175,7 +175,7 @@ impl Store {
 
     /// 清理不合法英文觀察。
     pub(crate) fn clean_english(&mut self) {
-        let tombstones = self.tombstones.clone();
+        let tombstones = self.forgotten_snapshot(LanguageId::En);
         self.english.retain(|key, value| {
             english_token(&value.text)
                 && value.text.to_lowercase() == *key
@@ -238,7 +238,7 @@ impl Store {
             return false;
         }
         let key = wrong.to_lowercase();
-        if key == right.to_lowercase() || self.tombstones.contains(&right.to_lowercase()) {
+        if key == right.to_lowercase() || self.forgotten(LanguageId::En, &right.to_lowercase()) {
             return false;
         }
         let now = self.time;
@@ -344,11 +344,11 @@ impl Model {
             if seen.len() > 64 {
                 break;
             }
-            if self.store.tombstones.contains(&key) {
+            if self.store.forgotten(LanguageId::En, &key) {
                 if !event.explicit || event.assisted {
                     continue;
                 }
-                self.store.tombstones.remove(&key);
+                self.store.clear_forgotten(LanguageId::En, &key);
             }
             let exists = self.store.english.contains_key(&key);
             if event.assisted && !exists {
@@ -412,7 +412,7 @@ impl Model {
         }
         let key = text.to_lowercase();
         self.store.english.get(&key).is_some_and(|evidence| {
-            !self.store.tombstones.contains(&key) && evidence.at(self.store.time).eligible()
+            !self.store.forgotten(LanguageId::En, &key) && evidence.at(self.store.time).eligible()
         })
     }
 
@@ -441,7 +441,7 @@ impl Model {
         for (key, evidence) in &self.store.english {
             let evidence = evidence.at(self.store.time);
             if !evidence.eligible()
-                || self.store.tombstones.contains(key)
+                || self.store.forgotten(LanguageId::En, key)
                 || !key.starts_with(&lower)
                 || base.has(key) && !base.suggestible(key)
             {
@@ -488,7 +488,7 @@ impl Model {
                 .iter()
                 .filter(|(key, evidence)| {
                     evidence.at(self.store.time).eligible()
-                        && !self.store.tombstones.contains(*key)
+                        && !self.store.forgotten(LanguageId::En, key)
                         && !(base.has(key) && !base.suggestible(key))
                 })
                 .map(|(key, _)| key.clone())

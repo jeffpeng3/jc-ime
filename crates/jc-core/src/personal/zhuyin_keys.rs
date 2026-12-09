@@ -1,6 +1,6 @@
 //! 選過的注音文（對照 `core/personal/zhuyin_keys.go`）。
 
-use super::{pair, Model, BOS, CONFIRM_UNIT};
+use super::{pair, LanguageId, Model, BOS, CONFIRM_UNIT};
 
 /// 選過的注音文衰減到這裡就不算。
 pub const ZHUYIN_KEY_FLOOR: f64 = 0.05;
@@ -65,8 +65,7 @@ impl Model {
                 ZhuyinKeyAction::Pick => {
                     if self
                         .store
-                        .tombstones
-                        .contains(&format!("{}{}", event.left, event.symbol))
+                        .forgotten(LanguageId::Zh, &format!("{}{}", event.left, event.symbol))
                     {
                         continue;
                     }

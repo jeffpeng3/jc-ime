@@ -356,9 +356,10 @@ pub struct Store {
     pub phrase_order: Vec<String>,
     /// 不再學習的詞（legacy：不分語言）。
     ///
-    /// 這個欄位是舊格式留下的：production 的忘記／手選路徑仍只寫這裡，讀取時
-    /// 對所有語言生效。學習引擎的新寫入一律走
-    /// [`Store::language_tombstones`]（帶語言），這裡只讀不寫。
+    /// 這個欄位是舊格式留下的：舊版忘記路徑（`Model::forget`）與既有使用者資料
+    /// 仍會用到，讀取時對所有語言生效。新的 per-language 忘記走
+    /// [`Store::language_tombstones`]（帶語言），讀取端一律透過
+    /// [`Store::forgotten`] 同時看兩張表。
     pub tombstones: BTreeSet<String>,
     /// 分語言的「不要」詞面；語言字串與 [`LanguageId::as_str`] 相同。
     ///
@@ -813,14 +814,64 @@ impl Store {
         self.phrases.contains_key(word) || self.uni.get(word).copied().unwrap_or(0.0) > 0.0
     }
 
-    /// 是否不再推薦。
-    pub fn is_forgotten(&self, word: &str) -> bool {
+    /// 某個語言的詞面是否被忘記。
+    ///
+    /// legacy 全域 `tombstones` 對所有語言生效；`language_tombstones` 只擋
+    /// 同一個語言（I-8：記憶不跨語言）。所有讀取端都走這一個判斷，不要各自
+    /// 檢查兩張表。
+    pub fn forgotten(&self, id: LanguageId, word: &str) -> bool {
         self.tombstones.contains(word)
+            || self
+                .language_tombstones
+                .get(id.as_str())
+                .is_some_and(|words| words.contains(word))
+    }
+
+    /// 某個語言（含 legacy 全域）已忘記詞面的快照。
+    ///
+    /// 給需要邊走訪邊改資料的 `retain` 閉包用：先取快照再進閉包，避免同時
+    /// 借用整個 `Store`。
+    pub fn forgotten_snapshot(&self, id: LanguageId) -> BTreeSet<String> {
+        let mut out = self.tombstones.clone();
+        if let Some(words) = self.language_tombstones.get(id.as_str()) {
+            out.extend(words.iter().cloned());
+        }
+        out
+    }
+
+    /// 清掉某個語言與 legacy 的 tombstone（主動學習一次）。
+    ///
+    /// 回傳是否真的清掉任何一筆。
+    pub fn clear_forgotten(&mut self, id: LanguageId, word: &str) -> bool {
+        let mut removed = self.tombstones.remove(word);
+        if id != LanguageId::Und {
+            if let Some(words) = self.language_tombstones.get_mut(id.as_str()) {
+                removed |= words.remove(word);
+                if words.is_empty() {
+                    self.language_tombstones.remove(id.as_str());
+                }
+            }
+        }
+        removed
+    }
+
+    /// 清掉所有語言與 legacy 的 tombstone。
+    ///
+    /// 給沒有語言參數的 `relearn` 用：使用者按「恢復學習」時，不論這筆忘記
+    /// 當初寫進哪張表都要恢復。
+    pub fn clear_forgotten_all(&mut self, word: &str) -> bool {
+        let mut removed = self.tombstones.remove(word);
+        for words in self.language_tombstones.values_mut() {
+            removed |= words.remove(word);
+        }
+        self.language_tombstones
+            .retain(|_, words| !words.is_empty());
+        removed
     }
 
     /// 學習權重換算的成本折扣。
-    pub fn lift(&self, word: &str) -> i32 {
-        if self.tombstones.contains(word) {
+    pub fn lift(&self, id: LanguageId, word: &str) -> i32 {
+        if self.forgotten(id, word) {
             return 0;
         }
         let evidence = self.uni.get(word).copied().unwrap_or(0.0);
@@ -831,9 +882,10 @@ impl Store {
 
     /// 記下一次手選：解除 tombstone，記錄單字釘選與個人讀音，累積證據。
     ///
-    /// 手選是明確訊號，會一併清掉這個詞的跳過計數。
+    /// 手選是明確訊號，會一併清掉這個詞的跳過計數。`note_manual` 是注音
+    /// hierarchy 的入口，語言固定是 `Zh`。
     pub fn note_manual(&mut self, word: &str, reading: &str, syllables: usize) {
-        self.tombstones.remove(word);
+        self.clear_forgotten(LanguageId::Zh, word);
         self.skips.remove(word);
         if syllables == 1 {
             let words = self.picked.entry(reading.to_string()).or_default();
@@ -848,7 +900,7 @@ impl Store {
     /// 記下一次被動提交。
     pub fn note_passive(&mut self, word: &str, reading: &str) {
         let _ = reading;
-        if self.tombstones.contains(word) {
+        if self.forgotten(LanguageId::Zh, word) {
             return;
         }
         self.observe("", word, self.passive_weight());
@@ -859,7 +911,7 @@ impl Store {
     /// 讀音短於 [`MIN_TRIGGER_LEN`] 時走這條：`evidence_by_word` 有紀錄，
     /// 但 `uni`／`bi`／`ctx` 不動，因此 [`Store::rank_key`] 的折抵維持 0。
     pub fn note_passive_evidence(&mut self, word: &str, weight: f64) {
-        if self.tombstones.contains(word) || weight <= 0.0 {
+        if self.forgotten(LanguageId::Zh, word) || weight <= 0.0 {
             return;
         }
         let entry = self
@@ -882,7 +934,7 @@ impl Store {
 
     /// 以指定次數加入被動證據。
     pub fn note_seed(&mut self, word: &str, units: f64) {
-        if self.tombstones.contains(word) || units <= 0.0 {
+        if self.forgotten(LanguageId::Zh, word) || units <= 0.0 {
             return;
         }
         self.observe("", word, units);
@@ -925,9 +977,9 @@ impl Store {
         changed
     }
 
-    /// 恢復學習。
+    /// 恢復學習：移除 legacy 與所有語言的 tombstone。
     pub fn relearn(&mut self, word: &str) -> bool {
-        let removed = self.tombstones.remove(word);
+        let removed = self.clear_forgotten_all(word);
         if removed {
             self.touch();
         }
@@ -1722,7 +1774,7 @@ impl Model {
             if seg.manual {
                 self.note_manual_seg(&commit.syls, &seg);
             }
-            if self.store.tombstones.contains(&seg.word) {
+            if self.store.forgotten(LanguageId::Zh, &seg.word) {
                 continue;
             }
             let weight = if seg.completion {
@@ -1769,7 +1821,7 @@ impl Model {
         if syls[seg.start..seg.end].iter().any(Syllable::untoned) {
             return;
         }
-        self.store.tombstones.remove(&seg.word);
+        self.store.clear_forgotten(LanguageId::Zh, &seg.word);
         if seg.end - seg.start == 1 && !self.store.is_picked(syls[seg.start].as_str(), &seg.word) {
             self.store
                 .picked
@@ -1837,10 +1889,15 @@ impl Model {
     }
 
     fn see_phrase(&mut self, phrase: &str, reading: &str, left: &str, weight: f64) {
-        if self
-            .store
-            .tombstones
-            .iter()
+        let forgotten = self.store.tombstones.iter().chain(
+            self.store
+                .language_tombstones
+                .get(LanguageId::Zh.as_str())
+                .into_iter()
+                .flatten(),
+        );
+        if forgotten
+            .into_iter()
             .any(|tombstone| phrase.contains(tombstone))
         {
             return;
@@ -2182,5 +2239,76 @@ mod tests {
         let before = store.revision();
         assert!(store.advance_time(7_200 + 3_600));
         assert!(store.revision() > before, "衰減改到計數要 bump");
+    }
+
+    #[test]
+    fn forgotten_reads_legacy_and_language_sets() {
+        let mut store = Store::new();
+        store.tombstones.insert("全域".to_string());
+        store
+            .language_tombstones
+            .entry(LanguageId::Zh.as_str().to_string())
+            .or_default()
+            .insert("中".to_string());
+        store
+            .language_tombstones
+            .entry(LanguageId::Ja.as_str().to_string())
+            .or_default()
+            .insert("日".to_string());
+
+        assert!(store.forgotten(LanguageId::Zh, "全域"), "legacy 擋 zh");
+        assert!(store.forgotten(LanguageId::Ja, "全域"), "legacy 擋 ja");
+        assert!(store.forgotten(LanguageId::Zh, "中"));
+        assert!(!store.forgotten(LanguageId::Ja, "中"), "zh 不擋 ja");
+        assert!(store.forgotten(LanguageId::Ja, "日"));
+        assert!(!store.forgotten(LanguageId::Zh, "日"), "ja 不擋 zh");
+        assert!(!store.forgotten(LanguageId::En, "中"));
+    }
+
+    #[test]
+    fn passive_learning_respects_language_tombstone() {
+        let mut store = Store::new();
+        assert!(store.forget_in(LanguageId::Zh, "井"));
+        store.note_passive("井", "ㄐㄧㄥˇ");
+        store.note_passive_evidence("井", 0.25);
+        store.note_seed("井", 1.0);
+        assert!(!store.uni.contains_key("井"), "忘記後被動學習不能再寫 uni");
+        assert!(
+            !store.evidence_by_word.contains_key("井"),
+            "忘記後短讀音也不能寫證據"
+        );
+
+        // 別的語言不受 zh tombstone 影響。
+        store.note_language_surface(LanguageId::Ja, "井", 1, 0);
+        assert_eq!(store.language_surface_count(LanguageId::Ja, "井"), 1);
+    }
+
+    #[test]
+    fn manual_learning_clears_language_tombstone() {
+        let mut store = Store::new();
+        assert!(store.forget_in(LanguageId::Zh, "井"));
+        store.note_manual("井", "ㄐㄧㄥˇ", 1);
+        assert!(!store.forgotten(LanguageId::Zh, "井"));
+        assert!(store.is_learned("井"), "手動再選可以再學");
+    }
+
+    #[test]
+    fn relearn_clears_every_language_tombstone() {
+        let mut store = Store::new();
+        store.tombstones.insert("甲".to_string());
+        store
+            .language_tombstones
+            .entry(LanguageId::Zh.as_str().to_string())
+            .or_default()
+            .insert("甲".to_string());
+        store
+            .language_tombstones
+            .entry(LanguageId::Ja.as_str().to_string())
+            .or_default()
+            .insert("甲".to_string());
+        assert!(store.relearn("甲"));
+        assert!(store.tombstones.is_empty());
+        assert!(store.language_tombstones.is_empty());
+        assert!(!store.forgotten(LanguageId::Zh, "甲"));
     }
 }

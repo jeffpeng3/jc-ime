@@ -2815,6 +2815,33 @@ mod tests {
                 .contains_key(LanguageId::Ja.as_str()),
             "zh forget 不碰 ja 的 tombstone 表"
         );
+        assert!(
+            s.personal().forgotten(LanguageId::Zh, "井"),
+            "讀取端要看得到 zh tombstone"
+        );
+        assert!(
+            !s.personal().forgotten(LanguageId::Ja, "井"),
+            "zh forget 不擋 ja 的同形詞"
+        );
+
+        // 被動學習不能把忘記的詞學回來。
+        let mut personal = s.personal().clone();
+        personal.note_passive("井", "ㄐㄧㄥˇ");
+        personal.note_passive_evidence("井", personal.passive_weight());
+        personal.note_seed("井", 1.0);
+        s.set_personal_store(personal);
+        assert!(!s.personal().is_learned("井"), "忘記後被動學習不得再寫 uni");
+        assert!(
+            !s.personal().evidence_by_word.contains_key("井"),
+            "忘記後短讀音也不得寫證據"
+        );
+
+        // 手動再選一次：清掉 zh tombstone，字可以再學。
+        let mut personal = s.personal().clone();
+        personal.note_manual("井", "ㄐㄧㄥˇ", 1);
+        s.set_personal_store(personal);
+        assert!(!s.personal().forgotten(LanguageId::Zh, "井"));
+        assert!(s.personal().is_learned("井"), "手選可以再學");
     }
 
     #[test]
