@@ -3149,11 +3149,21 @@ impl Session {
     ///
     /// rank 是全域的（與 keys／left 無關），空緩衝即可折進全部 rank 鍵；boost
     /// 需要真實 keys／left，但引擎這一包不讀 boost，留給下一包。
+    ///
+    /// 學習紀錄沒變時直接回傳：`personal.revision()` 由所有寫入入口單調遞增，
+    /// 同一個 revision 代表同一份資料，不需要 clone（5000 筆約 0.8ms）再重建
+    /// rank 表（約 9ms）。`store_mut()` 遞增的是學習引擎自己的 revision（快取
+    /// 鍵），這裡的守衛只看 `personal`，所以不會被它弄成每次都失效。
     fn refresh_hint(&mut self) {
+        let revision = self.personal.revision();
+        if self.hint_revision == revision {
+            return;
+        }
         *self.learning.store_mut() = self.personal.clone();
         self.hint = self
             .learning
             .prepare(crate::candidate::LanguageId::Zh, "", &[]);
+        self.hint_revision = revision;
     }
 
     /// 注音候選重建：組裝工作由 [`ZhEngine`](crate::engine::ZhEngine) 執行。
@@ -4954,5 +4964,107 @@ mod tests {
             ja.press(Key::new(KeyCode::Down, None, false));
             assert_eq!(kind_at(&ja, 0), ApplyKind::JaUnitFix);
         }
+    }
+
+    /// hint-cache：學習紀錄沒變時，連續 rebuild 不得再 clone／prepare。
+    ///
+    /// 5000 筆 `uni` 是 checker 量到 11ms/鍵的那個大小；舊行為每次 rebuild
+    /// 都 `personal.clone()` 後重建 rank 表，這裡用 `prepare_calls` 直接證明
+    /// 守衛讓 100 次 rebuild 只剩 0 次新的 prepare。
+    #[test]
+    fn rebuild_does_not_prepare_when_learning_store_is_unchanged() {
+        let mut store = PersonalStore::new();
+        for index in 0..5000 {
+            store.note_seed(&format!("詞{index:04}"), 1.0);
+        }
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.zh_lexicon = Some(std::sync::Arc::new(lexicon()));
+        config.max_candidates = 20;
+        config.personal = store;
+        let mut s = Session::new(config);
+        type_syllable(&mut s, "ㄨㄛˇ");
+
+        let before = s.learning.prepare_calls();
+        let start = std::time::Instant::now();
+        for _ in 0..100 {
+            s.rebuild_zh(0);
+        }
+        let elapsed = start.elapsed();
+        assert_eq!(
+            s.learning.prepare_calls(),
+            before,
+            "紀錄沒變時 100 次 rebuild 不得再呼叫 prepare（本次 {elapsed:?}）"
+        );
+        eprintln!(
+            "5000 筆、100 次 rebuild：prepare {} 次，總計 {elapsed:?}，每鍵 {:?}",
+            s.learning.prepare_calls(),
+            elapsed / 100
+        );
+
+        // release 量測對照：每次把守衛戳成失效，等同舊行為（clone＋prepare）。
+        #[cfg(not(debug_assertions))]
+        {
+            let before = s.learning.prepare_calls();
+            let start = std::time::Instant::now();
+            for _ in 0..100 {
+                s.hint_revision = u64::MAX;
+                s.rebuild_zh(0);
+            }
+            let elapsed = start.elapsed();
+            assert_eq!(
+                s.learning.prepare_calls(),
+                before + 100,
+                "強制失效時每輪都要 prepare，才是有效的對照"
+            );
+            eprintln!(
+                "對照（每次失效）：prepare 100 次，總計 {elapsed:?}，每鍵 {:?}",
+                elapsed / 100
+            );
+        }
+    }
+
+    /// hint-cache：改一筆紀錄後，下一次 rebuild 只 prepare 一次，排序跟著變。
+    ///
+    /// 走引擎實際路徑：先打出 `ㄋㄧˇ` 的候選，再把 `泥` 加成常用字，然後
+    /// `rebuild_zh`。`rank_key` 的 lift 會把高成本的 `泥` 折到最前面；若守衛
+    /// 沒把 revision 算進去，這裡會拿到舊 hint，順序不變。
+    #[test]
+    fn rebuild_after_learning_change_prepares_once_and_resorts() {
+        let mut lex = InMemoryLexicon::new();
+        lex.push(LexEntry::new("你", "ㄋㄧˇ", 0, 0));
+        lex.push(LexEntry::new("泥", "ㄋㄧˇ", 20, 0));
+        lex.push(LexEntry::new("妮", "ㄋㄧˇ", 5, 0));
+        lex.push(LexEntry::new("尼", "ㄋㄧˇ", 10, 0));
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.zh_lexicon = Some(std::sync::Arc::new(lex));
+        config.max_candidates = 10;
+        let mut s = Session::new(config);
+        type_syllable(&mut s, "ㄋㄧˇ");
+        assert_eq!(s.candidates()[0].surface, "你", "沒有學習紀錄時照成本排");
+
+        let before = s.learning.prepare_calls();
+        let revision = s.personal.revision();
+        s.personal.note_seed("泥", 2.0);
+        assert_eq!(s.personal.revision(), revision + 1, "寫入要遞增 revision");
+        s.rebuild_zh(0);
+        assert_eq!(
+            s.learning.prepare_calls(),
+            before + 1,
+            "改一筆後只 prepare 一次"
+        );
+        assert_eq!(s.candidates()[0].surface, "泥", "排序要反映新紀錄");
+        assert_eq!(
+            s.hint.rank("泥", "ㄋㄧˇ").lift,
+            crate::learn::hint::BOOST_LIFT_CAP,
+            "hint 的 rank 也要是新值"
+        );
+
+        // 再 rebuild 一次：資料沒變，不能再 prepare。
+        s.rebuild_zh(0);
+        assert_eq!(
+            s.learning.prepare_calls(),
+            before + 1,
+            "同一個 revision 的後續 rebuild 不得再 prepare"
+        );
     }
 }

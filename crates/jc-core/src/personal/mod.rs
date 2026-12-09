@@ -317,6 +317,13 @@ impl Default for Params {
 pub struct Store {
     /// 格式版本。
     pub format: u32,
+    /// 學習紀錄的修訂號；每次寫入單調遞增。
+    ///
+    /// 只在記憶體裡判斷「學習資料有沒有變」：`Session` 用它跳過沒有必要的
+    /// hint 重建（clone 整份 store 與重建 rank 表）。舊檔沒有這個欄位時
+    /// `serde(default)` 讀成 0；它是新增欄位，既有欄位的序列化不變。
+    #[serde(default)]
+    pub revision: u64,
     /// 讀音區間＋左右鄰接音節 → 最近明確選取。
     pub corrections: BTreeMap<String, Correction>,
     /// 更正序號。
@@ -409,6 +416,7 @@ impl Default for Store {
     fn default() -> Self {
         Self {
             format: STORE_FORMAT,
+            revision: 0,
             corrections: BTreeMap::new(),
             correction_serial: 0,
             bi: BTreeMap::new(),
@@ -518,6 +526,21 @@ impl Store {
         Self::default()
     }
 
+    /// 學習紀錄的修訂號。
+    ///
+    /// 任何會改變學習資料的寫入都會讓它增加；讀取與清理不變。呼叫端可以用
+    /// 「同一個 revision 代表同一份資料」跳過重算（hint 的 rank 表）。
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// 標記學習資料已改變。
+    ///
+    /// 所有寫入入口都要呼叫；`saturating_add` 讓長時間執行也不會溢位回 0。
+    pub(crate) fn touch(&mut self) {
+        self.revision = self.revision.saturating_add(1);
+    }
+
     /// 讀取個人資料並清理不合法欄位。
     pub fn load(path: &Path) -> Result<Self, PersonalError> {
         let raw = std::fs::read(path)?;
@@ -597,6 +620,7 @@ impl Store {
         }
         self.total *= factor;
         self.time = now;
+        self.touch();
         true
     }
 
@@ -649,6 +673,9 @@ impl Store {
         }
         let mut before = *pending.before;
         before.rollback = None;
+        // 還原是一份舊快照，但 revision 必須繼續往前：直接沿用舊值會讓
+        // 「回滾後再寫一次」撞回同一個 revision，守衛就可能跳過真正變過的資料。
+        before.revision = self.revision.max(before.revision).saturating_add(1);
         *self = before;
         true
     }
@@ -669,12 +696,17 @@ impl Store {
         *count = count.saturating_add(1);
         let count = *count;
         trim_skips(&mut self.skips);
+        self.touch();
         count
     }
 
     /// 清掉跳過計數；回傳是否真的有紀錄。
     pub fn clear_skip(&mut self, word: &str) -> bool {
-        self.skips.remove(word).is_some()
+        let removed = self.skips.remove(word).is_some();
+        if removed {
+            self.touch();
+        }
+        removed
     }
 
     /// 連續跳過次數。
@@ -688,6 +720,7 @@ impl Store {
             .entry(text.to_string())
             .or_default()
             .push_unique(reading);
+        self.touch();
     }
 
     /// 自訂詞表；與前身一樣只存在記憶體中，不寫進個人資料。
@@ -704,7 +737,11 @@ impl Store {
 
     /// 刪除自訂詞。
     pub fn remove_vocab(&mut self, text: &str) -> bool {
-        self.vocab.remove(text).is_some()
+        let removed = self.vocab.remove(text).is_some();
+        if removed {
+            self.touch();
+        }
+        removed
     }
 
     /// 是否為自訂詞。
@@ -832,6 +869,7 @@ impl Store {
             .unwrap_or_default()
             .add(self.time, weight);
         self.evidence_by_word.insert(word.to_string(), entry);
+        self.touch();
     }
 
     /// 被動提交的證據權重。
@@ -856,12 +894,20 @@ impl Store {
         self.remove_word(word);
         self.skips.remove(word);
         let inserted = self.tombstones.insert(word.to_string());
-        changed || inserted
+        let changed = changed || inserted;
+        if changed {
+            self.touch();
+        }
+        changed
     }
 
     /// 恢復學習。
     pub fn relearn(&mut self, word: &str) -> bool {
-        self.tombstones.remove(word)
+        let removed = self.tombstones.remove(word);
+        if removed {
+            self.touch();
+        }
+        removed
     }
 
     fn is_picked_any(&self, word: &str) -> bool {
@@ -900,6 +946,7 @@ impl Store {
         *self.uni.entry(word.to_string()).or_default() += weight;
         self.total += weight;
         *self.uses.entry(word.to_string()).or_default() += weight;
+        self.touch();
     }
 }
 
@@ -1033,6 +1080,7 @@ impl Store {
             let drop = self.language_notes.len() - MAX_LANGUAGE_NOTE_UNDO;
             self.language_notes.drain(..drop);
         }
+        self.touch();
     }
 
     /// 在指定語言記一次選字，權重 1。
@@ -1068,6 +1116,7 @@ impl Store {
             .entry(id.as_str().to_string())
             .or_default() += weight;
         self.trim_language_tables(id);
+        self.touch();
     }
 
     /// 某語言選過這個詞面的次數。
@@ -1148,6 +1197,7 @@ impl Store {
         if ns.surfaces.is_empty() && ns.selections == 0 {
             self.languages.remove(note.language.as_str());
         }
+        self.touch();
         true
     }
 
@@ -1171,6 +1221,9 @@ impl Store {
         }
         self.languages
             .retain(|_, ns| !ns.surfaces.is_empty() || ns.selections > 0);
+        if stats.total() > 0 {
+            self.touch();
+        }
         stats
     }
 
@@ -2025,5 +2078,85 @@ mod tests {
         );
         assert_eq!(reading_len("き ょ う"), 3);
         assert!(reading_len("きょうははれです") >= MIN_TRIGGER_LEN);
+    }
+
+    /// 舊 `personal.json` 沒有 revision：讀成 0，既有欄位輸出逐位元相同。
+    #[test]
+    fn test_revision_defaults_and_keeps_existing_field_output() {
+        let mut store = Store::new();
+        store.note_seed("我", 1.0);
+        let value = serde_json::to_value(&store).expect("序列化");
+        assert!(
+            value["revision"].as_u64().expect("revision 欄位") > 0,
+            "寫入後 revision 必須大於 0"
+        );
+
+        // 去掉新欄位就等同舊檔：讀回來是 0，其它欄位不變。
+        let mut legacy = value.clone();
+        legacy.as_object_mut().expect("物件").remove("revision");
+        let back: Store = serde_json::from_value(legacy.clone()).expect("舊檔要讀得進來");
+        assert_eq!(back.revision(), 0, "缺少 revision 時 serde(default) 給 0");
+        let mut round = serde_json::to_value(&back).expect("重新序列化");
+        round.as_object_mut().expect("物件").remove("revision");
+        assert_eq!(round, legacy, "新欄位不得改動既有欄位的輸出");
+    }
+
+    /// 每一種寫入入口都要推進 revision；否則 hint 守衛會漏掉真的變更。
+    #[test]
+    fn test_revision_advances_on_every_learning_write() {
+        let mut store = Store::new();
+        macro_rules! bumps {
+            ($label:expr, $call:expr) => {{
+                let before = store.revision();
+                $call;
+                assert!(
+                    store.revision() > before,
+                    "{} 沒有遞增 revision（{} -> {}）",
+                    $label,
+                    before,
+                    store.revision()
+                );
+            }};
+        }
+
+        bumps!("note_manual", store.note_manual("我", "ㄨㄛˇ", 1));
+        bumps!("note_passive", store.note_passive("你", "ㄋㄧˇ"));
+        bumps!("note_seed", store.note_seed("他", 1.0));
+        bumps!(
+            "note_passive_evidence",
+            store.note_passive_evidence("她", 0.25)
+        );
+        bumps!("note_skip", store.note_skip("我"));
+        bumps!("clear_skip", store.clear_skip("我"));
+        bumps!("add_vocab", store.add_vocab("自訂", "ㄗˋ"));
+        bumps!("remove_vocab", store.remove_vocab("自訂"));
+        bumps!(
+            "note_language_weighted",
+            store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "", 1, 0)
+        );
+        bumps!(
+            "note_language_surface",
+            store.note_language_surface(LanguageId::Zh, "你", 1, 0)
+        );
+        bumps!("undo_language_note", store.undo_language_note());
+        bumps!("forget", store.forget("你"));
+        bumps!("relearn", store.relearn("你"));
+
+        store.begin_rollback(0);
+        bumps!("rollback 前的寫入", store.note_seed("滾", 1.0));
+        let before = store.revision();
+        assert!(store.rollback_learning(0), "rollback 要在窗口內");
+        assert!(
+            store.revision() > before,
+            "rollback 還原資料也要遞增 revision（{} -> {}）",
+            before,
+            store.revision()
+        );
+
+        // 第一次設定時間不算資料變更；真的衰減才 bump。
+        assert!(!store.advance_time(3_600));
+        let before = store.revision();
+        assert!(store.advance_time(7_200 + 3_600));
+        assert!(store.revision() > before, "衰減改到計數要 bump");
     }
 }

@@ -122,6 +122,7 @@ impl LearnStore {
             .entry(id.as_str().to_string())
             .or_default()
             .insert(surface.to_string());
+        self.store.touch();
     }
 
     /// 解除某個語言的「不要」；回傳是否真的有這筆。
@@ -132,6 +133,9 @@ impl LearnStore {
         let removed = words.remove(surface);
         if words.is_empty() {
             self.store.language_tombstones.remove(id.as_str());
+        }
+        if removed {
+            self.store.touch();
         }
         removed
     }
