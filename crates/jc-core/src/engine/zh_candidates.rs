@@ -12,10 +12,12 @@
 //! 從互相獨位的欄位建出 [`ZhAssembly`] 交進引擎；借用檢查保證引擎與 `Session`
 //! 欄位不重疊，`mem::take` 因此消失。
 //!
-//! 顯示游標鏈（`zh_cell`／`cursor_runes`／`composed_text`／…）在引擎裡有一份
+//! 顯示游標鏈（`zh_cell`／`cursor_runes`／…）在引擎裡有一份
 //! 注音 lane 的精確版本（[`ZhDisplay`] 的自由函式），與 `Session` 的同名方法
 //! 成對；候選窗預覽分支只在 `candidate_window && in_ja_lane` 出現，注音組裝
-//! 走不到，所以這裡不重現它。
+//! 走不到，所以這裡不重現它。`composed_text`／`cursor_byte` 不在引擎重建：
+//! 那條鏈只餵 `Composition.cursor`，而它在 production 從不讀（顯示游標是
+//! `Session::cursor()` 的責任），已移除，只留 `Session` 一份。
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -169,7 +171,8 @@ pub(crate) struct ZhChoiceView<'a> {
 //
 // 與 `Session` 的同名方法成對（insert_literal／displayed_base／pinned_display／
 // base_rune_count／rune_count／cursor_runes／zh_pending_start_rune／
-// zh_cell_rune／cell_byte／zh_cell／composed_text／cursor_byte），取值相同。
+// zh_cell_rune／cell_byte／zh_cell），取值相同。`composed_text`／`cursor_byte`
+// 不在這裡重建：那條鏈只餵 production 從不讀的 `Composition.cursor`，已移除。
 // 候選窗預覽分支只在 `candidate_window && in_ja_lane` 出現，注音組裝走不到。
 
 /// 把字面按鍵插回轉換結果的對應位置（成對：`Session::insert_literal`）。
@@ -339,33 +342,6 @@ pub(crate) fn zh_cell_zh(d: &ZhDisplay<'_>) -> usize {
     } else {
         cursor_runes_zh(d)
     }
-}
-
-/// 組字對外顯示字串（成對：`Session::composed_text`）。
-pub(crate) fn composed_text_zh(d: &ZhDisplay<'_>) -> String {
-    let base = insert_literal_at(&displayed_base_zh(d), d.literal, d.literal_offset);
-    let mut out = if d.pending.is_empty() {
-        base
-    } else if !d.zh_lane || zh_cell_zh(d) >= d.syllables_len {
-        format!("{}{}", base, d.pending)
-    } else {
-        let mut at = cell_byte_zh(d, &base, zh_cell_zh(d)).unwrap_or(base.len());
-        while at > 0 && !base.is_char_boundary(at) {
-            at -= 1;
-        }
-        let mut out = String::with_capacity(base.len() + d.pending.len());
-        out.push_str(&base[..at]);
-        out.push_str(d.pending);
-        out.push_str(&base[at..]);
-        out
-    };
-    out.push_str(d.literal_tail);
-    out
-}
-
-/// 組字游標在顯示字串中的位元組位置（成對：`Session::cursor_byte`）。
-pub(crate) fn cursor_byte_zh(d: &ZhDisplay<'_>) -> usize {
-    crate::session::segments::byte_at_rune(&composed_text_zh(d), cursor_runes_zh(d))
 }
 
 /// 一段連續音節的實際按鍵（成對：`Session::zh_keys_for_range`）。
@@ -2102,8 +2078,11 @@ impl ZhEngine {
             ));
         }
         segments.sort_by_key(|segment| segment.span.start);
-        let cursor = crate::output::rune_offset(&text, cursor_byte_zh(d))
-            .min(crate::output::rune_len(&text));
+        // `Composition.cursor` production 從不讀；顯示游標是 `Session::cursor()`
+        // 的責任。注音路徑不再用一份複製的 `composed_text`／`cursor_byte` 鏈維護
+        // 它（那條鏈只餵這個死欄位，已移除）；與 `sync_composition_mixed` 一致，
+        // 游標交在組字結尾。
+        let cursor = crate::output::rune_len(&text);
         composition.replace_segments(text, cursor, segments);
     }
 }

@@ -492,4 +492,98 @@ mod tests {
             .iter()
             .all(|seg| seg.span.end <= runes));
     }
+
+    // 從目前的 `Session` 欄位建出引擎的 `ZhDisplay` 視圖；與
+    // `Session::sync_composition_zh` 交進引擎的是同一組欄位。
+    fn zh_display_of(session: &Session) -> crate::engine::zh_candidates::ZhDisplay<'_> {
+        use crate::engine::zh_candidates::ZhDisplay;
+        ZhDisplay {
+            zh_lane: session.zh_lane,
+            cursor_rune: session.cursor_rune,
+            pending_cursor: session.pending_cursor,
+            syllables_len: session.syllables.len(),
+            base: &session.base,
+            literal: &session.literal,
+            literal_offset: session.literal_offset,
+            literal_tail: &session.literal_tail,
+            pending: &session.pending,
+            last_hypotheses: &session.last_hypotheses,
+            unit_override: &session.unit_override,
+            zh_syllable_keys: &session.zh_syllable_keys,
+            accepted_completion: &session.accepted_completion,
+        }
+    }
+
+    // 同一狀態下，引擎注音游標鏈必須與 `Session` 同名方法一致。
+    fn assert_zh_cursor_parity(session: &Session, stage: &str) {
+        use crate::engine::zh_candidates::{cursor_runes_zh, zh_cell_zh};
+        let display = zh_display_of(session);
+        assert_eq!(
+            cursor_runes_zh(&display),
+            session.cursor_runes(),
+            "{stage}：引擎 cursor_runes_zh 與 Session::cursor_runes 分岔"
+        );
+        assert_eq!(
+            zh_cell_zh(&display),
+            session.zh_cell(),
+            "{stage}：引擎 zh_cell_zh 與 Session::zh_cell 分岔"
+        );
+    }
+
+    /// 引擎注音 lane 的顯示游標鏈與 `Session` 同名方法必須取值相同
+    /// （cursor-dedup 的「兩側一致」斷言）。
+    ///
+    /// 引擎的 `cursor_runes_zh`／`zh_cell_zh` 與 `Session::cursor_runes`／
+    /// `Session::zh_cell` 成對，但過去沒有測試看守這個成對關係：改壞任何一邊
+    /// 都不會紅，「顯示游標」與「候選範圍」會無聲分岔。這條鏈原本還有一份
+    /// `composed_text_zh`→`cursor_byte_zh`→`Composition.cursor` 的複製，只餵
+    /// production 從不讀的 `Composition.cursor`，已移除；留下的就是這兩條成對
+    /// 函式，由本測試逐狀態比對鎖住。
+    #[test]
+    fn engine_zh_cursor_chain_matches_session() {
+        use crate::key::{Key, KeyCode};
+        use crate::lattice::{InMemoryLexicon, LexEntry};
+        use std::sync::Arc;
+
+        let lexicon = Arc::new({
+            let mut lexicon = InMemoryLexicon::new();
+            lexicon.push(LexEntry::new("我", "ㄨㄛˇ", 0, 0));
+            lexicon.push(LexEntry::new("你", "ㄋㄧˇ", 0, 0));
+            lexicon
+        });
+        let new_session = || {
+            let mut config = SessionConfig::new(crate::lang::Mode::Mixed);
+            config.zh_lexicon = Some(Arc::clone(&lexicon));
+            Session::new(config)
+        };
+
+        // 已完成音節＋游標移動：涵蓋 `zh_cell_zh` 的音節格迴圈與
+        // `cursor_runes_zh` 的尾端／中間／最前／往後各種落點。
+        let mut session = new_session();
+        for (index, ch) in "ji3su3".chars().enumerate() {
+            session.press(Key::char(ch, false));
+            assert_zh_cursor_parity(&session, &format!("輸入第 {} 鍵 {:?} 後", index + 1, ch));
+        }
+        for _ in 0..5 {
+            session.press(Key::new(KeyCode::ArrowLeft, None, false));
+            assert_zh_cursor_parity(&session, "ArrowLeft 後");
+        }
+        for _ in 0..5 {
+            session.press(Key::new(KeyCode::ArrowRight, None, false));
+            assert_zh_cursor_parity(&session, "ArrowRight 後");
+        }
+
+        // 未完成注音＋游標移入：`ky` → ㄗㄜ 是未完成注音（pending），ArrowLeft
+        // 把游標移進 pending 區塊，涵蓋 `cursor_runes_zh` 的 `pending_cursor`
+        // 分支與 `zh_pending_start_rune_zh` 的推導。
+        let mut pending = new_session();
+        for ch in "ky".chars() {
+            pending.press(Key::char(ch, false));
+            assert_zh_cursor_parity(&pending, &format!("輸入未完成注音 {:?} 後", ch));
+        }
+        for _ in 0..3 {
+            pending.press(Key::new(KeyCode::ArrowLeft, None, false));
+            assert_zh_cursor_parity(&pending, "未完成注音後 ArrowLeft（游標在 pending 內）");
+        }
+    }
 }
