@@ -804,7 +804,11 @@ impl Session {
                 .fixed_zh
                 .iter()
                 .any(|span| span.start == start && span.end == end && span.matches(&typed));
-            if fixed && self.zh_manual_learned {
+            let picked = self
+                .picked_zh
+                .iter()
+                .any(|span| span.start == start && span.end == end && span.matches(&typed));
+            if (fixed || picked) && self.zh_manual_learned {
                 continue;
             }
             let reading = unit.reading.clone().unwrap_or_default();
@@ -912,6 +916,68 @@ impl Session {
             }
         };
         writer::commit(&mut self.personal, &[op]);
+    }
+
+    /// 混打 lane 內手選注音字的手選學習。
+    ///
+    /// 混打 lane 的選字走 [`Session::apply_typed_action`]：按鍵流仍放選定的
+    /// 字面，選字當下不像注音 lane 的片段候選那樣自動寫手選紀錄。這裡補上
+    /// 同一種強訊號：詞面、實際讀音與左文一次寫齊，不受
+    /// [`SessionConfig::min_trigger_len`] 限制；之後 Enter 送出同一段組字時
+    /// `zh_manual_learned` 會跳過那一格，避免重複累加。
+    fn learn_mixed_zh_pick(&mut self, target: &MixedTarget, candidate: &Candidate) {
+        if self.suppress_learn {
+            log::debug!("重播：跳過混打手選學習");
+            return;
+        }
+        if !self.config.learning || self.private || self.menu.is_some() {
+            return;
+        }
+        if candidate.surface.is_empty()
+            || crate::learn_guard::is_sensitive(&candidate.surface)
+            || !candidate
+                .surface
+                .chars()
+                .next()
+                .is_some_and(crate::zh::han::is_han)
+        {
+            return;
+        }
+        let reading = if candidate.reading.is_empty() {
+            target.reading.clone().unwrap_or_default()
+        } else {
+            candidate.reading.clone()
+        };
+        if reading.is_empty() {
+            return;
+        }
+        if !self.zh_manual_learned {
+            // 一次組字只算一個學習事件；後續片段選字不再重複累加。
+            self.note_learning_event();
+        }
+        self.personal.begin_rollback(super::core::now_millis());
+        let left = crate::learn::hint::text_tail(crate::personal::LanguageId::Zh, &self.committed);
+        let at = super::core::now_seconds();
+        let syllables = reading.split_whitespace().count().max(1);
+        let ops = [
+            LearnOp::Hierarchy {
+                surface: candidate.surface.clone(),
+                reading: reading.clone(),
+                syllables,
+                kind: crate::learn::writer::HierarchyKind::Manual,
+            },
+            LearnOp::Namespace {
+                language: crate::personal::LanguageId::Zh,
+                surface: candidate.surface.clone(),
+                reading,
+                left,
+                weight: crate::ja::personal::UNIFIED_MANUAL_WEIGHT,
+                at,
+                short: false,
+            },
+        ];
+        writer::commit(&mut self.personal, &ops);
+        self.zh_manual_learned = true;
     }
 
     /// 尾巴是否已經是顯示中的英文字面 run。
@@ -2331,6 +2397,34 @@ impl Session {
         if start > end || end > typed.len() || !typed.is_char_boundary(start) {
             return false;
         }
+        // 混打 lane 內的注音手選：顯示與按鍵流仍照原本把選定的字面放進
+        // `typed`（混打切分器才不會因為後面接著英數而整段退回原始按鍵）；
+        // 原本的注音按鍵與讀音另外記進 `picked_zh`，重建 provenance 時
+        // 疊回這個 unit。直接重播漢字會讓 unit 的 keys 退成字面、reading
+        // 消失，commit 的 zh 學習也跟著斷。
+        //
+        // 同一格再選一次時 `typed` 上是上次選的字面、target 的 raw 是
+        // unit 保留的注音鍵（`su3`）；沿用 `picked_zh` 記下的 keys。
+        let existing_pick = self
+            .picked_zh
+            .iter()
+            .find(|picked| picked.start == start && picked.end == end && picked.matches(&typed))
+            .cloned();
+        let zh_pick = target.reading.is_some()
+            && !target.ja
+            && action.syllable_edit.is_none()
+            && action.insert_keys.is_none()
+            && action.leftover.is_empty()
+            && action.insert.chars().any(is_han)
+            && (typed.get(start..end) == Some(target.raw.as_str())
+                || existing_pick
+                    .as_ref()
+                    .is_some_and(|picked| picked.keys == target.raw));
+        let picked_candidate = if zh_pick {
+            self.candidates.get(action.index).cloned()
+        } else {
+            None
+        };
         // 字面候選只換掉被取代的那一個字元；前段已經轉換好的注音、日文與
         // 英文照目前顯示留下，不再跟著原始按鍵整串重播（`ji3hello` 選全形
         // `ｏ` 不能讓前面的「我」退回 `ji3`）。
@@ -2374,6 +2468,34 @@ impl Session {
                     .push(LiteralSpan::with_reading(span.0, span.1, reading)),
                 None => self.literal_spans.push(LiteralSpan::new(span.0, span.1)),
             }
+        }
+        if zh_pick {
+            // 手選的字面留在按鍵流裡；原始注音鍵與讀音另記一份，重建
+            // provenance 時把這個 unit 換回 Zh／Han、keys 仍是 `su3`。
+            // 同一格再選一次時，按鍵流上是上次選的字面；沿用原本記下的
+            // keys，不把它當成新的字面。
+            let keys = existing_pick
+                .as_ref()
+                .map(|picked| picked.keys.clone())
+                .unwrap_or_else(|| target.raw.clone());
+            let reading = self
+                .candidates
+                .get(action.index)
+                .map(|candidate| candidate.reading.clone())
+                .filter(|reading| !reading.is_empty())
+                .or_else(|| target.reading.clone())
+                .unwrap_or_default();
+            let mut picks = self.picked_zh.clone();
+            picks.retain(|picked| picked.matches(&typed));
+            picks.retain(|picked| !(picked.start == insert_start && picked.end == end));
+            picks.push(PickedZhSpan {
+                start: insert_start,
+                end: insert_start + action.insert.len(),
+                surface: action.insert.clone(),
+                keys,
+                reading,
+            });
+            self.picked_zh = picks;
         }
         self.mixed_target = None;
         self.mixed_choices.clear();
@@ -2426,6 +2548,9 @@ impl Session {
         }
         if action.learn && learn_whole_english {
             self.learn_english_choice(&english_raw, &action.insert);
+        }
+        if let Some(candidate) = picked_candidate.as_ref() {
+            self.learn_mixed_zh_pick(&target, candidate);
         }
         true
     }

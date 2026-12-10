@@ -374,6 +374,34 @@ impl FixedZhSpan {
     }
 }
 
+/// 混打 lane 內手選的注音字面。
+///
+/// 混打 lane 選漢字時按鍵流仍放選定的字面（切分器不會把前段已完成的
+/// 注音鏈連英數尾巴一起退回原始按鍵），所以 `AsciiInput::typed` 上是
+/// 「泥」而不是 `su3`。原本的注音按鍵與讀音記在這裡，重建 provenance 時
+/// 用實際字面的位元組範圍把 unit 換回 Zh／Han；keys 與 reading 都保留，
+/// commit 的 zh 學習才不會只看到字面。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PickedZhSpan {
+    /// 手選字面在按鍵流裡的起點（位元組）。
+    pub(super) start: usize,
+    /// 手選字面在按鍵流裡的終點（位元組，不含）。
+    pub(super) end: usize,
+    /// 手選的顯示字面。
+    pub(super) surface: String,
+    /// 原來的注音按鍵；例如 `su3`。
+    pub(super) keys: String,
+    /// 手選片段的讀音（多音節以空白分隔）。
+    pub(super) reading: String,
+}
+
+impl PickedZhSpan {
+    /// 這個範圍是否仍對應目前的按鍵流。
+    pub(super) fn matches(&self, typed: &str) -> bool {
+        typed.get(self.start..self.end) == Some(self.surface.as_str())
+    }
+}
+
 /// 候選窗目前鎖定的字元目標。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct MixedTarget {
@@ -630,6 +658,8 @@ pub struct Session {
     pub(super) literal_spans: Vec<LiteralSpan>,
     /// 注音 lane 交回混打時保留的手選片段（相對 `AsciiInput::typed`）。
     pub(super) fixed_zh: Vec<FixedZhSpan>,
+    /// 混打 lane 內手選的注音字面（相對 `AsciiInput::typed`）。
+    pub(super) picked_zh: Vec<PickedZhSpan>,
     /// 游標所在片段的編輯視窗；有值時候選清單只算這一段。
     pub(super) edit: Option<EditWindow>,
     /// 換字後是否保留候選窗，直到 Esc 或游標離開目前片段。
@@ -971,6 +1001,7 @@ impl Session {
             mixed_choices: Vec::new(),
             literal_spans: Vec::new(),
             fixed_zh: Vec::new(),
+            picked_zh: Vec::new(),
             edit: None,
             keep_candidates: false,
             romaji: RomajiInput::new(),
