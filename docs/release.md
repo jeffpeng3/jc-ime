@@ -1,6 +1,6 @@
 # 發佈流程
 
-`ci.yml` 是唯一入口。push main 時 `check-tag` 與五個測試／建置 job 同時起步：
+`ci.yml` 是唯一入口。push main 時 `check-tag` 與六個測試／建置 job 同時起步：
 linux／test-windows 測試、拆成兩半的 `windows-msvc-1`／`windows-msvc-2`，以及
 build-windows／build-linux。build 只 `needs: check-tag`，不等測試；`publish` 等
 `check-tag`、四個測試、兩個 build 與 `install-smoke` 都成功
@@ -267,10 +267,14 @@ build job 不跑 `cargo fmt`、clippy、test；那些由 `ci.yml` 在日常 push
 
 ### Windows 測試拆分（nextest slice partition）
 
-0.3.4 的 `windows (msvc)` 一個 job 跑 2783 條 nextest 測試用 27 分 36 秒
-（run 48470387909），上限 50 分鐘，每加一包測試就往上限推。現在拆成
-`windows-msvc-1`／`windows-msvc-2` 兩個平行 job，同一個 commit、同一批測試，
-各跑 `--partition slice:1/2` 與 `slice:2/2`。
+0.3.4 的 `windows (msvc)` 一個 job 跑 2783 條 nextest 測試，上限 50 分鐘，
+每加一包測試就往上限推。基線一律用 **run 48470387909 的 attempt 2：24:08**
+（2783/2783 全過）。同一個 run 的 attempt 1 是重跑前那一次（27:36＝job 的
+`started_at`→`completed_at`，log 的 step 加總 27:32），2782 passed／1 failed：
+`jc-engine::prewarm` 的 CPU 5.27 s 超過 5 s 門檻（wall 只有 3.5 s，平行負載造成
+的偽失敗），exit 1 後才重跑；拿 27 分半那次當基線會把節省時間估多約 4 分鐘，不要用。
+現在拆成 `windows-msvc-1`／`windows-msvc-2` 兩個平行 job，同一個 commit、
+同一批測試，各跑 `--partition slice:1/2` 與 `slice:2/2`。
 
 - `slice` 是對所有 binary 的測試一起 round-robin 切片，兩邊數量最接近；`count`
   是每個 binary 各自 round-robin，binary 個數為奇數時每一條都把多出來的那一側
@@ -287,10 +291,10 @@ build job 不跑 `cargo fmt`、clippy、test；那些由 `ci.yml` 在日常 push
   | `slice:1/2` | 1392 | 1391 | 2048 s | 2120 s |
 
 - 兩個 job 都建置整個 workspace（`--partition` 只在執行時過濾），所以建置與
-  固定開銷不會變少，總時間不會剛好砍半。以上一次 run 的 step 時間估算：
+  固定開銷不會變少，總時間不會剛好砍半。以上一次 run（attempt 2）的 step 時間估算：
   checkout＋工具鏈＋rust-cache＋資料包約 155 秒、建置約 190 秒、測試並行度約 4，
   兩邊各約 512／530 秒，1/2 再加 Doctest 約 50 秒與覆蓋驗證約 1 分鐘 →
-  單邊約 15～16 分鐘，比原本 27:36 少 11 分鐘左右。
+  單邊約 15～16 分鐘，比 24:08 少約 8～9 分鐘。
 - 覆蓋是硬性要求：1/2 的「驗證 partition 覆蓋」步驟每次實際 `cargo nextest list`
   三次（完整、1/2、2/2），用 `sort` + `comm` 比對清單，相加不等於完整清單、
   交集非空或有測試漏掉就讓 job 紅。nextest 的 partition 本身保證不漏不重，

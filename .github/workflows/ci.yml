@@ -447,9 +447,9 @@ jobs:
           JC_REQUIRE_DATA: "1"
         run: bash scripts/check-nextest-compat.sh
 
-  # Windows 的 nextest 測試拆成兩個平行 job（原本一個 27:36、上限 50 分鐘，
-  # 每加一包測試就往上限推）。同一個 commit、同一批測試由兩邊各跑 nextest
-  # slice partition 的一半：slice 把所有 binary 的測試一起 round-robin 切片，
+  # Windows 的 nextest 測試拆成兩個平行 job（0.3.4 一個 job 24:08、上限 50
+  # 分鐘；每加一包測試就往上限推）。同一個 commit、同一批測試由兩邊各跑
+  # nextest slice partition 的一半：slice 把所有 binary 的測試一起 round-robin 切片，
   # 兩邊數量最接近（0.3.4 的 2783 條按規則分成 1392／1391），而且每個 binary
   # 都有測試落在兩邊，建置與失敗面跟原本一致。
   # 兩邊都建置整個 workspace（--partition 只在執行時過濾），所以建置與固定
