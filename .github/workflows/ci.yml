@@ -190,28 +190,28 @@ jobs:
         id: data-cache
         uses: actions/cache/restore@v5
         with:
-          path: ${{ runner.temp }}/jc-ime-data
-          key: jc-ime-data-${{ runner.os }}-${{ vars.JC_DATA_BUNDLE_SHA256 }}
+          path: ${{ runner.temp }}/hachitype-data
+          key: hachitype-data-${{ runner.os }}-${{ vars.HT_DATA_BUNDLE_SHA256 }}
 
       - name: 下載並展開資料包
         if: steps.data-cache.outputs.cache-hit != 'true'
         shell: bash
         env:
-          DATA_BUNDLE_URL: ${{ vars.JC_DATA_BUNDLE_URL }}
-          DATA_BUNDLE_SHA256: ${{ vars.JC_DATA_BUNDLE_SHA256 }}
+          DATA_BUNDLE_URL: ${{ vars.HT_DATA_BUNDLE_URL }}
+          DATA_BUNDLE_SHA256: ${{ vars.HT_DATA_BUNDLE_SHA256 }}
         run: |
           set -euo pipefail
 
           if [[ -z "${DATA_BUNDLE_URL//[[:space:]]/}" ]]; then
-            echo "::error::repo variable JC_DATA_BUNDLE_URL 為空；CI 不能在沒有資料的環境跑測試。"
+            echo "::error::repo variable HT_DATA_BUNDLE_URL 為空；CI 不能在沒有資料的環境跑測試。"
             exit 1
           fi
           if [[ -z "${DATA_BUNDLE_SHA256//[[:space:]]/}" ]]; then
-            echo "::error::repo variable JC_DATA_BUNDLE_SHA256 為空；不允許跳過資料包雜湊檢查。"
+            echo "::error::repo variable HT_DATA_BUNDLE_SHA256 為空；不允許跳過資料包雜湊檢查。"
             exit 1
           fi
 
-          bundle="${RUNNER_TEMP}/jc-ime-data-bundle"
+          bundle="${RUNNER_TEMP}/hachitype-data-bundle"
           curl -fsSL --retry 5 -o "${bundle}" "${DATA_BUNDLE_URL}"
 
           expected=$(printf '%s' "${DATA_BUNDLE_SHA256}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
@@ -224,12 +224,12 @@ jobs:
           # 留給後續的 check-data-bundle.sh 重算；檔名一併寫入，讓腳本自己找得到 bundle。
           printf '%s  %s\n' "${actual}" "${bundle}" > "${bundle}.sha256"
 
-          root="${RUNNER_TEMP}/jc-ime-data"
+          root="${RUNNER_TEMP}/hachitype-data"
           rm -rf "${root}"
           mkdir -p "${root}"
           tar -xf "${bundle}" -C "${root}"
 
-          # 允許壓縮檔多一層 jc-ime-data/；只找根目錄或其下一層的 manifest.json，
+          # 允許壓縮檔多一層 hachitype-data/；只找根目錄或其下一層的 manifest.json，
           # 避免誤選模組自己的 manifest（例如 models/ 底下那些）。
           data_root="${root}"
           if [[ ! -f "${data_root}/manifest.json" ]]; then
@@ -250,10 +250,10 @@ jobs:
 
           data_version=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("version","unknown"))' \
             "${data_root}/manifest.json")
-          echo "JC_IMEDATA=${data_root}" >> "${GITHUB_ENV}"
-          # 測試資料 0c-testdata/ 跟資料包一起解開；測試讀 JC_TESTDATA。
+          echo "HT_IMEDATA=${data_root}" >> "${GITHUB_ENV}"
+          # 測試資料 ht-testdata/ 跟資料包一起解開；測試讀 HT_TESTDATA。
           # golden 已進 repo 的 testdata/golden/，不靠這裡提供。
-          echo "JC_TESTDATA=${data_root}" >> "${GITHUB_ENV}"
+          echo "HT_TESTDATA=${data_root}" >> "${GITHUB_ENV}"
           echo "資料根目錄：${data_root}"
           echo "資料版本：${data_version}"
       # 快取命中時上面的下載步驟整個跳過，環境變數改由這裡設定。
@@ -261,7 +261,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          root="${RUNNER_TEMP}/jc-ime-data"
+          root="${RUNNER_TEMP}/hachitype-data"
           data_root="${root}"
           if [[ ! -f "${data_root}/manifest.json" ]]; then
             candidates=()
@@ -278,9 +278,9 @@ jobs:
             echo "::error::資料包裡找不到 manifest.json（位置：${root}）"
             exit 1
           fi
-          echo "JC_IMEDATA=${data_root}" >> "${GITHUB_ENV}"
-          # 快取命中時也要設；測試只讀 JC_TESTDATA。
-          echo "JC_TESTDATA=${data_root}" >> "${GITHUB_ENV}"
+          echo "HT_IMEDATA=${data_root}" >> "${GITHUB_ENV}"
+          # 快取命中時也要設；測試只讀 HT_TESTDATA。
+          echo "HT_TESTDATA=${data_root}" >> "${GITHUB_ENV}"
           echo "資料根目錄：${data_root}"
       # 下載後、建置前先驗內容。缺 bigram／english 或混進退役的 build-zh/lm.bin
       # 要在這裡就紅，不要等 install-smoke 跑很久才發現。
@@ -288,12 +288,12 @@ jobs:
       - name: 檢查資料包內容
         shell: bash
         env:
-          DATA_BUNDLE_SHA256: ${{ vars.JC_DATA_BUNDLE_SHA256 }}
-          JC_DATA_BUNDLE_FILE: ${{ runner.temp }}/jc-ime-data-bundle
+          DATA_BUNDLE_SHA256: ${{ vars.HT_DATA_BUNDLE_SHA256 }}
+          HT_DATA_BUNDLE_FILE: ${{ runner.temp }}/hachitype-data-bundle
         run: |
           set -euo pipefail
-          args=("${JC_IMEDATA}")
-          if [[ -f "${JC_DATA_BUNDLE_FILE}" ]]; then
+          args=("${HT_IMEDATA}")
+          if [[ -f "${HT_DATA_BUNDLE_FILE}" ]]; then
             args+=("${DATA_BUNDLE_SHA256}")
           fi
           bash scripts/check-data-bundle.sh "${args[@]}"
@@ -305,8 +305,8 @@ jobs:
           github.event_name != 'pull_request'
         uses: actions/cache/save@v5
         with:
-          path: ${{ runner.temp }}/jc-ime-data
-          key: jc-ime-data-${{ runner.os }}-${{ vars.JC_DATA_BUNDLE_SHA256 }}
+          path: ${{ runner.temp }}/hachitype-data
+          key: hachitype-data-${{ runner.os }}-${{ vars.HT_DATA_BUNDLE_SHA256 }}
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -317,32 +317,32 @@ jobs:
         #
         # 兩個 crate 不在這裡檢查，它們的 C 相依需要 MSVC 的 C 編譯器與 Windows
         # SDK，Linux runner 沒有：
-        # - `jc-cli`：目前仍暫排除；`data download` 移除後已無 ureq，待 CI 驗證後再開
-        # - `jc-settings-ui`：GPUI（資源檔需要 resource compiler，另有 C 相依）
+        # - `ht-cli`：目前仍暫排除；`data download` 移除後已無 ureq，待 CI 驗證後再開
+        # - `ht-settings-ui`：GPUI（資源檔需要 resource compiler，另有 C 相依）
         # 這兩個 crate 的 Windows 建置由 windows (msvc) job 負責。
         run: >
           cargo check --workspace --all-targets
-          --exclude jc-cli --exclude jc-settings-ui
+          --exclude ht-cli --exclude ht-settings-ui
           --target x86_64-pc-windows-msvc
       - name: Test（nextest，解開後的資料包）
-        # 直接拿解開後的資料根目錄當 JC_TESTDATA 跑全量，順便證明 bundle
+        # 直接拿解開後的資料根目錄當 HT_TESTDATA 跑全量，順便證明 bundle
         # 自己就自足。少了測試會讀的檔案（例如
         # build-zh-bigram/manifest.json、ja-src/lexicon/words.tsv）在這裡紅，
         # 不會等測試 skip 完才發現。
         # CI 一定有資料包；缺資料要直接紅，不能像本機一樣靜默跳過。
         env:
-          JC_REQUIRE_DATA: "1"
-        run: bash scripts/verify-data-bundle-tests.sh "${JC_IMEDATA}"
+          HT_REQUIRE_DATA: "1"
+        run: bash scripts/verify-data-bundle-tests.sh "${HT_IMEDATA}"
       # 全量綠不代表真實資料測試真的跑過：缺資料或過濾條件錯誤時可能 0 條。
       # 這步只跑檔名含 `_data`／`real_` 的 binary，要求清單與執行數都大於 0。
       - name: 真實資料測試不得為 0
         env:
-          JC_REQUIRE_DATA: "1"
+          HT_REQUIRE_DATA: "1"
         run: bash scripts/check-real-data-tests.sh
       # 注音 golden 是產品驗收門檻：passed 必須等於案例數，案例數也必須是 45。
       # 目前 golden 內容已 45/45，這步應維持綠；內容或載具改壞就讓 CI 紅。
       - name: 注音 golden gate
-        run: cargo run -q -p jc-cli -- eval zh-golden
+        run: cargo run -q -p ht-cli -- eval zh-golden
       # nextest 不跑 doctest，另一行補齊。兩步都失敗即紅。
       - name: Doctest
         run: cargo test --workspace --doc
@@ -402,8 +402,8 @@ jobs:
         id: data-cache
         uses: actions/cache/restore@v5
         with:
-          path: ${{ runner.temp }}/jc-ime-data
-          key: jc-ime-data-${{ runner.os }}-${{ vars.JC_DATA_BUNDLE_SHA256 }}
+          path: ${{ runner.temp }}/hachitype-data
+          key: hachitype-data-${{ runner.os }}-${{ vars.HT_DATA_BUNDLE_SHA256 }}
       - name: 資料包快取未命中
         if: steps.data-cache.outputs.cache-hit != 'true'
         run: |
@@ -414,7 +414,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          root="${RUNNER_TEMP}/jc-ime-data"
+          root="${RUNNER_TEMP}/hachitype-data"
           data_root="${root}"
           if [[ ! -f "${data_root}/manifest.json" ]]; then
             candidates=()
@@ -431,20 +431,20 @@ jobs:
             echo "::error::資料包裡找不到 manifest.json（位置：${root}）"
             exit 1
           fi
-          echo "JC_IMEDATA=${data_root}" >> "${GITHUB_ENV}"
-          # 快取命中時也要設；測試只讀 JC_TESTDATA。
-          echo "JC_TESTDATA=${data_root}" >> "${GITHUB_ENV}"
+          echo "HT_IMEDATA=${data_root}" >> "${GITHUB_ENV}"
+          # 快取命中時也要設；測試只讀 HT_TESTDATA。
+          echo "HT_TESTDATA=${data_root}" >> "${GITHUB_ENV}"
           echo "資料根目錄：${data_root}"
       - name: 檢查資料包內容
         shell: bash
-        run: bash scripts/check-data-bundle.sh "${JC_IMEDATA}"
+        run: bash scripts/check-data-bundle.sh "${HT_IMEDATA}"
       - name: 安裝 cargo-nextest
         uses: taiki-e/install-action@v2
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
       - name: nextest 與 cargo test 比對
         env:
-          JC_REQUIRE_DATA: "1"
+          HT_REQUIRE_DATA: "1"
         run: bash scripts/check-nextest-compat.sh
 
   # Windows 的 nextest 測試拆成兩個平行 job（0.3.4 一個 job 24:08、上限 50
@@ -491,28 +491,28 @@ jobs:
         id: data-cache
         uses: actions/cache/restore@v5
         with:
-          path: ${{ runner.temp }}/jc-ime-data
-          key: jc-ime-data-${{ runner.os }}-${{ vars.JC_DATA_BUNDLE_SHA256 }}
+          path: ${{ runner.temp }}/hachitype-data
+          key: hachitype-data-${{ runner.os }}-${{ vars.HT_DATA_BUNDLE_SHA256 }}
 
       - name: 下載並展開資料包
         if: steps.data-cache.outputs.cache-hit != 'true'
         shell: pwsh
         env:
-          DATA_BUNDLE_URL: ${{ vars.JC_DATA_BUNDLE_URL }}
-          DATA_BUNDLE_SHA256: ${{ vars.JC_DATA_BUNDLE_SHA256 }}
+          DATA_BUNDLE_URL: ${{ vars.HT_DATA_BUNDLE_URL }}
+          DATA_BUNDLE_SHA256: ${{ vars.HT_DATA_BUNDLE_SHA256 }}
         run: |
           $ErrorActionPreference = 'Stop'
 
           $url = $env:DATA_BUNDLE_URL
           if ([string]::IsNullOrWhiteSpace($url)) {
-            throw 'repo variable JC_DATA_BUNDLE_URL 為空；CI 不能在沒有資料的環境跑測試，請檢查 repo variables。'
+            throw 'repo variable HT_DATA_BUNDLE_URL 為空；CI 不能在沒有資料的環境跑測試，請檢查 repo variables。'
           }
           $expected = $env:DATA_BUNDLE_SHA256
           if ([string]::IsNullOrWhiteSpace($expected)) {
-            throw 'repo variable JC_DATA_BUNDLE_SHA256 為空；不允許跳過資料包雜湊檢查，請檢查 repo variables。'
+            throw 'repo variable HT_DATA_BUNDLE_SHA256 為空；不允許跳過資料包雜湊檢查，請檢查 repo variables。'
           }
 
-          $bundle = Join-Path $env:RUNNER_TEMP 'jc-ime-data-bundle'
+          $bundle = Join-Path $env:RUNNER_TEMP 'hachitype-data-bundle'
           Invoke-WebRequest -Uri $url -OutFile $bundle
 
           $actual = (Get-FileHash -Algorithm SHA256 $bundle).Hash.ToLowerInvariant()
@@ -522,7 +522,7 @@ jobs:
           }
           Write-Host "資料包 SHA-256 通過：$actual"
 
-          $root = Join-Path $env:RUNNER_TEMP 'jc-ime-data'
+          $root = Join-Path $env:RUNNER_TEMP 'hachitype-data'
           if (Test-Path $root) { Remove-Item $root -Recurse -Force }
           New-Item -ItemType Directory -Path $root | Out-Null
 
@@ -544,7 +544,7 @@ jobs:
                 if (-not $sevenZip) {
                   throw '找不到 7-Zip，且 Windows tar 不支援 .tar.zst；請把資料包改成 .tar.gz。'
                 }
-                $sevenWork = Join-Path $env:RUNNER_TEMP 'jc-ime-data-7z'
+                $sevenWork = Join-Path $env:RUNNER_TEMP 'hachitype-data-7z'
                 if (Test-Path $sevenWork) { Remove-Item $sevenWork -Recurse -Force }
                 New-Item -ItemType Directory -Path $sevenWork | Out-Null
 
@@ -583,10 +583,10 @@ jobs:
           $manifest = Get-Content (Join-Path $dataRoot 'manifest.json') -Raw | ConvertFrom-Json
           $dataVersion = $manifest.version
           if ([string]::IsNullOrWhiteSpace($dataVersion)) { $dataVersion = 'unknown' }
-          "JC_IMEDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          # 測試資料 0c-testdata/ 跟資料包一起解開；測試讀 JC_TESTDATA。
+          "HT_IMEDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # 測試資料 ht-testdata/ 跟資料包一起解開；測試讀 HT_TESTDATA。
           # golden 已進 repo 的 testdata/golden/，不靠這裡提供。
-          "JC_TESTDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "HT_TESTDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "資料根目錄：$dataRoot"
           Write-Host "資料版本：$dataVersion"
       # 快取命中時上面的下載步驟整個跳過，環境變數改由這裡設定。
@@ -594,7 +594,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $root = Join-Path $env:RUNNER_TEMP 'jc-ime-data'
+          $root = Join-Path $env:RUNNER_TEMP 'hachitype-data'
           $dataRoot = $root
           if (-not (Test-Path (Join-Path $dataRoot 'manifest.json'))) {
             $candidates = @(Get-ChildItem -Path $root -Directory |
@@ -606,31 +606,31 @@ jobs:
           if (-not (Test-Path (Join-Path $dataRoot 'manifest.json'))) {
             throw "資料包裡找不到 manifest.json（位置：$root）"
           }
-          "JC_IMEDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          # 快取命中時也要設；測試只讀 JC_TESTDATA。
-          "JC_TESTDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "HT_IMEDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # 快取命中時也要設；測試只讀 HT_TESTDATA。
+          "HT_TESTDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "資料根目錄：$dataRoot"
       # 與 linux 相同：建置／測試前先確認資料包內容。SHA-256 已在上面的下載
       # 步驟比對過，這裡只驗檔案清單與 manifest 一致性。
       - name: 檢查資料包內容
         shell: bash
-        run: bash scripts/check-data-bundle.sh "$(cygpath -u "${JC_IMEDATA}")"
-      # Windows 沿用同一份解開後的資料根目錄；測試只讀 JC_TESTDATA，
+        run: bash scripts/check-data-bundle.sh "$(cygpath -u "${HT_IMEDATA}")"
+      # Windows 沿用同一份解開後的資料根目錄；測試只讀 HT_TESTDATA，
       # 空白或指到錯的位置就會整批 skip，所以在跑測試前先確認。
       - name: 確認測試資料根目錄
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ([string]::IsNullOrWhiteSpace($env:JC_TESTDATA)) {
-            throw 'JC_TESTDATA 為空；Windows 測試不能在沒有資料的環境跑。'
+          if ([string]::IsNullOrWhiteSpace($env:HT_TESTDATA)) {
+            throw 'HT_TESTDATA 為空；Windows 測試不能在沒有資料的環境跑。'
           }
           foreach ($rel in @('manifest.json', 'build-zh-bigram\manifest.json', 'ja-src\lexicon\words.tsv')) {
-            $path = Join-Path $env:JC_TESTDATA $rel
+            $path = Join-Path $env:HT_TESTDATA $rel
             if (-not (Test-Path $path)) {
-              throw "JC_TESTDATA 缺少 $rel：$path"
+              throw "HT_TESTDATA 缺少 $rel：$path"
             }
           }
-          Write-Host "JC_TESTDATA=$env:JC_TESTDATA"
+          Write-Host "HT_TESTDATA=$env:HT_TESTDATA"
       # 只跑 test（debug）。release 建置由下面的 build-windows job 並行處理，
       # 不必等測試結束才起步。測試集合不變，只換 runner；nextest 版本跟
       # mise.toml／NEXTEST_VERSION 一致，不從原始碼編。
@@ -723,28 +723,28 @@ jobs:
         id: data-cache
         uses: actions/cache/restore@v5
         with:
-          path: ${{ runner.temp }}/jc-ime-data
-          key: jc-ime-data-${{ runner.os }}-${{ vars.JC_DATA_BUNDLE_SHA256 }}
+          path: ${{ runner.temp }}/hachitype-data
+          key: hachitype-data-${{ runner.os }}-${{ vars.HT_DATA_BUNDLE_SHA256 }}
 
       - name: 下載並展開資料包
         if: steps.data-cache.outputs.cache-hit != 'true'
         shell: pwsh
         env:
-          DATA_BUNDLE_URL: ${{ vars.JC_DATA_BUNDLE_URL }}
-          DATA_BUNDLE_SHA256: ${{ vars.JC_DATA_BUNDLE_SHA256 }}
+          DATA_BUNDLE_URL: ${{ vars.HT_DATA_BUNDLE_URL }}
+          DATA_BUNDLE_SHA256: ${{ vars.HT_DATA_BUNDLE_SHA256 }}
         run: |
           $ErrorActionPreference = 'Stop'
 
           $url = $env:DATA_BUNDLE_URL
           if ([string]::IsNullOrWhiteSpace($url)) {
-            throw 'repo variable JC_DATA_BUNDLE_URL 為空；CI 不能在沒有資料的環境跑測試，請檢查 repo variables。'
+            throw 'repo variable HT_DATA_BUNDLE_URL 為空；CI 不能在沒有資料的環境跑測試，請檢查 repo variables。'
           }
           $expected = $env:DATA_BUNDLE_SHA256
           if ([string]::IsNullOrWhiteSpace($expected)) {
-            throw 'repo variable JC_DATA_BUNDLE_SHA256 為空；不允許跳過資料包雜湊檢查，請檢查 repo variables。'
+            throw 'repo variable HT_DATA_BUNDLE_SHA256 為空；不允許跳過資料包雜湊檢查，請檢查 repo variables。'
           }
 
-          $bundle = Join-Path $env:RUNNER_TEMP 'jc-ime-data-bundle'
+          $bundle = Join-Path $env:RUNNER_TEMP 'hachitype-data-bundle'
           Invoke-WebRequest -Uri $url -OutFile $bundle
 
           $actual = (Get-FileHash -Algorithm SHA256 $bundle).Hash.ToLowerInvariant()
@@ -754,7 +754,7 @@ jobs:
           }
           Write-Host "資料包 SHA-256 通過：$actual"
 
-          $root = Join-Path $env:RUNNER_TEMP 'jc-ime-data'
+          $root = Join-Path $env:RUNNER_TEMP 'hachitype-data'
           if (Test-Path $root) { Remove-Item $root -Recurse -Force }
           New-Item -ItemType Directory -Path $root | Out-Null
 
@@ -776,7 +776,7 @@ jobs:
                 if (-not $sevenZip) {
                   throw '找不到 7-Zip，且 Windows tar 不支援 .tar.zst；請把資料包改成 .tar.gz。'
                 }
-                $sevenWork = Join-Path $env:RUNNER_TEMP 'jc-ime-data-7z'
+                $sevenWork = Join-Path $env:RUNNER_TEMP 'hachitype-data-7z'
                 if (Test-Path $sevenWork) { Remove-Item $sevenWork -Recurse -Force }
                 New-Item -ItemType Directory -Path $sevenWork | Out-Null
 
@@ -815,10 +815,10 @@ jobs:
           $manifest = Get-Content (Join-Path $dataRoot 'manifest.json') -Raw | ConvertFrom-Json
           $dataVersion = $manifest.version
           if ([string]::IsNullOrWhiteSpace($dataVersion)) { $dataVersion = 'unknown' }
-          "JC_IMEDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          # 測試資料 0c-testdata/ 跟資料包一起解開；測試讀 JC_TESTDATA。
+          "HT_IMEDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # 測試資料 ht-testdata/ 跟資料包一起解開；測試讀 HT_TESTDATA。
           # golden 已進 repo 的 testdata/golden/，不靠這裡提供。
-          "JC_TESTDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "HT_TESTDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "資料根目錄：$dataRoot"
           Write-Host "資料版本：$dataVersion"
       # 快取命中時上面的下載步驟整個跳過，環境變數改由這裡設定。
@@ -826,7 +826,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $root = Join-Path $env:RUNNER_TEMP 'jc-ime-data'
+          $root = Join-Path $env:RUNNER_TEMP 'hachitype-data'
           $dataRoot = $root
           if (-not (Test-Path (Join-Path $dataRoot 'manifest.json'))) {
             $candidates = @(Get-ChildItem -Path $root -Directory |
@@ -838,31 +838,31 @@ jobs:
           if (-not (Test-Path (Join-Path $dataRoot 'manifest.json'))) {
             throw "資料包裡找不到 manifest.json（位置：$root）"
           }
-          "JC_IMEDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          # 快取命中時也要設；測試只讀 JC_TESTDATA。
-          "JC_TESTDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "HT_IMEDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # 快取命中時也要設；測試只讀 HT_TESTDATA。
+          "HT_TESTDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "資料根目錄：$dataRoot"
       # 與 linux 相同：建置／測試前先確認資料包內容。SHA-256 已在上面的下載
       # 步驟比對過，這裡只驗檔案清單與 manifest 一致性。
       - name: 檢查資料包內容
         shell: bash
-        run: bash scripts/check-data-bundle.sh "$(cygpath -u "${JC_IMEDATA}")"
-      # Windows 沿用同一份解開後的資料根目錄；測試只讀 JC_TESTDATA，
+        run: bash scripts/check-data-bundle.sh "$(cygpath -u "${HT_IMEDATA}")"
+      # Windows 沿用同一份解開後的資料根目錄；測試只讀 HT_TESTDATA，
       # 空白或指到錯的位置就會整批 skip，所以在跑測試前先確認。
       - name: 確認測試資料根目錄
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ([string]::IsNullOrWhiteSpace($env:JC_TESTDATA)) {
-            throw 'JC_TESTDATA 為空；Windows 測試不能在沒有資料的環境跑。'
+          if ([string]::IsNullOrWhiteSpace($env:HT_TESTDATA)) {
+            throw 'HT_TESTDATA 為空；Windows 測試不能在沒有資料的環境跑。'
           }
           foreach ($rel in @('manifest.json', 'build-zh-bigram\manifest.json', 'ja-src\lexicon\words.tsv')) {
-            $path = Join-Path $env:JC_TESTDATA $rel
+            $path = Join-Path $env:HT_TESTDATA $rel
             if (-not (Test-Path $path)) {
-              throw "JC_TESTDATA 缺少 $rel：$path"
+              throw "HT_TESTDATA 缺少 $rel：$path"
             }
           }
-          Write-Host "JC_TESTDATA=$env:JC_TESTDATA"
+          Write-Host "HT_TESTDATA=$env:HT_TESTDATA"
       # 只跑 test（debug）；與 1/2 合起來就是原本的 --workspace。
       - name: 安裝 cargo-nextest
         uses: taiki-e/install-action@v2
@@ -875,7 +875,7 @@ jobs:
   # 補上三個缺口：
   # - 66 處 #[cfg(windows)] 的程式在 Linux 不會被編譯，這裡真的編譯並執行。
   # - Windows 專屬 crate 的 clippy（Linux 的 clippy 只看得到非 Windows 分支）。
-  # - i686（32 位元 TSF DLL）的型別檢查，以及 installer/jc-tip-register 這個
+  # - i686（32 位元 TSF DLL）的型別檢查，以及 installer/ht-tip-register 這個
   #   獨立 workspace 的測試。
   # 所有 push 與 pull_request 都跑，不只在 tag；一般 PR 就能擋下 Windows 迴歸。
   # 測試需要的資料由 require_data!() 判斷，缺資料就 skip，這裡不下載資料包：
@@ -914,20 +914,20 @@ jobs:
           # workflow_dispatch 跑，tag 不會另外觸發。
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # jc-settings-ui 依賴 GPUI，與 Linux job 一樣排除；它的 Windows 建置由
+      # ht-settings-ui 依賴 GPUI，與 Linux job 一樣排除；它的 Windows 建置由
       # build-windows 負責。
       # 這支 job 仍用 cargo test：它驗的是「沒有資料包也能編過、跑得動」與
       # i686／獨立 workspace，和 windows job 的資料齊全 gate 分工不同。
       # windows job 已切 nextest；這裡等下一輪 CI 確認後再另外評估。
       - name: Test（workspace）
-        run: cargo test --workspace --no-fail-fast --exclude jc-settings-ui
+        run: cargo test --workspace --no-fail-fast --exclude ht-settings-ui
 
       # 只挑 Windows 專屬與會碰到 Windows API 的 crate：Linux job 的
       # --workspace clippy 看不到這些分支。
       - name: Clippy（Windows 專屬 crate）
         run: >
           cargo clippy
-          -p jc-tsf -p jc-transport -p jc-tsf-register -p jc-tsf-smoke -p jc-cli
+          -p ht-tsf -p ht-transport -p ht-tsf-register -p ht-tsf-smoke -p ht-cli
           --all-targets -- -D warnings
 
       # 32 位元目標只做 check、不連結：i686 的 TSF DLL 由 build.ps1 建置，
@@ -935,13 +935,13 @@ jobs:
       - name: 32 位元型別檢查
         run: >
           cargo check
-          -p jc-tsf -p jc-tsf-register -p jc-tsf-smoke
+          -p ht-tsf -p ht-tsf-register -p ht-tsf-smoke
           --all-targets --target i686-pc-windows-msvc
 
-      # installer/jc-tip-register 有自己的 [workspace]，不在 --workspace 裡，
+      # installer/ht-tip-register 有自己的 [workspace]，不在 --workspace 裡，
       # 必須用 manifest path 單獨跑。
       - name: 安裝器自訂動作測試（獨立 workspace）
-        run: cargo test --manifest-path installer/jc-tip-register/Cargo.toml --all-targets
+        run: cargo test --manifest-path installer/ht-tip-register/Cargo.toml --all-targets
 
   # 與測試同時起步。只 needs check-tag，不等 linux/windows 測試。
   #
@@ -967,8 +967,8 @@ jobs:
       PYTHONUTF8: "1"
       # 單一來源：公開 repo variable。不放 secret，fork PR 也讀得到
       # 同一份資料包（見 docs/release.md）。
-      DATA_BUNDLE_URL: ${{ vars.JC_DATA_BUNDLE_URL }}
-      DATA_BUNDLE_SHA256: ${{ vars.JC_DATA_BUNDLE_SHA256 }}
+      DATA_BUNDLE_URL: ${{ vars.HT_DATA_BUNDLE_URL }}
+      DATA_BUNDLE_SHA256: ${{ vars.HT_DATA_BUNDLE_SHA256 }}
     steps:
       - uses: actions/checkout@v5
 
@@ -978,7 +978,7 @@ jobs:
           toolchain: 1.100.0
           components: rustfmt, clippy
 
-      # 32 位元的 TSF DLL：build.ps1 會另外建 i686-pc-windows-msvc 的 jc-tsf，
+      # 32 位元的 TSF DLL：build.ps1 會另外建 i686-pc-windows-msvc 的 ht-tsf，
       # 讓舊版 Office 等 32 位元程式也載入得到輸入法。
       - name: 加入 i686 target（32 位元 TSF DLL）
         shell: pwsh
@@ -999,7 +999,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # rust-cache 的 key 不含版本，會把上一版的 target 目錄還原回來；
-      # 若 cargo 判定指紋未變就不重編，build.ps1 會把還原的舊 jc_tsf.dll 裝進
+      # 若 cargo 判定指紋未變就不重編，build.ps1 會把還原的舊 ht_tsf.dll 裝進
       # 安裝包（0.1.2 的 pipe debug log 因此消失，見 fix-msi-stale-dll）。
       #
       # 只清自家 crate 的產物，不動第三方依賴的 rlib 與 fingerprint。全量刪
@@ -1023,7 +1023,7 @@ jobs:
             foreach ($sub in @($dir, "$dir\deps", "$dir\.fingerprint", "$dir\build")) {
               if (-not (Test-Path $sub)) { continue }
               Get-ChildItem -Path $sub -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -like 'jc_*' -or $_.Name -like 'jc-*' } |
+                Where-Object { $_.Name -like 'ht_*' -or $_.Name -like 'ht-*' } |
                 ForEach-Object { Remove-Item $_.FullName -Recurse -Force; $removed++ }
             }
             Write-Host "清除 $dir 的自家 crate 產物：$removed 項"
@@ -1038,8 +1038,8 @@ jobs:
         id: data-cache
         uses: actions/cache/restore@v5
         with:
-          path: ${{ runner.temp }}/jc-ime-data
-          key: jc-ime-data-${{ runner.os }}-${{ vars.JC_DATA_BUNDLE_SHA256 }}
+          path: ${{ runner.temp }}/hachitype-data
+          key: hachitype-data-${{ runner.os }}-${{ vars.HT_DATA_BUNDLE_SHA256 }}
 
       - name: 下載並展開資料包
         if: steps.data-cache.outputs.cache-hit != 'true'
@@ -1056,12 +1056,12 @@ jobs:
             throw @'
           沒有資料包 URL。setup.exe 需要資料根目錄（manifest.json 與 shipped: true 的檔案）。
           請將資料包上傳到 runner 讀得到的位置，並設定公開 repo variable
-          JC_DATA_BUNDLE_URL。打包方式見 docs/release.md。
+          HT_DATA_BUNDLE_URL。打包方式見 docs/release.md。
           打包方式見 docs/release.md。
           '@
           }
 
-          $bundle = Join-Path $env:RUNNER_TEMP 'jc-ime-data-bundle'
+          $bundle = Join-Path $env:RUNNER_TEMP 'hachitype-data-bundle'
           Invoke-WebRequest -Uri $url -OutFile $bundle
 
           if (-not [string]::IsNullOrWhiteSpace($env:DATA_BUNDLE_SHA256)) {
@@ -1072,10 +1072,10 @@ jobs:
             }
             Write-Host '資料包 SHA-256 通過'
           } else {
-            Write-Warning '沒有設定 JC_DATA_BUNDLE_SHA256；跳過資料包雜湊檢查（manifest 內的檔案雜湊仍會驗）'
+            Write-Warning '沒有設定 HT_DATA_BUNDLE_SHA256；跳過資料包雜湊檢查（manifest 內的檔案雜湊仍會驗）'
           }
 
-          $root = Join-Path $env:RUNNER_TEMP 'jc-ime-data'
+          $root = Join-Path $env:RUNNER_TEMP 'hachitype-data'
           if (Test-Path $root) { Remove-Item $root -Recurse -Force }
           New-Item -ItemType Directory -Path $root | Out-Null
 
@@ -1097,7 +1097,7 @@ jobs:
                 if (-not $sevenZip) {
                   throw '找不到 7-Zip，且 Windows tar 不支援 .tar.zst；請把資料包改成 .tar.gz。'
                 }
-                $sevenWork = Join-Path $env:RUNNER_TEMP 'jc-ime-data-7z'
+                $sevenWork = Join-Path $env:RUNNER_TEMP 'hachitype-data-7z'
                 if (Test-Path $sevenWork) { Remove-Item $sevenWork -Recurse -Force }
                 New-Item -ItemType Directory -Path $sevenWork | Out-Null
 
@@ -1120,7 +1120,7 @@ jobs:
             }
           }
 
-          # 允許壓縮檔自帶一層 jc-ime-data/ 目錄。
+          # 允許壓縮檔自帶一層 hachitype-data/ 目錄。
           $dataRoot = $root
           if (-not (Test-Path (Join-Path $dataRoot 'manifest.json'))) {
             $candidates = @(Get-ChildItem -Path $root -Directory |
@@ -1133,14 +1133,14 @@ jobs:
             throw "資料包裡找不到 manifest.json（解開位置：$root）"
           }
 
-          Add-GitHubEnv 'JC_DATA_ROOT' $dataRoot
+          Add-GitHubEnv 'HT_DATA_ROOT' $dataRoot
           Write-Host "資料根目錄：$dataRoot"
       # 快取命中時上面的下載步驟整個跳過，環境變數改由這裡設定。
       - name: 設定資料根目錄
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $root = Join-Path $env:RUNNER_TEMP 'jc-ime-data'
+          $root = Join-Path $env:RUNNER_TEMP 'hachitype-data'
           $dataRoot = $root
           if (-not (Test-Path (Join-Path $dataRoot 'manifest.json'))) {
             $candidates = @(Get-ChildItem -Path $root -Directory |
@@ -1152,13 +1152,13 @@ jobs:
           if (-not (Test-Path (Join-Path $dataRoot 'manifest.json'))) {
             throw "資料包裡找不到 manifest.json（位置：$root）"
           }
-          "JC_DATA_ROOT=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "HT_DATA_ROOT=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "資料根目錄：$dataRoot"
       # setup.exe 的資料來源也要先驗：少了 bigram／english 或混進退役的
       # build-zh/lm.bin，這裡就讓 build-windows 紅，不必等安裝 smoke。
       - name: 檢查資料包內容
         shell: bash
-        run: bash scripts/check-data-bundle.sh "$(cygpath -u "${JC_DATA_ROOT}")"
+        run: bash scripts/check-data-bundle.sh "$(cygpath -u "${HT_DATA_ROOT}")"
       # 只有 linux 與 build-windows 負責存檔：兩者各自對應一個 runner.os 的 key，
       # 其他 job 只還原，避免同一份近 1GB 的快取被多個 job 同時上傳。
       - name: 儲存資料包快取
@@ -1167,17 +1167,17 @@ jobs:
           github.event_name != 'pull_request'
         uses: actions/cache/save@v5
         with:
-          path: ${{ runner.temp }}/jc-ime-data
-          key: jc-ime-data-${{ runner.os }}-${{ vars.JC_DATA_BUNDLE_SHA256 }}
+          path: ${{ runner.temp }}/hachitype-data
+          key: hachitype-data-${{ runner.os }}-${{ vars.HT_DATA_BUNDLE_SHA256 }}
 
-      # Python 版與 `jc-cli data verify` 的 Full 驗證等價（見 scripts/verify-bundle.py），
-      # 省掉為了驗證而單獨編一次 release jc-cli 的 5～6 分鐘。build.ps1 仍會建
+      # Python 版與 `ht-cli data verify` 的 Full 驗證等價（見 scripts/verify-bundle.py），
+      # 省掉為了驗證而單獨編一次 release ht-cli 的 5～6 分鐘。build.ps1 仍會建
       # 它需要的 crate。Windows runner 已有 Python，不必 setup-python。
       - name: 驗證資料包
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python scripts/verify-bundle.py "$env:JC_DATA_ROOT"
+          python scripts/verify-bundle.py "$env:HT_DATA_ROOT"
           if ($LASTEXITCODE -ne 0) {
             throw "資料驗證失敗（exit $LASTEXITCODE）"
           }
@@ -1210,11 +1210,11 @@ jobs:
             exit 0
           }
 
-          $pfx = Join-Path $env:RUNNER_TEMP 'jc-ime-signing.pfx'
+          $pfx = Join-Path $env:RUNNER_TEMP 'hachitype-signing.pfx'
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
-          "JC_SIGN_CERT=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "HT_SIGN_CERT=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           if (-not [string]::IsNullOrWhiteSpace($env:SIGNING_PFX_PASSWORD)) {
-            "JC_SIGN_PASSWORD=$($env:SIGNING_PFX_PASSWORD)" |
+            "HT_SIGN_PASSWORD=$($env:SIGNING_PFX_PASSWORD)" |
               Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           }
 
@@ -1243,11 +1243,11 @@ jobs:
           # 資料包只帶 shipped 檔案，但 manifest 仍是對完整資料根目錄產生的；
           # -Manifest 讓安裝包保留 shipped: false 的下載項與 URL。
           # -IsoVersion 給 VersionInfoVersion（x.y.z）；setup.exe 檔名用完整版本。
-          .\installer\build.ps1 -DataRoot $env:JC_DATA_ROOT `
-            -Manifest (Join-Path $env:JC_DATA_ROOT 'manifest.json') `
+          .\installer\build.ps1 -DataRoot $env:HT_DATA_ROOT `
+            -Manifest (Join-Path $env:HT_DATA_ROOT 'manifest.json') `
             -IsoVersion $env:ISO_VERSION
 
-          $setup = Join-Path 'target\installer' "jc-ime-$env:RELEASE_VERSION-x64-setup.exe"
+          $setup = Join-Path 'target\installer' "hachitype-$env:RELEASE_VERSION-x64-setup.exe"
           if (-not (Test-Path $setup)) {
             throw "找不到預期的 setup.exe：$setup"
           }
@@ -1271,11 +1271,11 @@ jobs:
           # 每次 push 都建一份，留七天就夠回看，不必占滿 artifact 額度。
           retention-days: 7
           path: |
-            target/installer/jc-ime-${{ needs.check-tag.outputs.version }}-x64-setup.exe
-            target/installer/jc-ime-${{ needs.check-tag.outputs.version }}-x64-setup.exe.sha256
+            target/installer/hachitype-${{ needs.check-tag.outputs.version }}-x64-setup.exe
+            target/installer/hachitype-${{ needs.check-tag.outputs.version }}-x64-setup.exe.sha256
             target/installer/data-manifest.json
 
-  # 拿 build-windows 產出的 setup.exe 做一次真的安裝：裝、跑 jc-tsf-smoke、
+  # 拿 build-windows 產出的 setup.exe 做一次真的安裝：裝、跑 ht-tsf-smoke、
   # 斷言 TSF 註冊與語言清單、再反安裝。Inno 的 AppId 固定，但檔案清單、
   # 自訂動作與登錄值只有真的裝一次才知道有沒有對上。
   #
@@ -1290,11 +1290,11 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     env:
-      # 已發行的 TSF 身分；與 crates/jc-tsf/src/guids.rs 相同。
+      # 已發行的 TSF 身分；與 crates/ht-tsf/src/guids.rs 相同。
       # 值給各步驟共用，避免四處重打字串打錯。
-      JC_TIP_CLSID: "{2F6B41D8-9E07-4C3A-B5F1-8D2C6A9E0473}"
-      JC_TIP_PROFILE: "{C4E8D217-5B3F-4A96-8E0C-7F1A2B3D4E56}"
-      JC_INSTALL_DIR: C:\Program Files\jc-ime
+      HT_TIP_CLSID: "{2F6B41D8-9E07-4C3A-B5F1-8D2C6A9E0473}"
+      HT_TIP_PROFILE: "{C4E8D217-5B3F-4A96-8E0C-7F1A2B3D4E56}"
+      HT_INSTALL_DIR: C:\Program Files\hachitype
     steps:
       - uses: actions/checkout@v5
 
@@ -1346,24 +1346,24 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
 
-          # x64 DLL、x86 DLL 與引擎都必須在 Program Files\jc-ime；缺任何一個，
+          # x64 DLL、x86 DLL 與引擎都必須在 Program Files\hachitype；缺任何一個，
           # 32 位元程式或引擎啟動就會失敗。
-          foreach ($name in @('jc-tsf.dll', 'jc-tsf-x86.dll', 'jc-engine.exe')) {
-            $path = Join-Path $env:JC_INSTALL_DIR $name
+          foreach ($name in @('ht-tsf.dll', 'ht-tsf-x86.dll', 'ht-engine.exe')) {
+            $path = Join-Path $env:HT_INSTALL_DIR $name
             if (-not (Test-Path $path)) { throw "安裝後找不到 $path" }
             Write-Host "$path 存在"
           }
 
           # 產品只帶 bigram 語言模型；缺這個檔，引擎會退回詞典-only。
-          $bigram = Join-Path $env:ProgramData 'jc-ime\data\build-zh-bigram\lm.bin'
+          $bigram = Join-Path $env:ProgramData 'hachitype\data\build-zh-bigram\lm.bin'
           if (-not (Test-Path $bigram)) {
             throw "安裝後找不到 bigram 語言模型：$bigram"
           }
           Write-Host "$bigram 存在"
 
-      # jc-tsf-smoke 現在是安裝診斷工具：--json 輸出 jc-ime-doctor/1，
+      # ht-tsf-smoke 現在是安裝診斷工具：--json 輸出 hachitype-doctor/1，
       # 內含 13 項檢查。除了結束碼，還要求關鍵項目的 status 不是 fail。
-      # 安裝器最後一步會用原使用者身分啟動引擎（[Run] 的 jc-engine.exe）。
+      # 安裝器最後一步會用原使用者身分啟動引擎（[Run] 的 ht-engine.exe）。
       # 引擎要載入注音詞典與日文資料，實機約 4～6 秒；這裡等到 pipe 出現再跑
       # doctor，才驗得到「裝完就能打字」而不是「登入後才開始能用」。
       - name: 等引擎自動啟動
@@ -1373,7 +1373,7 @@ jobs:
           $deadline = (Get-Date).AddSeconds(60)
           while ((Get-Date) -lt $deadline) {
             $pipe = @(Get-ChildItem \\.\pipe\ -ErrorAction SilentlyContinue |
-              Where-Object { $_.Name -like 'jc-ime-*' })
+              Where-Object { $_.Name -like 'hachitype-*' })
             if ($pipe.Count -gt 0) {
               Write-Host "引擎 pipe 已出現：$($pipe[0].Name)"
               $global:LASTEXITCODE = 0
@@ -1381,21 +1381,21 @@ jobs:
             }
             Start-Sleep -Milliseconds 500
           }
-          Write-Host '== jc-engine 行程 =='
-          Get-Process jc-engine -ErrorAction SilentlyContinue |
+          Write-Host '== ht-engine 行程 =='
+          Get-Process ht-engine -ErrorAction SilentlyContinue |
             Format-Table Id,StartTime,WorkingSet64 -AutoSize | Out-String | Write-Host
           Write-Host '== supervisor.log =='
-          Get-Content "$env:LOCALAPPDATA\jc-ime\supervisor.log" -Tail 40 -ErrorAction SilentlyContinue |
+          Get-Content "$env:LOCALAPPDATA\hachitype\supervisor.log" -Tail 40 -ErrorAction SilentlyContinue |
             Write-Host
           Write-Host '== Run 機碼 =='
           (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' `
-            -Name 'jc-ime-engine' -ErrorAction SilentlyContinue).'jc-ime-engine'
+            -Name 'hachitype-engine' -ErrorAction SilentlyContinue).'hachitype-engine'
           Write-Host '== 手動跑 --print-settings（只驗參數解析） =='
-          & "$env:JC_INSTALL_DIR\jc-engine.exe" --print-settings --data "$env:ProgramData\jc-ime\data" 2>&1 |
+          & "$env:HT_INSTALL_DIR\ht-engine.exe" --print-settings --data "$env:ProgramData\hachitype\data" 2>&1 |
             Write-Host
           Write-Host '== install.log 尾巴 =='
           Get-Content "$env:RUNNER_TEMP\install.log" -Tail 40 -ErrorAction SilentlyContinue | Write-Host
-          throw '安裝後 60 秒內引擎沒有建立 pipe；[Run] 的 jc-engine.exe 沒跑起來。'
+          throw '安裝後 60 秒內引擎沒有建立 pipe；[Run] 的 ht-engine.exe 沒跑起來。'
 
       # 安裝器最後一步會比對執行中監督者的版本與 SHA-256；這裡獨立再跑一次，
       # 讓「單例鎖有人」與「跑的是這次安裝的 binary」在 CI 也分得開。
@@ -1403,13 +1403,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & "$env:JC_INSTALL_DIR\jc-engine.exe" --verify-running
+          & "$env:HT_INSTALL_DIR\ht-engine.exe" --verify-running
           if ($LASTEXITCODE -ne 0) {
-            Get-Content "$env:LOCALAPPDATA\jc-ime\supervisor.log" -Tail 40 -ErrorAction SilentlyContinue |
+            Get-Content "$env:LOCALAPPDATA\hachitype\supervisor.log" -Tail 40 -ErrorAction SilentlyContinue |
               Write-Host
-            throw "jc-engine --verify-running 失敗（exit $LASTEXITCODE）"
+            throw "ht-engine --verify-running 失敗（exit $LASTEXITCODE）"
           }
-          Write-Host 'jc-engine --verify-running 通過'
+          Write-Host 'ht-engine --verify-running 通過'
 
       # 安裝後的 doctor 是 [Tasks] 的 smoke 選項，Flags: unchecked；/VERYSILENT
       # 不會選沒有預設勾選的工作。這裡在「自己跑 doctor」之前先證明安裝期沒有
@@ -1418,7 +1418,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $doctorDir = Join-Path $env:LOCALAPPDATA 'jc-ime\doctor'
+          $doctorDir = Join-Path $env:LOCALAPPDATA 'hachitype\doctor'
           $lastPath = Join-Path $doctorDir 'last.txt'
           if (Test-Path $lastPath) {
             Get-Content $lastPath -Encoding UTF8 | Write-Host
@@ -1435,17 +1435,17 @@ jobs:
         env:
           # Activate 失敗時 TSF 會在 DLL 裡記下是哪一步回錯誤。doctor 只看得到
           # HRESULT，真正的原因在 tsf.log。
-          JC_TSF_LOG: "1"
+          HT_TSF_LOG: "1"
         run: |
           $ErrorActionPreference = 'Stop'
 
           # 直接叫安裝器用的同一支腳本，並用 Windows PowerShell 5.1 執行，
           # 與 [Run] 的 powershell.exe 路徑一致。-NoUi 讓 CI 不會被
           # MessageBox 卡住；-ExitWithSmokeCode 讓這步能斷言 doctor exit 0。
-          $script = Join-Path $env:JC_INSTALL_DIR 'post-install-doctor.ps1'
+          $script = Join-Path $env:HT_INSTALL_DIR 'post-install-doctor.ps1'
           if (-not (Test-Path $script)) { throw "找不到 $script" }
 
-          $doctorDir = Join-Path $env:LOCALAPPDATA 'jc-ime\doctor'
+          $doctorDir = Join-Path $env:LOCALAPPDATA 'hachitype\doctor'
           $lastPath = Join-Path $doctorDir 'last.txt'
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -NoUi -ExitWithSmokeCode
           $code = $LASTEXITCODE
@@ -1496,8 +1496,8 @@ jobs:
           Write-Host "doctor log：$logPath"
 
           $report = Get-Content $jsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
-          if ($report.schema -ne 'jc-ime-doctor/1') {
-            throw "doctor schema 不是 jc-ime-doctor/1：$($report.schema)"
+          if ($report.schema -ne 'hachitype-doctor/1') {
+            throw "doctor schema 不是 hachitype-doctor/1：$($report.schema)"
           }
           if (-not $report.ok) {
             $failed = @($report.checks | Where-Object { $_.status -eq 'fail' })
@@ -1527,7 +1527,7 @@ jobs:
             }
             Write-Host ("[OK] {0} = {1}" -f $id, $item.status)
           }
-          Write-Host "jc-tsf-smoke（doctor）通過"
+          Write-Host "ht-tsf-smoke（doctor）通過"
 
       # 前 12 項都是註冊表、檔案、COM 與 pipe 層；候選窗有沒有真的畫出來只有
       # 檢查 13 驗得到。GitHub 的 Windows runner 是 Session 0，探針會回
@@ -1539,15 +1539,15 @@ jobs:
         shell: pwsh
         env:
           # 候選窗失敗時，DLL 會把原因寫進 tsf.log。
-          JC_TSF_LOG: "1"
+          HT_TSF_LOG: "1"
         run: |
           $ErrorActionPreference = 'Stop'
 
-          $exe = Join-Path $env:JC_INSTALL_DIR 'jc-tsf-smoke.exe'
+          $exe = Join-Path $env:HT_INSTALL_DIR 'ht-tsf-smoke.exe'
           $jsonPath = Join-Path $env:RUNNER_TEMP 'ui-probe.json'
           $errPath = Join-Path $env:RUNNER_TEMP 'ui-probe.err.log'
 
-          # stdout 只有 jc-ime-doctor/1 JSON；人類可讀的逐項輸出走 stderr。
+          # stdout 只有 hachitype-doctor/1 JSON；人類可讀的逐項輸出走 stderr。
           & $exe --check ui-probe --json 2> $errPath |
             Set-Content -Path $jsonPath -Encoding UTF8
           $code = $LASTEXITCODE
@@ -1570,7 +1570,7 @@ jobs:
               if ($cells.desktop -eq 'headless') {
                 Write-Host '::warning::CI runner 沒有互動桌面，跳過 UI 探針'
               } else {
-                Write-Host "::warning::jc 注音未安裝或未為目前使用者啟用，跳過 UI 探針：$($check.detail)"
+                Write-Host "::warning::HachiType 注音未安裝或未為目前使用者啟用，跳過 UI 探針：$($check.detail)"
               }
               exit 0
             }
@@ -1593,7 +1593,7 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
-          $doctorDir = Join-Path $env:LOCALAPPDATA 'jc-ime\doctor'
+          $doctorDir = Join-Path $env:LOCALAPPDATA 'hachitype\doctor'
           $lastPath = Join-Path $doctorDir 'last.txt'
           $temp = $env:RUNNER_TEMP
 
@@ -1636,19 +1636,19 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
-          $exe = Join-Path $env:JC_INSTALL_DIR 'jc-tip-register.exe'
+          $exe = Join-Path $env:HT_INSTALL_DIR 'ht-tip-register.exe'
           Write-Host '== 直接執行 user-install =='
           & $exe user-install 2>&1 | Out-String | Write-Host
           Write-Host "exit=$LASTEXITCODE"
           Write-Host '== HKCU User Profile =='
           reg query 'HKCU\Control Panel\International\User Profile' /s
           Write-Host '== TSF log =='
-          $tsfLog = Join-Path $env:LOCALAPPDATA 'jc-ime\tsf.log'
+          $tsfLog = Join-Path $env:LOCALAPPDATA 'hachitype\tsf.log'
           if (Test-Path $tsfLog) {
             Copy-Item $tsfLog (Join-Path $env:RUNNER_TEMP 'tsf.log') -Force
             Get-Content $tsfLog -Tail 120 | Write-Host
           } else {
-            Write-Host "找不到 $tsfLog（JC_TSF_LOG 沒生效或目錄不同）"
+            Write-Host "找不到 $tsfLog（HT_TSF_LOG 沒生效或目錄不同）"
           }
 
       - name: 斷言 TSF 註冊與語言清單
@@ -1656,16 +1656,16 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
 
-          $profileKey = 'HKLM:\SOFTWARE\Microsoft\CTF\TIP\{0}\LanguageProfile\0x00000404\{1}' -f $env:JC_TIP_CLSID, $env:JC_TIP_PROFILE
-          $userKey = 'HKCU:\SOFTWARE\Microsoft\CTF\TIP\{0}\LanguageProfile\0x00000404\{1}' -f $env:JC_TIP_CLSID, $env:JC_TIP_PROFILE
+          $profileKey = 'HKLM:\SOFTWARE\Microsoft\CTF\TIP\{0}\LanguageProfile\0x00000404\{1}' -f $env:HT_TIP_CLSID, $env:HT_TIP_PROFILE
+          $userKey = 'HKCU:\SOFTWARE\Microsoft\CTF\TIP\{0}\LanguageProfile\0x00000404\{1}' -f $env:HT_TIP_CLSID, $env:HT_TIP_PROFILE
 
           # 失敗時把兩個 store 整個倒出來，下一次就不用再猜路徑。
           Write-Host '== HKLM CTF profile =='
-          reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\$env:JC_TIP_CLSID\LanguageProfile" /s
+          reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\$env:HT_TIP_CLSID\LanguageProfile" /s
           Write-Host '== HKCU CTF profile =='
-          reg query "HKCU\SOFTWARE\Microsoft\CTF\TIP\$env:JC_TIP_CLSID\LanguageProfile" /s
+          reg query "HKCU\SOFTWARE\Microsoft\CTF\TIP\$env:HT_TIP_CLSID\LanguageProfile" /s
 
-          # 機器層級：Enable 是 RegisterProfile 的 bEnabledByDefault。jc 刻意傳
+          # 機器層級：Enable 是 RegisterProfile 的 bEnabledByDefault。ht 刻意傳
           # false，不讓 msctf 對「每個新使用者」預設啟用，所以 HKLM 的 Enable=0
           # 是預期值。這裡只驗 profile 真的註冊進去了（Description 非空）。
           if (-not (Test-Path $profileKey)) { throw "缺少 profile 機碼：$profileKey" }
@@ -1674,7 +1674,7 @@ jobs:
           Write-Host "machine profile 機碼存在，Description=$description"
 
           # 使用者層級：user-install 的 EnableLanguageProfile 會寫 HKCU 的
-          # Enable=1。這才是「這個使用者真的切得到 jc 注音」的機器可驗證證據；
+          # Enable=1。這才是「這個使用者真的切得到 HachiType 注音」的機器可驗證證據；
           # msctf 的 IsEnabledLanguageProfile 也是讀這裡。
           if (-not (Test-Path $userKey)) { throw "缺少使用者層級的 profile 機碼：$userKey" }
           $userEnable = (Get-ItemProperty -Path $userKey -Name 'Enable' -ErrorAction SilentlyContinue).Enable
@@ -1683,7 +1683,7 @@ jobs:
 
           # 32 位元檢視。CTF 機碼不是 WOW64 轉向機碼，兩個檢視應該看得到同一份；
           # 用 /reg:32 明示，才不會被 PowerShell 的預設檢視掩蓋。
-          & reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\$env:JC_TIP_CLSID\LanguageProfile\0x00000404\$env:JC_TIP_PROFILE" /reg:32 | Out-Null
+          & reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\$env:HT_TIP_CLSID\LanguageProfile\0x00000404\$env:HT_TIP_PROFILE" /reg:32 | Out-Null
           if ($LASTEXITCODE -ne 0) {
             throw "32 位元檢視看不到 profile 機碼（reg query /reg:32 exit $LASTEXITCODE）"
           }
@@ -1695,7 +1695,7 @@ jobs:
           # 直接讀機碼，不用 Get-WinUserLanguageList：那個 cmdlet 在 pwsh 7 會拋
           # 「Cannot marshal 'parameter #2': Invalid managed/unmanaged type
           # combination」，與安裝結果無關（run 45145104315 就是死在這裡）。
-          $tipName = '0404:{0}{1}' -f $env:JC_TIP_CLSID, $env:JC_TIP_PROFILE
+          $tipName = '0404:{0}{1}' -f $env:HT_TIP_CLSID, $env:HT_TIP_PROFILE
           $userProfile = 'HKCU:\Control Panel\International\User Profile'
           if (-not (Test-Path $userProfile)) { throw "缺少使用者語言清單機碼：$userProfile" }
 
@@ -1721,12 +1721,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
 
           $log = Join-Path $env:RUNNER_TEMP 'uninstall.log'
-          $uninstaller = Join-Path $env:JC_INSTALL_DIR 'unins000.exe'
+          $uninstaller = Join-Path $env:HT_INSTALL_DIR 'unins000.exe'
           if (-not (Test-Path $uninstaller)) { throw "找不到反安裝程式：$uninstaller" }
 
           # TSF DLL 被載入時 Inno 會把刪除排到重開機，或留下檔案；先停掉引擎與
           # explorer。runner 重開 explorer 不會影響後續步驟。
-          Get-Process -Name 'jc-engine' -ErrorAction SilentlyContinue |
+          Get-Process -Name 'ht-engine' -ErrorAction SilentlyContinue |
             Stop-Process -Force -ErrorAction SilentlyContinue
           Get-Process -Name 'explorer' -ErrorAction SilentlyContinue |
             Stop-Process -Force -ErrorAction SilentlyContinue
@@ -1761,19 +1761,19 @@ jobs:
           # 等到原本那支結束，所以會看到「只剩 unins000.exe」的瞬間
           # （run 45146998405）。這裡等目錄真的消失，最多 60 秒。
           $deadline = (Get-Date).AddSeconds(60)
-          while ((Test-Path $env:JC_INSTALL_DIR) -and (Get-Date) -lt $deadline) {
+          while ((Test-Path $env:HT_INSTALL_DIR) -and (Get-Date) -lt $deadline) {
             Start-Sleep -Milliseconds 500
           }
 
-          if (Test-Path $env:JC_INSTALL_DIR) {
-            Get-ChildItem $env:JC_INSTALL_DIR -Recurse | Select-Object -First 20 | Write-Host
-            $left = @(Get-ChildItem $env:JC_INSTALL_DIR -Recurse -File -ErrorAction SilentlyContinue)
+          if (Test-Path $env:HT_INSTALL_DIR) {
+            Get-ChildItem $env:HT_INSTALL_DIR -Recurse | Select-Object -First 20 | Write-Host
+            $left = @(Get-ChildItem $env:HT_INSTALL_DIR -Recurse -File -ErrorAction SilentlyContinue)
             if ($left.Count -gt 0) {
-              throw "反安裝後 $env:JC_INSTALL_DIR 還有 $($left.Count) 個檔案：$($left.Name -join ', ')"
+              throw "反安裝後 $env:HT_INSTALL_DIR 還有 $($left.Count) 個檔案：$($left.Name -join ', ')"
             }
-            throw "反安裝後 $env:JC_INSTALL_DIR 仍然存在（空目錄）。"
+            throw "反安裝後 $env:HT_INSTALL_DIR 仍然存在（空目錄）。"
           }
-          Write-Host "$env:JC_INSTALL_DIR 已移除"
+          Write-Host "$env:HT_INSTALL_DIR 已移除"
 
           # Inno 的解除安裝項目由 AppId 管理；反安裝後不該還在「應用程式與功能」。
           $uninstallRoots = @(
@@ -1783,24 +1783,24 @@ jobs:
           foreach ($root in $uninstallRoots) {
             foreach ($item in @(Get-ChildItem $root -ErrorAction SilentlyContinue)) {
               $props = Get-ItemProperty -Path $item.PSPath -ErrorAction SilentlyContinue
-              if ($props.DisplayName -like 'jc 注音*') {
-                throw "反安裝後解除安裝登錄仍有 jc 注音：$($item.PSPath)"
+              if ($props.DisplayName -like 'HachiType 注音*') {
+                throw "反安裝後解除安裝登錄仍有 HachiType 注音：$($item.PSPath)"
               }
             }
           }
           Write-Host '解除安裝登錄已清空'
 
-          $runValue = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'jc-ime-engine' -ErrorAction SilentlyContinue).'jc-ime-engine'
-          if ($null -ne $runValue) { throw '反安裝後 Run 值 jc-ime-engine 仍在。' }
-          Write-Host 'Run 值 jc-ime-engine 已移除'
+          $runValue = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'hachitype-engine' -ErrorAction SilentlyContinue).'hachitype-engine'
+          if ($null -ne $runValue) { throw '反安裝後 Run 值 hachitype-engine 仍在。' }
+          Write-Host 'Run 值 hachitype-engine 已移除'
 
           # UnregisterTip 以 SYSTEM 身分移除 HKLM 的 profile；沒清掉會讓下一個
           # 版本升級時看到半套註冊。
-          $profileKey = 'HKLM:\SOFTWARE\Microsoft\CTF\TIP\{0}\LanguageProfile\0x00000404\{1}' -f $env:JC_TIP_CLSID, $env:JC_TIP_PROFILE
+          $profileKey = 'HKLM:\SOFTWARE\Microsoft\CTF\TIP\{0}\LanguageProfile\0x00000404\{1}' -f $env:HT_TIP_CLSID, $env:HT_TIP_PROFILE
           if (Test-Path $profileKey) { throw "反安裝後 profile 機碼仍在：$profileKey" }
           Write-Host 'profile 機碼已移除'
 
-          & reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\$env:JC_TIP_CLSID\LanguageProfile\0x00000404\$env:JC_TIP_PROFILE" /reg:32 | Out-Null
+          & reg query "HKLM\SOFTWARE\Microsoft\CTF\TIP\$env:HT_TIP_CLSID\LanguageProfile\0x00000404\$env:HT_TIP_PROFILE" /reg:32 | Out-Null
           if ($LASTEXITCODE -eq 0) {
             throw '反安裝後 32 位元檢視的 profile 機碼仍在。'
           }
@@ -1874,11 +1874,11 @@ jobs:
           # workflow_dispatch 跑，tag 不會另外觸發。
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # 只建出貨的 bin：jc-cli 的 src/bin 開發工具各自要做一次 thin LTO 連結，
+      # 只建出貨的 bin：ht-cli 的 src/bin 開發工具各自要做一次 thin LTO 連結，
       # 但不進 tar.gz。拆成兩次 cargo 呼叫會讓相依 crate 因 feature 統一範圍
       # 改變而重編，所以維持單次呼叫並用 --bin 挑 target。
       - name: 建置 Linux 執行檔
-        run: cargo build --release -p jc-engine -p jc-cli -p jc-settings-ui --bin jc-engine --bin jc-cli --bin jc-settings-ui
+        run: cargo build --release -p ht-engine -p ht-cli -p ht-settings-ui --bin ht-engine --bin ht-cli --bin ht-settings-ui
 
       - name: 打包 tar.gz
         shell: bash
@@ -1886,15 +1886,15 @@ jobs:
           set -euo pipefail
 
           version="${RELEASE_VERSION}"
-          pkg="jc-ime-${version}-linux-x86_64"
+          pkg="hachitype-${version}-linux-x86_64"
           stage="target/release-package/${pkg}"
 
           rm -rf "target/release-package/${pkg}"
           mkdir -p "${stage}/bin" "${stage}/docs"
 
-          install -m 0755 target/release/jc-engine "${stage}/bin/jc-engine"
-          install -m 0755 target/release/jc-cli "${stage}/bin/jc-cli"
-          install -m 0755 target/release/jc-settings-ui "${stage}/bin/jc-settings-ui"
+          install -m 0755 target/release/ht-engine "${stage}/bin/ht-engine"
+          install -m 0755 target/release/ht-cli "${stage}/bin/ht-cli"
+          install -m 0755 target/release/ht-settings-ui "${stage}/bin/ht-settings-ui"
 
           cp LICENSE NOTICE "${stage}/"
           cp -R legal "${stage}/legal"
@@ -1915,8 +1915,8 @@ jobs:
           name: linux-tar-${{ needs.check-tag.outputs.version }}
           if-no-files-found: error
           path: |
-            target/release-package/jc-ime-${{ needs.check-tag.outputs.version }}-linux-x86_64.tar.gz
-            target/release-package/jc-ime-${{ needs.check-tag.outputs.version }}-linux-x86_64.tar.gz.sha256
+            target/release-package/hachitype-${{ needs.check-tag.outputs.version }}-linux-x86_64.tar.gz
+            target/release-package/hachitype-${{ needs.check-tag.outputs.version }}-linux-x86_64.tar.gz.sha256
 
       # 收尾清理舊快取：只在 main 跑，build 與 publish 都在 main scope。
       # 清理失敗不讓 build 變紅；並行 run 的快取由 skip-recent-hours 保護。
@@ -1992,10 +1992,10 @@ jobs:
           cat "${notes}"
 
           assets=(
-            "dist/windows/jc-ime-${version}-x64-setup.exe"
-            "dist/windows/jc-ime-${version}-x64-setup.exe.sha256"
-            "dist/linux/jc-ime-${version}-linux-x86_64.tar.gz"
-            "dist/linux/jc-ime-${version}-linux-x86_64.tar.gz.sha256"
+            "dist/windows/hachitype-${version}-x64-setup.exe"
+            "dist/windows/hachitype-${version}-x64-setup.exe.sha256"
+            "dist/linux/hachitype-${version}-linux-x86_64.tar.gz"
+            "dist/linux/hachitype-${version}-linux-x86_64.tar.gz.sha256"
           )
           for asset in "${assets[@]}"; do
             if [[ ! -f "${asset}" ]]; then

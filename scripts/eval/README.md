@@ -1,7 +1,7 @@
 # BopoMola 評測集接入
 
 把 [BopoMola](https://github.com/BoBoYCH/BopoMola)（參考 repo 路徑見下）的評測集
-轉成 `jc-eval` 能跑的形式，對目前 main 的引擎量 baseline。任務簡報與授權限制見
+轉成 `ht-eval` 能跑的形式，對目前 main 的引擎量 baseline。任務簡報與授權限制見
 `/tmp/opencode/task-eval-sets.md`；本目錄只放「怎麼取得」與轉檔程式，**BY-ND 內容
 不進版控**。
 
@@ -42,10 +42,10 @@ testdata/eval/bopomola/
 
 `moedict.txt`、`variants.tsv`、`forms.tsv`、`sw/sensitive-reading.txt`、
 `probe/colloq-probe-words.tsv` 與產生讀音所需的 S0 詞庫都在 BopoMola 參考 repo，
-**不進 jc 版控**。取得方式：
+**不進 ht 版控**。取得方式：
 
 ```sh
-# 參考 repo（本機參考，不進 jc repo）
+# 參考 repo（本機參考，不進 ht repo）
 git clone <bopomola> /mnt/work/jc/ref/bopomola
 cd /mnt/work/jc/ref/bopomola
 git checkout b310201   # 本任務固定的 commit
@@ -58,20 +58,20 @@ git checkout b310201   # 本任務固定的 commit
 - `eval/sw/sensitive-reading.txt`：降權回歸（上游未標示授權，需向上游確認；只評測）。
 - `eval/probe/colloq-probe-words.tsv`：口語詞表（CC BY-ND 3.0 TW，教育部；只評測）。
 
-路徑可用環境變數 `JC_BOPOMOLA_REF` 覆寫（預設 `/mnt/work/jc/ref/bopomola`）。
+路徑可用環境變數 `HT_BOPOMOLA_REF` 覆寫（預設 `/mnt/work/jc/ref/bopomola`）。
 
 ### 本機取得不進版控的評測檔
 
 `sw/sensitive-reading.txt` 與 `probe/colloq-probe-words.tsv` 不進版控（授權見上）。
-要在本機評分／參考時，從參考 repo 拷貝到 jc 的對應路徑（已被 gitignore，不會誤加）：
+要在本機評分／參考時，從參考 repo 拷貝到 ht 的對應路徑（已被 gitignore，不會誤加）：
 
 ```sh
-REF=${JC_BOPOMOLA_REF:-/mnt/work/jc/ref/bopomola}
+REF=${HT_BOPOMOLA_REF:-/mnt/work/jc/ref/bopomola}
 cp "$REF/eval/sw/sensitive-reading.txt"     testdata/eval/bopomola/sw/
 cp "$REF/eval/probe/colloq-probe-words.tsv" testdata/eval/bopomola/probe/
 ```
 
-`sw/sensitive-reading.txt` 存在時 `jc-cli bopomola` 會評分它（11 列）；缺少時該集
+`sw/sensitive-reading.txt` 存在時 `ht-cli bopomola` 會評分它（11 列）；缺少時該集
 跳過並提示（與 `trap`／`daily`／`moedict` 相同）。`colloq-probe-words.tsv` 是詞表，
 不評分，拷貝供未來探針參考。
 
@@ -103,7 +103,7 @@ probe/colloq-probe-words.tsv    # 口語詞表（CC BY-ND）
 ```
 
 它們原本只存在於當初產生它們的那個 worktree；乾淨 checkout 直接跑
-`cargo run -p jc-cli -- bopomola` 會少掉 trap／daily／moedict／sw，變成
+`cargo run -p ht-cli -- bopomola` 會少掉 trap／daily／moedict／sw，變成
 **n=731**。分母不一致，任何「有沒有退步」的比較都不可靠。
 
 所以評測資料根一律放在 **worktree 外**的共用目錄，用 `scripts/eval/prepare-root.sh`
@@ -121,18 +121,18 @@ scripts/eval/prepare-root.sh --out /tmp/eval-root-test  # 或指定目錄
 3. 從 BopoMola 參考 repo 複製 `eval/sw/sensitive-reading.txt` 與
    `eval/probe/colloq-probe-words.tsv`。
 4. 印出每集題數與總計，**總計必須是 1151**，否則以非 0 結束。
-5. 寫 `MANIFEST`（題數、產生時間、jc commit、參考 repo commit）。
+5. 寫 `MANIFEST`（題數、產生時間、ht commit、參考 repo commit）。
 
 參考 repo 或小麥詞庫不存在時會直接報錯並列出取得指令，不會靜默跳過
-（靜默跳過正是分母漂移的來源）。參考 repo 路徑可用 `JC_BOPOMOLA_REF` 覆寫。
+（靜默跳過正是分母漂移的來源）。參考 repo 路徑可用 `HT_BOPOMOLA_REF` 覆寫。
 
 任何 worktree 都用同一個根跑：
 
 ```sh
 scripts/eval/prepare-root.sh
-cargo run --release -p jc-cli -- bopomola \
+cargo run --release -p ht-cli -- bopomola \
   --root /mnt/work/jc/eval/bopomola \
-  --data /mnt/work/jc/jc-ime-data/build-zh-merged-b --top 32
+  --data /mnt/work/jc/hachitype-data/build-zh-merged-b --top 32
 ```
 
 期望輸出：**n=1151、top-1 848、top-5 1088、top-10 1105、oracle@32 1128、OOV 23**
@@ -147,10 +147,10 @@ cargo run --release -p jc-cli -- bopomola \
 ## 怎麼跑 baseline
 
 ```sh
-cargo run -p jc-cli -- bopomola            # 表格輸出
-cargo run -p jc-cli -- bopomola --json     # JSON 輸出
-cargo run -p jc-cli -- bopomola --top 32   # oracle@N 的深度（預設 32）
-cargo run -p jc-cli -- bopomola --data /mnt/work/jc/jc-ime-data/build-zh  # 指定資料包
+cargo run -p ht-cli -- bopomola            # 表格輸出
+cargo run -p ht-cli -- bopomola --json     # JSON 輸出
+cargo run -p ht-cli -- bopomola --top 32   # oracle@N 的深度（預設 32）
+cargo run -p ht-cli -- bopomola --data /mnt/work/jc/hachitype-data/build-zh  # 指定資料包
 ```
 
 引擎資料預設用資料根目錄的 `build-zh`（完整詞庫）＋`build-zh-bigram/lm.bin`；缺少時

@@ -1,12 +1,12 @@
-# Agent 操作注意事項（jc-ime）
+# Agent 操作注意事項（HachiType）
 
-全域 `team` plugin 提供 orchestrator、task、checker、merger 四個 agent 與 `team.*` 工具。角色行為寫在各自的 system prompt；這份只放 jc 專屬參數與限制。
+全域 `team` plugin 提供 orchestrator、task、checker、merger 四個 agent 與 `team.*` 工具。角色行為寫在各自的 system prompt；這份只放 ht 專屬參數與限制。
 
 ## Team 設定
 
 ```yaml
 team:
-  repo: jc-ime
+  repo: hachitype
   base: main
   worktree_root: wt
   report_dir: /tmp/opencode
@@ -29,7 +29,7 @@ team:
     - annotated tag
     - git push origin main --follow-tags
     - gh run watch <id> --exit-status，8 個 job 全 success
-    - 回報 jc-tsf.dll、jc-engine.exe、setup.exe 的 SHA-256
+    - 回報 ht-tsf.dll、ht-engine.exe、setup.exe 的 SHA-256
 ```
 
 - `team:` 的相對路徑以這份 `AGENTS.md` 的上一層目錄（orchestrator 的工作目錄）為基準；checker 段以 repo 為基準。
@@ -60,8 +60,8 @@ team:
 - 例外：`-Tail N` 仍要一起寫（`Get-Content <path> -Tail 80 -Encoding UTF8`）
 
 ```powershell
-Get-Content "$env:LOCALAPPDATA\jc-ime\tsf.log" -Tail 120 -Encoding UTF8
-& "C:\Program Files\jc-ime\jc-tsf-smoke.exe" --json | Out-File -Encoding UTF8 "$env:TEMP\doctor.json"
+Get-Content "$env:LOCALAPPDATA\hachitype\tsf.log" -Tail 120 -Encoding UTF8
+& "C:\Program Files\hachitype\ht-tsf-smoke.exe" --json | Out-File -Encoding UTF8 "$env:TEMP\doctor.json"
 ```
 
 ## 長指令一律前景
@@ -92,9 +92,9 @@ scripts/test-run.sh core
 scripts/test-run.sh engine
 ```
 
-槽位預設 4 個（`JC_TEST_SLOTS` 可改），等槽位上限 `JC_TEST_WAIT` 秒（預設 600），逾時不跑；單一 run 的執行緒上限 `max(1, 0.9 × cores)`（`JC_TEST_THREADS` 可覆寫），引擎數另外由 token 上限限制（見下）。細節與理由見 `docs/port/testing.md`。
+槽位預設 4 個（`HT_TEST_SLOTS` 可改），等槽位上限 `HT_TEST_WAIT` 秒（預設 600），逾時不跑；單一 run 的執行緒上限 `max(1, 0.9 × cores)`（`HT_TEST_THREADS` 可覆寫），引擎數另外由 token 上限限制（見下）。細節與理由見 `docs/port/testing.md`。
 
-理由：`jc-engine` 的整合測試每個會 spawn 一個引擎子行程；同時引擎數由 `jc_testdata::token` 的 byte-range 令牌池限制——鎖檔 `<tmp>/opencode/jc-test-tokens`，令牌數 `JC_TEST_TOKENS`（腳本預設 `max(2, 1.5 × cores)`，20 核 → 30；所有 run 共用，單 run 上限 0.9 × cores）。測試在 spawn 前取令牌、引擎結束立刻釋放，等待中的測試馬上接手；行程被 `kill -9` 時鎖由作業系統釋放，不會留殘鎖。所以 `-j` 不必再為引擎折半。20 核上跑滿載再加多個 agent 會超賣到 load 100 以上，同時跑 gate 的 agent 不要超過 3 個。
+理由：`ht-engine` 的整合測試每個會 spawn 一個引擎子行程；同時引擎數由 `ht_testdata::token` 的 byte-range 令牌池限制——鎖檔 `<tmp>/opencode/ht-test-tokens`，令牌數 `HT_TEST_TOKENS`（腳本預設 `max(2, 1.5 × cores)`，20 核 → 30；所有 run 共用，單 run 上限 0.9 × cores）。測試在 spawn 前取令牌、引擎結束立刻釋放，等待中的測試馬上接手；行程被 `kill -9` 時鎖由作業系統釋放，不會留殘鎖。所以 `-j` 不必再為引擎折半。20 核上跑滿載再加多個 agent 會超賣到 load 100 以上，同時跑 gate 的 agent 不要超過 3 個。
 
 clippy／check 統一走 `scripts/check.sh`：
 
@@ -102,19 +102,19 @@ clippy／check 統一走 `scripts/check.sh`：
 scripts/check.sh --workspace --all-targets -- -D warnings
 ```
 
-有 mbx 就用共用編譯快取（多 worktree 省空間，暖命中約 1.7s），沒有就退回 cargo；`JC_NO_MBX=1` 會加上 `MBX_DISABLE=1` 強制走真正的 cargo。
+有 mbx 就用共用編譯快取（多 worktree 省空間，暖命中約 1.7s），沒有就退回 cargo；`HT_NO_MBX=1` 會加上 `MBX_DISABLE=1` 強制走真正的 cargo。
 
-mbx 只在明確呼叫時生效（`mbx ...`、`scripts/check.sh`）；plain `cargo` 走真 cargo，不經過共用快取。這是刻意留的逃生口：release 打包、簽章這類不能共用 hard link 的流程本來就該走真 cargo。要讓某條 cargo 指令強制繞過 mbx 用 `MBX_DISABLE=1`（`scripts/check.sh` 的 `JC_NO_MBX=1` 等價）。`[wrappers.cargo]` 與 `[env] _.path` 只在 mise 啟動的 shell 內有效，agent 的非互動 shell 吃不到，不要依賴。細節看 `docs/port/mbx.md`。
+mbx 只在明確呼叫時生效（`mbx ...`、`scripts/check.sh`）；plain `cargo` 走真 cargo，不經過共用快取。這是刻意留的逃生口：release 打包、簽章這類不能共用 hard link 的流程本來就該走真 cargo。要讓某條 cargo 指令強制繞過 mbx 用 `MBX_DISABLE=1`（`scripts/check.sh` 的 `HT_NO_MBX=1` 等價）。`[wrappers.cargo]` 與 `[env] _.path` 只在 mise 啟動的 shell 內有效，agent 的非互動 shell 吃不到，不要依賴。細節看 `docs/port/mbx.md`。
 
 ## 測試資料根目錄
 
-`JC_TESTDATA` 要指到資料根目錄（repo 上一層的 `jc-ime-data`）：
+`HT_TESTDATA` 要指到資料根目錄（repo 上一層的 `hachitype-data`）：
 
 ```sh
-export JC_TESTDATA="$(git rev-parse --path-format=absolute --git-common-dir)/../../jc-ime-data"
+export HT_TESTDATA="$(git rev-parse --path-format=absolute --git-common-dir)/../../hachitype-data"
 ```
 
-主 repo 與 worktree 都適用。不要指到 `0c-testdata` 子目錄：`jc-data` 的 `real_data_root_verifies` 會找不到 `packs/`，出現 `MissingRequired { role: "ja_lexicon" }`。這是環境變數問題，不要為了解決它把舊模型檔複製回資料根目錄。
+主 repo 與 worktree 都適用。不要指到 `ht-testdata` 子目錄：`ht-data` 的 `real_data_root_verifies` 會找不到 `packs/`，出現 `MissingRequired { role: "ja_lexicon" }`。這是環境變數問題，不要為了解決它把舊模型檔複製回資料根目錄。
 
 ## 專案相容性原則（2026-11 起）
 
@@ -125,28 +125,28 @@ export JC_TESTDATA="$(git rev-parse --path-format=absolute --git-common-dir)/../
 - 重構的驗收標準是「行為不變、覆蓋不減」，不是「相容舊版」。
 - 文件裡若寫「舊引擎沒有 X 時…」的相容敘述，可以一起刪。
 
-## Checker 的 jc 專屬檢查
+## Checker 的 ht 專屬檢查
 
 - 驗的是「疊在最新 main 上」的狀態，不是分支自己的 base。在 repo 上一層的 `../wt/check-<name>` 開 scratch worktree，`git worktree add --detach` 到最新 `main`，再依序 cherry-pick 要驗的 commit；驗完 `git worktree remove --force`。
 - 分支落後 main 就回報落後，不要自己 rebase。
 - 建置產物一律留在 worktree 的 `target/`（mbx 會接管），不要設 `CARGO_TARGET_DIR` 到 `/tmp`。曾經有 31 個 checker 把 `CARGO_TARGET_DIR=/tmp/opencode/*-head-target` 留在 `/tmp`，每個 17–20 GB，累積 420 GB 把 root 塞滿（`/` 與 `/tmp` 同一顆 NVMe）。真的要另一個產物目錄，用 `/mnt/work/targets/<name>`，驗完自己 `rm -rf`。
-- 重測試不用拿鎖：延遲預算測試自 2026-12-07 改量 CPU time（共用 helper `jc_testdata::cpu`），同時跑多個 nextest 不會再讓時間斷言偽失敗，gate 已移除 `flock /tmp/opencode/cargo-test.lock`。綁固定資源的測試一律用 per-process 唯一路徑（pid＋時間戳）；2026-12-07 稽核沒有需要序列化的測試。剩下的 wall-clock 斷言只有 `jc-engine` 的 `prewarm`（載入＋預熱 < 5s／首鍵中位 < 500ms，IO-bound，門檻寬）；若因平行負載偽失敗，重跑該測試即可，不要把鎖加回 gate。
+- 重測試不用拿鎖：延遲預算測試自 2026-12-07 改量 CPU time（共用 helper `ht_testdata::cpu`），同時跑多個 nextest 不會再讓時間斷言偽失敗，gate 已移除 `flock /tmp/opencode/cargo-test.lock`。綁固定資源的測試一律用 per-process 唯一路徑（pid＋時間戳）；2026-12-07 稽核沒有需要序列化的測試。剩下的 wall-clock 斷言只有 `ht-engine` 的 `prewarm`（載入＋預熱 < 5s／首鍵中位 < 500ms，IO-bound，門檻寬）；若因平行負載偽失敗，重跑該測試即可，不要把鎖加回 gate。
 - 有動 Windows 專屬程式時，`x86_64-pc-windows-msvc` 與 `i686-pc-windows-msvc` 都要 `cargo check` 與 `cargo clippy -D warnings`。Windows target 的 clippy 一律跑整個 workspace：
 
   ```sh
   cargo clippy --workspace --target x86_64-pc-windows-msvc --all-targets -- -D warnings
   ```
 
-  只挑 crate 會漏：`jc-tsf` 本身在 Linux 也編，但它的 `mod win` 是 `cfg(windows)`，Linux 的 workspace clippy 看不到。
-- 行為要用引擎實際走的路徑驗，不要只跑 `jc-cli` 的 stateless 路徑：`load_engine_data` → `EngineData::session_config(Mode::Mixed)` → 逐鍵 `Session::press`。時間量測一律用 release；debug 的 wall-clock 不可信。
+  只挑 crate 會漏：`ht-tsf` 本身在 Linux 也編，但它的 `mod win` 是 `cfg(windows)`，Linux 的 workspace clippy 看不到。
+- 行為要用引擎實際走的路徑驗，不要只跑 `ht-cli` 的 stateless 路徑：`load_engine_data` → `EngineData::session_config(Mode::Mixed)` → 逐鍵 `Session::press`。時間量測一律用 release；debug 的 wall-clock 不可信。
 - Linux 驗不到 Windows GUI 與 named pipe runtime，回報必須明寫這點，不能把靜態檢查講成「已驗證畫面」。
 
-## Merger 的 jc 專屬前提
+## Merger 的 ht 專屬前提
 
-- 發版前確認資料包（`JC_DATA_BUNDLE_*`）已包含這一版需要的檔案，否則 install-smoke 一定失敗。查法：
+- 發版前確認資料包（`HT_DATA_BUNDLE_*`）已包含這一版需要的檔案，否則 install-smoke 一定失敗。查法：
 
   ```sh
-  gh variable list | grep JC_DATA
+  gh variable list | grep HT_DATA
   ```
 
 - 發版步驟以 `team.release` 為準。

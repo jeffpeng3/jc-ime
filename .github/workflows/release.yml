@@ -12,11 +12,11 @@ on:
   workflow_dispatch:
     inputs:
       data_bundle_url:
-        description: "資料包 URL（tar.zst／tar.gz／tgz／zip）；留空則讀公開 repo variable JC_DATA_BUNDLE_URL"
+        description: "資料包 URL（tar.zst／tar.gz／tgz／zip）；留空則讀公開 repo variable HT_DATA_BUNDLE_URL"
         required: false
         type: string
       data_bundle_sha256:
-        description: "資料包 SHA-256；留空則讀公開 repo variable JC_DATA_BUNDLE_SHA256"
+        description: "資料包 SHA-256；留空則讀公開 repo variable HT_DATA_BUNDLE_SHA256"
         required: false
         type: string
 
@@ -103,8 +103,8 @@ jobs:
       PYTHONUTF8: "1"
       # 單一來源：手動輸入優先，否則讀公開 repo variable。不放 secret，
       # 讓 fork PR 也能重現同一份資料包（見 docs/release.md）。
-      DATA_BUNDLE_URL: ${{ github.event.inputs.data_bundle_url || vars.JC_DATA_BUNDLE_URL }}
-      DATA_BUNDLE_SHA256: ${{ github.event.inputs.data_bundle_sha256 || vars.JC_DATA_BUNDLE_SHA256 }}
+      DATA_BUNDLE_URL: ${{ github.event.inputs.data_bundle_url || vars.HT_DATA_BUNDLE_URL }}
+      DATA_BUNDLE_SHA256: ${{ github.event.inputs.data_bundle_sha256 || vars.HT_DATA_BUNDLE_SHA256 }}
     steps:
       - uses: actions/checkout@v5
 
@@ -114,7 +114,7 @@ jobs:
           toolchain: 1.100.0
           components: rustfmt, clippy
 
-      # 32 位元的 TSF DLL：build.ps1 會另外建 i686-pc-windows-msvc 的 jc-tsf，
+      # 32 位元的 TSF DLL：build.ps1 會另外建 i686-pc-windows-msvc 的 ht-tsf，
       # 讓舊版 Office 等 32 位元程式也載入得到輸入法。
       - name: 加入 i686 target（32 位元 TSF DLL）
         shell: pwsh
@@ -146,13 +146,13 @@ jobs:
             throw @'
           沒有資料包 URL。setup.exe 需要資料根目錄（manifest.json 與 shipped: true 的檔案）。
           請將資料包上傳到 runner 讀得到的位置，然後設定下列其中一個：
-            - 公開 repo variable JC_DATA_BUNDLE_URL
+            - 公開 repo variable HT_DATA_BUNDLE_URL
             - workflow_dispatch 輸入 data_bundle_url
           打包方式見 docs/release.md。
           '@
           }
 
-          $bundle = Join-Path $env:RUNNER_TEMP 'jc-ime-data-bundle'
+          $bundle = Join-Path $env:RUNNER_TEMP 'hachitype-data-bundle'
           Invoke-WebRequest -Uri $url -OutFile $bundle
 
           if (-not [string]::IsNullOrWhiteSpace($env:DATA_BUNDLE_SHA256)) {
@@ -163,10 +163,10 @@ jobs:
             }
             Write-Host '資料包 SHA-256 通過'
           } else {
-            Write-Warning '沒有設定 JC_DATA_BUNDLE_SHA256（variable／輸入皆未提供）；跳過資料包雜湊檢查（manifest 內的檔案雜湊仍會驗）'
+            Write-Warning '沒有設定 HT_DATA_BUNDLE_SHA256（variable／輸入皆未提供）；跳過資料包雜湊檢查（manifest 內的檔案雜湊仍會驗）'
           }
 
-          $root = Join-Path $env:RUNNER_TEMP 'jc-ime-data'
+          $root = Join-Path $env:RUNNER_TEMP 'hachitype-data'
           if (Test-Path $root) { Remove-Item $root -Recurse -Force }
           New-Item -ItemType Directory -Path $root | Out-Null
 
@@ -188,7 +188,7 @@ jobs:
                 if (-not $sevenZip) {
                   throw '找不到 7-Zip，且 Windows tar 不支援 .tar.zst；請把資料包改成 .tar.gz。'
                 }
-                $sevenWork = Join-Path $env:RUNNER_TEMP 'jc-ime-data-7z'
+                $sevenWork = Join-Path $env:RUNNER_TEMP 'hachitype-data-7z'
                 if (Test-Path $sevenWork) { Remove-Item $sevenWork -Recurse -Force }
                 New-Item -ItemType Directory -Path $sevenWork | Out-Null
 
@@ -211,7 +211,7 @@ jobs:
             }
           }
 
-          # 允許壓縮檔自帶一層 jc-ime-data/ 目錄。
+          # 允許壓縮檔自帶一層 hachitype-data/ 目錄。
           $dataRoot = $root
           if (-not (Test-Path (Join-Path $dataRoot 'manifest.json'))) {
             $candidates = @(Get-ChildItem -Path $root -Directory |
@@ -224,17 +224,17 @@ jobs:
             throw "資料包裡找不到 manifest.json（解開位置：$root）"
           }
 
-          Add-GitHubEnv 'JC_DATA_ROOT' $dataRoot
+          Add-GitHubEnv 'HT_DATA_ROOT' $dataRoot
           Write-Host "資料根目錄：$dataRoot"
 
-      # Python 版與 `jc-cli data verify` 的 Full 驗證等價（見 scripts/verify-bundle.py），
-      # 省掉為了驗證而單獨編一次 release jc-cli 的 5～6 分鐘。build.ps1 仍會建
+      # Python 版與 `ht-cli data verify` 的 Full 驗證等價（見 scripts/verify-bundle.py），
+      # 省掉為了驗證而單獨編一次 release ht-cli 的 5～6 分鐘。build.ps1 仍會建
       # 它需要的 crate。Windows runner 已有 Python，不必 setup-python。
       - name: 驗證資料包
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python scripts/verify-bundle.py "$env:JC_DATA_ROOT"
+          python scripts/verify-bundle.py "$env:HT_DATA_ROOT"
           if ($LASTEXITCODE -ne 0) {
             throw "資料驗證失敗（exit $LASTEXITCODE）"
           }
@@ -265,11 +265,11 @@ jobs:
             exit 0
           }
 
-          $pfx = Join-Path $env:RUNNER_TEMP 'jc-ime-signing.pfx'
+          $pfx = Join-Path $env:RUNNER_TEMP 'hachitype-signing.pfx'
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
-          "JC_SIGN_CERT=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "HT_SIGN_CERT=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           if (-not [string]::IsNullOrWhiteSpace($env:SIGNING_PFX_PASSWORD)) {
-            "JC_SIGN_PASSWORD=$($env:SIGNING_PFX_PASSWORD)" |
+            "HT_SIGN_PASSWORD=$($env:SIGNING_PFX_PASSWORD)" |
               Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           }
 
@@ -298,11 +298,11 @@ jobs:
           # 資料包只帶 shipped 檔案，但 manifest 仍是對完整資料根目錄產生的；
           # -Manifest 讓安裝包保留 shipped: false 的下載項與 URL。
           # -IsoVersion 給 VersionInfoVersion（x.y.z）；setup.exe 檔名用完整版本。
-          .\installer\build.ps1 -DataRoot $env:JC_DATA_ROOT `
-            -Manifest (Join-Path $env:JC_DATA_ROOT 'manifest.json') `
+          .\installer\build.ps1 -DataRoot $env:HT_DATA_ROOT `
+            -Manifest (Join-Path $env:HT_DATA_ROOT 'manifest.json') `
             -IsoVersion $env:ISO_VERSION
 
-          $setup = Join-Path 'target\installer' "jc-ime-$env:RELEASE_VERSION-x64-setup.exe"
+          $setup = Join-Path 'target\installer' "hachitype-$env:RELEASE_VERSION-x64-setup.exe"
           if (-not (Test-Path $setup)) {
             throw "找不到預期的 setup.exe：$setup"
           }
@@ -321,8 +321,8 @@ jobs:
           name: windows-setup-${{ needs.verify.outputs.version }}
           if-no-files-found: error
           path: |
-            target/installer/jc-ime-${{ needs.verify.outputs.version }}-x64-setup.exe
-            target/installer/jc-ime-${{ needs.verify.outputs.version }}-x64-setup.exe.sha256
+            target/installer/hachitype-${{ needs.verify.outputs.version }}-x64-setup.exe
+            target/installer/hachitype-${{ needs.verify.outputs.version }}-x64-setup.exe.sha256
             target/installer/data-manifest.json
 
   linux:
@@ -361,11 +361,11 @@ jobs:
           cache-all-crates: "false"
           cache-on-failure: "true"
 
-      # 只建出貨的 bin：jc-cli 的 src/bin 開發工具各自要做一次 thin LTO 連結，
+      # 只建出貨的 bin：ht-cli 的 src/bin 開發工具各自要做一次 thin LTO 連結，
       # 但不進 tar.gz。拆成兩次 cargo 呼叫會讓相依 crate 因 feature 統一範圍
       # 改變而重編，所以維持單次呼叫並用 --bin 挑 target。
       - name: 建置 Linux 執行檔
-        run: cargo build --release -p jc-engine -p jc-cli -p jc-settings-ui --bin jc-engine --bin jc-cli --bin jc-settings-ui
+        run: cargo build --release -p ht-engine -p ht-cli -p ht-settings-ui --bin ht-engine --bin ht-cli --bin ht-settings-ui
 
       - name: 打包 tar.gz
         shell: bash
@@ -373,15 +373,15 @@ jobs:
           set -euo pipefail
 
           version="${RELEASE_VERSION}"
-          pkg="jc-ime-${version}-linux-x86_64"
+          pkg="hachitype-${version}-linux-x86_64"
           stage="target/release-package/${pkg}"
 
           rm -rf "target/release-package/${pkg}"
           mkdir -p "${stage}/bin" "${stage}/docs"
 
-          install -m 0755 target/release/jc-engine "${stage}/bin/jc-engine"
-          install -m 0755 target/release/jc-cli "${stage}/bin/jc-cli"
-          install -m 0755 target/release/jc-settings-ui "${stage}/bin/jc-settings-ui"
+          install -m 0755 target/release/ht-engine "${stage}/bin/ht-engine"
+          install -m 0755 target/release/ht-cli "${stage}/bin/ht-cli"
+          install -m 0755 target/release/ht-settings-ui "${stage}/bin/ht-settings-ui"
 
           cp LICENSE NOTICE "${stage}/"
           cp -R legal "${stage}/legal"
@@ -402,8 +402,8 @@ jobs:
           name: linux-tar-${{ needs.verify.outputs.version }}
           if-no-files-found: error
           path: |
-            target/release-package/jc-ime-${{ needs.verify.outputs.version }}-linux-x86_64.tar.gz
-            target/release-package/jc-ime-${{ needs.verify.outputs.version }}-linux-x86_64.tar.gz.sha256
+            target/release-package/hachitype-${{ needs.verify.outputs.version }}-linux-x86_64.tar.gz
+            target/release-package/hachitype-${{ needs.verify.outputs.version }}-linux-x86_64.tar.gz.sha256
 
       # 收尾清理舊快取：只在 main 跑。標籤觸發時 ref 是 refs/tags/*，不會執行，
       # tag 範圍的漏網快取由每週排程的 cache-prune.yml 處理。

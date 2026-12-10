@@ -5,7 +5,7 @@
 #   scripts/verify-data-bundle-tests.sh <資料包 | 已解開的資料根目錄> [nextest 參數…]
 #
 # 參數是壓縮檔（.tar.zst／.tzst／.tar.gz／.tgz／.zip）時，解到 mktemp 目錄；
-# 是目錄時直接使用。接著把 JC_TESTDATA 指到該根目錄（覆寫呼叫端的值），
+# 是目錄時直接使用。接著把 HT_TESTDATA 指到該根目錄（覆寫呼叫端的值），
 # 先跑 scripts/check-data-bundle.sh 驗內容，再跑
 # `cargo nextest run --workspace --no-fail-fast`。
 # 剩下的參數原樣接在 nextest 後面，例如 -- --test-threads 4。
@@ -96,7 +96,7 @@ elif [[ -f ${source_arg} ]]; then
     echo "解開資料包：${bundle} -> ${work}/data"
     extract_bundle "${bundle}" "${work}/data"
     data_root="${work}/data"
-    # 壓縮檔可能多一層 jc-ime-data/；只找根目錄或下一層的 manifest.json。
+    # 壓縮檔可能多一層 hachitype-data/；只找根目錄或下一層的 manifest.json。
     if [[ ! -f ${data_root}/manifest.json ]]; then
         candidates=()
         for dir in "${data_root}"/*/; do
@@ -120,9 +120,9 @@ fi
 echo "資料根目錄：${data_root}"
 bash "${repo_root}/scripts/check-data-bundle.sh" "${data_root}"
 
-# 不沿用呼叫端可能設錯的 JC_TESTDATA：測試只讀這一份解開後的資料。
-export JC_TESTDATA="${data_root}"
-echo "JC_TESTDATA=${JC_TESTDATA}"
+# 不沿用呼叫端可能設錯的 HT_TESTDATA：測試只讀這一份解開後的資料。
+export HT_TESTDATA="${data_root}"
+echo "HT_TESTDATA=${HT_TESTDATA}"
 echo "跑全量測試：cargo nextest run --workspace --no-fail-fast $*"
 cd "${repo_root}"
 cargo nextest run --workspace --no-fail-fast "$@"

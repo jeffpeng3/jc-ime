@@ -2,12 +2,12 @@
 
 候選窗是 TSF DLL 裡的一個 HWND：Direct2D 畫、DirectComposition 上屏。沒有新增
 程序、沒有第二個執行緒，也不經 named pipe 把畫面交給另一個 exe。設定程式
-`jc-settings-ui` 是獨立程式，與候選窗無關。
+`ht-settings-ui` 是獨立程式，與候選窗無關。
 
 ## 架構
 
 ```text
-jc-tsf（宿主行程內）
+ht-tsf（宿主行程內）
   service.rs        取得焦點、組字、提交、放置候選窗
   ui.rs             UiClient：決定是否繪製、延遲初始化、失敗收起、Deactivate 銷毀
   ui_window.rs      HWND、D3D11／DXGI、Direct2D／DirectWrite、DirectComposition、主題、滑鼠
@@ -31,8 +31,8 @@ jc-tsf（宿主行程內）
 
 | 檔案 | 內容 |
 |---|---|
-| `crates/jc-tsf/src/candidate_layout.rs` | 列高、多欄、命中測試、監視器夾取、DPI |
-| `crates/jc-tsf/src/ui_window.rs` | HWND 與繪製裝置、主題、滑鼠 |
-| `crates/jc-tsf/src/ui.rs` | `UiClient` 生命週期 |
-| `crates/jc-tsf/src/caret.rs` | 插入點 |
-| `crates/jc-tsf/src/service.rs` | 組字、提交、候選窗放置與收起 |
+| `crates/ht-tsf/src/candidate_layout.rs` | 列高、多欄、命中測試、監視器夾取、DPI |
+| `crates/ht-tsf/src/ui_window.rs` | HWND 與繪製裝置、主題、滑鼠 |
+| `crates/ht-tsf/src/ui.rs` | `UiClient` 生命週期 |
+| `crates/ht-tsf/src/caret.rs` | 插入點 |
+| `crates/ht-tsf/src/service.rs` | 組字、提交、候選窗放置與收起 |

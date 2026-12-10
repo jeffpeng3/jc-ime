@@ -74,7 +74,7 @@ GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.m
 - 逐鍵成本預算測試改量 CPU time，另留 wall-clock 阻塞網；不再因平行負載偽紅。
 - 全部改用 `panic = unwind`（單一 profile），執行檔在 panic 時印一行 log 後結束；
   TSF DLL 仍以 `catch_unwind` 保護宿主。Windows 建置少一份依賴圖，代價是
-  執行檔約多 15%（jc-engine 約 +1.5 MB）。
+  執行檔約多 15%（ht-engine 約 +1.5 MB）。
 
 ## 0.3.0 - 2026-12-09
 
@@ -217,7 +217,7 @@ GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.m
 - 被拆成字面的按鍵可以選回來（例如 raw `ji3` 選回「我」，`わtaし` 選回
   「わたし」）。
 - 熱鍵註冊失敗時的說明更明確（舊版 host 可能仍持有）；安裝器升級前會結束
-  殘留的 jc 行程。
+  殘留的 ht 行程。
 
 ## 0.1.38 - 2026-11-30
 
@@ -295,12 +295,12 @@ GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.m
 
 ### 測試與建置
 
-- tone7 延遲改量 CPU time；CI 設 `JC_REQUIRE_DATA=1`，缺資料直接失敗；
+- tone7 延遲改量 CPU time；CI 設 `HT_REQUIRE_DATA=1`，缺資料直接失敗；
   `eval zh-golden` 未達 45/45 會非零 exit 並進 CI。
-- 資料包納入 0c-testdata 與測試用 ja-src，CI 第一次真的跑資料測試。
+- 資料包納入 ht-testdata 與測試用 ja-src，CI 第一次真的跑資料測試。
 - 測試與資料包改用出貨的日文 pack 與內建 OpenCC tw2s，資料包不再包含未出貨的
   public-core／opencc；移除 engine 的 public-core fallback。
-- 發版流程：push／tag 前用「即將發佈的資料包 + `JC_REQUIRE_DATA=1`」跑全量測試，
+- 發版流程：push／tag 前用「即將發佈的資料包 + `HT_REQUIRE_DATA=1`」跑全量測試，
   CI 與本機結果一致。
 
 ## 0.1.33 - 2026-11-28
@@ -309,7 +309,7 @@ GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.m
 
 - 全域快捷鍵真正生效：`Ctrl+Alt+,` 開符號選單、`Ctrl+Alt+.` 開表情選單，
   在任何程式都能用，也不會觸發應用程式自己的同名快捷鍵。
-- Windows Terminal 可以切換到 jc 注音：TIP 補上 immersive 分類註冊。
+- Windows Terminal 可以切換到 HachiType 注音：TIP 補上 immersive 分類註冊。
 - 安裝與升級不用登出：安裝器先請舊引擎收尾，等到它結束再換新版，最後確認
   跑的是剛安裝的 binary；反安裝同樣先停引擎。
 - 候選窗的 PageUp／PageDown 交還應用程式，輸入法不再攔換頁；組字中會先送出
@@ -369,7 +369,7 @@ GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.m
 
 - 新增語言引擎介面（`LanguageEngine` trait、Fast path、前導控制引擎）。
 - Big5 → Unicode 查表與產生腳本。
-- 移除 `jc-ui`、`Request::Context`／`Mode`／`CapsLock` 等死路徑。
+- 移除 `ht-ui`、`Request::Context`／`Mode`／`CapsLock` 等死路徑。
 
 ## 0.1.30 - 2026-11-27
 

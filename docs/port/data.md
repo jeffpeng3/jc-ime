@@ -1,6 +1,6 @@
 # 資料包：佈局、manifest 與驗證
 
-資料根目錄（`--data` 或 `JC_DATA`）是一份由 `manifest.json` 索引的檔案樹。安裝版
+資料根目錄（`--data` 或 `HT_DATA`）是一份由 `manifest.json` 索引的檔案樹。安裝版
 的資料由安裝器依 manifest 複製；開發時可以指向任何相容的資料根目錄。
 
 ## 佈局
@@ -23,7 +23,7 @@
   models/external/jinen-v2-small/jinen-v2-small-Q4_K_M.gguf
   models/quant/jinen-v2-xsmall/tokenizer.json
   opencc/*.txt                        # 簡繁轉換
-  0c-testdata/                        # 測試題庫；隨資料包出貨，不列根 manifest
+  ht-testdata/                        # 測試題庫；隨資料包出貨，不列根 manifest
   ja-src/                             # 日文 curated 來源；測試用，不列根 manifest
 ```
 
@@ -32,8 +32,8 @@
 
 ## manifest 格式
 
-`schema` 固定 `0c.data-pack/1`，由 `jc-cli data manifest` 掃描實際檔案產生。
-欄位定義同步寫在 `crates/jc-data/src/manifest.rs`。
+`schema` 固定 `0c.data-pack/1`，由 `ht-cli data manifest` 掃描實際檔案產生。
+欄位定義同步寫在 `crates/ht-data/src/manifest.rs`。
 
 | 欄位 | 型別 | 說明 |
 |---|---|---|
@@ -59,10 +59,10 @@ unigram-only `build-zh/lm.bin` 已退役，不再出貨。引擎啟動時若 big
 
 ```sh
 # 掃描資料根目錄並算出大小與 SHA-256
-jc-cli data manifest <root> --out <root>/manifest.json
+ht-cli data manifest <root> --out <root>/manifest.json
 
 # 逐檔檢查存在、大小與雜湊
-jc-cli data verify <root> --manifest <root>/manifest.json
+ht-cli data verify <root> --manifest <root>/manifest.json
 ```
 
 - `data manifest` 不信任既有 manifest；下載項不存在就略過，`shipped: true` 的
@@ -75,7 +75,7 @@ jc-cli data verify <root> --manifest <root>/manifest.json
 
 ## 引擎啟動檢查
 
-`jc-engine` 在載入詞典前執行 `check_data_manifest`：
+`ht-engine` 在載入詞典前執行 `check_data_manifest`：
 
 1. 沒有 `<root>/manifest.json`：記一次警告後繼續，供尚未產生 manifest 的開發
    資料根目錄使用。
@@ -85,14 +85,14 @@ jc-cli data verify <root> --manifest <root>/manifest.json
 4. 不算 SHA-256；完整雜湊留給 `data verify`。
 
 `schema` 是硬界線；`version` 只記錄與顯示，不參與比對。`settings.json` 的
-`schema`（目前 3）另由 `jc-settings` 判定，較新或損毀時唯讀，不擋引擎啟動。
+`schema`（目前 3）另由 `ht-settings` 判定，較新或損毀時唯讀，不擋引擎啟動。
 
 ## 下載項狀態
 
 `data status` 處理 manifest 中 `shipped: false` 的項目：
 
 ```sh
-jc-cli data status <root> --manifest <root>/manifest.json
+ht-cli data status <root> --manifest <root>/manifest.json
 ```
 
 - `status` 實際計算 SHA-256，狀態為已存在／缺少／大小不符／雜湊不符；缺少下載項

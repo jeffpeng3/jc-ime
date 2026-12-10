@@ -5,7 +5,7 @@
 不合格都保留統計結果，不報錯、不阻塞輸入。
 
 一般整句轉換與逐字変換（`ja_conversion = live`）共用同一份門檻與驗證，實作在
-`crates/jc-core/src/session/neural.rs` 的 `maybe_convert`。
+`crates/ht-core/src/session/neural.rs` 的 `maybe_convert`。
 
 ## 設定
 
@@ -13,7 +13,7 @@
 
 | 欄位 | 預設 | 說明 |
 |---|---:|---|
-| `enabled` | `true` | `--neural off` 或 `JC_JINEN=off` 設成 `false` |
+| `enabled` | `true` | `--neural off` 或 `HT_JINEN=off` 設成 `false` |
 | `gap_threshold` | 472.5 | `top2 - top1` 的成本差；`quality` 模式改成 460 |
 | `min_mean_candidates` | 5.98 | top-1 路徑平均候選數下限；`quality` 模式為 0 |
 | `model` | `Small` | `jinen-v2-small-Q4_K_M.gguf` |
@@ -22,8 +22,8 @@
 | `max_context_chars.right` | 6 | 欄位保留；prompt 目前沒有右文脈 |
 | `correction_gap_ratio` | 0.5 | 停頓後補正使用更嚴格的門檻 |
 
-`jc-engine` 預設載入模型並注入 `NeuralRuntime`。模型路徑可用 `JC_JINEN_GGUF`、
-`JC_JINEN_TOKENIZER` 覆寫；資料 manifest 的 `ja_neural`／`ja_tokenizer` 優先。
+`ht-engine` 預設載入模型並注入 `NeuralRuntime`。模型路徑可用 `HT_JINEN_GGUF`、
+`HT_JINEN_TOKENIZER` 覆寫；資料 manifest 的 `ja_neural`／`ja_tokenizer` 優先。
 `NeuralRuntime` 是一個 worker 執行緒加 channel；送出後最多等 `timeout_ms`，worker
 會丟掉佇列裡的舊請求，只算最新一筆。模型只活在 worker，`Session` 可自由複製。
 
@@ -77,7 +77,7 @@ Enter 才轉換。
 
 ## 執行緒與量測
 
-Jinen 的 candle 路徑對執行緒數敏感。`jc-engine` 載入模型前把
+Jinen 的 candle 路徑對執行緒數敏感。`ht-engine` 載入模型前把
 `CANDLE_NUM_THREADS`／`RAYON_NUM_THREADS` 設成 8（宿主已設定時尊重宿主）。20
 threads 會讓 barrier pool 過度競爭，實測 top-1 反而下降。
 

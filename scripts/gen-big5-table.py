@@ -6,7 +6,7 @@ Unicode 官方 BIG5.TXT 標成「NO MAPPING」的 7 個碼位改用 CP950 的映
 （A15A、A1C3、A1C5、A1FE、A240、A2CC、A2CE），和微軟 Big5 產品一致。
 
 輸出是 fixed-width 的 u16 小端陣列，索引算法在
-``crates/jc-core/src/big5.rs``：
+``crates/ht-core/src/big5.rs``：
 
     lead 0xA1..=0xF9，每列 157 個 trail
     trail 0x40..=0x7E（63 個）接著 0xA1..=0xFE（94 個）
@@ -33,7 +33,7 @@ TRAIL_SLOTS = 63 + 94
 SLOT_COUNT = (LEAD_MAX - LEAD_MIN + 1) * TRAIL_SLOTS
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "crates" / "jc-core" / "data" / "big5" / "big5.bin"
+OUT = ROOT / "crates" / "ht-core" / "data" / "big5" / "big5.bin"
 
 
 def trail_column(trail: int) -> int | None:

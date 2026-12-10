@@ -1,6 +1,6 @@
-# jc-ime 授權帳本
+# HachiType 授權帳本
 
-本目錄是 jc-ime 散布內容的授權帳本。每個實際散布的檔案都要對到下面其中一個
+本目錄是 HachiType 散布內容的授權帳本。每個實際散布的檔案都要對到下面其中一個
 來源條目；不散布的第三方模型與內部評測題庫另列。授權全文與必要聲明放在
 [`licenses/`](licenses/)，逐來源的完整聲明在
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)。
@@ -18,12 +18,12 @@
 | 日文神經轉換模型（Jinen v2 small） | 是 | 隨安裝包散布，manifest 標 `shipped: true`；權重不進 git |
 | 日文 reranker 與日文標點模型 | 否 | reranker 已棄用、標點模型自 2026-11-20 起不再載入；權重留在資料目錄供回溯，manifest 未列為隨附 |
 | 注音選字／標點模型（Funmula） | **否** | 第三方模型，僅由使用者另外下載，本專案不轉散布 |
-| GPUI Kit／GPUI（設定程式 UI） | 是 | Apache-2.0，連進 `jc-settings-ui` 執行檔；附授權全文與聲明 |
-| `0c-testdata` 題庫 | 否 | 僅供內部評測，不隨產品散布 |
+| GPUI Kit／GPUI（設定程式 UI） | 是 | Apache-2.0，連進 `ht-settings-ui` 執行檔；附授權全文與聲明 |
+| `ht-testdata` 題庫 | 否 | 僅供內部評測，不隨產品散布 |
 
 ## 散布檔案 → 授權條目
 
-資料根目錄在本機是 `/mnt/work/jc/jc-ime-data`；下表的相對路徑都相對於該目錄。
+資料根目錄在本機是 `/mnt/work/jc/hachitype-data`；下表的相對路徑都相對於該目錄。
 repo 內的檔案相對於本 repo 根目錄。同一個資料包目錄的 `manifest.json`、
 `NOTICE.txt`、`report.txt` 與主檔視為同一散布單元，不另列。
 
@@ -33,8 +33,8 @@ repo 內的檔案相對於本 repo 根目錄。同一個資料包目錄的 `mani
 |---|---|
 | `LICENSE` | L-00 |
 | `crates/**`、`scripts/**`、`docs/**`、`Cargo.toml`、`Cargo.lock`（下列第三方檔案除外） | L-00 |
-| `crates/jc-core/data/opencc/*.txt`、`crates/jc-core/data/opencc/LICENSE` | L-07 |
-| `crates/jc-core/data/big5/big5.bin` | L-32（PSF-2.0；全文待補，見待確認） |
+| `crates/ht-core/data/opencc/*.txt`、`crates/ht-core/data/opencc/LICENSE` | L-07 |
+| `crates/ht-core/data/big5/big5.bin` | L-32（PSF-2.0；全文待補，見待確認） |
 | `testdata/eval/bopomola/**` | L-34（CC0，逐字取自上游） |
 | `installer/languages/ChineseTraditional.isl` | L-33（只在建置時讀取，不隨安裝包散布） |
 | `legal/**`、`NOTICE`、`README.md` | L-00 |
@@ -125,7 +125,7 @@ Q4_K_M 是上游 HF repo 同 revision 的官方重量化檔，不是本專案自
 同採 CC-BY-SA-4.0，並標明上游作者 Hitoshi Togasaki 與國立國會圖書館書誌資料來源。
 
 Jinen small 是日文轉換的預設神經後端，GGUF 與 tokenizer 兩筆在資料 manifest 都標 `shipped: true`。
-GGUF 同目錄沒有 `tokenizer.json`，`jc-engine` 會退到 `models/quant/jinen-v2-xsmall/tokenizer.json`；
+GGUF 同目錄沒有 `tokenizer.json`，`ht-engine` 會退到 `models/quant/jinen-v2-xsmall/tokenizer.json`；
 該路徑已列入 catalog 的 `JaTokenizer`（L-21），並隨資料包與安裝包散布。
 訓練與署名見 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) 第 15 節。
 
@@ -150,7 +150,7 @@ L-20～L-24 都是 CC-BY-SA 4.0：**量化、轉檔、微調會產生 Adapted Ma
 
 ### 內部評測題庫（不散布）
 
-`0c-testdata/eval`、`fuzzy`、`ja` 與 repo 的 `testdata/golden` 只用於評測，不隨產品散布。來源與授權見
+`ht-testdata/eval`、`fuzzy`、`ja` 與 repo 的 `testdata/golden` 只用於評測，不隨產品散布。來源與授權見
 L-18；`ja/modern_500.json`、`ja/hard_cases.json` 是 CC0-1.0，`ja/anthy_corpus1.json` 是
 Public Domain，`ja/ajimee_200.json` 是 CC-BY-SA-3.0。若要隨產品散布題庫，必須先把它們
 移到散布清單並附上對應全文。
@@ -177,7 +177,7 @@ Public Domain，`ja/ajimee_200.json` 是 CC-BY-SA-3.0。若要隨產品散布題
 | L-15 | CC-CEDICT | 2026-09-19；SHA-256 `38e1697e3925a2c7…` | CC-BY-SA-4.0 | 注音詞條 | 是 | [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt) |
 | L-16 | 中文維基百科 n-gram（0c-corpus） | 2026-09-01；SHA-256 `c95f29db704eb6a5…` | CC-BY-SA-4.0 | 注音語言模型 fallback | 是 | [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt) |
 | L-17 | 政府資料開放資料集（內政部、教育部、健保署、檔案管理局） | 115 年版／2026-10-17 下載 | 政府資料開放授權條款第 1 版 | 地名、學校、醫院、機關名稱 | 是 | [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt) |
-| L-18 | `0c-testdata` 題庫 | `modern_500`／`hard_cases`／`anthy_corpus1`／`ajimee_200`／golden／eval／fuzzy | CC0-1.0、Public Domain、CC-BY-SA-3.0；0c 自製題庫見各 README | 評測 | 否（僅內部） | `/mnt/work/jc/jc-ime-data/0c-testdata/`；[`licenses/CC-BY-SA-3.0.txt`](licenses/CC-BY-SA-3.0.txt) |
+| L-18 | `ht-testdata` 題庫 | `modern_500`／`hard_cases`／`anthy_corpus1`／`ajimee_200`／golden／eval／fuzzy | CC0-1.0、Public Domain、CC-BY-SA-3.0；0c 自製題庫見各 README | 評測 | 否（僅內部） | `/mnt/work/jc/hachitype-data/ht-testdata/`；[`licenses/CC-BY-SA-3.0.txt`](licenses/CC-BY-SA-3.0.txt) |
 | L-19 | 0C curated 詞條（public-core） | public-core manifest 的 `lex-curated-0c`；SHA-256 `a2a940641b0cd514f4aee87396c8736ef6488c9b25bf2ff93cadb8461a79de3e` | CC-BY-4.0 | `ja-lexicon-public-core.pack` 的 6 筆詞條 | 否（備援 pack，未在 manifest） | [`licenses/CC-BY-4.0.txt`](licenses/CC-BY-4.0.txt) |
 | L-20 | `togatogah/jinen-v2-xsmall.gguf` | rev `3910fd01bf4ba86eca89617f18db9b0c1c5b2283` | CC-BY-SA-4.0 | 日文かな漢字変換 spike | **否，僅本機留存** | `models/external/jinen-v2-xsmall/`；[`licenses/CC-BY-SA-4.0.txt`](licenses/CC-BY-SA-4.0.txt) |
 | L-21 | Jinen v2 small：訓練在 `jeffpeng3/0c-training`，權重發佈於 `togatogah/jinen-v2-small.gguf` | rev `3461d0573ab447985badde3174165b967d06076c` | CC-BY-SA-4.0 | 日文かな漢字変換（預設） | 是（隨附） | `models/external/jinen-v2-small/`；[`licenses/CC-BY-SA-4.0.txt`](licenses/CC-BY-SA-4.0.txt) |
@@ -185,13 +185,13 @@ Public Domain，`ja/ajimee_200.json` 是 CC-BY-SA-3.0。若要隨產品散布題
 | L-23 | `Miwa-Keita/zenz-v3.2-xsmall-gguf` | rev `42cab8392a3727d1cf80932cf2275b7d523fbb9f` | CC-BY-SA-4.0 | 日文かな漢字変換 spike | **否，僅本機留存** | `models/external/zenz-v3.2-xsmall/`；[`licenses/CC-BY-SA-4.0.txt`](licenses/CC-BY-SA-4.0.txt) |
 | L-24 | `jcbutter/duet-ja-kana-kanji-9m` | rev `18585dad1e2fc6cdc28e590b013a3e016df05b95` | CC-BY-SA-4.0 | edge かな漢字変換 spike（ExecuTorch） | **否，僅本機留存** | `models/external/duet-ja-kana-kanji-9m/`；[`licenses/CC-BY-SA-4.0.txt`](licenses/CC-BY-SA-4.0.txt) |
 | L-25 | `rinna/japanese-gpt2-xsmall`（Shizuku judge 權重） | rev `8e91527b3276e0565154935e84a08bf0137ed99f`；本地 q8_0 轉檔 | MIT；產生程式 `n-seiji/shizuku-ime` 為 GPL-3.0-or-later | reranker fusion spike | **否，僅本機留存** | `models/external/shizuku-judge/`；[`licenses/MIT.txt`](licenses/MIT.txt) |
-| L-26 | GPUI Kit（`longbridge/gpui-kit`：`gpui-kit`、`gpui-base`、`gpui-component`、`gpui-kit-assets`、`gpui-component-macros`） | `gpui-kit`／`gpui-base`／`gpui-component`／`gpui-kit-assets`／`gpui-component-macros` 皆 0.10.0 | Apache-2.0 | 設定程式的視窗與 UI 元件 | 是（連進 `jc-settings-ui` 執行檔） | `crates/jc-settings-ui/Cargo.toml`；[`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt) |
-| L-27 | GPUI（Zed 的 `gpui-pre`，crate 名 `gpui`，含 `gpui-pre-*` 系列） | `gpui-pre` 0.3.12 | Apache-2.0 | GPUI Kit 的繪圖與視窗底層 | 是（連進 `jc-settings-ui` 執行檔） | `crates/jc-settings-ui/Cargo.toml`；[`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt) |
+| L-26 | GPUI Kit（`longbridge/gpui-kit`：`gpui-kit`、`gpui-base`、`gpui-component`、`gpui-kit-assets`、`gpui-component-macros`） | `gpui-kit`／`gpui-base`／`gpui-component`／`gpui-kit-assets`／`gpui-component-macros` 皆 0.10.0 | Apache-2.0 | 設定程式的視窗與 UI 元件 | 是（連進 `ht-settings-ui` 執行檔） | `crates/ht-settings-ui/Cargo.toml`；[`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt) |
+| L-27 | GPUI（Zed 的 `gpui-pre`，crate 名 `gpui`，含 `gpui-pre-*` 系列） | `gpui-pre` 0.3.12 | Apache-2.0 | GPUI Kit 的繪圖與視窗底層 | 是（連進 `ht-settings-ui` 執行檔） | `crates/ht-settings-ui/Cargo.toml`；[`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt) |
 | L-28 | BopoMola 合併詞庫層（上游 <https://github.com/Nanako0129/BopoMola>） | commit `b310201fa2c3395e9a5d63eb7ac32b8faf3c872b`（2026-12-06） | 逐檔：CC-BY-SA-4.0（疊加層、名單層、ACG／IT 詞包）、MIT（小麥基底差分、變調）、BSD-3-Clause（name-suggestion-index）、政府資料開放授權條款第 1 版（名單層與 IT 詞包部分資料）、CC0（美妝詞包）；法務結論待法務確認 | 注音詞典與語言模型（B+） | 是 | [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt)、[`licenses/name-suggestion-index-BSD-3-Clause.txt`](licenses/name-suggestion-index-BSD-3-Clause.txt) |
-| L-29 | Mozkey（上游 `koyasi777/mozkey`，<https://github.com/koyasi777/mozkey>，Mozc 的 fork） | 行為對照，未鎖 commit；引用點見 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) 第 18 節 | BSD-3-Clause（上游 `LICENSE`，Copyright 2010-2018 Google Inc. 與 contributors） | rollback window、弱負向訊號、feedback 最短長度、神經輸出的驗證順序與預算 | 否（僅行為參考，未複製程式碼） | `crates/jc-core/src/personal/`、`crates/jc-core/src/session/neural.rs`、`crates/jc-cli/src/bin/jinen-gate.rs` |
-| L-30 | vChewing／唯音（前身「威注音」，<https://github.com/vChewing/vChewing-macOS>） | 行為對照，未鎖 commit | 產品 MulanPSL-2.0；核心引擎模組 LGPL-3.0（上游 README 的授權段） | 符號選單的分頁概念、組字中加詞至少兩個字 | 否（僅行為參考，未複製程式碼） | `crates/jc-core/src/symbols.rs`、`crates/jc-core/src/session/misc.rs` |
-| L-31 | RIME `rime-prelude`（<https://github.com/rime/rime-prelude> 的 `symbols.yaml`） | 行為與符號順序對照，未鎖 commit | LGPL-3.0 | 符號選單分類與序列；注音 42 個中 37 個出自 `/zy`、5 個聲調出自 `/sd`；編號 62 個分散在 5 個分類，是否照抄待確認（數法見 NOTICES 第 19 節） | 否（僅參考；若確認照抄需另處理） | `crates/jc-core/src/symbols.rs` |
-| L-32 | CPython 3.12 `big5` codec（<https://github.com/python/cpython/tree/3.12/Modules/cjkcodecs>） | 資料：產生 Big5 → Unicode 查表 | PSF-2.0（全文未附，待法務確認） | `big5.bin` 的 13,710 筆映射；其中 7 個碼位沿用 CP950 映射 | **是（`include_bytes!` 編進 `jc-core`）** | `crates/jc-core/data/big5/big5.bin`、`scripts/gen-big5-table.py` |
+| L-29 | Mozkey（上游 `koyasi777/mozkey`，<https://github.com/koyasi777/mozkey>，Mozc 的 fork） | 行為對照，未鎖 commit；引用點見 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) 第 18 節 | BSD-3-Clause（上游 `LICENSE`，Copyright 2010-2018 Google Inc. 與 contributors） | rollback window、弱負向訊號、feedback 最短長度、神經輸出的驗證順序與預算 | 否（僅行為參考，未複製程式碼） | `crates/ht-core/src/personal/`、`crates/ht-core/src/session/neural.rs`、`crates/ht-cli/src/bin/jinen-gate.rs` |
+| L-30 | vChewing／唯音（前身「威注音」，<https://github.com/vChewing/vChewing-macOS>） | 行為對照，未鎖 commit | 產品 MulanPSL-2.0；核心引擎模組 LGPL-3.0（上游 README 的授權段） | 符號選單的分頁概念、組字中加詞至少兩個字 | 否（僅行為參考，未複製程式碼） | `crates/ht-core/src/symbols.rs`、`crates/ht-core/src/session/misc.rs` |
+| L-31 | RIME `rime-prelude`（<https://github.com/rime/rime-prelude> 的 `symbols.yaml`） | 行為與符號順序對照，未鎖 commit | LGPL-3.0 | 符號選單分類與序列；注音 42 個中 37 個出自 `/zy`、5 個聲調出自 `/sd`；編號 62 個分散在 5 個分類，是否照抄待確認（數法見 NOTICES 第 19 節） | 否（僅參考；若確認照抄需另處理） | `crates/ht-core/src/symbols.rs` |
+| L-32 | CPython 3.12 `big5` codec（<https://github.com/python/cpython/tree/3.12/Modules/cjkcodecs>） | 資料：產生 Big5 → Unicode 查表 | PSF-2.0（全文未附，待法務確認） | `big5.bin` 的 13,710 筆映射；其中 7 個碼位沿用 CP950 映射 | **是（`include_bytes!` 編進 `ht-core`）** | `crates/ht-core/data/big5/big5.bin`、`scripts/gen-big5-table.py` |
 | L-33 | Inno Setup 繁體中文翻譯檔（<https://github.com/jrsoftware/issrc>，GoneTone 維護，6.5.0+） | 建置資源 | Inno Setup license（待法務確認） | `setup.exe` 的繁中介面字串 | 否（只在建置時讀取，不隨安裝包散布） | `installer/languages/ChineseTraditional.isl` |
 | L-34 | BopoMola 評測 fixture（`Nanako0129/BopoMola` 的 `eval/` 子集） | 資料：逐字複製進 repo 的 9 個檔案、845 行 | CC0（上游 `LICENSES/data.md`：`eval/sets/{trap,daily}.txt`、`eval/dev/*.txt`、`eval/learn/cases.tsv`、`eval/probe/s2r-probe.txt` 都是 CC0） | 注音 baseline 的 dev／learn／probe／sets | 否（僅評測，不隨產品散布） | `testdata/eval/bopomola/` |
 
@@ -202,7 +202,7 @@ L-29～L-31 只在程式註解與行為對照中出現，沒有複製程式碼�
 
 ## 與資料 manifest 的散布對照
 
-對應 [`crates/jc-data/src/manifest.rs`](../crates/jc-data/src/manifest.rs) 的 `CATALOG`：
+對應 [`crates/ht-data/src/manifest.rs`](../crates/ht-data/src/manifest.rs) 的 `CATALOG`：
 `schema` `0c.data-pack/1`，12 筆全是 `shipped: true`，沒有下載項。
 
 | manifest 路徑 | role | 帳本條目 | 散布 |

@@ -3760,6 +3760,261 @@ dependencies = [
 ]
 
 [[package]]
+name = "ht-cli"
+version = "0.3.5"
+dependencies = [
+ "ht-core",
+ "ht-data",
+ "ht-engine",
+ "ht-eval",
+ "ht-infer",
+ "ht-ja",
+ "ht-modelgen",
+ "ht-platform",
+ "ht-testdata",
+ "ht-zh",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ht-core"
+version = "0.3.5"
+dependencies = [
+ "crc32fast",
+ "ht-data",
+ "ht-infer",
+ "ht-ja",
+ "ht-testdata",
+ "ht-zh",
+ "log",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "unicode-script",
+ "unicode_categories",
+]
+
+[[package]]
+name = "ht-data"
+version = "0.3.5"
+dependencies = [
+ "crc32fast",
+ "ht-testdata",
+ "memmap2",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ht-engine"
+version = "0.3.5"
+dependencies = [
+ "anyhow",
+ "env_logger",
+ "ht-core",
+ "ht-data",
+ "ht-ja",
+ "ht-platform",
+ "ht-proto",
+ "ht-settings",
+ "ht-testdata",
+ "ht-transport",
+ "ht-tsf",
+ "interprocess",
+ "libc",
+ "log",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ht-engine-launcher"
+version = "0.3.5"
+dependencies = [
+ "ht-platform",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ht-englishpack"
+version = "0.3.5"
+dependencies = [
+ "ht-core",
+ "ht-testdata",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ht-eval"
+version = "0.3.5"
+dependencies = [
+ "ht-testdata",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ht-infer"
+version = "0.3.5"
+dependencies = [
+ "candle-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ht-ja"
+version = "0.3.5"
+dependencies = [
+ "candle-core",
+ "candle-nn",
+ "candle-transformers",
+ "ht-infer",
+ "ht-testdata",
+ "prost",
+ "serde",
+ "serde_json",
+ "tokenizers",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "ht-jadic"
+version = "0.3.5"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ht-modelgen"
+version = "0.3.5"
+dependencies = [
+ "candle-core",
+ "ht-infer",
+ "ht-ja",
+ "ht-testdata",
+ "ht-zh",
+ "serde_json",
+]
+
+[[package]]
+name = "ht-platform"
+version = "0.3.5"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ht-proto"
+version = "0.3.5"
+dependencies = [
+ "ht-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ht-settings"
+version = "0.3.5"
+dependencies = [
+ "ht-core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ht-settings-ui"
+version = "0.3.5"
+dependencies = [
+ "env_logger",
+ "gpui-kit",
+ "ht-data",
+ "ht-settings",
+ "serde_json",
+]
+
+[[package]]
+name = "ht-testdata"
+version = "0.3.5"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ht-transport"
+version = "0.3.5"
+dependencies = [
+ "ht-proto",
+ "interprocess",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ht-tsf"
+version = "0.3.5"
+dependencies = [
+ "ht-proto",
+ "ht-settings",
+ "ht-transport",
+ "ht-tsf-register",
+ "serde",
+ "serde_json",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
+name = "ht-tsf-register"
+version = "0.3.5"
+dependencies = [
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "ht-tsf-smoke"
+version = "0.3.5"
+dependencies = [
+ "ht-platform",
+ "ht-proto",
+ "ht-transport",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "ht-zh"
+version = "0.3.5"
+dependencies = [
+ "candle-core",
+ "candle-nn",
+ "ht-infer",
+ "ht-testdata",
+]
+
+[[package]]
 name = "html5ever"
 version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4276,261 +4531,6 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
-
-[[package]]
-name = "jc-cli"
-version = "0.3.5"
-dependencies = [
- "jc-core",
- "jc-data",
- "jc-engine",
- "jc-eval",
- "jc-infer",
- "jc-ja",
- "jc-modelgen",
- "jc-platform",
- "jc-testdata",
- "jc-zh",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jc-core"
-version = "0.3.5"
-dependencies = [
- "crc32fast",
- "jc-data",
- "jc-infer",
- "jc-ja",
- "jc-testdata",
- "jc-zh",
- "log",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "unicode-script",
- "unicode_categories",
-]
-
-[[package]]
-name = "jc-data"
-version = "0.3.5"
-dependencies = [
- "crc32fast",
- "jc-testdata",
- "memmap2",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jc-engine"
-version = "0.3.5"
-dependencies = [
- "anyhow",
- "env_logger",
- "interprocess",
- "jc-core",
- "jc-data",
- "jc-ja",
- "jc-platform",
- "jc-proto",
- "jc-settings",
- "jc-testdata",
- "jc-transport",
- "jc-tsf",
- "libc",
- "log",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "jc-engine-launcher"
-version = "0.3.5"
-dependencies = [
- "jc-platform",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "jc-englishpack"
-version = "0.3.5"
-dependencies = [
- "jc-core",
- "jc-testdata",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jc-eval"
-version = "0.3.5"
-dependencies = [
- "jc-testdata",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jc-infer"
-version = "0.3.5"
-dependencies = [
- "candle-core",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jc-ja"
-version = "0.3.5"
-dependencies = [
- "candle-core",
- "candle-nn",
- "candle-transformers",
- "jc-infer",
- "jc-testdata",
- "prost",
- "serde",
- "serde_json",
- "tokenizers",
- "unicode-normalization",
-]
-
-[[package]]
-name = "jc-jadic"
-version = "0.3.5"
-dependencies = [
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jc-modelgen"
-version = "0.3.5"
-dependencies = [
- "candle-core",
- "jc-infer",
- "jc-ja",
- "jc-testdata",
- "jc-zh",
- "serde_json",
-]
-
-[[package]]
-name = "jc-platform"
-version = "0.3.5"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jc-proto"
-version = "0.3.5"
-dependencies = [
- "jc-core",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jc-settings"
-version = "0.3.5"
-dependencies = [
- "jc-core",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jc-settings-ui"
-version = "0.3.5"
-dependencies = [
- "env_logger",
- "gpui-kit",
- "jc-data",
- "jc-settings",
- "serde_json",
-]
-
-[[package]]
-name = "jc-testdata"
-version = "0.3.5"
-dependencies = [
- "libc",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "jc-transport"
-version = "0.3.5"
-dependencies = [
- "interprocess",
- "jc-proto",
- "thiserror 2.0.21",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "jc-tsf"
-version = "0.3.5"
-dependencies = [
- "jc-proto",
- "jc-settings",
- "jc-transport",
- "jc-tsf-register",
- "serde",
- "serde_json",
- "windows 0.62.2",
- "windows-core 0.62.2",
-]
-
-[[package]]
-name = "jc-tsf-register"
-version = "0.3.5"
-dependencies = [
- "windows 0.62.2",
-]
-
-[[package]]
-name = "jc-tsf-smoke"
-version = "0.3.5"
-dependencies = [
- "jc-platform",
- "jc-proto",
- "jc-transport",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "jc-zh"
-version = "0.3.5"
-dependencies = [
- "candle-core",
- "candle-nn",
- "jc-infer",
- "jc-testdata",
-]
 
 [[package]]
 name = "jiff"

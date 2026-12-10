@@ -6,10 +6,10 @@
 # 再驗證後改名。
 #
 # 用法：scripts/fetch_zh_models.sh [模型根目錄]
-# 預設模型根目錄：$JC_IME_DATA/models 或 /mnt/work/jc/jc-ime-data/models
+# 預設模型根目錄：$HT_IME_DATA/models 或 /mnt/work/jc/hachitype-data/models
 set -eu
 
-DATA_ROOT=${JC_IME_DATA:-/mnt/work/jc/jc-ime-data}
+DATA_ROOT=${HT_IME_DATA:-/mnt/work/jc/hachitype-data}
 OUT_DIR=${1:-$DATA_ROOT/models}
 CACHE_DIR=${ZH_MODELS_CACHE:-/tmp/opencode/zh-models}
 

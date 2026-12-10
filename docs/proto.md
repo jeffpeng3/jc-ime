@@ -1,6 +1,6 @@
-# jc-proto 協定規格（v7，凍結）
+# ht-proto 協定規格（v7，凍結）
 
-本文件是 wrapper 與 `jc-engine` 之間的介面契約。**v7 已凍結**：新增欄位必須是
+本文件是 wrapper 與 `ht-engine` 之間的介面契約。**v7 已凍結**：新增欄位必須是
 可忽略的（`Option` 或 `default`），不得改變既有欄位語意；不相容的變更要升到
 下一個版本，並同步更新本文件與 `PROTOCOL_VERSION`。
 
@@ -8,12 +8,12 @@
 
 | 平台 | 傳輸 | 狀態 | 程式 |
 |---|---|---|---|
-| 全部 | stdio | 已實作 | `crates/jc-engine/src/main.rs` |
-| Linux／macOS | AF_UNIX local socket（Linux abstract namespace；macOS／其他 Unix 是 `/tmp/` 路徑；`--socket <path>`） | 已實作 | `crates/jc-engine/src/main.rs` |
-| Windows | named pipe（`--socket` 或 `--supervise`） | 已實作 | `crates/jc-engine/src/pipe_listener.rs` |
+| 全部 | stdio | 已實作 | `crates/ht-engine/src/main.rs` |
+| Linux／macOS | AF_UNIX local socket（Linux abstract namespace；macOS／其他 Unix 是 `/tmp/` 路徑；`--socket <path>`） | 已實作 | `crates/ht-engine/src/main.rs` |
+| Windows | named pipe（`--socket` 或 `--supervise`） | 已實作 | `crates/ht-engine/src/pipe_listener.rs` |
 
 Windows 的 `--socket` 只取最後一段，掛到 `\\.\pipe\`；`--supervise` 沒給
-`--socket` 時由 `jc_transport::resolve_pipe_name()` 依 SID 尾段決定名稱。
+`--socket` 時由 `ht_transport::resolve_pipe_name()` 依 SID 尾段決定名稱。
 
 每條連線由一個 worker thread 服務，同連線內的請求序列處理；不同連線可以
 並行。斷線後可重連，新連線會拿到新的 session id；需要保留組字狀態的外殼要
@@ -93,7 +93,7 @@ session 保留，下一鍵直接可用。沒有請求背景的協定錯誤（`ba
 `id` 與 `op` 並存（`RequestEnvelope`），不帶 `id` 的舊訊框預設為 0。
 
 ```json
-{ "id": 7, "op": "hello", "protocol": 7, "client": "jc-tsf/<version>" }
+{ "id": 7, "op": "hello", "protocol": 7, "client": "ht-tsf/<version>" }
 { "id": 8, "op": "key", "key": { ... } }
 { "op": "snapshot" }
 { "op": "commit" }
@@ -105,7 +105,7 @@ session 保留，下一鍵直接可用。沒有請求背景的協定錯誤（`ba
 { "op": "shutdown" }
 ```
 
-`key` 的形狀見 `jc_core::Key`／`KeyCode`。中英切換由外殼保存，不送引擎；
+`key` 的形狀見 `ht_core::Key`／`KeyCode`。中英切換由外殼保存，不送引擎；
 舊的 `{"op":"toggle"}` 已移除，會由 `unknown` 接住並回 `UnknownOp`。
 未定義的 `op` 由 `unknown` 接住並回 `UnknownOp`，不會斷線。
 
@@ -116,14 +116,14 @@ commit 給應用程式再清空，不做組字恢復；舊訊框由 `unknown` �
 
 | `op` | 狀態 | 回應 | 程式 |
 |---|---|---|---|
-| `ping` | 已實作 | `Acknowledged` | `crates/jc-engine/src/lib.rs` |
+| `ping` | 已實作 | `Acknowledged` | `crates/ht-engine/src/lib.rs` |
 | `health` | 已實作，回連線數、session 數、pid 與能力旗標 | `Health` | 同上 |
 | `close` | 已實作，只允許關自己的 session | `Acknowledged`／`Error` | 同上 |
 | `reset_personal` | 已實作，清空共用學習紀錄並存檔 | `Acknowledged` | 同上 |
 | `output_simplified` | 已實作，設目前 session 的輸出字形；沒有 tw2s 轉換器時不會生效 | `State` | 同上 |
 | `drain` | 已實作，flush 後中斷所有連線 | `Health` | 同上 |
 | `apply_settings` | **部分**：介面收下設定並回 `Health`，引擎沒有套用 | `Health` | 同上 |
-| `vocab` | **未實作**，回 `unsupported` | `Error` | `crates/jc-proto/src/lib.rs` 的 `Request::Vocab` |
+| `vocab` | **未實作**，回 `unsupported` | `Error` | `crates/ht-proto/src/lib.rs` 的 `Request::Vocab` |
 | `context`／`mode`／`caps_lock` | **未實作**，回 `unsupported` | `Error` | 同上的 `Request` 變體 |
 
 `unsupported` 與 `unknown_op` 不同：前者代表引擎認得這個 op，但這個版本還沒
@@ -136,7 +136,7 @@ commit 給應用程式再清空，不做組字恢復；舊訊框由 `unknown` �
 丟棄並記 log。沒有請求背景的協定錯誤沒有 `id`。
 
 ```json
-{ "id": 7, "op": "ready", "protocol": 7, "engine": "jc-engine/<version>", "session": 1 }
+{ "id": 7, "op": "ready", "protocol": 7, "engine": "ht-engine/<version>", "session": 1 }
 { "id": 8, "op": "state", "preedit": "ㄨㄛˇ", "cursor": 3, "candidates": ["我", "窩"],
   "details": [
     { "reading": "ㄨㄛˇ", "source": "lexicon", "cost": 12 },
@@ -330,8 +330,8 @@ commit 之後的完整 `State`（同樣有 `committed`、`handled` 與清空後�
    `caps_lock` 回 `unsupported`。
 7. 一條連線內的請求序列處理；多條連線已可並行，但組字狀態按 session 隔離，
    跨應用程式共用時仍要由 wrapper 決定焦點切換的行為。
-8. 沒有 Linux／macOS adapter crate：`jc-transport` 已支援 AF_UNIX local socket（Linux abstract namespace／macOS `/tmp/` 路徑）；
-   adapter 尚未實作，未來用 `jc-fcitx5`／`jc-ibus`／`jc-macos`。
+8. 沒有 Linux／macOS adapter crate：`ht-transport` 已支援 AF_UNIX local socket（Linux abstract namespace／macOS `/tmp/` 路徑）；
+   adapter 尚未實作，未來用 `ht-fcitx5`／`ht-ibus`／`ht-macos`。
 
 ### 尚未提供
 
@@ -345,10 +345,10 @@ commit 之後的完整 `State`（同樣有 `committed`、`handled` 與清空後�
 ## 8. 變更流程
 
 1. 先改本文件，標明是「新增」還是「不相容」；改線格式前先更新
-   `crates/jc-proto/tests/fixtures/` 的手寫 fixture。
+   `crates/ht-proto/tests/fixtures/` 的手寫 fixture。
 2. 新增：加 `#[serde(default)]` 欄位，保持舊 wrapper 可解析。
 3. 不相容：`PROTOCOL_VERSION` 加一，並在文件的變更記錄寫下差異。
-4. 同步更新 `crates/jc-proto/src/lib.rs` 的 doc comment 與測試 fixture。
+4. 同步更新 `crates/ht-proto/src/lib.rs` 的 doc comment 與測試 fixture。
 
 ## 9. 變更記錄
 

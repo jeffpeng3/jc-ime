@@ -1,0 +1,59 @@
+[package]
+name = "ht-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ht-core = { path = "../ht-core" }
+ht-data = { path = "../ht-data" }
+ht-ja = { path = "../ht-ja" }
+ht-platform = { path = "../ht-platform" }
+ht-proto = { path = "../ht-proto" }
+ht-settings = { path = "../ht-settings" }
+ht-transport = { path = "../ht-transport" }
+anyhow.workspace = true
+thiserror.workspace = true
+log.workspace = true
+env_logger.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# 監督者身分檔用執行檔 SHA-256 判斷「同一顆 binary」，不只靠單例鎖。
+sha2 = "0.10"
+
+[dev-dependencies]
+ht-testdata = { path = "../ht-testdata" }
+# F-05 跨 crate 測試：比對 TIP 與引擎的正式 pipe 名稱入口。
+ht-tsf = { path = "../ht-tsf" }
+
+# 延遲量測不是測試：不讓 nextest 多一個 skipped，也不讓 gate 選擇性跳過。
+[[bench]]
+name = "input_latency"
+harness = false
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    # supervise 測試註冊視窗類別用到的 WNDCLASSW 掛在這個 feature 底下。
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# 監督者送 SIGTERM 給子行程；Windows 用 console 事件，不需要這個。
+# interprocess 只給 Unix 的 unix domain socket 監聽用；Windows 監聽端直接用
+# CreateNamedPipeW，不讓含 G: 的 SDDL 流經它的 SecurityDescriptor::deserialize。
+[target.'cfg(unix)'.dependencies]
+interprocess = "2.4.9"
+libc = "0.2"

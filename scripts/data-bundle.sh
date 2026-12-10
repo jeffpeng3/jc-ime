@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# 把 jc-ime-data 裡 manifest 標成 shipped: true 的檔案打成可重現的資料包。
+# 把 hachitype-data 裡 manifest 標成 shipped: true 的檔案打成可重現的資料包。
 #
 # 用法：
 #   scripts/data-bundle.sh [資料根目錄] [輸出檔]
 #
-# 資料根目錄省略時讀 JC_DATA_ROOT，預設 /mnt/work/jc/jc-ime-data。
+# 資料根目錄省略時讀 HT_DATA_ROOT，預設 /mnt/work/jc/hachitype-data。
 # 輸出檔省略時寫到 OUT_DIR（預設目前目錄）的
-# jc-ime-data-<manifest version>.tar.zst；找不到 zstd 時改成 .tar.gz。
+# hachitype-data-<manifest version>.tar.zst；找不到 zstd 時改成 .tar.gz。
 #
 # 環境：
-#   JC_DATA_MANIFEST    manifest 路徑；預設 <資料根目錄>/manifest.json
+#   HT_DATA_MANIFEST    manifest 路徑；預設 <資料根目錄>/manifest.json
 #   OUT_DIR             輸出目錄；預設 .
 #   ZSTD_LEVEL          zstd 壓縮等級；預設 19
 #   SOURCE_DATE_EPOCH   tar 內所有檔案的 mtime；預設 0（1970-01-01 UTC）
@@ -38,8 +38,8 @@ if [[ ${1:-} == -h || ${1:-} == --help ]]; then
     exit 0
 fi
 
-root=${1:-${JC_DATA_ROOT:-/mnt/work/jc/jc-ime-data}}
-manifest=${JC_DATA_MANIFEST:-${root}/manifest.json}
+root=${1:-${HT_DATA_ROOT:-/mnt/work/jc/hachitype-data}}
+manifest=${HT_DATA_MANIFEST:-${root}/manifest.json}
 out_dir=${OUT_DIR:-.}
 source_date_epoch=${SOURCE_DATE_EPOCH:-0}
 zstd_level=${ZSTD_LEVEL:-19}
@@ -51,7 +51,7 @@ if [[ ! -d ${root} ]]; then
 fi
 if [[ ! -f ${manifest} ]]; then
     echo "manifest 不存在：${manifest}" >&2
-    echo "先跑：cargo run -p jc-cli --release -- data manifest ${root} --out ${manifest}" >&2
+    echo "先跑：cargo run -p ht-cli --release -- data manifest ${root} --out ${manifest}" >&2
     exit 2
 fi
 if ! [[ ${source_date_epoch} =~ ^[0-9]+$ ]]; then
@@ -157,7 +157,7 @@ safe_version=$(printf '%s' "${data_version}" | tr -c 'A-Za-z0-9._-' '_')
 if [[ -n ${explicit_out} ]]; then
     out=${explicit_out}
 else
-    out="${out_dir}/jc-ime-data-${safe_version}.tar.zst"
+    out="${out_dir}/hachitype-data-${safe_version}.tar.zst"
 fi
 
 if [[ ${use_zstd} -eq 0 ]]; then

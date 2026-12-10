@@ -42,8 +42,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-DATA_ROOT = Path("/mnt/work/jc/jc-ime-data")
-CORPUS = DATA_ROOT / "0c-testdata/ja/ajimee_200.json"
+DATA_ROOT = Path("/mnt/work/jc/hachitype-data")
+CORPUS = DATA_ROOT / "ht-testdata/ja/ajimee_200.json"
 MODEL_DIR = DATA_ROOT / "models/external"
 
 # AJIMEE-Bench JWTD_v2/v1/evaluation_items.json，dataset 的 source_sha256 就是這個檔案。

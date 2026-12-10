@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""以 Python 重現 `jc-cli data verify <root>` 的輸出與 exit code。
+"""以 Python 重現 `ht-cli data verify <root>` 的輸出與 exit code。
 
 讀 <root>/manifest.json，對每個檔案做 Full 驗證：先比大小，再比 SHA-256。
-輸出（人讀與 `--json`）和錯誤訊息對齊 crates/jc-data/src/manifest.rs 與
-crates/jc-cli/src/manifest_cmd.rs。CI 的 scripts/test-verify-bundle.sh 會逐情境
+輸出（人讀與 `--json`）和錯誤訊息對齊 crates/ht-data/src/manifest.rs 與
+crates/ht-cli/src/manifest_cmd.rs。CI 的 scripts/test-verify-bundle.sh 會逐情境
 比對兩邊的 stdout 與 exit code，做為 schema 漂移的防線。
 
 等價範圍（VerifyLevel::Full）：
@@ -244,7 +244,7 @@ def verify(root: Path, manifest_path: Path, as_json: bool, out) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     # Rust 的 stdout/stderr 不做換行変換，Windows 上 print() 預設會把 \n 寫成 \r\n。
-    # 強制用 LF，確保與 jc-cli 的輸出位元組一致。
+    # 強制用 LF，確保與 ht-cli 的輸出位元組一致。
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(newline="\n")
@@ -259,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
         manifest_path = args.manifest or args.root / MANIFEST_FILE
         verify(args.root, manifest_path, args.json, sys.stdout)
     except ManifestError as err:
-        print(f"jc-cli: {err}", file=sys.stderr)
+        print(f"ht-cli: {err}", file=sys.stderr)
         return 1
     return 0
 

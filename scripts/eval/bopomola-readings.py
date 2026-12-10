@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""替 jc-eval 產生 BopoMola 評測集的注音讀音。
+"""替 ht-eval 產生 BopoMola 評測集的注音讀音。
 
 BopoMola 的 `eval/sets/trap.txt`、`eval/sets/daily.txt`、`eval/sets/moedict.txt`
 沒有讀音欄；他們用 `to_syllables`（S0 詞庫最佳讀音）產生。本腳本用同一個方法，
-把這三集的讀音產生到 jc repo 的本機快取，供 `jc-cli eval bopomola` 使用。
+把這三集的讀音產生到 ht repo 的本機快取，供 `ht-cli eval bopomola` 使用。
 
 為什麼讀音不進版控：
 - `moedict.txt` 是 CC BY-ND 3.0 TW（教育部例句抽樣），只評測、不進 repo。
@@ -13,27 +13,27 @@ BopoMola 的 `eval/sets/trap.txt`、`eval/sets/daily.txt`、`eval/sets/moedict.t
   `scripts/eval/README.md`。
 
 輸入格式：
-- trap／daily：`前文|句子`（兩欄，`#` 與空行略過）。已收進 jc repo。
-- moedict：一行一句（無 `|`）。只在 参考 repo，不進 jc repo。
+- trap／daily：`前文|句子`（兩欄，`#` 與空行略過）。已收進 ht repo。
+- moedict：一行一句（無 `|`）。只在 参考 repo，不進 ht repo。
 
 用法：
     python3 scripts/eval/bopomola-readings.py            # 產生到本機快取
     python3 scripts/eval/bopomola-readings.py --check    # 只驗證可讀性，不寫檔
 
 依賴：
-- BopoMola 参考 repo（本機參考，不進 jc repo）：
+- BopoMola 参考 repo（本機參考，不進 ht repo）：
   `git clone <bopomola> /mnt/work/jc/ref/bopomola`，Checkout 到 commit b310201。
   需要其中的 `reference/proto/ime.py` 與 `data/lexicon/mcbpmf-data.txt`（MIT）。
-- 路徑可用環境變數覆寫：`JC_BOPOMOLA_REF`（参考 repo 根目錄）。
+- 路徑可用環境變數覆寫：`HT_BOPOMOLA_REF`（参考 repo 根目錄）。
 """
 
 import argparse
 import os
 import sys
 
-# 参考 repo 根目錄（預設路徑；可用 JC_BOPOMOLA_REF 覆寫）。
+# 参考 repo 根目錄（預設路徑；可用 HT_BOPOMOLA_REF 覆寫）。
 DEFAULT_REF = "/mnt/work/jc/ref/bopomola"
-# jc repo 根目錄（本腳本所在 repo）。
+# ht repo 根目錄（本腳本所在 repo）。
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -48,7 +48,7 @@ def load_lexicon(ref):
     lexicon_path = os.path.join(ref, "data", "lexicon", "mcbpmf-data.txt")
     if not os.path.isdir(proto):
         fail(f"找不到 参考 repo 的 reference/proto：{proto}\n"
-             f"  取得方式見 scripts/eval/README.md（JC_BOPOMOLA_REF 可覆寫路徑）")
+             f"  取得方式見 scripts/eval/README.md（HT_BOPOMOLA_REF 可覆寫路徑）")
     if not os.path.isfile(lexicon_path):
         fail(f"找不到 S0 詞庫：{lexicon_path}")
     sys.path.insert(0, proto)
@@ -108,8 +108,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="只驗證可讀性，不寫檔")
-    parser.add_argument("--ref", default=os.environ.get("JC_BOPOMOLA_REF", DEFAULT_REF),
-                        help="BopoMola 参考 repo 根目錄（預設 JC_BOPOMOLA_REF 或 %s）" % DEFAULT_REF)
+    parser.add_argument("--ref", default=os.environ.get("HT_BOPOMOLA_REF", DEFAULT_REF),
+                        help="BopoMola 参考 repo 根目錄（預設 HT_BOPOMOLA_REF 或 %s）" % DEFAULT_REF)
     parser.add_argument("--out", default=os.path.join(REPO, "testdata", "eval", "bopomola", "generated"),
                         help="輸出目錄（預設 testdata/eval/bopomola/generated，已 gitignore）")
     args = parser.parse_args()
@@ -117,7 +117,7 @@ def main():
     ref = os.path.abspath(args.ref)
     lex = load_lexicon(ref)
 
-    # (來源路徑, 輸出檔名, 格式)。trap／daily 已收進 jc repo（CC0），讀 jc repo 內的檔；
+    # (來源路徑, 輸出檔名, 格式)。trap／daily 已收進 ht repo（CC0），讀 ht repo 內的檔；
     # moedict（BY-ND）只在 参考 repo，讀 参考 repo 的檔。
     targets = [
         (os.path.join(REPO, "testdata", "eval", "bopomola", "sets", "trap.txt"),

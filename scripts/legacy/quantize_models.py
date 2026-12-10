@@ -16,8 +16,8 @@ import onnx
 from onnxruntime.quantization import QuantType, quantize_dynamic
 from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
 
-QUANT_ROOT = Path("/mnt/work/jc/jc-ime-data/models/quant")
-MODELS_ROOT = Path("/mnt/work/jc/jc-ime-data/models")
+QUANT_ROOT = Path("/mnt/work/jc/hachitype-data/models/quant")
+MODELS_ROOT = Path("/mnt/work/jc/hachitype-data/models")
 
 
 def copy_sidecars(model: str) -> None:

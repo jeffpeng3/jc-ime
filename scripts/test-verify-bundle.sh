@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 比對 scripts/verify-bundle.py 與 `jc-cli data verify` 的 Human／JSON 輸出與 exit code。
+# 比對 scripts/verify-bundle.py 與 `ht-cli data verify` 的 Human／JSON 輸出與 exit code。
 # 六個情境都從固定內容的小資料根目錄產生，不依賴正式資料包。
 set -euo pipefail
 
@@ -9,11 +9,11 @@ cd "${repo_root}"
 tmp=$(mktemp -d /tmp/opencode/verify-bundle-test.XXXXXX)
 trap 'rm -rf "${tmp}"' EXIT
 
-# 覆寫 JC_CLI_BIN 可以直接用編好的 jc-cli，跳過 cargo run 的身分檢查。
-if [[ -n "${JC_CLI_BIN:-}" ]]; then
-  rust_cmd=("${JC_CLI_BIN}")
+# 覆寫 HT_CLI_BIN 可以直接用編好的 ht-cli，跳過 cargo run 的身分檢查。
+if [[ -n "${HT_CLI_BIN:-}" ]]; then
+  rust_cmd=("${HT_CLI_BIN}")
 else
-  rust_cmd=(cargo run -q -p jc-cli --)
+  rust_cmd=(cargo run -q -p ht-cli --)
 fi
 
 # 造一個小資料根目錄：一個 shipped 檔與一個下載項。

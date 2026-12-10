@@ -15,7 +15,7 @@
 | 來源 | 核心 `CandidateSource` | `lexicon`、`personal`、`predicted`、`literal` |
 | 讀音／詞性 | 核心候選資料 | 只供顯示與除錯，不改變選取規則 |
 
-線格式由 `jc-proto` 的 `CandidateDetail.key`／`note` 攜帶。舊引擎沒有這兩個
+線格式由 `ht-proto` 的 `CandidateDetail.key`／`note` 攜帶。舊引擎沒有這兩個
 欄位時，外殼才依位置補 `1`–`0`；不再有「英文候選不畫編號」的分支。
 
 ## 版面與數字鍵
@@ -82,7 +82,7 @@
 符號／表情**選單**維持原本的一次送出：選單候選代表要立即插入的字元，按一次
 `Enter` 就套用並送出，沒有第二次。這是選單與一般候選窗的明確差異。
 
-英文補全候選和其他來源走同一條路徑；`jc-tsf` 的英文按鍵政策在候選窗開著時
+英文補全候選和其他來源走同一條路徑；`ht-tsf` 的英文按鍵政策在候選窗開著時
 不再攔 `Enter`。
 
 ## 候選順序
@@ -131,17 +131,17 @@
 
 | 檔案 | 內容 |
 |---|---|
-| `crates/jc-core/src/candidate.rs` | `selection_key`、`display_note` |
-| `crates/jc-core/src/candidate_layout.rs` | 列數、欄數、直排移動、頁碼與儲存格 |
-| `crates/jc-core/src/output/mod.rs` | `Snapshot.rows`／`columns` |
-| `crates/jc-proto/src/lib.rs` | `CandidateDetail.key`／`note`、`State.rows`／`columns` |
-| `crates/jc-tsf/src/session.rs` | 線格式到外殼快照的映射，不再依語言補編號 |
-| `crates/jc-tsf/src/candidate_layout.rs` | 可見頁範圍與逐列索引的純函式 |
-| `crates/jc-tsf/src/service.rs` | 依核心版面切出目前頁，交給候選窗 |
+| `crates/ht-core/src/candidate.rs` | `selection_key`、`display_note` |
+| `crates/ht-core/src/candidate_layout.rs` | 列數、欄數、直排移動、頁碼與儲存格 |
+| `crates/ht-core/src/output/mod.rs` | `Snapshot.rows`／`columns` |
+| `crates/ht-proto/src/lib.rs` | `CandidateDetail.key`／`note`、`State.rows`／`columns` |
+| `crates/ht-tsf/src/session.rs` | 線格式到外殼快照的映射，不再依語言補編號 |
+| `crates/ht-tsf/src/candidate_layout.rs` | 可見頁範圍與逐列索引的純函式 |
+| `crates/ht-tsf/src/service.rs` | 依核心版面切出目前頁，交給候選窗 |
 
 ## 測試
 
-`jc-core`：
+`ht-core`：
 
 - `test_enter_in_english_suggestion_keeps_composition`
 - `test_english_candidates_have_number_keys`
@@ -186,7 +186,7 @@
 - `test_left_right_page_wrap_is_symmetric`
 - `test_ja_candidates_second_is_raw_romaji`／`test_ja_katakana_can_revert_to_romaji`
 
-`jc-tsf`：
+`ht-tsf`：
 
 - `page_window_follows_columns_and_highlight`：給定候選數、欄數、highlight，
   驗證可見頁範圍與每一列要畫的索引。

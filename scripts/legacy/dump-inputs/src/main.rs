@@ -1,26 +1,26 @@
 //! 從正式程式路徑 dump 量化評測用的固定輸入。
 //!
-//! 只用公開 API：`jc_ja` 的 tokenizer／layout、`jc_core` 的
+//! 只用公開 API：`ht_ja` 的 tokenizer／layout、`ht_core` 的
 //! `select::prepare`。輸出到 `/tmp/opencode/quant-inputs/`，供
 //! `scripts/quant/measure_onnx.py` 使用。
 //!
-//! 注音候選由 `jc-cli convert` 產生，確保與產品統計解碼一致。
-//! 執行前先 `cargo build --release -p jc-cli`。
+//! 注音候選由 `ht-cli convert` 產生，確保與產品統計解碼一致。
+//! 執行前先 `cargo build --release -p ht-cli`。
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use jc_core::zh::select::{prepare, Request, SelectManifest, Vocabulary};
-use jc_ja::layout::pack_batch;
-use jc_ja::manifest::ModelSpec;
-use jc_ja::Tokenizer;
+use ht_core::zh::select::{prepare, Request, SelectManifest, Vocabulary};
+use ht_ja::layout::pack_batch;
+use ht_ja::manifest::ModelSpec;
+use ht_ja::Tokenizer;
 use serde_json::{json, Value};
 
 const REPO: &str = "/mnt/work/jc/wt/quant-study";
-const MODELS: &str = "/mnt/work/jc/jc-ime-data/models/quant";
-const TESTDATA: &str = "/mnt/work/jc/jc-ime-data/0c-testdata";
-const DATA_ZH: &str = "/mnt/work/jc/jc-ime-data/build-zh";
+const MODELS: &str = "/mnt/work/jc/hachitype-data/models/quant";
+const TESTDATA: &str = "/mnt/work/jc/hachitype-data/ht-testdata";
+const DATA_ZH: &str = "/mnt/work/jc/hachitype-data/build-zh";
 const OUT: &str = "/tmp/opencode/quant-inputs";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -113,7 +113,7 @@ fn dump_punct(items: &[Value]) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// 用 `jc-cli convert` 取得 golden 讀音的統計 N-best，再過濾成同字數候選。
+/// 用 `ht-cli convert` 取得 golden 讀音的統計 N-best，再過濾成同字數候選。
 fn zh_cases() -> Result<Vec<Value>, Box<dyn std::error::Error>> {
     let golden: Value =
         serde_json::from_slice(&fs::read(format!("{TESTDATA}/eval/zhuyin-golden.json"))?)?;
@@ -126,7 +126,7 @@ fn zh_cases() -> Result<Vec<Value>, Box<dyn std::error::Error>> {
         if syllables.len() < 2 {
             continue;
         }
-        let output = Command::new(format!("{REPO}/target/release/jc-cli"))
+        let output = Command::new(format!("{REPO}/target/release/ht-cli"))
             .args([
                 "convert",
                 reading,

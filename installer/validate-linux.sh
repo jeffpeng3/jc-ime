@@ -2,9 +2,9 @@
 # 在 Linux 上做 Inno Setup 安裝腳本的有限靜態驗證。
 #
 # 本機沒有 Inno Setup（ISCC 只有 Windows 版），所以這裡證明的是：
-#   1. jc.iss 的 [Setup]、[Run]、[Code] 關鍵設定都在；
-#   2. jc.iss 的每個 [Files] Source 都對得上 build.ps1 的 staging 或 repo 檔案；
-#   3. 有資料根目錄時，manifest 的 shipped 清單與 jc.iss 的 data 條目一致；
+#   1. hachitype.iss 的 [Setup]、[Run]、[Code] 關鍵設定都在；
+#   2. hachitype.iss 的每個 [Files] Source 都對得上 build.ps1 的 staging 或 repo 檔案；
+#   3. 有資料根目錄時，manifest 的 shipped 清單與 hachitype.iss 的 data 條目一致；
 #   4. 有 payload 時，check-payload.py 的大小與 SHA-256 檢查也一起跑。
 #
 # 真正的編譯、簽章與安裝／升級／反安裝必須在 Windows 執行。
@@ -13,12 +13,12 @@
 #   installer/validate-linux.sh [payload 目錄]
 #
 # 環境變數：
-#   JC_DATA_ROOT  資料根目錄；有 manifest.json 時順便比對 shipped 清單。
+#   HT_DATA_ROOT  資料根目錄；有 manifest.json 時順便比對 shipped 清單。
 
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-iss="$repo_root/installer/jc.iss"
+iss="$repo_root/installer/hachitype.iss"
 build="$repo_root/installer/build.ps1"
 payload=${1:-}
 fail=0
@@ -30,7 +30,7 @@ error() {
 
 require_line() {
     if ! grep -Fq -- "$1" "$iss"; then
-        error "jc.iss 缺少：$1"
+        error "hachitype.iss 缺少：$1"
     fi
 }
 
@@ -47,7 +47,7 @@ fi
 require_line 'AppId={{EF7AD1D4-1BA4-41AE-AD3A-768BEA4D64B4}'
 require_line 'PrivilegesRequired=admin'
 require_line 'ArchitecturesInstallIn64BitMode=x64compatible'
-require_line 'DefaultDirName={autopf}\jc-ime'
+require_line 'DefaultDirName={autopf}\hachitype'
 require_line 'CloseApplications=no'
 require_line 'RestartApplications=no'
 require_line 'function PrepareToInstall'
@@ -56,11 +56,10 @@ require_line 'GetDateTimeString('
 require_line 'runasoriginaluser'
 require_line 'machine-register'
 require_line 'user-install'
-require_line 'user-cleanup-legacy'
 require_line 'machine-unregister'
 require_line 'post-install-doctor.ps1'
 # 升級／反安裝必須先停掉舊引擎，並在安裝後驗證跑的是新 binary。
-require_line "ExtractTemporaryFile('jc-engine-stop.exe')"
+require_line "ExtractTemporaryFile('ht-engine-stop.exe')"
 require_line 'ExecAsOriginalUser'
 require_line '--stop'
 require_line '--verify-running'
@@ -78,60 +77,58 @@ require_line '$ErrorActionPreference='
 require_line 'Name: "smoke"; Description: "{cm:RunSmoke}"; Flags: unchecked'
 require_line 'Tasks: smoke;'
 require_line 'Flags: runhidden waituntilterminated runasoriginaluser'
-require_line 'Type: filesandordirs; Name: "{localappdata}\jc-ime\doctor"'
+require_line 'Type: filesandordirs; Name: "{localappdata}\hachitype\doctor"'
 require_line 'MOVEFILE_DELAY_UNTIL_REBOOT'
-require_line 'WindowsInstaller'
-require_line 'msiexec.exe'
 
 # 引擎 autostart 必須用 --supervise，資料、設定與個人資料路徑都不能少。
-# --socket **不能**出現：pipe 名由 jc_transport::resolve_pipe_name() 決定，TIP 與
+# --socket **不能**出現：pipe 名由 ht_transport::resolve_pipe_name() 決定，TIP 與
 # 引擎呼叫同一個函式；autostart 自己算 rid 只會多一個出錯點。
 #
 # Run 值必須指向 windows subsystem 的啟動器，不能直接指 console subsystem 的
-# jc-engine.exe，否則登入會出現終端機視窗。升級前要先刪舊值，避免同時存在
+# ht-engine.exe，否則登入會出現終端機視窗。升級前要先刪舊值，避免同時存在
 # 新舊兩條命令。
 if ! grep -Fq -- '--supervise' "$iss"; then
-    error 'jc.iss 的引擎 autostart 缺少 --supervise'
+    error 'hachitype.iss 的引擎 autostart 缺少 --supervise'
 fi
-run_line=$(sed -n 's/.*ValueName: "jc-ime-engine".*/&/p' "$iss")
-if ! grep -Fq -- 'jc-engine-launcher.exe' <<<"$run_line"; then
-    error 'jc.iss 的 jc-ime-engine Run 值必須指向 jc-engine-launcher.exe'
+run_line=$(sed -n 's/.*ValueName: "hachitype-engine".*/&/p' "$iss")
+if ! grep -Fq -- 'ht-engine-launcher.exe' <<<"$run_line"; then
+    error 'hachitype.iss 的 hachitype-engine Run 值必須指向 ht-engine-launcher.exe'
 fi
-if grep -Fq -- '""{app}\jc-engine.exe""' <<<"$run_line"; then
-    error 'jc.iss 的 jc-ime-engine Run 值不可直接執行 console subsystem 的 jc-engine.exe'
+if grep -Fq -- '""{app}\ht-engine.exe""' <<<"$run_line"; then
+    error 'hachitype.iss 的 hachitype-engine Run 值不可直接執行 console subsystem 的 ht-engine.exe'
 fi
-if ! grep -Fq -- 'ValueType: none; ValueName: "jc-ime-engine"' "$iss"; then
-    error 'jc.iss 升級時要先刪除舊的 jc-ime-engine Run 值'
+if ! grep -Fq -- 'ValueType: none; ValueName: "hachitype-engine"' "$iss"; then
+    error 'hachitype.iss 升級時要先刪除舊的 hachitype-engine Run 值'
 fi
-if ! grep -Fq -- 'jc-engine-launcher.exe' "$build"; then
-    error 'build.ps1 沒有建置或暫存 jc-engine-launcher.exe'
+if ! grep -Fq -- 'ht-engine-launcher.exe' "$build"; then
+    error 'build.ps1 沒有建置或暫存 ht-engine-launcher.exe'
 fi
 if ! grep -Fq -- '--data' "$iss" || ! grep -Fq -- '--settings' "$iss"; then
-    error 'jc.iss 的引擎 autostart 缺少 --data 或 --settings'
+    error 'hachitype.iss 的引擎 autostart 缺少 --data 或 --settings'
 fi
 if ! grep -Fq -- '--personal-dir' "$iss"; then
-    error 'jc.iss 的引擎 autostart 缺少 --personal-dir（個人資料不能寫進 ProgramData）'
+    error 'hachitype.iss 的引擎 autostart 缺少 --personal-dir（個人資料不能寫進 ProgramData）'
 fi
 # 只看 Run 機碼那一行，註解裡提到 --socket 不算。
-if sed -n 's/.*ValueName: "jc-ime-engine".*/&/p' "$iss" | grep -Fq -- '--socket'; then
-    error 'jc.iss 的引擎 autostart 不該帶 --socket：pipe 名要由 resolve_pipe_name() 決定'
+if sed -n 's/.*ValueName: "hachitype-engine".*/&/p' "$iss" | grep -Fq -- '--socket'; then
+    error 'hachitype.iss 的引擎 autostart 不該帶 --socket：pipe 名要由 resolve_pipe_name() 決定'
 fi
 
 # 安裝後先啟動引擎，再驗證執行中的 binary 與剛安裝的一致。
 run_section=$(sed -n '/^\[Run\]/,/^\[/p' "$iss")
 if ! grep -Fq -- '--verify-running' <<<"$run_section"; then
-    error 'jc.iss 的 [Run] 缺少 jc-engine --verify-running'
+    error 'hachitype.iss 的 [Run] 缺少 ht-engine --verify-running'
 fi
-if ! grep -Fq -- 'jc-engine-launcher.exe' <<<"$run_section"; then
-    error 'jc.iss 的 [Run] 缺少啟動器'
+if ! grep -Fq -- 'ht-engine-launcher.exe' <<<"$run_section"; then
+    error 'hachitype.iss 的 [Run] 缺少啟動器'
 fi
-launcher_line=$(grep -F -- 'jc-engine-launcher.exe' <<<"$run_section" | grep -v '^;' || true)
+launcher_line=$(grep -F -- 'ht-engine-launcher.exe' <<<"$run_section" | grep -v '^;' || true)
 if grep -Fq -- 'nowait' <<<"$launcher_line"; then
-    error 'jc.iss 的啟動器不該 nowait：後面的 --verify-running 會太早執行'
+    error 'hachitype.iss 的啟動器不該 nowait：後面的 --verify-running 會太早執行'
 fi
 uninstall_section=$(sed -n '/^\[UninstallRun\]/,/^\[/p' "$iss")
 if ! grep -Fq -- '--stop' <<<"$uninstall_section"; then
-    error 'jc.iss 的 [UninstallRun] 缺少 jc-engine --stop'
+    error 'hachitype.iss 的 [UninstallRun] 缺少 ht-engine --stop'
 fi
 
 # [Files] 的 Source 清單。Source 一律寫成 {#PayloadDir}\relative。
@@ -141,7 +138,7 @@ mapfile -t sources < <(
         sed 's/\\/\//g'
 )
 if [ "${#sources[@]}" -eq 0 ]; then
-    error 'jc.iss 的 [Files] 沒有任何 Source'
+    error 'hachitype.iss 的 [Files] 沒有任何 Source'
 fi
 
 for relative in "${sources[@]}"; do
@@ -150,20 +147,20 @@ for relative in "${sources[@]}"; do
             ;;
         legal/*|LICENSE|NOTICE)
             if [ ! -f "$repo_root/$relative" ]; then
-                error "repo 缺少 $relative（jc.iss 引用）"
+                error "repo 缺少 $relative（hachitype.iss 引用）"
             fi
             ;;
         *)
             # 程式檔必須是 build.ps1 真的會放進 payload 的名稱。
             if ! grep -Fq -- "'$relative'" "$build"; then
-                error "build.ps1 沒有 staging $relative（jc.iss 引用）"
+                error "build.ps1 沒有 staging $relative（hachitype.iss 引用）"
             fi
             ;;
     esac
 done
 
 # 有資料根目錄時比對 manifest 的 shipped 清單。data/manifest.json 自己也進 payload。
-data_root=${JC_DATA_ROOT:-}
+data_root=${HT_DATA_ROOT:-}
 if [ -n "$data_root" ] && [ -f "$data_root/manifest.json" ]; then
     if ! python3 - "$iss" "$data_root/manifest.json" <<'PY'
 import json
@@ -184,16 +181,16 @@ shipped = {
 missing = sorted(shipped - actual)
 extra = sorted(actual - shipped - {"data/manifest.json"})
 for path in missing:
-    print(f"錯誤：manifest 隨附但 jc.iss 沒引用：{path}", file=sys.stderr)
+    print(f"錯誤：manifest 隨附但 hachitype.iss 沒引用：{path}", file=sys.stderr)
 for path in extra:
-    print(f"錯誤：jc.iss 引用但 manifest 沒有隨附：{path}", file=sys.stderr)
+    print(f"錯誤：hachitype.iss 引用但 manifest 沒有隨附：{path}", file=sys.stderr)
 raise SystemExit(1 if missing or extra else 0)
 PY
     then
         fail=1
     fi
 else
-    echo '略過 manifest 比對（沒有 JC_DATA_ROOT/manifest.json）'
+    echo '略過 manifest 比對（沒有 HT_DATA_ROOT/manifest.json）'
 fi
 
 # 有真的 payload 時，讓 check-payload.py 驗檔案存在、大小與 SHA-256。
@@ -212,9 +209,9 @@ else
 fi
 
 if [ "$fail" -ne 0 ]; then
-    echo 'jc.iss 靜態檢查失敗' >&2
+    echo 'hachitype.iss 靜態檢查失敗' >&2
     exit 1
 fi
 
-echo "jc.iss 靜態檢查通過（$((${#sources[@]})) 個 [Files] 條目）"
+echo "hachitype.iss 靜態檢查通過（$((${#sources[@]})) 個 [Files] 條目）"
 echo 'ISCC 編譯、簽章與安裝／升級／反安裝只能在 Windows 驗證。'

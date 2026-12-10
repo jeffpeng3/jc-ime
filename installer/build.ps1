@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-    建置 jc 注音的可攜 payload 與 Inno Setup setup.exe。
+    建置 HachiType 注音的可攜 payload 與 Inno Setup setup.exe。
 
 .DESCRIPTION
-    步驟：cargo build（x64 的執行檔、x64 與 i686 的 jc-tsf，以及
-    jc-tip-register）→ 使用或產生資料 manifest → 暫存 payload（程式、資料、
-    授權文件）→ check-payload.py → 選用簽章 → ISCC 編 installer/jc.iss。
+    步驟：cargo build（x64 的執行檔、x64 與 i686 的 ht-tsf，以及
+    ht-tip-register）→ 使用或產生資料 manifest → 暫存 payload（程式、資料、
+    授權文件）→ check-payload.py → 選用簽章 → ISCC 編 installer/hachitype.iss。
 
     執行檔與兩支 TSF DLL 都用 `--release` 建置（panic = unwind）。DLL 用
     `catch_unwind` 攔下 COM 邊界的 panic 回 HRESULT，不能 abort；執行檔不被
@@ -14,10 +14,10 @@
 
     版本號取自 workspace Cargo.toml 的 [workspace.package] version，可以是
     pre-release（例如 0.1.0-rc.1）。setup.exe 的 AppVersion 用完整版本，檔名也用
-    完整版本，例如 jc-ime-0.1.0-rc.1-x64-setup.exe；VersionInfoVersion 只吃四段
+    完整版本，例如 hachitype-0.1.0-rc.1-x64-setup.exe；VersionInfoVersion 只吃四段
     數字 x.y.z.N，N 是 rc 序號（正式版為 0），例如 0.1.0-rc.9 是 0.1.0.9。
 
-    安裝包帶一份 TSF 文字服務的 x64 與 i686 兩份：jc-tsf.dll、jc-tsf-x86.dll。
+    安裝包帶一份 TSF 文字服務的 x64 與 i686 兩份：ht-tsf.dll、ht-tsf-x86.dll。
     TSF 依宿主行程的位元數載入對應的那一份；兩份共用同一個 CLSID，理由見
     docs/port/x86-tip.md。舊版 DLL 已移除。
 
@@ -25,33 +25,33 @@
       - Visual Studio 2022 的 MSVC 工具鏈，Rust target x86_64-pc-windows-msvc 與
         i686-pc-windows-msvc（rustup target add i686-pc-windows-msvc）
       - Inno Setup 6（ISCC.exe 在 Program Files (x86)\Inno Setup 6 或 PATH）
-      - 資料根目錄（預設讀 $env:JC_DATA_ROOT）
+      - 資料根目錄（預設讀 $env:HT_DATA_ROOT）
       - 選用：Windows SDK 的 signtool.exe（簽章時才需要）
 
 .PARAMETER DataRoot
     資料根目錄，內含 build-zh、english、packs、models 與選用的 manifest.json。
-    預設讀環境變數 JC_DATA_ROOT。搭配 -Manifest 時只需保留 shipped: true 的檔案。
+    預設讀環境變數 HT_DATA_ROOT。搭配 -Manifest 時只需保留 shipped: true 的檔案。
 
 .PARAMETER Certificate
-    簽章用的 PFX 路徑。預設讀 JC_SIGN_CERT；沒給就輸出未簽章的 setup.exe。
+    簽章用的 PFX 路徑。預設讀 HT_SIGN_CERT；沒給就輸出未簽章的 setup.exe。
 
 .PARAMETER Manifest
     選用的既有資料 manifest。給定時直接複製這份 manifest，不再用
-    `jc-cli data manifest` 重算；適合 CI 只帶 shipped: true 檔案、但仍要保留
-    shipped: false 下載項 URL 的情況。預設讀 JC_DATA_MANIFEST。
+    `ht-cli data manifest` 重算；適合 CI 只帶 shipped: true 檔案、但仍要保留
+    shipped: false 下載項 URL 的情況。預設讀 HT_DATA_MANIFEST。
 
 .PARAMETER IsoVersion
-    setup.exe 的 VersionInfoVersion，x.y.z 或 x.y.z.N。預設讀 JC_ISO_VERSION，
-    其次是舊的 JC_MSI_VERSION；都沒給時由完整版本推導：正式版是 x.y.z.0，
-    x.y.z-rc.N 是 x.y.z.N。給三段時會補上從完整版本推出的 rc 序號，方便既有 CI
-    只傳 x.y.z。`-MsiVersion` 保留為別名，舊指令不必改。檔名與顯示版本仍是完整版本。
+    setup.exe 的 VersionInfoVersion，x.y.z 或 x.y.z.N。預設讀 HT_ISO_VERSION；
+    都沒給時由完整版本推導：正式版是 x.y.z.0，
+    x.y.z-rc.N 是 x.y.z.N。給三段時會補上從完整版本推出的 rc 序號，方便 CI
+    只傳 x.y.z。檔名與顯示版本仍是完整版本。
 
 .EXAMPLE
-    .\installer\build.ps1 -DataRoot Z:\mnt\work\jc\jc-ime-data
+    .\installer\build.ps1 -DataRoot Z:\mnt\work\jc\hachitype-data
 
 .EXAMPLE
     # Cargo.toml 是 0.1.0-rc.1：VersionInfoVersion 0.1.0.1，檔名含 -rc.1。
-    .\installer\build.ps1 -DataRoot Z:\mnt\work\jc\jc-ime-data -IsoVersion 0.1.0.1
+    .\installer\build.ps1 -DataRoot Z:\mnt\work\jc\hachitype-data -IsoVersion 0.1.0.1
 #>
 
 # 說明區塊必須是檔案的第一個元素，Get-Help 才讀得到，所以 #Requires 放在它
@@ -60,17 +60,16 @@
 
 [CmdletBinding()]
 param(
-    [string]$DataRoot = $env:JC_DATA_ROOT,
+    [string]$DataRoot = $env:HT_DATA_ROOT,
     [string]$Configuration = 'release',
     [string]$Target = 'x86_64-pc-windows-msvc',
     [string]$TargetX86 = 'i686-pc-windows-msvc',
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
-    [string]$Certificate = $env:JC_SIGN_CERT,
-    [string]$CertificatePassword = $env:JC_SIGN_PASSWORD,
-    [string]$Manifest = $env:JC_DATA_MANIFEST,
-    [Alias('MsiVersion')]
-    [string]$IsoVersion = $(if ($env:JC_ISO_VERSION) { $env:JC_ISO_VERSION } else { $env:JC_MSI_VERSION }),
-    [string]$Iscc = $env:JC_ISCC,
+    [string]$Certificate = $env:HT_SIGN_CERT,
+    [string]$CertificatePassword = $env:HT_SIGN_PASSWORD,
+    [string]$Manifest = $env:HT_DATA_MANIFEST,
+    [string]$IsoVersion = $env:HT_ISO_VERSION,
+    [string]$Iscc = $env:HT_ISCC,
     [switch]$SkipSign
 )
 
@@ -105,31 +104,31 @@ if ($Configuration -eq 'release') {
 }
 
 # 實際執行的 cargo 參數只定義一次，建置與錯誤訊息共用，避免兩者不一致。
-# jc-tsf 是 cdylib：執行檔的建置用 --bin 挑 target，DLL 要單獨建，否則不會
+# ht-tsf 是 cdylib：執行檔的建置用 --bin 挑 target，DLL 要單獨建，否則不會
 # 被建出來。
 #
-# 只建出貨的 bin：`-p jc-cli` 預設會連 src/bin 下的 jinen-eval、jinen-gate、
+# 只建出貨的 bin：`-p ht-cli` 預設會連 src/bin 下的 jinen-eval、jinen-gate、
 # ja-eval、ja-cost、zh-calibrate、candle-zh-check 一起建置，每個 bin 各自做
 # 一次 thin LTO 連結，但它們不進安裝包。不能拆成第二次 cargo 呼叫：feature
-# 統一的範圍會從四個 package 變成只有 jc-cli，jc-core、jc-infer 等相依 crate
+# 統一的範圍會從四個 package 變成只有 ht-cli，ht-core、ht-infer 等相依 crate
 # 全部換指紋重編，實測多花 3m27s。單次呼叫用 --bin 逐一挑出貨的 target。
 $cargoX64Args = @('build') + $profileArgs + @(
     '--target', $Target,
-    '-p', 'jc-engine', '-p', 'jc-engine-launcher', '-p', 'jc-cli',
-    '-p', 'jc-settings-ui', '-p', 'jc-tsf-smoke',
-    '--bin', 'jc-engine', '--bin', 'jc-engine-launcher', '--bin', 'jc-cli',
-    '--bin', 'jc-settings-ui', '--bin', 'jc-tsf-smoke'
+    '-p', 'ht-engine', '-p', 'ht-engine-launcher', '-p', 'ht-cli',
+    '-p', 'ht-settings-ui', '-p', 'ht-tsf-smoke',
+    '--bin', 'ht-engine', '--bin', 'ht-engine-launcher', '--bin', 'ht-cli',
+    '--bin', 'ht-settings-ui', '--bin', 'ht-tsf-smoke'
 )
 $cargoTsfX64Args = @('build') + $profileArgs + @(
-    '--target', $Target, '-p', 'jc-tsf'
+    '--target', $Target, '-p', 'ht-tsf'
 )
 $cargoTsfX86Args = @('build') + $profileArgs + @(
-    '--target', $TargetX86, '-p', 'jc-tsf'
+    '--target', $TargetX86, '-p', 'ht-tsf'
 )
 $cargoHelperArgs = @('build') + $profileArgs + @(
     '--target', $Target,
     '--target-dir', $HelperTarget,
-    '--manifest-path', (Join-Path $PSScriptRoot 'jc-tip-register\Cargo.toml')
+    '--manifest-path', (Join-Path $PSScriptRoot 'ht-tip-register\Cargo.toml')
 )
 
 function Format-CargoCommand {
@@ -165,20 +164,20 @@ Invoke-Checked '建置 workspace 程式' {
 # 32 位元的 TSF DLL。TSF 依宿主行程的位元數載入 TIP，沒有這一份，
 # 舊版 Office 等 32 位元程式就看不到輸入法。引擎、CLI 與設定程式只有 x64 版。
 # 兩支 DLL 與執行檔用同一組 release profile，理由見檔頭。
-Invoke-Checked '建置 x64 jc-tsf' {
+Invoke-Checked '建置 x64 ht-tsf' {
     & cargo @cargoTsfX64Args
 }
 
-Invoke-Checked '建置 x86 jc-tsf' {
+Invoke-Checked '建置 x86 ht-tsf' {
     & cargo @cargoTsfX86Args
 }
 
-Invoke-Checked '建置 jc-tip-register' {
+Invoke-Checked '建置 ht-tip-register' {
     & cargo @cargoHelperArgs
 }
 
 # 預期輸出只在 target/<triple>/<profile>。絕不退回 target/<profile>：該目錄是
-# rust-cache 可能還原的舊產物，曾讓安裝包打包到上一版的 jc_tsf.dll（0.1.2 的
+# rust-cache 可能還原的舊產物，曾讓安裝包打包到上一版的 ht_tsf.dll（0.1.2 的
 # pipe debug log 因此沒進安裝包，見 fix-msi-stale-dll）。找不到就直接失敗，並
 # 帶上剛才實際執行的 cargo 指令與 rustup target add，讓 CI log 能直接行動。
 function Resolve-ReleaseDir {
@@ -227,7 +226,7 @@ function Copy-FreshArtifact {
 }
 
 if (-not $DataRoot) {
-    throw '沒有資料根目錄：設定 JC_DATA_ROOT 或傳 -DataRoot。'
+    throw '沒有資料根目錄：設定 HT_DATA_ROOT 或傳 -DataRoot。'
 }
 if (-not (Test-Path $DataRoot)) {
     throw "資料根目錄不存在：$DataRoot"
@@ -268,14 +267,14 @@ Write-Host '==> 暫存 payload'
 if (Test-Path $Payload) { Remove-Item $Payload -Recurse -Force }
 New-Item -ItemType Directory -Path $Payload | Out-Null
 
-# jc-tsf 是 cdylib，Cargo 的 lib target 名稱用底線，產物因此是 jc_tsf.dll；
-# payload 內才改成安裝腳本使用的 jc-tsf.dll／jc-tsf-x86.dll。
-# 其餘 bin target 保留連字號：jc-engine.exe、jc-engine-launcher.exe、
-# jc-cli.exe、jc-settings-ui.exe、jc-tsf-smoke.exe，已用 cargo metadata 確認。
-$tsfLibName = 'jc_tsf.dll'
+# ht-tsf 是 cdylib，Cargo 的 lib target 名稱用底線，產物因此是 ht_tsf.dll；
+# payload 內才改成安裝腳本使用的 ht-tsf.dll／ht-tsf-x86.dll。
+# 其餘 bin target 保留連字號：ht-engine.exe、ht-engine-launcher.exe、
+# ht-cli.exe、ht-settings-ui.exe、ht-tsf-smoke.exe，已用 cargo metadata 確認。
+$tsfLibName = 'ht_tsf.dll'
 $programs = @(
-    'jc-engine.exe', 'jc-engine-launcher.exe', 'jc-cli.exe',
-    'jc-settings-ui.exe', 'jc-tsf-smoke.exe'
+    'ht-engine.exe', 'ht-engine-launcher.exe', 'ht-cli.exe',
+    'ht-settings-ui.exe', 'ht-tsf-smoke.exe'
 )
 foreach ($name in $programs) {
     Copy-FreshArtifact -Source (Join-Path $ReleaseDir $name) `
@@ -284,21 +283,21 @@ foreach ($name in $programs) {
 }
 
 Copy-FreshArtifact -Source (Join-Path $TsfDirX64 $tsfLibName) `
-    -Destination (Join-Path $Payload 'jc-tsf.dll') `
+    -Destination (Join-Path $Payload 'ht-tsf.dll') `
     -BuiltAfter $buildStartedAt -Label "x64 $tsfLibName"
 
 # x86 的 DLL 也改名進 payload；兩份放在同一個目錄，檔名必須分得出架構。
 Copy-FreshArtifact -Source (Join-Path $TsfDirX86 $tsfLibName) `
-    -Destination (Join-Path $Payload 'jc-tsf-x86.dll') `
+    -Destination (Join-Path $Payload 'ht-tsf-x86.dll') `
     -BuiltAfter $buildStartedAt -Label "x86 $tsfLibName"
 
-# jc-tip-register 用獨立 target-dir，同樣驗證是本次建置的產物。
-Copy-FreshArtifact -Source (Join-Path $HelperRelease 'jc-tip-register.exe') `
-    -Destination (Join-Path $Payload 'jc-tip-register.exe') `
-    -BuiltAfter $buildStartedAt -Label 'jc-tip-register.exe'
+# ht-tip-register 用獨立 target-dir，同樣驗證是本次建置的產物。
+Copy-FreshArtifact -Source (Join-Path $HelperRelease 'ht-tip-register.exe') `
+    -Destination (Join-Path $Payload 'ht-tip-register.exe') `
+    -BuiltAfter $buildStartedAt -Label 'ht-tip-register.exe'
 
 # 安裝後診斷腳本不是 cargo 產物，直接從 installer/ 複製進 payload；
-# jc.iss 的 [Files] 與 check-payload.py 都靠這個檔名。
+# hachitype.iss 的 [Files] 與 check-payload.py 都靠這個檔名。
 $doctorScript = Join-Path $PSScriptRoot 'post-install-doctor.ps1'
 if (-not (Test-Path $doctorScript)) {
     throw "找不到安裝後診斷腳本：$doctorScript"
@@ -308,7 +307,7 @@ Copy-Item $doctorScript (Join-Path $Payload 'post-install-doctor.ps1') -Force
 $dataStage = Join-Path $Payload 'data'
 New-Item -ItemType Directory -Path $dataStage | Out-Null
 
-$cli = Join-Path $ReleaseDir 'jc-cli.exe'
+$cli = Join-Path $ReleaseDir 'ht-cli.exe'
 $manifestPath = Join-Path $dataStage 'manifest.json'
 if ($Manifest) {
     if (-not (Test-Path $Manifest)) { throw "指定的資料 manifest 不存在：$Manifest" }
@@ -335,7 +334,7 @@ Invoke-Checked '驗證暫存資料' {
 }
 
 # 授權文件：payload 內的路徑與 repo 相同（LICENSE、NOTICE、legal/...），
-# 這樣 check-payload.py 可以直接比對雜湊，jc.iss 也照同一組相對路徑引用。
+# 這樣 check-payload.py 可以直接比對雜湊，hachitype.iss 也照同一組相對路徑引用。
 Write-Host '==> 暫存授權文件'
 $legalStage = Join-Path $Payload 'legal'
 $licenseStage = Join-Path $legalStage 'licenses'
@@ -365,7 +364,7 @@ if ($python) {
     # 這兩個變數讓 stdout／stderr 走 UTF-8；腳本本身也有 reconfigure 保護。
     $env:PYTHONUTF8 = '1'
     $env:PYTHONIOENCODING = 'utf-8'
-    Invoke-Checked '檢查 jc.iss 引用與 payload 一致' {
+    Invoke-Checked '檢查 hachitype.iss 引用與 payload 一致' {
         & $python.Source (Join-Path $PSScriptRoot 'check-payload.py') $Payload
     }
 } else {
@@ -381,15 +380,15 @@ if (-not $SkipSign -and $Certificate) {
         '/f', $Certificate)
     if ($CertificatePassword) { $signArgs += @('/p', $CertificatePassword) }
     # 兩份 TSF DLL 都要簽章，與 docs/install.md 的簽章清單一致。
-    $tsfDllNames = @('jc-tsf.dll', 'jc-tsf-x86.dll')
-    foreach ($name in @($programs + $tsfDllNames + 'jc-tip-register.exe')) {
+    $tsfDllNames = @('ht-tsf.dll', 'ht-tsf-x86.dll')
+    foreach ($name in @($programs + $tsfDllNames + 'ht-tip-register.exe')) {
         Invoke-Checked "簽章 $name" { & $signtool.Source @signArgs (Join-Path $Payload $name) }
     }
 } else {
     Write-Warning '未指定簽章憑證：setup.exe 與執行檔維持未簽章，SmartScreen 會顯示警告。'
 }
 
-# 找 ISCC.exe：-Iscc／JC_ISCC 優先，其次 PATH，最後是 Inno Setup 6 的預設安裝路徑。
+# 找 ISCC.exe：-Iscc／HT_ISCC 優先，其次 PATH，最後是 Inno Setup 6 的預設安裝路徑。
 if (-not $Iscc) {
     $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
     if ($command) { $Iscc = $command.Source }
@@ -417,13 +416,13 @@ if (-not $Iscc -or -not (Test-Path $Iscc)) {
 }
 
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-$setup = Join-Path $OutDir "jc-ime-$Version-x64-setup.exe"
+$setup = Join-Path $OutDir "hachitype-$Version-x64-setup.exe"
 Invoke-Checked '建置 setup.exe' {
     & $Iscc "/DMyAppVersion=$Version" `
         "/DIsoVersion=$IsoVersion" `
         "/DPayloadDir=$Payload" `
         "/O$OutDir" `
-        (Join-Path $PSScriptRoot 'jc.iss')
+        (Join-Path $PSScriptRoot 'hachitype.iss')
 }
 if (-not (Test-Path $setup)) {
     throw "ISCC 結束但找不到預期的 setup.exe：$setup"
@@ -441,5 +440,5 @@ $size = [math]::Round((Get-Item $setup).Length / 1MB, 1)
 Write-Host ''
 Write-Host "完成：$setup（$size MiB）"
 Write-Host "    發佈版本 $Version；VersionInfoVersion $IsoVersion"
-Write-Host '安裝：jc-ime-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=install.log'
-Write-Host '移除："C:\Program Files\jc-ime\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+Write-Host '安裝：hachitype-<version>-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=install.log'
+Write-Host '移除："C:\Program Files\hachitype\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART'

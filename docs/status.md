@@ -11,7 +11,7 @@
 |---|---|
 | 版本 | `0.2.3`（`Cargo.toml` 的 `[workspace.package] version`） |
 | Rust | 1.100.0（`rust-toolchain.toml`） |
-| workspace | 20 個成員，含 `jc-core`、`jc-engine`、`jc-tsf`、`jc-settings-ui`、`jc-cli` |
+| workspace | 20 個成員，含 `ht-core`、`ht-engine`、`ht-tsf`、`ht-settings-ui`、`ht-cli` |
 | 協定 | `PROTOCOL_VERSION = 7`（v7 凍結） |
 | 安裝 | Inno Setup per-machine `setup.exe`，x64 與 x86 兩份 TSF DLL |
 
@@ -19,7 +19,7 @@
 
 | 路徑 | 現況 |
 |---|---|
-| 注音 | 大千鍵盤、模糊音固定全開、候選分頁與四欄、個人化、簡繁轉換；游標可停在注音符號間、`-6`→而、徵召可改兆；golden 由 `jc-cli eval zh-golden` 驗收，CI 有 gate |
+| 注音 | 大千鍵盤、模糊音固定全開、候選分頁與四欄、個人化、簡繁轉換；游標可停在注音符號間、`-6`→而、徵召可改兆；golden 由 `ht-cli eval zh-golden` 驗收，CI 有 gate |
 | 日文 | Mozc pack v2、統計解碼、逐鍵前綴早退、Jinen v2 small 門檻混合；互動神經等待上限 60 ms，預設 `ja_conversion = live` |
 | Mixed | 注音／英文／日文共用一條切分管線；候選窗語言無關 |
 | 前導字元 | `u` 查 Unicode、`b` 查 Big5 碼位 |
@@ -31,7 +31,7 @@
 
 ## 未完成
 
-- Linux／macOS adapter：`jc-transport` 已支援 AF_UNIX local socket；Fcitx5／IBus／macOS adapter 尚未實作，未來用 `jc-fcitx5`／`jc-ibus`／`jc-macos`。
+- Linux／macOS adapter：`ht-transport` 已支援 AF_UNIX local socket；Fcitx5／IBus／macOS adapter 尚未實作，未來用 `ht-fcitx5`／`ht-ibus`／`ht-macos`。
 - 實機驗證：Windows 安裝、升級、反安裝、UWP／Office 相容性與日常使用。
 - 簽章：目前產出未簽章 `setup.exe`；SmartScreen 與企業白名單會擋。
 - 右文脈：Jinen prompt 只送左文脈，`max_context_chars.right` 目前沒有效果。

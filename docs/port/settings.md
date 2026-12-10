@@ -1,12 +1,12 @@
 # 設定：檔案、引擎與設定程式
 
-`settings.json` 是使用者設定的唯一來源。`jc-settings` 定義資料模型、驗證與原子
-寫檔；`jc-engine` 啟動時讀取並套用到 `SessionConfig`；`jc-settings-ui` 是編輯
+`settings.json` 是使用者設定的唯一來源。`ht-settings` 定義資料模型、驗證與原子
+寫檔；`ht-engine` 啟動時讀取並套用到 `SessionConfig`；`ht-settings-ui` 是編輯
 介面。三者不各自維護一份 JSON 契約。
 
 ## 檔案位置與優先序
 
-- `--settings <path>` 有給就讀它；否則用 `jc_settings::paths::settings_path(資料根目錄)`。
+- `--settings <path>` 有給就讀它；否則用 `ht_settings::paths::settings_path(資料根目錄)`。
 - 沒有資料根目錄（`--allow-empty-data` 且沒給 `--settings`）時不讀檔，使用平台
   預設值。
 - 優先序：CLI（`--neural`）→ `settings.json` 的 `ja_neural_mode` →
@@ -23,7 +23,7 @@
 
 ## 熱重載
 
-`crates/jc-engine/src/config_watch.rs` 每秒 `stat` 設定檔（mtime + size）。變更時
+`crates/ht-engine/src/config_watch.rs` 每秒 `stat` 設定檔（mtime + size）。變更時
 重讀並走與啟動相同的驗證，成功才更新：
 
 1. `Registry` 的 keymap、bindings、effective 設定與 `settings_revision`。
@@ -99,7 +99,7 @@ TSF 在 `Ready` 取得 bindings，取得焦點時刷新，按鍵路徑最多每 
 
 ## 設定程式
 
-`jc-settings-ui` 是 GPUI 原生視窗，讀寫全部經過 `jc-settings`。分頁與項目：
+`ht-settings-ui` 是 GPUI 原生視窗，讀寫全部經過 `ht-settings`。分頁與項目：
 
 - 注音：學習、注音規則（標點、聲調、錯誤提示、中英空格、符號寬度、選字鍵）、
   輸出字形。
@@ -110,13 +110,13 @@ TSF 在 `Ready` 取得 bindings，取得焦點時刷新，按鍵路徑最多每 
 
 每個開關與下拉都有說明文字與預設值標記；頁面有「重設全部」按鈕，快捷鍵欄位另有
 逐項「重設為預設」。快捷鍵欄位即時驗證 chord，存檔後由引擎熱重載接手。已退休的
-設定項不再顯示，JSON 欄位也不再寫回；alias 只保留給舊檔遷移。模型頁依 `jc-data`
+設定項不再顯示，JSON 欄位也不再寫回；alias 只保留給舊檔遷移。模型頁依 `ht-data`
 的 catalog 解析路徑，只列仍使用或隨安裝包散布的角色；缺檔顯示「需下載」。
 
 第一次啟動就建立 `settings.json`，之後每次變更立即存檔。寫入走
-`jc_settings::atomic_file`：在目的目錄建唯一暫存檔（檔名含 pid、奈秒時間與序號，
+`ht_settings::atomic_file`：在目的目錄建唯一暫存檔（檔名含 pid、奈秒時間與序號，
 以 `create_new` 避免碰撞）、寫入後 `sync_all`、`rename` 覆蓋目標，Unix 再
 fsync 父目錄；Windows 沒有目錄 fsync，改由檔案系統保證改名可見。任一步失敗
 會刪掉暫存檔，原檔保持不動。壞檔或較新 schema 不覆寫，`recover()` 會隔離
 0 byte 或損毀的檔再重建。`settings.json` 的單一 writer 是設定 UI；
-`jc-settings` 沒有跨行程鎖契約。
+`ht-settings` 沒有跨行程鎖契約。

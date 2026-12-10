@@ -4,7 +4,7 @@
 # 用法：
 #   scripts/clean-model-set-manifest.sh [資料根目錄]
 #
-# 資料根目錄省略時讀 JC_DATA_ROOT，預設 /mnt/work/jc/jc-ime-data。
+# 資料根目錄省略時讀 HT_DATA_ROOT，預設 /mnt/work/jc/hachitype-data。
 # 只改 <root>/models/manifest.json 的 models 物件，其餘欄位照舊；重複執行
 # 不會再動檔案。解析器已明確忽略這兩個舊角色，不清也能啟動，但清除後
 # supervisor.log 與資料 manifest 才會一致。
@@ -12,7 +12,7 @@ set -euo pipefail
 
 export LC_ALL=C
 
-root=${1:-${JC_DATA_ROOT:-/mnt/work/jc/jc-ime-data}}
+root=${1:-${HT_DATA_ROOT:-/mnt/work/jc/hachitype-data}}
 manifest=$root/models/manifest.json
 
 if [[ ! -f $manifest ]]; then

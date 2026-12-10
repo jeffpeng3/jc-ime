@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-QUANT = Path("/mnt/work/jc/jc-ime-data/models/quant")
+QUANT = Path("/mnt/work/jc/hachitype-data/models/quant")
 INPUTS = Path("/tmp/opencode/quant-inputs")
 REPORT = Path("/tmp/opencode/quant-measure.json")
 

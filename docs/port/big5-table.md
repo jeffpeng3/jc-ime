@@ -22,7 +22,7 @@ pub fn big5_to_unicode(code: u16) -> Option<char>;
 | 來源 | CPython 3.12 的 `big5` codec（`Modules/cjkcodecs`） |
 | 合法區間 | lead `0xA1..=0xF9`、trail `0x40..=0x7E`／`0xA1..=0xFE`（Big5 `0xA140–0xF9FE`） |
 | 映射數 | 13,710 |
-| 產生檔 | `crates/jc-core/data/big5/big5.bin`，27,946 bytes |
+| 產生檔 | `crates/ht-core/data/big5/big5.bin`，27,946 bytes |
 | SHA-256 | `6599b630ec39a573fbb21bd09d08535e373199c4a69d9b6313e1977832e102c2` |
 | 授權 | CPython 為 PSF-2.0；codec 表由 CPython 專案維護 |
 
@@ -41,7 +41,7 @@ CPython 的 `big5` codec 在 7 個 Unicode 官方 BIG5.TXT 標成「NO MAPPING�
 
 查表不用二分搜尋：先由 lead／trail 算出格子索引，再直接讀兩個 bytes，
 所以是 O(1)，也不依賴排序。所有映射都在 BMP 內，2 bytes 就夠；整份表約
-27KB，直接以 `include_bytes!` 編進 `jc-core`。
+27KB，直接以 `include_bytes!` 編進 `ht-core`。
 
 ## 重跑
 
@@ -50,12 +50,12 @@ scripts/gen-big5-table.py            # 重新產生 big5.bin
 scripts/gen-big5-table.py --check    # 只比對，內容不同就 exit 1
 ```
 
-輸出沒有時間戳，排序固定，重跑 diff 應為空。`jc-core` 的測試另外鎖住
+輸出沒有時間戳，排序固定，重跑 diff 應為空。`ht-core` 的測試另外鎖住
 SHA-256 與映射數，資料被改動時會失敗。
 
 ## 測試
 
-`crates/jc-core/src/big5.rs` 涵蓋：
+`crates/ht-core/src/big5.rs` 涵蓋：
 
 - `0xA440` → `一`、`0xA4A4` → `中`、`0xA140`／`0xA141` 邊界。
 - `0xF9D5` 是最後一個有映射的碼位，`0xF9FE` 回 `None`。
@@ -66,5 +66,5 @@ SHA-256 與映射數，資料被改動時會失敗。
 
 | Go 檔案 | Rust 檔案 | 狀態 |
 |---|---|---|
-| — | `crates/jc-core/src/big5.rs` | n/a：Go 版沒有獨立的 Big5 對照表，這是新增的資料層 |
+| — | `crates/ht-core/src/big5.rs` | n/a：Go 版沒有獨立的 Big5 對照表，這是新增的資料層 |
 | — | `scripts/gen-big5-table.py` | n/a：同上，產生器也沒有 Go 對應 |

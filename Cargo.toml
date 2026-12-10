@@ -1,34 +1,34 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/jc-core",
-    "crates/jc-testdata",
-    "crates/jc-data",
-    "crates/jc-infer",
-    "crates/jc-modelgen",
-    "crates/jc-proto",
-    "crates/jc-platform",
-    "crates/jc-eval",
-    "crates/jc-engine",
-    "crates/jc-engine-launcher",
-    "crates/jc-transport",
-    "crates/jc-cli",
-    "crates/jc-jadic",
-    "crates/jc-englishpack",
-    "crates/jc-settings",
-    "crates/jc-tsf",
-    "crates/jc-tsf-register",
-    "crates/jc-settings-ui",
-    "crates/jc-tsf-smoke",
-    "crates/jc-ja",
-    "crates/jc-zh",
+    "crates/ht-core",
+    "crates/ht-testdata",
+    "crates/ht-data",
+    "crates/ht-infer",
+    "crates/ht-modelgen",
+    "crates/ht-proto",
+    "crates/ht-platform",
+    "crates/ht-eval",
+    "crates/ht-engine",
+    "crates/ht-engine-launcher",
+    "crates/ht-transport",
+    "crates/ht-cli",
+    "crates/ht-jadic",
+    "crates/ht-englishpack",
+    "crates/ht-settings",
+    "crates/ht-tsf",
+    "crates/ht-tsf-register",
+    "crates/ht-settings-ui",
+    "crates/ht-tsf-smoke",
+    "crates/ht-ja",
+    "crates/ht-zh",
 ]
 
 # 出貨 profile：strip 符號、thin LTO 換體積。panic 維持預設 unwind：TSF DLL
 # 用 catch_unwind 攔下 COM 邊界的 panic 回 HRESULT，不能 abort；單一 profile
 # 也不用在 Windows 多編一份依賴圖。執行檔不被宿主載入，各 bin 在 main 裝
-# jc_platform::install_panic_hook：panic 時印一行 log 後 abort()，結束碼是
-# SIGABRT（134），stderr 不印 backtrace（jc-tsf 不裝，理由見 panic_hook 模組
+# ht_platform::install_panic_hook：panic 時印一行 log 後 abort()，結束碼是
+# SIGABRT（134），stderr 不印 backtrace（ht-tsf 不裝，理由見 panic_hook 模組
 # 註解）。codegen-units 維持預設 16：實測改成 1 只再少 2～11%（Windows）／
 # 10～14%（Linux），wall time 卻多約 20%，以 CI 時間優先。
 #

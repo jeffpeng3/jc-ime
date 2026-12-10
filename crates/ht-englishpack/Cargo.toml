@@ -1,0 +1,16 @@
+[package]
+name = "ht-englishpack"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "ESDB／SCOWL 與產品詞表 → 0cEN v1 英文資料包"
+
+[dependencies]
+ht-core = { path = "../ht-core" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+ht-testdata = { path = "../ht-testdata" }

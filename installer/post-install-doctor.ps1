@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-    安裝完成後執行 jc-tsf-smoke --json，保存診斷記錄。
+    安裝完成後執行 ht-tsf-smoke --json，保存診斷記錄。
 
 .DESCRIPTION
-    不論結果都寫入 %LOCALAPPDATA%\jc-ime\doctor\：
-      <yyyyMMdd-HHmmss>.json  jc-tsf-smoke 的 stdout（jc-ime-doctor/1）
+    不論結果都寫入 %LOCALAPPDATA%\hachitype\doctor\：
+      <yyyyMMdd-HHmmss>.json  ht-tsf-smoke 的 stdout（hachitype-doctor/1）
       <yyyyMMdd-HHmmss>.log   stderr 加上人類可讀摘要
       last.txt                這次的摘要，最後一行是 .log 的完整路徑
 
@@ -12,20 +12,20 @@
     log 路徑。全部通過時安靜結束。
 
     安裝程式以 waituntilterminated 執行這支腳本，所以預設一律以 0 結束，
-    避免診斷結果讓安裝失敗。CI 要取得 jc-tsf-smoke 的結束碼時加
+    避免診斷結果讓安裝失敗。CI 要取得 ht-tsf-smoke 的結束碼時加
     -ExitWithSmokeCode。
 
-    jc-tsf-smoke 最多跑 120 秒；逾時就 Kill 並把執行錯誤記成 FAIL，不讓
+    ht-tsf-smoke 最多跑 120 秒；逾時就 Kill 並把執行錯誤記成 FAIL，不讓
     安裝器或 CI 無限期等下去。
 
 .PARAMETER SmokeExe
-    jc-tsf-smoke.exe 的路徑。預設找腳本同目錄。
+    ht-tsf-smoke.exe 的路徑。預設找腳本同目錄。
 
 .PARAMETER NoUi
     不碰剪貼簿、不顯示訊息框；CI 與無人環境使用。
 
 .PARAMETER ExitWithSmokeCode
-    以 jc-tsf-smoke 的結束碼結束。預設 0，讓 Inno 的 [Run] 不因診斷失敗
+    以 ht-tsf-smoke 的結束碼結束。預設 0，讓 Inno 的 [Run] 不因診斷失敗
     而判定安裝失敗。
 #>
 #Requires -Version 5.1
@@ -81,7 +81,7 @@ function Show-DoctorAlert {
         [void][System.Windows.Forms.MessageBox]::Show(
             $owner,
             $Message,
-            'jc 注音 安裝診斷',
+            'HachiType 注音 安裝診斷',
             [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Warning
         )
@@ -97,14 +97,14 @@ if ([string]::IsNullOrWhiteSpace($scriptDir)) {
     $scriptDir = (Get-Location).ProviderPath
 }
 if ([string]::IsNullOrWhiteSpace($SmokeExe)) {
-    $SmokeExe = Join-Path $scriptDir 'jc-tsf-smoke.exe'
+    $SmokeExe = Join-Path $scriptDir 'ht-tsf-smoke.exe'
 }
 
 $localAppData = $env:LOCALAPPDATA
 if ([string]::IsNullOrWhiteSpace($localAppData)) {
     $localAppData = [Environment]::GetFolderPath('LocalApplicationData')
 }
-$doctorDir = Join-Path $localAppData 'jc-ime\doctor'
+$doctorDir = Join-Path $localAppData 'hachitype\doctor'
 New-Item -ItemType Directory -Path $doctorDir -Force | Out-Null
 
 # 同一秒內重跑時不要蓋掉上一筆；只有撞名才加序號。
@@ -130,7 +130,7 @@ $process = $null
 
 try {
     if (-not (Test-Path -LiteralPath $SmokeExe)) {
-        throw "找不到 jc-tsf-smoke.exe：$SmokeExe"
+        throw "找不到 ht-tsf-smoke.exe：$SmokeExe"
     }
 
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
@@ -152,7 +152,7 @@ try {
     $stderrTask = $process.StandardError.ReadToEndAsync()
 
     # 120 秒上限。沒有逾時時才讀 ExitCode；逾時一律記成執行失敗，避免
-    # jc-tsf-smoke 卡住時安裝器或 CI 跟著無限等待。
+    # ht-tsf-smoke 卡住時安裝器或 CI 跟著無限等待。
     $timeoutMs = 120000
     $exited = $process.WaitForExit($timeoutMs)
     if (-not $exited) {
@@ -162,7 +162,7 @@ try {
         catch { }
         # 讓 Kill 完成，後續才能安全讀取已緩衝的 stdout／stderr。
         [void]$process.WaitForExit(5000)
-        $runError = 'jc-tsf-smoke 超過 120 秒未結束'
+        $runError = 'ht-tsf-smoke 超過 120 秒未結束'
         $exitCode = 1
     }
 
@@ -191,7 +191,7 @@ finally {
 
 if ([string]::IsNullOrWhiteSpace($stdout)) {
     if ($null -eq $runError) {
-        $runError = 'jc-tsf-smoke 沒有輸出 JSON'
+        $runError = 'ht-tsf-smoke 沒有輸出 JSON'
     }
 }
 else {
@@ -236,7 +236,7 @@ if ($null -ne $report) {
     }
 }
 
-$summaryLines = @('jc-ime 診斷 {0} {1}' -f $version, $now)
+$summaryLines = @('hachitype 診斷 {0} {1}' -f $version, $now)
 $failCount = 0
 $warnCount = 0
 foreach ($check in $checks) {
@@ -269,7 +269,7 @@ if ($null -ne $report -and $checks.Count -eq 0) {
 }
 if ($exitCode -ne 0 -and $failCount -eq 0) {
     $failCount++
-    $summaryLines += ('[FAIL] 結束碼：jc-tsf-smoke 以 {0} 結束' -f $exitCode)
+    $summaryLines += ('[FAIL] 結束碼：ht-tsf-smoke 以 {0} 結束' -f $exitCode)
 }
 if ($failCount -eq 0 -and $warnCount -eq 0) {
     $summaryLines += ('全部通過（{0} 項）' -f $checks.Count)
@@ -280,7 +280,7 @@ $summary = $summaryLines -join "`r`n"
 $stderrText = [string]$stderr
 $stderrText = $stderrText.TrimEnd()
 $logText = @(
-    'jc-ime 診斷'
+    'hachitype 診斷'
     ('時間：{0}' -f $now)
     ('版本：{0}' -f $version)
     ('執行檔：{0}' -f $SmokeExe)

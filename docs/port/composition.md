@@ -1,6 +1,6 @@
 # 組字模型、游標與片段編輯
 
-`crates/jc-core/src/composition.rs` 的 `Composition` 是組字的權威來源：文字、游標、
+`crates/ht-core/src/composition.rs` 的 `Composition` 是組字的權威來源：文字、游標、
 片段與所有權都在同一份模型，語言只決定讀音與轉換後端。
 
 ## 資料模型
@@ -117,9 +117,9 @@ Mixed 的邊界由 `crate::mixed::plan_input()` 對整段按鍵流切分，再�
 
 | 檔案 | 內容 |
 |---|---|
-| `crates/jc-core/src/composition.rs` | `Composition`、`CompSegment`、`Owner`、`AutoRun`、`ConvertBackend` |
-| `crates/jc-core/src/session/composition.rs` | Session 與模型的橋接與寫回 |
-| `crates/jc-core/src/session/backends.rs` | 注音／日文後端與 `convert_auto_runs` |
-| `crates/jc-core/src/session/core.rs` | 游標、片段、候選套用 |
-| `crates/jc-core/src/session/mixed.rs` | Mixed 的刪除、游標與候選 |
-| `crates/jc-core/src/mixed.rs`、`mixed_latin.rs` | 切分與拉丁字串 |
+| `crates/ht-core/src/composition.rs` | `Composition`、`CompSegment`、`Owner`、`AutoRun`、`ConvertBackend` |
+| `crates/ht-core/src/session/composition.rs` | Session 與模型的橋接與寫回 |
+| `crates/ht-core/src/session/backends.rs` | 注音／日文後端與 `convert_auto_runs` |
+| `crates/ht-core/src/session/core.rs` | 游標、片段、候選套用 |
+| `crates/ht-core/src/session/mixed.rs` | Mixed 的刪除、游標與候選 |
+| `crates/ht-core/src/mixed.rs`、`mixed_latin.rs` | 切分與拉丁字串 |

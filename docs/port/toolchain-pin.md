@@ -85,12 +85,12 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 rustup target add x86_64-pc-windows-msvc   # 只缺這個 target 時才需要
 cargo check --workspace --all-targets \
-  --exclude jc-cli --exclude jc-settings-ui \
+  --exclude ht-cli --exclude ht-settings-ui \
   --target x86_64-pc-windows-msvc
 cargo test --workspace
 ```
 
-`jc-cli` 與 `jc-settings-ui` 的 Windows 建置需要 MSVC，Linux 上略過；這兩者的
+`ht-cli` 與 `ht-settings-ui` 的 Windows 建置需要 MSVC，Linux 上略過；這兩者的
 Windows 驗證由 CI 的 windows job 負責。升級工具鏈時若只想先看 lint 差異，至少
 要跑前兩條，其餘照常跑完再 commit。
 
@@ -112,12 +112,12 @@ python3 -c "import yaml;[yaml.safe_load(open(p)) for p in ['.github/workflows/ci
 固定版本後立刻量到一個 1.100.0 才有的 clippy 判定：
 
 ```
-crates/jc-core/src/ja/live.rs:1377  needless_bool
+crates/ht-core/src/ja/live.rs:1377  needless_bool
   if trigger.boundary && self.is_boundary() { return true; }
   false
 ```
 
-同一個 commit 在 `1.98.1` 上 `cargo clippy -p jc-core --all-targets -- -D
+同一個 commit 在 `1.98.1` 上 `cargo clippy -p ht-core --all-targets -- -D
 warnings` exit 0，在 `1.100.0` 上 exit 101——這正是本任務要消除的那種落差，
 只是這次發生在升級當下。修法是把該段改成 `trigger.boundary &&
 self.is_boundary()`；本任務不動 Rust 程式碼，因此留給後續的 lint 修正 commit。
