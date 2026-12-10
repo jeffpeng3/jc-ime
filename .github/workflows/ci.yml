@@ -373,7 +373,9 @@ jobs:
     if: >-
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # 最近兩次排程實測：11-30 用了 11 分 30 秒、12-07 用了 28 分 02 秒
+    # （0.3.2 又加了測試，只會更長）。28:02×1.5≈42，取 45 留餘裕。
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       # 與 rust-toolchain.toml 同一版（action 不讀該檔案）。
@@ -451,7 +453,10 @@ jobs:
     # 每週排程只跑 Linux 的 nextest 相容性守門；Windows 仍由 push／PR／手動
     # dispatch 驗。
     if: github.event_name != 'schedule'
-    timeout-minutes: 30
+    # 0.3.2 實測 30 分 03 秒撞舊的 30 分鐘上限：2773/2773 測試已全過，timeout
+    # 落在最後收尾，job 被標 cancelled，publish 因此 skipped。30:03×1.5≈45，
+    # 取 50 留餘裕；不拉更大，避免真卡死的 job 拖太久。
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
       # 與 rust-toolchain.toml 同一版（action 不讀該檔案）。
@@ -624,8 +629,9 @@ jobs:
       #
       # 與 linux gate 相同：nextest 跑單元與整合測試，doctest 另外補。
       # 測試集合不變，只換 runner；nextest 版本跟 mise.toml／NEXTEST_VERSION
-      # 一致，不從原始碼編。這裡沒有 shard；若實測仍超過 15 分鐘，再照回報
-      # 的 partition 方案切 job，不刪測試、不加 ignore。
+      # 一致，不從原始碼編。這裡沒有 shard；0.3.2 實測整個 job 已用 30 分 03 秒
+      # （被舊的 30 分鐘 timeout 砍掉），若再逼近 50 分鐘，再照回報的 partition
+      # 方案切 job，不刪測試、不加 ignore。
       - name: 安裝 cargo-nextest
         uses: taiki-e/install-action@v2
         with:
