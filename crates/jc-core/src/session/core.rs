@@ -955,12 +955,58 @@ impl Session {
         self.handoff_zh_lane(None, true);
     }
 
+    /// 收集注音 lane 目前的手選片段，換成混打按鍵流上的位元組範圍。
+    ///
+    /// 交回混打管線前呼叫。`Composition` 的 `User` 標記只有讀音單位座標；
+    /// 這裡用 `zh_syllable_keys` 的實際按鍵長度換成 `AsciiInput::typed` 的
+    /// 位移，解碼器重播後才找得回使用者選的那一段。
+    fn handoff_fixed_zh(&self) -> Vec<FixedZhSpan> {
+        let mut offsets = Vec::with_capacity(self.zh_syllable_keys.len());
+        let mut at = 0usize;
+        for keys in &self.zh_syllable_keys {
+            offsets.push((at, at + keys.len()));
+            at += keys.len();
+        }
+        let mut fixed = Vec::new();
+        for mark in self.composition.user_marks() {
+            if mark.lang != Lang::Zh || mark.units == 0 || mark.surface.is_empty() {
+                continue;
+            }
+            let start = mark.start;
+            let end = start.saturating_add(mark.units);
+            if end > offsets.len() || end > self.syllables.len() {
+                continue;
+            }
+            let Some(&(byte_start, _)) = offsets.get(start) else {
+                continue;
+            };
+            let Some(&(_, byte_end)) = offsets.get(end - 1) else {
+                continue;
+            };
+            let keys: String = self.zh_syllable_keys[start..end].concat();
+            if keys.len() != byte_end.saturating_sub(byte_start) {
+                continue;
+            }
+            fixed.push(FixedZhSpan {
+                start: byte_start,
+                end: byte_end,
+                keys,
+                reading: mark.reading.clone(),
+                surface: mark.surface.clone(),
+            });
+        }
+        fixed
+    }
+
     /// 把注音 lane 的按鍵流原樣交回混打管線。
     ///
     /// `extra` 是最後再補的一個鍵；`record_literal` 決定是否把字面在按鍵流
     /// 裡的位元組範圍記進 `literal_spans`。兩條路徑共用同一份重播與清狀態
     /// 流程，新增組字欄位只會被清一次。
     pub(super) fn handoff_zh_lane(&mut self, extra: Option<(char, bool)>, record_literal: bool) {
+        // 手選過的字面要在重播前換成按鍵流位移，否則交回混打後只剩原始
+        // 注音鍵，解碼器會重新猜成首選字（使用者選的字被丟掉）。
+        let fixed_zh = self.handoff_fixed_zh();
         // 已完成的音節還原成原本的按鍵，才能讓混打管線重新判斷前後片段；
         // 直接塞入漢字會讓前面的注音片段失去讀音與候選。按鍵照實際輸入
         // 順序（`ij3`），不是正規的 `ji3`。
@@ -1009,6 +1055,7 @@ impl Session {
         } else {
             self.ascii.replay_caps(&keys, caps, &self.lexicon);
         }
+        self.fixed_zh = fixed_zh;
         self.cursor_rune = Self::MIXED_CURSOR_END;
         self.rebuild();
     }
@@ -2954,6 +3001,7 @@ impl Session {
         self.romaji.reset();
         self.ascii.reset();
         self.literal_spans.clear();
+        self.fixed_zh.clear();
         self.literal.clear();
         self.literal_anchor = 0;
         self.literal_offset = 0;
@@ -5553,6 +5601,10 @@ mod tests {
 
     /// 丙-1：不同前文「來」時 context 層貢獻為 0；把 context 項歸零重算，
     /// 順序逐項相同（拉前不是 context 造成的）。
+    ///
+    /// **這是行為不變的守門，不是 bug 重現；base 預期綠。** 它鎖住「不同前文
+    /// 不得貢獻 context」這個既有契約，不驗任何新行為；若在 base 上紅，代表
+    /// context 鍵的查詢端本來就沒對齊 `text_tail`，不是本包造成的回歸。
     #[test]
     fn zh_learning_without_matching_context_has_zero_context_contribution() {
         let mut s = context_session_with(zh_manual_selection_store(), false);
@@ -5651,6 +5703,10 @@ mod tests {
     }
 
     /// 戊：只打字不選字時，被動學習記的是實際送出的文字（短讀音只留詞面）。
+    ///
+    /// **這是行為不變的守門，不是 bug 重現；base 預期綠。** base 的純注音
+    /// 被動學習已經記實際送出的首選字；本包只改混打 handoff 的顯示與學習，
+    /// 不能讓這條既有契約改變。
     #[test]
     fn zh_passive_learning_records_the_sent_text() {
         let mut s = context_session_with(PersonalStore::new(), false);

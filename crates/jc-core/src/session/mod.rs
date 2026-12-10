@@ -339,6 +339,41 @@ impl LiteralSpan {
     }
 }
 
+/// 混打 handoff 保留的注音手選片段。
+///
+/// 注音 lane 的手選由 [`Composition`](crate::composition::Composition) 的
+/// `User` 標記表示；交回混打管線時按鍵流改成原始注音鍵，解碼器會重新猜字。
+/// 這裡把「使用者在 lane 裡選定的字面」和它在 `AsciiInput::typed` 的位元組
+/// 範圍一起帶過去，讓顯示與學習都以實際選字為準，不再重新解碼。
+///
+/// `keys` 是原本的注音按鍵（例如 `su3`），重建前用它確認這段按鍵流沒有被
+/// 編輯改掉；對不上就視為失效，寧可回到一般解碼也不套錯字。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct FixedZhSpan {
+    /// 按鍵流起點（位元組，相對 `AsciiInput::typed`）。
+    pub(super) start: usize,
+    /// 按鍵流終點（位元組，不含）。
+    pub(super) end: usize,
+    /// 原來的注音按鍵；用來確認按鍵流仍是同一段。
+    pub(super) keys: String,
+    /// 手選片段的讀音（多音節以空白分隔）。
+    pub(super) reading: String,
+    /// 手選的顯示字面。
+    pub(super) surface: String,
+}
+
+impl FixedZhSpan {
+    /// 這個範圍是否仍對應目前的按鍵流。
+    pub(super) fn matches(&self, typed: &str) -> bool {
+        typed.get(self.start..self.end) == Some(self.keys.as_str())
+    }
+
+    /// 讀音佔幾個音節。
+    pub(super) fn syllables(&self) -> usize {
+        self.reading.split_whitespace().count()
+    }
+}
+
 /// 候選窗目前鎖定的字元目標。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct MixedTarget {
@@ -593,6 +628,8 @@ pub struct Session {
     pub(super) mixed_choices: Vec<Option<CandidateAction>>,
     /// 使用者把某些原始按鍵固定成字面的範圍（相對 `AsciiInput::typed`）。
     pub(super) literal_spans: Vec<LiteralSpan>,
+    /// 注音 lane 交回混打時保留的手選片段（相對 `AsciiInput::typed`）。
+    pub(super) fixed_zh: Vec<FixedZhSpan>,
     /// 游標所在片段的編輯視窗；有值時候選清單只算這一段。
     pub(super) edit: Option<EditWindow>,
     /// 換字後是否保留候選窗，直到 Esc 或游標離開目前片段。
@@ -933,6 +970,7 @@ impl Session {
             mixed_target: None,
             mixed_choices: Vec::new(),
             literal_spans: Vec::new(),
+            fixed_zh: Vec::new(),
             edit: None,
             keep_candidates: false,
             romaji: RomajiInput::new(),
