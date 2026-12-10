@@ -360,6 +360,10 @@ jobs:
       # 全文從 ~/.cargo/registry/cache 的 .crate 讀，上面的步驟已經抓好三個平台。
       - name: 檢查 Rust 依賴授權清單
         run: python3 scripts/gen-rust-notices.py --check
+      # 品牌識別字守門：repo 內不得殘留舊品牌前綴（allowlist 與理由見
+      # scripts/check-brand.py 檔頭）。純文字掃描，很快，不另開 job。
+      - name: 品牌識別字檢查
+        run: python3 scripts/check-brand.py
 
       # 收尾清理舊快取：只在 main 跑，PR 不動快取。清理失敗不讓 build 變紅。
       # 並行 run 可能正在使用既有快取，所以跳過建立未滿 1 小時的項目；

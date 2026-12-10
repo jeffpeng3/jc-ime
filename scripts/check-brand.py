@@ -8,13 +8,15 @@
 檢查範圍：`git ls-files` 的追蹤檔與未忽略的新檔（文字檔），以及 root workspace
 的 package 名。
 
-allowlist 只有三類：
+allowlist 只有四類：
 
 1. `0CJADIC`：日文 pack 的檔頭 magic，來自前身 0c-ime 的資料格式，不是品牌字串。
 2. 開發機的外部絕對路徑（`/mnt/work/OLD/...`、`Z:\\mnt\\work\\OLD\\...`）：
    資料根目錄的上一層，實際搬移不在改名包內。
 3. `keys_fuzz_golden.json`：隨機按鍵 golden 的 preedit 字面，`HT[A-Z]` 是亂數
    碰巧撞出的字母，改掉會讓 golden 與輸入不一致。
+4. `docs/CHANGELOG.md` 的 `OLD-`：升級說明必須指出舊版名稱，讀者才知道要
+   移除哪個版本；只允許這一個檔的 `OLD-`，不放寬到整個 docs。
 
 用法：
 
@@ -76,6 +78,11 @@ ALLOWED: tuple[tuple[re.Pattern[str], re.Pattern[str], str], ...] = (
         re.compile(r"."),
         re.compile(rf"[A-Za-z]:\\mnt\\work\\{re.escape(OLD)}(?![A-Za-z0-9_-])"),
         "Windows 上對應同一個外部資料根目錄的路徑",
+    ),
+    (
+        re.compile(r"^docs/CHANGELOG\.md$"),
+        re.compile(rf"{re.escape(OLD)}-"),
+        "CHANGELOG 的升級說明必須指出舊版名稱，讀者才知道要移除哪個版本",
     ),
 )
 
