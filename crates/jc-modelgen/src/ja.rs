@@ -7,6 +7,10 @@
 //!
 //! 輸出慣例：`models/quant/candle/<model>/<dtype>/model.gguf`，原始
 //! safetensors 只讀不動。
+//!
+//! metadata 只放與環境無關的資訊：`general.name` 是固定的 `ja-rerank`，
+//! `jc.source` 只寫輸入檔名。寫絕對路徑或輸出目錄名會讓同一份輸入在不同
+//! 機器、不同目錄算出不同 SHA-256，產物就不可重現（見 crate 文件）。
 
 use std::fs::File;
 use std::io::BufWriter;
@@ -15,6 +19,7 @@ use std::path::Path;
 use candle_core::quantized::{gguf_file, GgmlDType, QTensor};
 use candle_core::Device;
 
+use crate::source_label;
 use jc_infer::candle::inference;
 use jc_infer::candle::quant::{ExportEntry, ExportReport, QuantDtype, METADATA_QUANT};
 use jc_infer::{ModelError, Result};
@@ -23,6 +28,28 @@ use jc_ja::manifest::ModelSpec;
 
 /// GGUF metadata 的架構名稱。
 const METADATA_ARCH: &str = "jc.encoder";
+
+/// `general.name` 的固定值；不取輸出目錄名，否則同一個輸入換目錄就換一個檔。
+const GENERAL_NAME: &str = "ja-rerank";
+
+/// GGUF metadata；只放與環境無關的資訊（見 crate 文件的「產物必須可重現」）。
+fn gguf_metadata(input: &Path, quant: QuantDtype) -> [(&'static str, gguf_file::Value); 4] {
+    [
+        (
+            "general.architecture",
+            gguf_file::Value::String(METADATA_ARCH.into()),
+        ),
+        (
+            "general.name",
+            gguf_file::Value::String(GENERAL_NAME.into()),
+        ),
+        (
+            METADATA_QUANT,
+            gguf_file::Value::String(quant.as_str().into()),
+        ),
+        ("jc.source", gguf_file::Value::String(source_label(input))),
+    ]
+}
 
 /// 詞嵌入要不要用不同的等級；`None` 代表跟其他權重一樣。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,30 +175,7 @@ fn export_with_embedding(
         });
         quantized.push((name, qtensor));
     }
-    let metadata = [
-        (
-            "general.architecture",
-            gguf_file::Value::String(METADATA_ARCH.into()),
-        ),
-        (
-            "general.name",
-            gguf_file::Value::String(
-                output
-                    .parent()
-                    .and_then(Path::file_name)
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "jc-encoder".into()),
-            ),
-        ),
-        (
-            METADATA_QUANT,
-            gguf_file::Value::String(quant.as_str().into()),
-        ),
-        (
-            "jc.source",
-            gguf_file::Value::String(input.display().to_string()),
-        ),
-    ];
+    let metadata = gguf_metadata(input, quant);
     let metadata: Vec<(&str, &gguf_file::Value)> =
         metadata.iter().map(|(key, value)| (*key, value)).collect();
     if let Some(parent) = output.parent() {
@@ -225,6 +229,63 @@ mod tests {
             seq,
             rows: 1,
         }
+    }
+
+    /// 小型合成權重：只驗證 metadata 與位元組，不參與數值測試。
+    fn write_tiny_safetensors(path: &Path, config: &CandleConfig) {
+        let mut tensors = std::collections::HashMap::new();
+        for (index, name) in tensor_names(config).into_iter().enumerate() {
+            let values: Vec<f32> = (0..32).map(|i| (index * 32 + i) as f32 * 0.01).collect();
+            let tensor = candle_core::Tensor::from_vec(values, 32, &Device::Cpu).unwrap();
+            tensors.insert(name, tensor);
+        }
+        candle_core::safetensors::save(&tensors, path).unwrap();
+    }
+
+    fn metadata_string(content: &gguf_file::Content, key: &str) -> String {
+        match content.metadata.get(key) {
+            Some(gguf_file::Value::String(value)) => value.clone(),
+            other => panic!("metadata {key} 不是字串：{other:?}"),
+        }
+    }
+
+    /// 同一個輸入不論輸出到哪個目錄，產物都要逐位元組相同。
+    ///
+    /// metadata 寫進絕對路徑或輸出目錄名時，這裡會紅：位元組不同，而且
+    /// `jc.source` 會是暫存目錄裡的路徑、`general.name` 會是輸出目錄名。
+    #[test]
+    fn output_is_identical_across_output_directories() {
+        let config = CandleConfig {
+            vocab_size: 32,
+            d_model: 32,
+            num_layers: 1,
+            num_heads: 2,
+            ffn_dim: 32,
+            pool_slot: 1,
+            max_positions: 4,
+        };
+        let root = std::env::temp_dir().join(format!("jc-ja-repro-{}", std::process::id()));
+        let input_dir = root.join("src/nested");
+        std::fs::create_dir_all(&input_dir).unwrap();
+        let input = input_dir.join("model.safetensors");
+        write_tiny_safetensors(&input, &config);
+
+        let mut bytes = Vec::new();
+        for target in ["a/q8_0", "b/other-name", "c"] {
+            let output = root.join(target).join("model.gguf");
+            export_with_embedding(&input, &output, QuantDtype::Q8_0, None, &config).unwrap();
+            bytes.push(std::fs::read(&output).unwrap());
+        }
+        assert_eq!(bytes[0], bytes[1], "輸出目錄不同，產物就不同");
+        assert_eq!(bytes[0], bytes[2], "第三個輸出目錄的產物不同");
+
+        let mut reader = std::io::BufReader::new(File::open(root.join("c/model.gguf")).unwrap());
+        let content = gguf_file::Content::read(&mut reader).unwrap();
+        assert_eq!(metadata_string(&content, "general.name"), "ja-rerank");
+        let source = metadata_string(&content, "jc.source");
+        assert_eq!(source, "model.safetensors");
+        assert!(!source.contains(['/', '\\']), "來源含路徑：{source}");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

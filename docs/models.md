@@ -59,6 +59,10 @@ jc-core / jc-cli / jc-engine
 - 轉檔（ONNX → fp32 safetensors → GGUF）在 `jc-modelgen`，只在建置期使用。
 - ONNX Runtime 與 `--backend ort` 已移除；資料目錄的 `*.onnx` 保留，只當
   `candle-zh-check --convert` 的轉檔來源。
+- 轉檔產物必須可重現：同一份輸入不論放在哪個目錄、輸出到哪裡，GGUF 都逐位元組
+  相同。因此 metadata 不含絕對路徑或輸出目錄名——`jc.source` 只寫輸入檔名
+  （`model.onnx`／`model.safetensors`），`general.name` 是固定的 `zh-select`／
+  `ja-rerank`。換掉規則會讓同一份權重算出不同 SHA-256，本表與資料包雜湊就對不上。
 
 ## 檔案雜湊
 
