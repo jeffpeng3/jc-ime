@@ -1,8 +1,9 @@
 # 發佈流程
 
-`ci.yml` 是唯一入口。push main 時 `check-tag` 與五個 job 同時起步：linux／windows／
-test-windows 測試，以及 build-windows／build-linux。build 只 `needs: check-tag`，
-不等測試；`publish` 等 `check-tag`、三個測試、兩個 build 與 `install-smoke` 都成功
+`ci.yml` 是唯一入口。push main 時 `check-tag` 與五個測試／建置 job 同時起步：
+linux／test-windows 測試、拆成兩半的 `windows-msvc-1`／`windows-msvc-2`，以及
+build-windows／build-linux。build 只 `needs: check-tag`，不等測試；`publish` 等
+`check-tag`、四個測試、兩個 build 與 `install-smoke` 都成功
 才建立 GitHub Release。帶版本標籤的 push 會在 `build-windows` 產出 setup.exe 後跑
 `install-smoke`（見〈Windows CI 驗證〉），安裝或反安裝失敗就不發版。
 沒有版本標籤的 push 也會建 setup.exe 並跑 install-smoke，只是不發版：安裝器
@@ -127,7 +128,7 @@ bundle 可以帶 test-only 資料（`0c-testdata/`、`ja-src/`、`build-zh-bigra
 golden gate：案例數必須是 45 且全部通過，否則 `jc-cli` 以非零 exit 結束，
 CI 就紅。
 
-解開後約 240 MB，因此 `linux`、`windows`、`build-windows` 三個 job 都用
+解開後約 240 MB，因此 `linux`、兩個 `windows-msvc-*`、`build-windows` 都用
 `actions/cache` 快取 `${{ runner.temp }}/jc-ime-data`，key 直接綁
 `jc-ime-data-<runner.os>-<JC_DATA_BUNDLE_SHA256>`：資料包沒換就整段跳過下載與解開，
 換了 SHA 自然換 key、不必手動清。只有 `linux` 與 `build-windows` 負責存檔（各自對應
@@ -245,12 +246,12 @@ signtool verify /pa /v jc-ime-<version>-x64-setup.exe
 |---|---|
 | `check-tag` | `fetch-tags: true` + `git fetch --tags --force origin`，用 `github.sha` 比對 `v*` 標籤（最多三次，間隔 3 秒）；輸出 `has_tag`／`version`／`iso_version` |
 | `linux`（測試） | 下載資料包 → fmt／clippy／Windows target check／test → 清理快取 |
-| `windows`（測試） | 下載資料包 → `cargo test --workspace` |
+| `windows-msvc-1`／`windows-msvc-2`（測試） | 兩個平行 job，各跑 `cargo nextest run --workspace --no-fail-fast --partition slice:1/2`／`slice:2/2`；建置與資料包步驟相同，1/2 另外跑 Doctest 與 partition 覆蓋驗證，2/2 只還原快取（見〈Windows 測試拆分〉） |
 | `test-windows`（測試） | 所有 push／PR；`cargo test --workspace --exclude jc-settings-ui` → Windows 專屬 crate 的 clippy → i686 型別檢查 → `installer/jc-tip-register` 測試 |
 | `build-windows` | `needs: check-tag`，與測試同時起步；下載資料包並驗 SHA → `verify-bundle.py` → Inno Setup 6 → `installer/build.ps1 -IsoVersion <x.y.z>`（腳本補上 rc 序號）→ setup.exe、checksum、`data-manifest.json`，輸出 `signed`；每次 push main 與 `workflow_dispatch` 都跑 |
 | `install-smoke` | `needs: [check-tag, build-windows]`，條件同 `build-windows`；下載 setup.exe → 靜默安裝 → 跑 `post-install-doctor.ps1` → 斷言 TSF profile 機碼與語言清單 → `unins000.exe` 反安裝 → 斷言清乾淨 |
 | `build-linux` | `needs: check-tag`，與測試同時起步；GPUI 系統依賴 → `cargo build --release -p jc-engine -p jc-cli -p jc-settings-ui` → tar.gz 與 checksum → 清理快取 |
-| `publish` | `needs: [check-tag, linux, windows, test-windows, build-windows, build-linux, install-smoke]`；全部成功才下載兩個 artifact、建立或更新 GitHub Release，不查 CI run |
+| `publish` | `needs: [check-tag, linux, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]`；全部成功才下載兩個 artifact、建立或更新 GitHub Release，不查 CI run |
 
 Windows 建置必須指定 target（`--target x86_64-pc-windows-msvc`），否則 `build.ps1` 的 payload 路徑會不符。執行檔與兩支 TSF DLL 都用 `--release`，產物在 `target/<triple>/release`（x86 DLL 在 `target/i686-pc-windows-msvc/release`）。`build.ps1` 找不到目錄就直接失敗。
 
@@ -262,7 +263,40 @@ Windows 的 Python 輸出必須是 UTF-8。Windows job 設 `PYTHONUTF8=1`，`bui
 
 build job 不跑 `cargo fmt`、clippy、test；那些由 `ci.yml` 在日常 push／PR 負責。`verify` 當初的 `cargo test --workspace --release` 已移除：CI 在 push main 時跑過同一批測試，release profile 重跑只是多花 8～9 分鐘。
 
-`publish` 直接宣告 `needs: [check-tag, linux, windows, test-windows, build-windows, build-linux, install-smoke]`：check-tag 失敗、任一測試失敗、安裝或反安裝失敗，或沒有版本標籤時都不會發版。`build-windows`／`build-linux` 只 `needs: check-tag`，與測試同時起步；`install-smoke` 等 setup.exe 產出後才跑。`release.yml` 已移除 `workflow_call`，`workflow_dispatch` 只產 artifact，供手動測試 build。
+`publish` 直接宣告 `needs: [check-tag, linux, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]`：check-tag 失敗、任一測試失敗、安裝或反安裝失敗，或沒有版本標籤時都不會發版。`build-windows`／`build-linux` 只 `needs: check-tag`，與測試同時起步；`install-smoke` 等 setup.exe 產出後才跑。`release.yml` 已移除 `workflow_call`，`workflow_dispatch` 只產 artifact，供手動測試 build。
+
+### Windows 測試拆分（nextest slice partition）
+
+0.3.4 的 `windows (msvc)` 一個 job 跑 2783 條 nextest 測試用 27 分 36 秒
+（run 48470387909），上限 50 分鐘，每加一包測試就往上限推。現在拆成
+`windows-msvc-1`／`windows-msvc-2` 兩個平行 job，同一個 commit、同一批測試，
+各跑 `--partition slice:1/2` 與 `slice:2/2`。
+
+- `slice` 是對所有 binary 的測試一起 round-robin 切片，兩邊數量最接近；`count`
+  是每個 binary 各自 round-robin，binary 個數為奇數時每一條都把多出來的那一側
+  給 shard 1，實測偏 53 條。`hash` 數量也接近（差 3 條），但耗時偏 450 秒（24%）：
+  幾條特別慢的 `*_data` 整合測試剛好都在同一邊。`slice` 讓每個 binary 都有一半
+  落在兩邊，慢測試也跟著分散，耗時差只有 72 秒（3.5%），所以選 `slice`。
+- 平衡比較（0.3.4 的 2783 條測試；清單與逐條耗時都取自 run 48470387909 的
+  Windows log，partition 依 nextest 0.9.152 的分派規則計算）：
+
+  | 切法 | 1/2 測試數 | 2/2 測試數 | 1/2 累計耗時 | 2/2 累計耗時 |
+  |---|---|---|---|---|
+  | `count:1/2` | 1418 | 1365 | 2397 s | 1771 s |
+  | `hash:1/2` | 1390 | 1393 | 1859 s | 2309 s |
+  | `slice:1/2` | 1392 | 1391 | 2048 s | 2120 s |
+
+- 兩個 job 都建置整個 workspace（`--partition` 只在執行時過濾），所以建置與
+  固定開銷不會變少，總時間不會剛好砍半。以上一次 run 的 step 時間估算：
+  checkout＋工具鏈＋rust-cache＋資料包約 155 秒、建置約 190 秒、測試並行度約 4，
+  兩邊各約 512／530 秒，1/2 再加 Doctest 約 50 秒與覆蓋驗證約 1 分鐘 →
+  單邊約 15～16 分鐘，比原本 27:36 少 11 分鐘左右。
+- 覆蓋是硬性要求：1/2 的「驗證 partition 覆蓋」步驟每次實際 `cargo nextest list`
+  三次（完整、1/2、2/2），用 `sort` + `comm` 比對清單，相加不等於完整清單、
+  交集非空或有測試漏掉就讓 job 紅。nextest 的 partition 本身保證不漏不重，
+  這步是防止升級 nextest 或改指令時悄悄失效。
+- 快取：兩個 job 共用 `ci-windows` 這個 key（建置產物相同），只有 1/2 存檔，
+  2/2 `save-if: false` 只還原，避免兩個 job 同時上傳同一份快取。
 
 ## Windows CI 驗證
 
@@ -350,7 +384,7 @@ release 與 CI 都用 `Swatinem/rust-cache@v2`。
 | Workflow | Job | shared-key | cache-all-crates |
 |---|---|---|---|
 | `ci.yml` | `linux`（測試） | `ci-linux` | `true` |
-| `ci.yml` | `windows`（測試） | `ci-windows` | `true` |
+| `ci.yml` | `windows-msvc-1`／`windows-msvc-2`（測試） | `ci-windows` | `true` |
 | `ci.yml` | `test-windows`（Windows 測試） | `test-windows` | `true` |
 | `ci.yml` | `build-linux` | `release-linux` | `false` |
 | `ci.yml` | `build-windows` | `release-windows` | `false` |
@@ -360,7 +394,7 @@ release 與 CI 都用 `Swatinem/rust-cache@v2`。
 CI 連 workspace crate 的產物一起快取：每個 commit 通常只改幾個 crate，還原後 cargo 只
 重編改到的。release 只快取依賴，release 產物一份太大，每個 tag 存一份會擠掉其他快取。
 
-`linux` 與 `windows` 在測試前下載與 release 相同的資料包；`JC_IMEDATA` 由公開
+`linux` 與兩個 `windows-msvc-*` 在測試前下載與 release 相同的資料包；`JC_IMEDATA` 由公開
 variable 提供，fork PR 也讀得到。資料包本身不快取，每個 job 都重新下載並驗 SHA-256。
 `test-windows` 不下載資料包：它驗的是 Windows 上編得過、跑得動，需要資料的測試由
 `require_data!()` 判斷後 skip。
