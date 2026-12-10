@@ -6,6 +6,15 @@ license.workspace = true
 rust-version.workspace = true
 description = "ESDB／SCOWL 與產品詞表 → 0cEN v1 英文資料包"
 
+[features]
+# 資料建置工具開關，與其他 dev bin 同名：不帶 dev 時不建 bin，只留 lib。
+dev = []
+
+[[bin]]
+name = "ht-englishpack"
+path = "src/main.rs"
+required-features = ["dev"]
+
 [dependencies]
 ht-core = { path = "../ht-core" }
 serde.workspace = true

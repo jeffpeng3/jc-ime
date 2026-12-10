@@ -25,6 +25,28 @@ manifest，解析器明確過濾舊資料目錄的殘留鍵。資料來源：
 | `ja-punct` | `models/punctuation-public-core` | `jeffpeng3/0c-ja-punct` | `ff9166abc620b6716ac7de73cfa67335e6b985d2`（`ff9166ab`） | MIT | 否 | 已移除（2026-11-20） |
 | `ja-neural` | `models/external/jinen-v2-small` | `togatogah/jinen-v2-small.gguf`（訓練：`jeffpeng3/0c-training`） | `3461d0573ab447985badde3174165b967d06076c` | CC-BY-SA-4.0 | 是，隨附；資料 manifest 標 `shipped: true` | 使用中，預設 |
 
+### 散布：shipped 與 dev_only
+
+| 檔案 | 散布 | 進資料包 | 進安裝包 | 說明 |
+|---|---|---|---|---|
+| `models/zh-select/model.q8_0.gguf` | shipped | 是 | 是 | 唯一的注音選字權重 |
+| `models/zh-select/vocab.json` | shipped | 是 | 是 | tokenizer |
+| `models/zh-select/manifest.json`、`models/manifest.json` | shipped | 是 | 是 | 模型集合與載入解析 |
+| `models/zh-select/model.onnx` | dev_only | 否 | 否 | `candle-zh-check --convert` 的轉檔來源；`prepare-zh-select.sh` 轉完就刪 |
+| `models/zh-select/model.safetensors` | dev_only | 否 | 否 | 轉檔的中間產物 |
+| `models/external/jinen-v2-small/jinen-v2-small-Q4_K_M.gguf` | shipped | 是 | 是 | 日文神經轉換 |
+| `models/quant/jinen-v2-xsmall/tokenizer.json` | shipped | 是 | 是 | Jinen 的 tokenizer |
+| `models/reranker-extra/*`、`models/zh-punct/*`、`models/punctuation-public-core/*` | dev_only | 否 | 否 | 已移除或棄用的角色，只留回溯 |
+
+`dev_only` 的檔案不在 `ht-data` 的 `CATALOG` 裡，資料根目錄的 `manifest.json`
+也就不會列出它們，因此 `scripts/data-bundle.sh`（只收 `shipped: true`）與
+`installer/build.ps1`（只收 manifest 的 `shipped: true`）都不帶它們；安裝包的
+`data/` 與 tar.gz 的 `data/` 也不會有。`crates/ht-data/src/manifest.rs` 的
+`dev_only_onnx_is_not_shipped` 與 `generated_manifest_omits_dev_only_onnx`
+鎖住這條界線。執行檔的界線見 [`docs/release.md`](release.md) 的〈出貨檔案與
+開發工具〉：開發工具是 Cargo 的 `dev` feature，不進任何出貨產物。
+
+
 `Funmula` 的 `zh-select` 是第三方模型，MIT 全文允許散布，安裝包帶本地從 ONNX 轉出的
 `model.q8_0.gguf`（35,515,136 bytes）、`vocab.json` 與兩份 manifest，並保留
 `legal/licenses/MIT-Funmula.txt` 的 copyright 與授權全文。`model.onnx` 只是轉檔來源，
@@ -73,7 +95,7 @@ ht-core / ht-cli / ht-engine
 | 角色 | 檔案 | 大小 | SHA-256 |
 |---|---|---:|---|
 | `zh-select` | `model.q8_0.gguf`（隨安裝包散布） | 35,515,136 | `fbbafa210ad640ae4cba79b21ce7a28ca993d3f2f0528385e3be3d4ea5bbaed4` |
-| `zh-select` | `model.onnx` | 130,723,137 | `4a80caf18acbaddde10c908dcbf35919908d616e94618cdde71fc3409c969261` |
+| `zh-select` | `model.onnx`（dev_only，不進資料包與安裝包） | 130,723,137 | `4a80caf18acbaddde10c908dcbf35919908d616e94618cdde71fc3409c969261` |
 | `zh-select` | `vocab.json`（隨安裝包散布） | 312,708 | `556dffaffbf4c05211a846dcee55ef735cea68c5754f9bffcc6f9588124172b3` |
 | `zh-select` | `manifest.json`（下載時追加 `download` 區塊） | 2,901 | `8a7ee717f17c8449666f4c128c96a64a2b2e595f314f303f59822b0e51a67847` |
 | `zh-select` | `LICENSE` | 1,077 | `ab1525e5aba48f95223228d1fcd045820783e6b3846972fbec67970314177e4f` |
@@ -91,7 +113,7 @@ ht-core / ht-cli / ht-engine
 
 Q8_0 是唯一散布的注音選字權重：35.5 MB（35,515,136 bytes）、推論 p50 9.36 ms；golden 由
 `ht-cli eval zh-golden` 驗收，CI 有 gate。fp32 safetensors 已退役；ORT 的 `model.onnx`
-留在資料目錄，只當 `candle-zh-check --convert` 的轉檔來源。
+是 dev_only，留在資料目錄只當 `candle-zh-check --convert` 的轉檔來源，不進資料包。
 
 ### 日文模型
 

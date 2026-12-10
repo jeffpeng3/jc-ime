@@ -27,6 +27,27 @@ component 追蹤與檔案版本規則單純。
 | `check-payload.py` | 檢查 `hachitype.iss` 引用的檔案、manifest 的 `shipped` 條目、大小與 SHA-256、授權文件清單，以及 `[Files]` 資料區塊是否與 manifest 同步 |
 | `validate-linux.sh` | Linux 上的靜態驗證：`.iss`、`build.ps1` staging、manifest 與授權文件的一致性 |
 
+## payload 與開發工具的界線
+
+payload 只有 `build.ps1` 的 `$shippedBins` 與資料 `shipped` 清單，不進 payload
+的開發工具由 Cargo 的 `dev` feature 擋住，不在這裡另列排除清單：
+
+| 內容 | 進 payload |
+|---|---|
+| `ht-engine.exe`、`ht-engine-launcher.exe`、`ht-cli.exe`、`ht-settings-ui.exe`、`ht-tsf-smoke.exe` | 是（`$shippedBins`） |
+| `ht-tsf.dll`、`ht-tsf-x86.dll`、`ht-tip-register.exe` | 是 |
+| `post-install-doctor.ps1`、`LICENSE`、`NOTICE`、`legal/` | 是 |
+| `data/`：manifest 的 `shipped: true` 項目（13 個檔）＋ `manifest.json` | 是 |
+| `candle-zh-check`、`ja-cost`、`ja-eval`、`jinen-eval`、`jinen-gate`、`zh-calibrate`、`zh-lexmerge`、`candle-quant`、`ht-jadic`、`ht-englishpack` | 否（`--features dev` 才建） |
+| `models/zh-select/model.onnx` 與轉檔中間的 `model.safetensors` | 否（dev_only，不在 `ht-data` 的 catalog） |
+
+`$shippedBins` 若被誤標 `required-features = ["dev"]`，`cargo build` 會直接報
+`requires the features`；`build.ps1` 在建置後再逐一確認這 5 支 `.exe` 存在，缺檔
+就中止，不會把缺檔拖到 payload。開發工具只在 `ci.yml` 的 `linux` job 用
+`--features dev` 建（見 [`../docs/release.md`](../docs/release.md) 的〈出貨檔案與
+開發工具〉），不進任何 MSI 或 tar.gz。
+
+
 ## 建置
 
 前置：

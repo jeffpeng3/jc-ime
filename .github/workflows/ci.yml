@@ -311,6 +311,15 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # dev 工具的分界：出貨建置（build-windows／build-linux）不帶 feature，
+      # 開發 bin 靠 `required-features = ["dev"]` 擋住。這步只驗「帶 feature
+      # 時仍能編、測試仍能跑」，不上傳、不打包，也不進安裝包。
+      - name: Dev 工具建置（--features dev）
+        run: cargo build --release --workspace --features dev
+      - name: Dev 工具測試（ht-cli，--features dev）
+        # `eval_ja_parity` 要起 `ja-eval` 子行程，測試 target 也標了
+        # required-features = ["dev"]；不帶 feature 時它不會跑，這裡補回來。
+        run: cargo nextest run -p ht-cli --features dev
       - name: Windows 目標型別檢查
         # 用 Windows target 跑型別檢查，補上 Linux 建置看不到的 `cfg(windows)`
         # 分支。只做 check、不連結，所以 Linux runner 不需要 MSVC 工具鏈。

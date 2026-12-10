@@ -6,6 +6,11 @@ license.workspace = true
 rust-version.workspace = true
 description = "建置期的模型轉檔工具：ONNX → fp32 safetensors → GGUF 量化；不進推論 runtime"
 
+[features]
+# 轉檔工具開關，與 ht-cli 的 dev feature 同名：`--features dev` 同時開啟兩邊。
+# 沒有這個 feature 時 cargo build --release --workspace 不建 candle-quant。
+dev = []
+
 [dependencies]
 ht-infer = { path = "../ht-infer" }
 ht-ja = { path = "../ht-ja" }
@@ -20,3 +25,4 @@ ht-testdata = { path = "../ht-testdata" }
 [[bin]]
 name = "candle-quant"
 path = "src/bin/candle-quant.rs"
+required-features = ["dev"]

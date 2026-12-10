@@ -83,6 +83,32 @@ git tag -a v0.1.0-rc.1 -m release
 git push --follow-tags origin main
 ```
 
+## 出貨檔案與開發工具
+
+出貨與開發用工具是兩份互不重疊的清單，分界由 Cargo 的 `dev` feature 與資料
+manifest 的 `shipped` 決定，不靠人工比對：
+
+| 產物 | 內容 | 由誰決定 |
+|---|---|---|
+| 資料包（`scripts/data-bundle.sh`） | 資料根目錄 `manifest.json` 的 `shipped: true` 項目與 `manifest.json` | `ht-data::manifest::CATALOG` |
+| 安裝包 payload（`installer/build.ps1`） | `--bin` 清單的 5 支執行檔、2 份 `ht-tsf` DLL、`ht-tip-register.exe`、`post-install-doctor.ps1`、`data/` 的 `shipped` 檔、授權文件 | 同左（`$shippedBins` 是單一來源） |
+| Linux tar.gz（`build-linux`） | `ht-engine`、`ht-cli`、`ht-settings-ui`、`LICENSE`、`NOTICE`、`legal/`、`docs/install.md` | 同左（`--bin` 清單） |
+| 開發工具（不進任何出貨產物） | `candle-zh-check`、`ja-cost`、`ja-eval`、`jinen-eval`、`jinen-gate`、`zh-calibrate`、`zh-lexmerge`、`candle-quant`、`ht-jadic`、`ht-englishpack` | 各自 Cargo.toml 的 `[[bin]]` `required-features = ["dev"]` |
+
+- `cargo build --release --workspace` 不建開發工具；`--features dev` 才建。
+  `crates/ht-cli/tests/bin_features.rs` 用 `cargo metadata` 鎖住這份分界：漏標
+  `dev` 會多建開發工具，把出貨 bin 標上 `dev` 會讓 `build.ps1` 直接報錯。
+- 資料包的 `shipped` 清單與安裝包的 `data/` 由同一份 `ht-data::manifest::CATALOG`
+  決定；`dev_only` 的檔（`models/zh-select/model.onnx`、轉檔中間的
+  `model.safetensors`）不在 catalog，因此兩邊都不出現。
+- `ci.yml` 的 `linux` job 多兩步「Dev 工具建置（`--features dev`）」與「Dev 工具
+  測試（`ht-cli`，`--features dev`）」：只驗開發工具仍能編、`eval_ja_parity`
+  仍能跑，不上傳、不打包。`build-windows`／`build-linux` 維持不帶 feature。
+- 需要跑開發工具的腳本要自己帶 `--features dev`：`scripts/prepare-zh-select.sh`
+  （`candle-zh-check`）、`scripts/build_english_pack.sh`（`ht-englishpack`）。
+- 出貨 bin 的既有行為與 profile（`strip`、`lto = "thin"`、`unwind`）不變；`dev`
+  feature 是空開關（`ht-cli` 只多一條 `dep:ht-modelgen`），不拉任何新相依。
+
 ## 前置設定
 
 ### 1. 資料包（必要）
@@ -244,7 +270,7 @@ signtool verify /pa /v hachitype-<version>-x64-setup.exe
 | Job | 產出 |
 |---|---|
 | `check-tag` | `fetch-tags: true` + `git fetch --tags --force origin`，用 `github.sha` 比對 `v*` 標籤（最多三次，間隔 3 秒）；輸出 `has_tag`／`version`／`iso_version` |
-| `linux`（測試） | 下載資料包 → fmt／clippy／Windows target check／test → 清理快取 |
+| `linux`（測試） | 下載資料包 → fmt／clippy／Windows target check／Dev 工具建置（`--features dev`）／Dev 工具測試／test → 清理快取 |
 | `windows-msvc-1`／`windows-msvc-2`（測試） | 兩個平行 job，各跑 `cargo nextest run --workspace --no-fail-fast --partition slice:1/2`／`slice:2/2`；建置與資料包步驟相同，1/2 另外跑 Doctest 與 partition 覆蓋驗證，2/2 只還原快取（見〈Windows 測試拆分〉） |
 | `test-windows`（測試） | 所有 push／PR；`cargo test --workspace --exclude ht-settings-ui` → Windows 專屬 crate 的 clippy → i686 型別檢查 → `installer/ht-tip-register` 測試 |
 | `build-windows` | `needs: check-tag`，與測試同時起步；下載資料包並驗 SHA → `verify-bundle.py` → Inno Setup 6 → `installer/build.ps1 -IsoVersion <x.y.z>`（腳本補上 rc 序號）→ setup.exe、checksum、`data-manifest.json`，輸出 `signed`；每次 push main 與 `workflow_dispatch` 都跑 |
