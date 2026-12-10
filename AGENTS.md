@@ -21,6 +21,7 @@ team:
   lint:
     - cargo fmt --all -- --check
     - scripts/check.sh --workspace --all-targets -- -D warnings
+    - python3 scripts/check-brand.py
   release:
     - Cargo.toml 版本 +1，Cargo.lock 更新
     - docs/CHANGELOG.md 最前面加版本段落
