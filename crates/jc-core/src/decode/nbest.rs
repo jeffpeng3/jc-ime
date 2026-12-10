@@ -40,27 +40,33 @@ pub struct Hypothesis {
 /// 因為那裡每一條都會成為一個完整候選。
 const CONTEXT_PATHS: usize = 2;
 
-/// 中間層最多保留幾條路徑；深層要求一律用這個值。
+/// 中間層最多保留幾條路徑；有 bigram 的深層要求用這個值。
 ///
 /// 固定留 [`CONTEXT_PATHS`] 條只保證第一名正確：同一個前詞狀態的第 3 條以後
 /// 分詞在中間層就被丟掉，後面接上任何字都不會再回到 n-best，`k` 再大也補不
-/// 回來（實測 `--top 200` 的 oracle 與 `--top 32` 完全相同）。深層要求改用
-/// 8 條；上限由延遲預算決定（`zh_long_latency` 的每鍵 p95 < 30ms）。
+/// 回來（實測 `--top 200` 的 oracle 與 `--top 32` 完全相同）。有 bigram 的
+/// 深層要求改用 8 條；上限由延遲預算決定（`zh_long_latency` 的每鍵
+/// p95 < 30ms）。沒有 bigram 的解碼器不放大：那裡成本是可加的分詞成本，多留
+/// 路徑只是白花時間（`tone7` 的每鍵 50ms 預算）。
 const CONTEXT_PATHS_DEEP: usize = 8;
 
 /// 兩頁以內的候選視為淺層要求，維持原本的 [`CONTEXT_PATHS`] 條。
 ///
 /// 淺層與深層用不同的保留數，是為了讓同一份深層候選在 `--top 32` 與
-/// `--top 200` 下排序一致；`k` 只要超過這個門檻就一律用
+/// `--top 200` 下排序一致；`k` 只要超過這個門檻、且解碼器有 bigram，就一律用
 /// [`CONTEXT_PATHS_DEEP`]。
 const CONTEXT_PATHS_SHALLOW_LIMIT: usize = 24;
 
 /// 要求 `k` 條候選時，中間層每個前詞狀態保留幾條路徑。
-fn context_paths(k: usize) -> usize {
-    if k < CONTEXT_PATHS_SHALLOW_LIMIT {
-        CONTEXT_PATHS
-    } else {
+///
+/// `deep` 是 [`Decoder::deep_nbest`]：只有接上 bigram 的解碼器才放大保留數，
+/// 沒有 LM 時維持原本的 `k.min(CONTEXT_PATHS)`（`k = 1` 只留 1 條）。
+fn context_paths(k: usize, deep: bool) -> usize {
+    let shallow = k.min(CONTEXT_PATHS);
+    if deep && k >= CONTEXT_PATHS_SHALLOW_LIMIT {
         CONTEXT_PATHS_DEEP
+    } else {
+        shallow
     }
 }
 
@@ -231,7 +237,7 @@ impl Decoder<'_> {
             return (Vec::new(), stats);
         }
         let n = lat.len();
-        let keep = context_paths(k);
+        let keep = context_paths(k, self.deep_nbest);
         let mut arena = Arena::new();
         let mut states: Vec<BTreeMap<(&str, u16), Vec<u32>>> = vec![BTreeMap::new(); n + 1];
         states[0].insert(("", BOS), vec![ROOT_NODE]);
@@ -768,18 +774,35 @@ mod tests {
         lex.push(entry("辛", "ㄘ", 1));
         let ctx = ctx();
         let lat = Lattice::build(&["ㄚ", "ㄅ", "ㄘ"], &lex, &ctx).expect("建立詞格");
-        let (rows, _) = Decoder::new(&lex, &ctx).nbest(&lat, &Locks::new(), false, 24);
+        let mut deep = Decoder::new(&lex, &ctx);
+        deep.deep_nbest = true;
+        let (rows, _) = deep.nbest(&lat, &Locks::new(), false, 24);
         let texts: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
         assert!(
             texts.contains(&"己庚辛"),
             "同一個前詞的第三條分詞也要進 n-best：{texts:?}"
         );
         // 淺層要求（一頁以內）仍走原本的 2 條，第三條不會出現。
-        let (shallow, _) = Decoder::new(&lex, &ctx).nbest(&lat, &Locks::new(), false, 8);
+        let mut shallow = Decoder::new(&lex, &ctx);
+        shallow.deep_nbest = true;
+        let (shallow, _) = shallow.nbest(&lat, &Locks::new(), false, 8);
         let shallow: Vec<&str> = shallow.iter().map(|row| row.text.as_str()).collect();
         assert!(
             !shallow.contains(&"己庚辛"),
             "淺層要求維持原本的中間層保留數：{shallow:?}"
         );
+    }
+
+    #[test]
+    fn context_paths_keeps_single_output_and_no_lm_shallow() {
+        // k = 1（顯示字面）只能留 1 條，不然每鍵白做一倍的中間路徑。
+        assert_eq!(context_paths(1, true), 1, "k = 1 只留 1 條");
+        assert_eq!(context_paths(1, false), 1, "k = 1 只留 1 條");
+        assert_eq!(context_paths(2, true), 2);
+        assert_eq!(context_paths(23, true), 2);
+        assert_eq!(context_paths(24, true), CONTEXT_PATHS_DEEP);
+        assert_eq!(context_paths(200, true), CONTEXT_PATHS_DEEP);
+        // 沒有 LM 時成本是可加的分詞成本，多留路徑只是白花時間。
+        assert_eq!(context_paths(200, false), 2, "沒有 LM 時維持 2 條");
     }
 }

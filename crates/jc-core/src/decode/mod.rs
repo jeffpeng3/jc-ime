@@ -320,6 +320,12 @@ pub struct Decoder<'a> {
     pub beam: usize,
     /// 候選查詢的詞面數上限；0 不限。
     pub max_candidates: usize,
+    /// N-best 中間層的保留數是否跟著 `k` 放大；只有接上 bigram 的解碼器才開。
+    ///
+    /// 有 LM 時同一個前詞後面接什麼字的成本差很多，要多留幾條分詞才拿得到
+    /// 正解；沒有 LM 時成本是可加的分詞成本，多留只是白花時間（每鍵延遲
+    /// 預算見 `tone7`／`zh_long_latency`）。
+    pub deep_nbest: bool,
 }
 
 impl<'a> Decoder<'a> {
@@ -332,12 +338,17 @@ impl<'a> Decoder<'a> {
             top_b: 0,
             beam: 0,
             max_candidates: 0,
+            deep_nbest: false,
         }
     }
 
-    /// 指定另一個連接成本評分器。
+    /// 指定另一個連接成本評分器（注音是 bigram 的 [`crate::score::LmScorer`]）。
+    ///
+    /// 接上 bigram 評分器時一併打開 [`Decoder::deep_nbest`]：N-best 的中間層
+    /// 保留數要跟著 `k` 放大，否則第 3 條以後的分詞永遠回不到清單。
     pub fn with_scorer(mut self, scorer: &'a dyn Scorer) -> Self {
         self.scorer = scorer;
+        self.deep_nbest = true;
         self
     }
 
