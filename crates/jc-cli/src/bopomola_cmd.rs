@@ -152,6 +152,8 @@ struct SetResult {
     top1: usize,
     /// top-5 命中數。
     top5: usize,
+    /// top-10 命中數；對齊候選窗第一頁 10 格。
+    top10: usize,
     /// oracle@N 命中數。
     oracle: usize,
     /// OOV（正解不在前 N 名）數。
@@ -191,6 +193,10 @@ impl SetResult {
     /// top-5 命中率。
     fn top5_rate(&self) -> f64 {
         ratio(self.top5, self.n)
+    }
+    /// top-10 命中率。
+    fn top10_rate(&self) -> f64 {
+        ratio(self.top10, self.n)
     }
     /// oracle@N 命中率。
     fn oracle_rate(&self) -> f64 {
@@ -366,6 +372,9 @@ fn measure(
         if candidates.iter().take(5).any(|c| c == &case.reference) {
             result.top5 += 1;
         }
+        if candidates.iter().take(10).any(|c| c == &case.reference) {
+            result.top10 += 1;
+        }
         if hit {
             result.oracle += 1;
             // 第一次出現的位置（1 起算）。
@@ -423,18 +432,19 @@ fn write_table(
     writeln!(out)?;
     writeln!(
         out,
-        "{:<22} {:>4} {:>8} {:>8} {:>10} {:>8} {:>9} {:>5}",
-        "集合", "n", "正確率", "top5", "oracle", "OOV", "平均排名", "跳過"
+        "{:<22} {:>4} {:>8} {:>8} {:>8} {:>10} {:>8} {:>9} {:>5}",
+        "集合", "n", "正確率", "top5", "top10", "oracle", "OOV", "平均排名", "跳過"
     )?;
     let mut total = SetResult::default();
     for result in results {
         writeln!(
             out,
-            "{:<22} {:>4} {:>7.1}% {:>7.1}% {:>9.1}% {:>7.1}% {:>9} {:>5}",
+            "{:<22} {:>4} {:>7.1}% {:>7.1}% {:>7.1}% {:>9.1}% {:>7.1}% {:>9} {:>5}",
             result.name,
             result.n,
             result.top1_rate() * 100.0,
             result.top5_rate() * 100.0,
+            result.top10_rate() * 100.0,
             result.oracle_rate() * 100.0,
             result.oov_rate() * 100.0,
             match result.avg_rank() {
@@ -446,6 +456,7 @@ fn write_table(
         total.n += result.n;
         total.top1 += result.top1;
         total.top5 += result.top5;
+        total.top10 += result.top10;
         total.oracle += result.oracle;
         total.oov += result.oov;
         total.rank_sum += result.rank_sum;
@@ -455,11 +466,12 @@ fn write_table(
     writeln!(out)?;
     writeln!(
         out,
-        "{:<22} {:>4} {:>7.1}% {:>7.1}% {:>9.1}% {:>7.1}% {:>9}",
+        "{:<22} {:>4} {:>7.1}% {:>7.1}% {:>7.1}% {:>9.1}% {:>7.1}% {:>9}",
         "總計",
         total.n,
         total.top1_rate() * 100.0,
         total.top5_rate() * 100.0,
+        total.top10_rate() * 100.0,
         total.oracle_rate() * 100.0,
         total.oov_rate() * 100.0,
         match total.avg_rank() {
@@ -486,10 +498,12 @@ fn write_json(
             "skipped": result.skipped,
             "top1": result.top1,
             "top5": result.top5,
+            "top10": result.top10,
             "oracle": result.oracle,
             "oov": result.oov,
             "top1_rate": result.top1_rate(),
             "top5_rate": result.top5_rate(),
+            "top10_rate": result.top10_rate(),
             "oracle_rate": result.oracle_rate(),
             "oov_rate": result.oov_rate(),
             "avg_rank": result.avg_rank(),
@@ -497,6 +511,7 @@ fn write_json(
         total.n += result.n;
         total.top1 += result.top1;
         total.top5 += result.top5;
+        total.top10 += result.top10;
         total.oracle += result.oracle;
         total.oov += result.oov;
         total.rank_sum += result.rank_sum;
@@ -511,6 +526,7 @@ fn write_json(
             "n": total.n,
             "top1_rate": total.top1_rate(),
             "top5_rate": total.top5_rate(),
+            "top10_rate": total.top10_rate(),
             "oracle_rate": total.oracle_rate(),
             "oov_rate": total.oov_rate(),
             "avg_rank": total.avg_rank(),

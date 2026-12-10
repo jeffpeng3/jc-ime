@@ -188,7 +188,9 @@ pub fn zh_golden(options: GoldenOptions, out: &mut dyn Write) -> Result<(), CliE
     let metrics = CorpusMetrics {
         n,
         top1_rate: ratio(passed, n),
+        topk_rate: ratio(passed, n),
         top5_rate: ratio(passed, n),
+        top10_rate: ratio(passed, n),
         boundary_n: 0,
         boundary_exact_rate: 0.0,
         boundary_f1: 0.0,

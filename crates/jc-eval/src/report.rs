@@ -70,16 +70,26 @@ impl Report {
     pub fn to_table(&self) -> String {
         let mut out = String::new();
         out.push_str(&format!(
-            "{:<24} {:>5} {:>7} {:>7} {:>8} {:>7} {:>8} {:>8} {:>8}\n",
-            "corpus", "n", "top1", "top5", "b_exact", "b_f1", "p50_ms", "p95_ms", "timeout"
+            "{:<24} {:>5} {:>7} {:>7} {:>7} {:>8} {:>7} {:>8} {:>8} {:>8}\n",
+            "corpus",
+            "n",
+            "top1",
+            "top5",
+            "top10",
+            "b_exact",
+            "b_f1",
+            "p50_ms",
+            "p95_ms",
+            "timeout"
         ));
         for (name, m) in &self.corpora {
             out.push_str(&format!(
-                "{:<24} {:>5} {:>6.1}% {:>6.1}% {:>7.1}% {:>7.4} {:>8.3} {:>8.3} {:>7.1}%\n",
+                "{:<24} {:>5} {:>6.1}% {:>6.1}% {:>6.1}% {:>7.1}% {:>7.4} {:>8.3} {:>8.3} {:>7.1}%\n",
                 name,
                 m.n,
                 m.top1_rate * 100.0,
                 m.top5_rate * 100.0,
+                m.top10_rate * 100.0,
                 m.boundary_exact_rate * 100.0,
                 m.boundary_f1,
                 m.latency_p50_ms,
@@ -162,7 +172,9 @@ mod tests {
         CorpusMetrics {
             n,
             top1_rate: top1,
+            topk_rate: top1,
             top5_rate: top1,
+            top10_rate: top1,
             boundary_n: n,
             boundary_exact_rate: top1,
             boundary_f1: f1,
