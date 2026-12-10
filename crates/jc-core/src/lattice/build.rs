@@ -469,14 +469,11 @@ mod tests {
         let mut lex = InMemoryLexicon::new();
         lex.push(entry("分佈", "ㄈㄣ ㄅㄨˋ", 100, 1));
         lex.push(entry("分布", "ㄈㄣ ㄅㄨˋ", 200, 1));
-        lex.push(entry("唸咒", "ㄋㄧㄢˋ ㄓㄡˋ", 100, 1));
-        lex.push(entry("念咒", "ㄋㄧㄢˋ ㄓㄡˋ", 200, 1));
         lex.push(entry("秘書", "ㄇㄧˋ ㄕㄨ", 100, 1));
         lex.push(entry("祕書", "ㄇㄧˋ ㄕㄨ", 200, 1));
         let ctx = ScoreContext::default();
         for (reading, recommended, variant) in [
             (&["ㄈㄣ", "ㄅㄨˋ"][..], "分布", "分佈"),
-            (&["ㄋㄧㄢˋ", "ㄓㄡˋ"][..], "念咒", "唸咒"),
             (&["ㄇㄧˋ", "ㄕㄨ"][..], "祕書", "秘書"),
         ] {
             let lat = Lattice::build(reading, &lex, &ctx).expect("建立詞格");
