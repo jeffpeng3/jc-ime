@@ -332,7 +332,14 @@ pub struct LearningHint {
     boosts: BTreeMap<BoostKey, i32>,
     /// 被封鎖的鍵，帶語言；[`LanguageId::Und`] 代表不分語言（legacy 全域
     /// tombstone，對所有語言都生效）。
-    blocked: BTreeSet<(LanguageId, BoostKey)>,
+    ///
+    /// 以 `(語言, 分類)` 分桶：查詢端拿 `&str` 直接比對，不必為每次查詢
+    /// 配置一個 `BoostKey`。`populate_boost` 的 tombstone 過濾原本要對整張
+    /// 詞面表逐一建鍵，5000 筆時多出約 270µs；移到 `surface()` 的查詢端後，
+    /// 只有真正被查的候選才付一次 O(log n) 比對。
+    blocked: BTreeMap<(LanguageId, BoostKind), BTreeSet<String>>,
+    /// 這份提示是哪個語言的 boost；`surface()` 查 tombstone 時用。
+    pub(crate) blocked_language: LanguageId,
     /// 這次提示往上追了幾層文脈。
     pub depth: usize,
     /// `prepare` 這份提示時用的左文尾端；context／clause boost 掛在這個尾端
@@ -377,7 +384,14 @@ impl LearningHint {
     }
 
     /// 詞面 boost。
+    ///
+    /// tombstone（使用者按「不要」忘記的詞面）在查詢端歸零：`prepare` 不再
+    /// 掃整張詞面表逐一呼叫 `is_blocked`，只把封鎖留在這裡查。這是每次候選
+    /// 查詢一次的 O(log n)，不是每個鍵對整張表一次。
     pub fn surface(&self, s: &str) -> i32 {
+        if self.is_blocked_surface(self.blocked_language, s) {
+            return 0;
+        }
         self.boost(BoostKind::Surface, s)
     }
 
@@ -419,8 +433,22 @@ impl LearningHint {
     /// 帶語言封鎖只擋同一個 namespace；不分語言（[`LanguageId::Und`]）的封鎖
     /// 擋所有語言，那是舊版全域 tombstone 的讀取路徑。
     pub fn is_blocked(&self, language: LanguageId, k: &BoostKey) -> bool {
-        self.blocked.contains(&(language, k.clone()))
-            || self.blocked.contains(&(LanguageId::Und, k.clone()))
+        self.is_blocked_kind(language, k.kind, &k.key)
+    }
+
+    /// 某個分類與字串是否在 `language` 被封鎖；不配置新的 `BoostKey`。
+    pub(crate) fn is_blocked_kind(&self, language: LanguageId, kind: BoostKind, key: &str) -> bool {
+        let blocked = |language: LanguageId| {
+            self.blocked
+                .get(&(language, kind))
+                .is_some_and(|set| set.contains(key))
+        };
+        blocked(language) || blocked(LanguageId::Und)
+    }
+
+    /// 詞面 tombstone 查詢；`surface()` 每次候選查詢各呼叫一次。
+    pub(crate) fn is_blocked_surface(&self, language: LanguageId, surface: &str) -> bool {
+        self.is_blocked_kind(language, BoostKind::Surface, surface)
     }
 
     /// 這個 `(surface, reading)` 的排序折抵；重現
@@ -485,7 +513,10 @@ impl LearningHint {
     /// `language` 是這個封鎖所屬的 namespace；[`LanguageId::Und`] 表示不分
     /// 語言（legacy 全域 tombstone）。
     pub fn with_blocked(mut self, language: LanguageId, key: BoostKey) -> Self {
-        self.blocked.insert((language, key));
+        self.blocked
+            .entry((language, key.kind))
+            .or_default()
+            .insert(key.key);
         self
     }
 

@@ -331,6 +331,7 @@ pub(super) fn populate_boost(
     left: &str,
 ) {
     hint.clear_boosts();
+    hint.blocked_language = language;
     let tail = text_tail(language, left);
     hint.tail = tail.clone();
     for record in pending {
@@ -367,15 +368,18 @@ pub(super) fn populate_boost(
     }
     // 忘記過的詞不得再靠命名空間的詞面／讀音證據被拉前：tombstone 是使用者
     // 的明確訊號，要蓋過舊的 surface／reading 紀錄（rank 層的資料已在 forget
-    // 移除，這裡補上 boost 層）。context 是左文尾端的聚合，不屬於單一詞面，
-    // 不在這裡過濾。
-    surfaces
-        .retain(|surface| !hint.is_blocked(language, &BoostKey::new(BoostKind::Surface, *surface)));
+    // 移除，這裡補上 boost 層）。詞面在 `LearningHint::surface()` 查詢端歸零，
+    // 不必每鍵掃整張詞面表；讀音只由未被封鎖的詞面建立，這裡仍是 O(1) 的
+    // 封鎖查詢，不會為整張表配置 `BoostKey`。context 是左文尾端的聚合，不屬於
+    // 單一詞面，不在這裡過濾。
 
     let mut readings: BTreeMap<&str, u32> = BTreeMap::new();
     for (key, entry) in &ns.readings {
         let (reading, surface) = cut(key);
         if !surfaces.contains(surface) {
+            continue;
+        }
+        if hint.is_blocked_surface(language, surface) {
             continue;
         }
         if let Some(buffer) = buffer.as_deref() {

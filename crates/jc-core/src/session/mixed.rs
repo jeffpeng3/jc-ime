@@ -754,6 +754,12 @@ impl Session {
     /// 只在送出時呼叫，關閉學習時不寫入。注音片段的讀音短於
     /// [`SessionConfig::min_trigger_len`] 時只記詞面證據。
     ///
+    /// **注音記實際送出的字面**：`units` 已是這次 commit 的顯示結果
+    /// （[`Session::units`]，由 `Composition`／手選固定推導），不再對每個
+    /// 音節跑 `decode_syllable` 猜首選字。混打前在注音 lane 手選過的字面
+    /// 交回混打時已寫過手選學習（[`Session::zh_manual_learned`]），這裡跳過
+    /// 那一格，避免同一段送出被記兩次；其他注音單位照實際字面與讀音記錄。
+    ///
     /// 左文鍵用 [`text_tail`](crate::learn::hint::text_tail) 正規化：中文取
     /// committed 最後 2 個字元、英文取最後 8 個字元。查詢端（`refresh_hint`）
     /// 用同一個函式算尾端，兩邊才對得上；存整段 committed 的話鍵永遠比查詢
@@ -774,44 +780,56 @@ impl Session {
         let mut ops: Vec<LearnOp> = Vec::new();
         for piece in pieces {
             match piece {
-                AsciiPiece::Zh(syllable) => {
+                AsciiPiece::Zh(_) => {
                     self.learn_literal_run(&mut literal_run, &en_left, at, &mut ops);
-                    let surface = self.decode_syllable(&syllable);
-                    if surface.is_empty() {
-                        continue;
-                    }
-                    if crate::learn_guard::is_sensitive(&surface) {
-                        log::debug!("學習守門：混打注音片段像敏感資料，跳過寫入");
-                        continue;
-                    }
-                    let reading = syllable.as_str();
-                    if crate::personal::reading_len(reading) < self.config.min_trigger_len {
-                        ops.push(LearnOp::Namespace {
-                            language: crate::personal::LanguageId::Zh,
-                            surface: surface.clone(),
-                            reading: String::new(),
-                            left: String::new(),
-                            weight: 1,
-                            at,
-                            short: true,
-                        });
-                        continue;
-                    }
-                    ops.push(LearnOp::Namespace {
-                        language: crate::personal::LanguageId::Zh,
-                        surface: surface.clone(),
-                        reading: reading.to_string(),
-                        left: zh_left.clone(),
-                        weight: 1,
-                        at,
-                        short: false,
-                    });
                 }
                 AsciiPiece::Literal(text) => literal_run.push_str(&text),
             }
         }
         self.learn_literal_run(&mut literal_run, &en_left, at, &mut ops);
-        // 順序與逐筆直接呼叫相同（字面 run 先於後面的注音片段），一次提交。
+        // 注音的詞面與讀音取自實際顯示 units（含 handoff 保留的手選字面）。
+        self.sync_units();
+        let typed = self.ascii.typed().to_string();
+        let units = self.units.clone();
+        let spans = self.unit_spans.clone();
+        for (unit, &(start, end)) in units.iter().zip(spans.iter()) {
+            if unit.lang != Lang::Zh || unit.meta != DisplayUnitMeta::Han {
+                continue;
+            }
+            if unit.surface.is_empty() || crate::learn_guard::is_sensitive(&unit.surface) {
+                continue;
+            }
+            // 手選已經在選字當下寫過詞級紀錄；同一格不再被動記一次。
+            let fixed = self
+                .fixed_zh
+                .iter()
+                .any(|span| span.start == start && span.end == end && span.matches(&typed));
+            if fixed && self.zh_manual_learned {
+                continue;
+            }
+            let reading = unit.reading.clone().unwrap_or_default();
+            if crate::personal::reading_len(&reading) < self.config.min_trigger_len {
+                ops.push(LearnOp::Namespace {
+                    language: crate::personal::LanguageId::Zh,
+                    surface: unit.surface.clone(),
+                    reading: String::new(),
+                    left: String::new(),
+                    weight: 1,
+                    at,
+                    short: true,
+                });
+                continue;
+            }
+            ops.push(LearnOp::Namespace {
+                language: crate::personal::LanguageId::Zh,
+                surface: unit.surface.clone(),
+                reading,
+                left: zh_left.clone(),
+                weight: 1,
+                at,
+                short: false,
+            });
+        }
         if !ops.is_empty() {
             writer::commit(&mut self.personal, &ops);
         }
@@ -3431,7 +3449,136 @@ impl Session {
     ///
     /// 沒有聲調鍵、也還沒按空白的音節還沒完成，照原始注音顯示；已完成的
     /// 連續音節照詞典一起轉換，尾巴與中間的未完成音節都不提早變成字。
+    /// 片段內若有注音 lane 保留的手選範圍，該段照使用者選的字面顯示，
+    /// 不重新解碼；前後未鎖定的音節仍照原本的分組轉換。
     fn zh_plan_surface(&self, plan: &crate::mixed::Plan, literal: &str) -> (String, String) {
+        let Some(reading) = plan.zh.as_deref() else {
+            return self.zh_plan_surface_decoded(plan, literal);
+        };
+        if self.fixed_zh.is_empty() {
+            return self.zh_plan_surface_decoded(plan, literal);
+        }
+        let tokens: Vec<&str> = reading.split_whitespace().collect();
+        if tokens.is_empty() {
+            return self.zh_plan_surface_decoded(plan, literal);
+        }
+        // 每個音節在片段字面裡的位元組範圍；切不出來就不套固定範圍。
+        let chunks = super::units::split_zh_keys(literal, literal, tokens.len());
+        if chunks.len() != tokens.len() {
+            return self.zh_plan_surface_decoded(plan, literal);
+        }
+        let mut bounds = Vec::with_capacity(tokens.len());
+        let mut at = 0usize;
+        for chunk in &chunks {
+            bounds.push((at, at + chunk.len()));
+            at += chunk.len();
+        }
+        if at != literal.len() {
+            return self.zh_plan_surface_decoded(plan, literal);
+        }
+        let mut fixed_at: Vec<Option<usize>> = vec![None; tokens.len()];
+        for (index, fixed) in self.fixed_zh.iter().enumerate() {
+            if fixed.start < plan.start || fixed.end > plan.end {
+                continue;
+            }
+            let rel_start = fixed.start - plan.start;
+            let rel_end = fixed.end - plan.start;
+            if literal.get(rel_start..rel_end) != Some(fixed.keys.as_str()) {
+                continue;
+            }
+            let Some(start) = bounds.iter().position(|&(begin, _)| begin == rel_start) else {
+                continue;
+            };
+            let Some(last) = bounds.iter().position(|&(_, end)| end == rel_end) else {
+                continue;
+            };
+            let want: Vec<&str> = fixed.reading.split_whitespace().collect();
+            if want.is_empty() || last + 1 != start + want.len() {
+                continue;
+            }
+            if fixed_at[start..=last].iter().any(Option::is_some)
+                || tokens.get(start..=last) != Some(want.as_slice())
+            {
+                continue;
+            }
+            for slot in &mut fixed_at[start..=last] {
+                *slot = Some(index);
+            }
+        }
+        if fixed_at.iter().all(Option::is_none) {
+            return self.zh_plan_surface_decoded(plan, literal);
+        }
+        // 先照原本的整段分組解碼，再只把手選音節的字面換掉。這樣手選旁邊
+        // 沒被選到的音節仍用同一段詞的解碼結果（`頸子` 選 `子` 不會把
+        // `頸` 拆出來重解成 `警`），只有使用者真正選的字會變。字數與音節
+        // 對不上時（一個音節解出多個字）才退回逐段分組。
+        let (decoded_reading, decoded_surface) = self.zh_plan_surface_decoded(plan, literal);
+        let mut readings: Vec<String> = decoded_reading
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        let mut chars: Vec<char> = decoded_surface.chars().collect();
+        if readings.len() == tokens.len() && chars.len() == tokens.len() {
+            let mut slots: Vec<usize> = fixed_at.iter().flatten().copied().collect();
+            slots.sort_unstable();
+            slots.dedup();
+            let mut overlaid = true;
+            for slot in slots {
+                let fixed = &self.fixed_zh[slot];
+                let Some(start) = fixed_at.iter().position(|&item| item == Some(slot)) else {
+                    overlaid = false;
+                    break;
+                };
+                let syllables = fixed.syllables();
+                if syllables == 0
+                    || fixed.surface.chars().count() != syllables
+                    || start + syllables > chars.len()
+                {
+                    overlaid = false;
+                    break;
+                }
+                for (offset, ch) in fixed.surface.chars().enumerate() {
+                    chars[start + offset] = ch;
+                }
+                for (offset, reading) in fixed.reading.split_whitespace().enumerate() {
+                    readings[start + offset] = reading.to_string();
+                }
+            }
+            if overlaid {
+                return (readings.join(" "), chars.into_iter().collect());
+            }
+        }
+        let mut surface = String::new();
+        let mut out_reading: Vec<String> = Vec::new();
+        let mut group: Vec<&str> = Vec::new();
+        let mut index = 0usize;
+        while index < tokens.len() {
+            if let Some(fixed) = fixed_at[index].map(|slot| &self.fixed_zh[slot]) {
+                self.flush_zh_group(&mut group, &mut surface, &mut out_reading);
+                surface.push_str(&fixed.surface);
+                out_reading.extend(fixed.reading.split_whitespace().map(str::to_string));
+                index = index.saturating_add(fixed.syllables());
+                continue;
+            }
+            if plan.zh_completed(index) {
+                group.push(tokens[index]);
+            } else {
+                self.flush_zh_group(&mut group, &mut surface, &mut out_reading);
+                surface.push_str(tokens[index]);
+                out_reading.push(tokens[index].to_string());
+            }
+            index += 1;
+        }
+        self.flush_zh_group(&mut group, &mut surface, &mut out_reading);
+        (out_reading.join(" "), surface)
+    }
+
+    /// 不含手選覆蓋的注音片段轉換；行為與加入 handoff 保留前相同。
+    fn zh_plan_surface_decoded(
+        &self,
+        plan: &crate::mixed::Plan,
+        literal: &str,
+    ) -> (String, String) {
         let Some(reading) = plan.zh.as_deref() else {
             let reading = literal.to_string();
             let surface = self.decode_reading(&reading);
