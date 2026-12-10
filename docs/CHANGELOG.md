@@ -4,6 +4,16 @@
 `[workspace.package] version`；release workflow 會抓 `## <version>` 段落放進
 GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.md` 可回溯。
 
+## 0.3.3 - 2026-12-10
+
+0.3.2 的程式與測試全部通過，但 CI 的 Windows 測試 job 撞到 30 分鐘上限被取消、
+因此沒有發布；這一版只調整 CI 的 job 時間上限（Windows 測試 30→50 分鐘、
+排程兼容性測試 40→45 分鐘），內容與 0.3.2 相同。
+
+### 內部
+
+- Windows 測試 job 的 timeout 依最近三次實際耗時重算（餘裕至少 1.5 倍）。
+
 ## 0.3.2 - 2026-12-10
 
 ### 修正
