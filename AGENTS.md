@@ -24,13 +24,21 @@ team:
     - python3 scripts/check-brand.py
   release:
     - Cargo.toml 版本 +1，Cargo.lock 更新
-    - docs/CHANGELOG.md 最前面加版本段落
+    - docs/CHANGELOG.md 最前面加版本段落（`## <version>`；release 說明腳本抓這一段）
     - 一個 release commit
     - cargo check --workspace 與 gen-rust-notices.py --check
-    - annotated tag
+    - annotated tag `v<version>`（與 Cargo.toml 版本一致；ci.yml 的 check-tag 會核對）
     - git push origin main --follow-tags
-    - gh run watch <id> --exit-status，8 個 job 全 success
-    - 回報 ht-tsf.dll、ht-engine.exe、setup.exe 的 SHA-256
+    - 發版流程在 ci.yml（release.yml 只供 workflow_dispatch 手動測建置）：
+      gh run watch <id> --exit-status，9 個 job 全 success（check-tag、linux、
+      windows-msvc-1、windows-msvc-2、test-windows、build-windows、install-smoke、
+      build-linux、publish）
+    - 回報兩者的 SHA-256：
+      - release assets：hachitype-<v>-x64-setup.exe 與
+        hachitype-<v>-linux-x86_64.tar.gz（publish 已同步發布對應的 .sha256）
+      - 解開 setup 後的 ht-tsf.dll、ht-engine.exe：使用者實機 smoke 是對
+        安裝目錄裡的檔案，不是只看安裝包；用 innoextract 解開後計算，
+        解不開就用 install-smoke job 的 doctor 輸出並註明來源
 ```
 
 - `team:` 的相對路徑以這份 `AGENTS.md` 的上一層目錄（orchestrator 的工作目錄）為基準；checker 段以 repo 為基準。
@@ -83,7 +91,7 @@ scripts/test-plan.sh --run
 
 **禁止**在 task 內直接跑 `cargo nextest run --workspace`、`cargo test --workspace`，或自行拼多個 `-p` 的全量測試。需要更大範圍時，在回報寫明原因，由 orchestrator 決定是否另開 checker——多 agent 同時全量測試曾把 load 推到 110（20 核）。
 
-這不是 gate。checker 與 Linux CI 一律 `cargo nextest run --workspace` 加 `cargo test --workspace --doc`，不准用 test-plan 取代或縮小 gate 範圍。Windows 的兩個測試 job 仍用 `cargo test --workspace`（尚未實機驗證 nextest 能跑同一批）。詳細規則看 `docs/port/testing.md`。
+這不是 gate。checker 與 Linux CI 一律 `cargo nextest run --workspace` 加 `cargo test --workspace --doc`，不准用 test-plan 取代或縮小 gate 範圍。Windows 的 `windows-msvc-1`／`windows-msvc-2` 已改用 nextest partition（`--partition slice:1/2` 加 `slice:2/2`，另補 doctest；版本釘在 `mise.toml`，與 CI 的 `NEXTEST_VERSION` 一致，CI 每次 run 都驗證 partition 覆蓋）；`test-windows` 仍跑 `cargo test --workspace --no-fail-fast --exclude ht-settings-ui`（驗的是沒有資料包也能編過、跑得動）。詳細規則看 `docs/port/testing.md`。
 
 checker 跑完整 gate 時遵守並行度，走 `scripts/test-run.sh`（槽位＋背壓＋引擎令牌，自動決定執行緒數）：
 
@@ -110,11 +118,13 @@ mbx 只在明確呼叫時生效（`mbx ...`、`scripts/check.sh`）；plain `car
 ## 出貨 bin 與 dev 工具
 
 `cargo build --release --workspace` 只建出貨的 5 支 bin（`ht-engine`、
-`ht-engine-launcher`、`ht-cli`、`ht-settings-ui`、`ht-tsf-smoke`）。開發工具靠
-`required-features = ["dev"]` 擋住，要 `--features dev` 才建：`candle-zh-check`、
-`ja-cost`、`ja-eval`、`jinen-eval`、`jinen-gate`、`zh-calibrate`、`zh-lexmerge`、
-`candle-quant`、`ht-jadic`、`ht-englishpack`。跑它們時要自己帶，例如
-`cargo run --release -p ht-cli --features dev --bin jinen-gate -- ...`。
+`ht-engine-launcher`、`ht-cli`、`ht-settings-ui`、`ht-tsf-smoke`，與
+`installer/build.ps1` 的 `$shippedBins` 一致）。開發工具靠
+`required-features = ["dev"]` 擋住，要 `--features dev` 才建：`ht-cli` 有
+`candle-zh-check`、`ja-cost`、`ja-eval`、`jinen-eval`、`jinen-gate`、
+`zh-calibrate`、`zh-lexmerge`；`candle-quant` 在 `ht-modelgen`、`ht-jadic` 在
+`ht-jadic`、`ht-englishpack` 在 `ht-englishpack`。跑它們時要自己帶 feature
+與 `-p`，例如 `cargo run --release -p ht-cli --features dev --bin jinen-gate -- ...`。
 新增 bin 時先決定出貨還是開發：開發工具就標 `required-features = ["dev"]`，
 不要放進 `installer/build.ps1` 的 `$shippedBins` 或 CI 的出貨清單。
 
@@ -128,6 +138,8 @@ export HT_TESTDATA="$(git rev-parse --path-format=absolute --git-common-dir)/../
 
 主 repo 與 worktree 都適用。不要指到 `ht-testdata` 子目錄：`ht-data` 的 `real_data_root_verifies` 會找不到 `packs/`，出現 `MissingRequired { role: "ja_lexicon" }`。這是環境變數問題，不要為了解決它把舊模型檔複製回資料根目錄。
 
+**不得在 repo 內寫死開發機絕對路徑**（資料根目錄、它的上一層、任何 `/mnt/...` 或 Windows 磁碟機路徑）：程式碼、腳本、建置檔一律用相對路徑（像上面用 git 推導）或環境變數；文件可以引用外部路徑，但必須標明是外部參照、不得在執行期依賴。`scripts/check-brand.py` 的 allowlist 只放寬這類外部參照，不是讓 repo 依賴開發機路徑的許可；新增允許條目前要正當理由。
+
 ## 專案相容性原則（2026-11 起）
 
 使用者明確表示：現在是內部開發，可以 breaking change、不需要向前相容。
@@ -137,24 +149,36 @@ export HT_TESTDATA="$(git rev-parse --path-format=absolute --git-common-dir)/../
 - 重構的驗收標準是「行為不變、覆蓋不減」，不是「相容舊版」。
 - 文件裡若寫「舊引擎沒有 X 時…」的相容敘述，可以一起刪。
 
+## 前身專案（0c-ime）
+
+`0c-ime`（Go、AGPL-3.0、同一著作權人）是本專案的前身。以下對前身的提及是必要出處，**不得刪除或改名**：
+
+- `legal/THIRD-PARTY-NOTICES.md` 與 `legal/RUST-THIRD-PARTY-NOTICES.md`：AGPL-3.0 出處與移植檔案清單。
+- `docs/history.md`、`README.md`：專案沿革與資料來源。
+- 資料檔的 `0CJADIC` 檔頭 magic：沿用前身的資料格式，不是品牌字串。
+
+`scripts/check-brand.py` 是全 repo 的舊品牌前綴守門（已接進 lint 與 CI 的 `linux` job）；它的 allowlist 只放寬上述出處與 repo 外部的資料根路徑，不要放寬到品牌字串本身。
+
 ## Checker 的 ht 專屬檢查
 
 - 驗的是「疊在最新 main 上」的狀態，不是分支自己的 base。在 repo 上一層的 `../wt/check-<name>` 開 scratch worktree，`git worktree add --detach` 到最新 `main`，再依序 cherry-pick 要驗的 commit；驗完 `git worktree remove --force`。
 - 分支落後 main 就回報落後，不要自己 rebase。
 - 建置產物一律留在 worktree 的 `target/`（mbx 會接管），不要設 `CARGO_TARGET_DIR` 到 `/tmp`。曾經有 31 個 checker 把 `CARGO_TARGET_DIR=/tmp/opencode/*-head-target` 留在 `/tmp`，每個 17–20 GB，累積 420 GB 把 root 塞滿（`/` 與 `/tmp` 同一顆 NVMe）。真的要另一個產物目錄，用 `/mnt/work/targets/<name>`，驗完自己 `rm -rf`。
 - 重測試不用拿鎖：延遲預算測試自 2026-12-07 改量 CPU time（共用 helper `ht_testdata::cpu`），同時跑多個 nextest 不會再讓時間斷言偽失敗，gate 已移除 `flock /tmp/opencode/cargo-test.lock`。綁固定資源的測試一律用 per-process 唯一路徑（pid＋時間戳）；2026-12-07 稽核沒有需要序列化的測試。剩下的 wall-clock 斷言只有 `ht-engine` 的 `prewarm`（載入＋預熱 < 5s／首鍵中位 < 500ms，IO-bound，門檻寬）；若因平行負載偽失敗，重跑該測試即可，不要把鎖加回 gate。
-- 有動 Windows 專屬程式時，`x86_64-pc-windows-msvc` 與 `i686-pc-windows-msvc` 都要 `cargo check` 與 `cargo clippy -D warnings`。Windows target 的 clippy 一律跑整個 workspace：
+- 有動 Windows 專屬程式時，`x86_64-pc-windows-msvc` 與 `i686-pc-windows-msvc` 都要 `cargo check` 與 `cargo clippy -D warnings`。Windows target 的 clippy 排除 `ht-settings-ui`、跑整個 workspace（它的 GPUI C 資源只能在 Windows 編，Linux 上 build.rs 會失敗；2026-12-11 實測兩 target 各約 26 秒通過）：
 
   ```sh
-  cargo clippy --workspace --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+  scripts/check.sh --workspace --all-targets --exclude ht-settings-ui --target x86_64-pc-windows-msvc -- -D warnings
+  scripts/check.sh --workspace --all-targets --exclude ht-settings-ui --target i686-pc-windows-msvc -- -D warnings
   ```
 
-  只挑 crate 會漏：`ht-tsf` 本身在 Linux 也編，但它的 `mod win` 是 `cfg(windows)`，Linux 的 workspace clippy 看不到。
+  CI `linux` job 的 Windows target 型別檢查排除 `ht-cli` 與 `ht-settings-ui`；`ht-cli` 在 Linux 已能編 Windows target（2026-12-11 實測），但 CI 等驗證通過前仍排除，本機可以補跑。只挑 crate 會漏：`ht-tsf` 的 `service`、`edit`、`keys`、`ipc`、`langbar`、`cuas`、`uielement` 等十餘個模組都是 `#[cfg(windows)]`（見 `crates/ht-tsf/src/lib.rs`），Linux 只編跨平台模組，Linux 的 workspace clippy 看不到這些程式碼。
 - 行為要用引擎實際走的路徑驗，不要只跑 `ht-cli` 的 stateless 路徑：`load_engine_data` → `EngineData::session_config(Mode::Mixed)` → 逐鍵 `Session::press`。時間量測一律用 release；debug 的 wall-clock 不可信。
 - Linux 驗不到 Windows GUI 與 named pipe runtime，回報必須明寫這點，不能把靜態檢查講成「已驗證畫面」。
 
 ## Merger 的 ht 專屬前提
 
+- 併入一律 `git merge --no-ff <分支>`：保留 merge commit、不 fast-forward、不 cherry-pick、不 squash、不 rebase。這是本 repo 的慣例（main 上每個任務都是 merge commit）；不要照自己的預設規則改方式。
 - 發版前確認資料包（`HT_DATA_BUNDLE_*`）已包含這一版需要的檔案，否則 install-smoke 一定失敗。查法：
 
   ```sh
