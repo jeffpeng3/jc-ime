@@ -12,7 +12,6 @@ pub mod spm;
 pub mod tokenizer;
 
 pub use candle::jinen::{Generation, Jinen};
-pub use candle::CandleReranker;
 pub use manifest::{
     ModelSpec, DEFAULT_BOS_ID, DEFAULT_CANDIDATE_SLOT, DEFAULT_CONTEXT_TOKENS, DEFAULT_EOS_ID,
     DEFAULT_MODEL_FILE, DEFAULT_PAD_ID, DEFAULT_SEQ_LEN, DEFAULT_TIMEOUT_MS, DEFAULT_VOCAB_FILE,

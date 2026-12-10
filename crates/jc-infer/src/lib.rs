@@ -10,7 +10,7 @@ pub use candle::quant::{
     is_gguf, read_quant, ExportEntry, ExportReport, GgufReader, QuantDtype, QuantEmbedding,
     QuantLinear, DEFAULT_QUANT_FILE,
 };
-pub use candle::{inference, load_weights, LinearOp, Lookup, BACKEND_NAME};
+pub use candle::{inference, LinearOp, Lookup, BACKEND_NAME};
 pub use error::{ModelError, Result};
 
 #[cfg(test)]

@@ -13,8 +13,8 @@
 //! 最後一個音節會多一個輕聲分支，讓句尾助詞打錯聲調時仍能被評分。分支
 //! 分數取最大值，與前身 `core/rerank` 和 `internal/neural/native/input` 相同。
 //!
-//! 推論是執行期能力：模型檔（`model.safetensors` 或 `model.gguf`）缺席時只
-//! 保留輸入組裝與純函式，呼叫端退回統計排序。
+//! 推論是執行期能力：推論只讀量化權重（`model.gguf`／`model.q8_0.gguf`）；
+//! 權重缺席時只保留輸入組裝與純函式，呼叫端退回統計排序。
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -631,10 +631,8 @@ mod model {
         pub p95_ms: f64,
     }
 
-    /// forward 的實作；fp32 與量化只差這一個欄位。
+    /// forward 的實作；推論只走量化權重。
     enum Engine {
-        /// candle fp32（`model.safetensors`）。
-        Candle(jc_zh::ZhSelect),
         /// candle 量化（`model.gguf`）。
         CandleQuant(jc_zh::QuantZhSelect),
     }
@@ -650,8 +648,8 @@ mod model {
     impl SelectModel {
         /// 從模型目錄載入權重、`vocab.json` 與 `manifest.json`。
         ///
-        /// 權重由 [`jc_zh::weights_path`] 找：`model.safetensors`
-        /// 走 fp32，`model.gguf` 走量化。
+        /// 權重由 [`jc_zh::weights_path`] 找量化檔：`model.gguf` 或
+        /// `model.q8_0.gguf`。
         pub fn load(dir: impl AsRef<Path>) -> Result<Self, SelectError> {
             let dir = dir.as_ref();
             let vocab = Vocabulary::load(dir.join("vocab.json"))?;
@@ -668,21 +666,14 @@ mod model {
             }
             let path = jc_zh::weights_path(dir).ok_or_else(|| {
                 SelectError::Inference(format!(
-                    "{} 沒有 candle 權重（model.safetensors 或 model.gguf）",
+                    "{} 沒有量化權重（model.gguf 或 model.q8_0.gguf）",
                     dir.display()
                 ))
             })?;
-            let engine = if jc_infer::is_gguf(&path) {
-                Engine::CandleQuant(
-                    jc_zh::QuantZhSelect::load(&path)
-                        .map_err(|err| SelectError::Inference(err.to_string()))?,
-                )
-            } else {
-                Engine::Candle(
-                    jc_zh::ZhSelect::load(&path)
-                        .map_err(|err| SelectError::Inference(err.to_string()))?,
-                )
-            };
+            let engine = Engine::CandleQuant(
+                jc_zh::QuantZhSelect::load(&path)
+                    .map_err(|err| SelectError::Inference(err.to_string()))?,
+            );
             Ok(Self {
                 engine,
                 vocab,
@@ -744,7 +735,6 @@ mod model {
 
         fn run(&self, arrays: &Arrays) -> Result<Vec<f32>, SelectError> {
             match &self.engine {
-                Engine::Candle(model) => self.run_candle(arrays, |input| model.scores(input)),
                 Engine::CandleQuant(model) => self.run_candle(arrays, |input| model.scores(input)),
             }
         }

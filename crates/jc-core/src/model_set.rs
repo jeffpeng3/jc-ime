@@ -11,8 +11,8 @@
 //! }
 //! ```
 //!
-//! 每個角色目錄內預設放 `model.safetensors` 與 `vocab.json`，可用 `model`、
-//! `vocab` 欄位覆寫。manifest 或模型檔缺席都不算錯誤，只是該角色
+//! 每個角色目錄內預設放 `model.gguf` 與 `vocab.json`，可用 `model`、
+//! `vocab` 欄位覆寫。推論只讀量化權重；fp32 safetensors 已退役。manifest 或模型檔缺席都不算錯誤，只是該角色
 //! `Availability::Unavailable`。
 
 use std::collections::BTreeMap;
@@ -351,7 +351,7 @@ mod tests {
         match set.availability(Role::JaRerank) {
             Availability::Unavailable { reason, .. } => {
                 assert!(reason.starts_with("模型檔不存在："), "{reason}");
-                assert!(reason.ends_with("model.safetensors"), "{reason}");
+                assert!(reason.ends_with("model.gguf"), "{reason}");
             }
             other => panic!("未預期的狀態：{other:?}"),
         }
@@ -362,7 +362,7 @@ mod tests {
     fn manifest_resolves_files_and_reports_size() {
         let dir = tempdir("loaded");
         fs::create_dir_all(dir.join("rerank")).unwrap();
-        fs::write(dir.join("rerank/model.safetensors"), vec![0u8; 1234]).unwrap();
+        fs::write(dir.join("rerank/model.gguf"), vec![0u8; 1234]).unwrap();
         fs::write(dir.join("rerank/vocab.json"), b"{}").unwrap();
         fs::write(
             dir.join("manifest.json"),
@@ -380,7 +380,7 @@ mod tests {
         // 檔案解析與執行期能否推論無關，路徑一律要解析出來。
         assert_eq!(
             set.model_path(Role::JaRerank).unwrap(),
-            dir.join("rerank/model.safetensors")
+            dir.join("rerank/model.gguf")
         );
         assert_eq!(
             set.vocab_path(Role::JaRerank).unwrap(),
@@ -412,7 +412,7 @@ mod tests {
     fn unknown_role_is_ignored() {
         let dir = tempdir("role");
         fs::create_dir_all(dir.join("rerank")).unwrap();
-        fs::write(dir.join("rerank/model.safetensors"), vec![0u8; 5]).unwrap();
+        fs::write(dir.join("rerank/model.gguf"), vec![0u8; 5]).unwrap();
         fs::write(dir.join("rerank/vocab.json"), b"{}").unwrap();
         fs::write(
             dir.join("manifest.json"),
@@ -427,7 +427,7 @@ mod tests {
         assert!(set.spec(Role::JaRerank).is_some());
         assert_eq!(
             set.model_path(Role::JaRerank).unwrap(),
-            dir.join("rerank/model.safetensors")
+            dir.join("rerank/model.gguf")
         );
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -442,7 +442,7 @@ mod tests {
 
         let dir = tempdir("legacy");
         fs::create_dir_all(dir.join("rerank")).unwrap();
-        fs::write(dir.join("rerank/model.safetensors"), vec![0u8; 5]).unwrap();
+        fs::write(dir.join("rerank/model.gguf"), vec![0u8; 5]).unwrap();
         fs::write(dir.join("rerank/vocab.json"), b"{}").unwrap();
         fs::write(
             dir.join("manifest.json"),
@@ -459,7 +459,7 @@ mod tests {
         assert!(set.spec(Role::JaRerank).is_some());
         assert_eq!(
             set.model_path(Role::JaRerank).unwrap(),
-            dir.join("rerank/model.safetensors")
+            dir.join("rerank/model.gguf")
         );
         {
             let warnings = WARNINGS.lock().unwrap();

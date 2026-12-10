@@ -5,8 +5,8 @@
 
 use serde::Deserialize;
 
-/// 預設模型檔名。
-pub const DEFAULT_MODEL_FILE: &str = "model.safetensors";
+/// 預設模型檔名；推論只讀量化 GGUF。
+pub const DEFAULT_MODEL_FILE: &str = "model.gguf";
 /// 預設 tokenizer 檔名。
 pub const DEFAULT_VOCAB_FILE: &str = "vocab.json";
 /// 重排模型的預設序列長度。

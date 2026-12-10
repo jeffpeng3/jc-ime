@@ -1,22 +1,25 @@
 //! 量化權重的匯出、量測與比對。
 //!
+//! 這是建置期工具：推論 runtime 只讀 GGUF，`export` 的 safetensors 輸入是
+//! 轉檔來源，不會隨安裝包散布。
+//!
 //! ```text
 //! # 匯出三種等級（原始 safetensors 不動）
-//! cargo run -p jc-ja --release --bin candle-quant -- export \
+//! cargo run -p jc-modelgen --release --bin candle-quant -- export \
 //!   --input /mnt/work/jc/jc-ime-data/models/reranker-extra/model.safetensors \
 //!   --output /mnt/work/jc/jc-ime-data/models/quant/candle/ja-rerank/q8_0/model.gguf \
 //!   --dtype q8_0
 //!
 //! # 單一權重檔量測（每個權重檔都要重開行程）
-//! cargo run -p jc-ja --release --bin candle-quant -- bench \
+//! cargo run -p jc-modelgen --release --bin candle-quant -- bench \
 //!   --model-dir /mnt/work/jc/jc-ime-data/models/reranker-extra \
 //!   --weights /mnt/work/jc/jc-ime-data/models/quant/candle/ja-rerank/q8_0/model.gguf \
 //!   --benchmark /mnt/work/0c/data/benchmarks/homophone-extra-v1/test.jsonl \
 //!   --groups 200 --out /tmp/q8_0.json
 //!
-//! # 與 fp32 的數值比對
-//! cargo run -p jc-ja --release --bin candle-quant -- compare \
-//!   --baseline /tmp/fp32.json --other /tmp/q8_0.json
+//! # 兩個量化等級的數值比對（以 q8_0 當基準）
+//! cargo run -p jc-modelgen --release --bin candle-quant -- compare \
+//!   --baseline /tmp/q8_0.json --other /tmp/q4k.json
 //! ```
 //!
 //! `bench` 會印出 RSS（載入後、100 次推論後）與延遲分佈，並把每一組的
@@ -28,10 +31,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use jc_ja::candle::{export_gguf, export_gguf_with_embedding, EmbeddingDtype, QuantDtype};
+use jc_ja::candle::QuantDtype;
 use jc_ja::layout::{pack_batch, PackedBatch};
 use jc_ja::manifest::ModelSpec;
 use jc_ja::{Reranker, Tokenizer};
+use jc_modelgen::ja::{export_gguf, export_gguf_with_embedding, EmbeddingDtype};
 use serde_json::{json, Value};
 
 fn main() -> ExitCode {
@@ -167,10 +171,8 @@ fn bench(args: &[String]) -> Result<(), String> {
     let file_bytes = std::fs::metadata(&args.weights)
         .map_err(|err| format!("{}：{err}", args.weights.display()))?
         .len();
-    let quant = match args.weights.extension().and_then(|ext| ext.to_str()) {
-        Some(ext) if ext.eq_ignore_ascii_case("gguf") => "gguf",
-        _ => "fp32",
-    };
+    // 推論只吃 GGUF；權重檔不是 GGUF 時 Reranker::load 會直接回錯。
+    let quant = "gguf";
 
     let cases = load_cases(&args.benchmark, args.groups)?;
     if cases.is_empty() {

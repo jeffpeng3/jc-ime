@@ -1,31 +1,30 @@
-//! 注音選字模型的 candle fp32／量化對照與延遲量測。
+//! 注音選字模型的量化權重轉檔與延遲量測。
 //!
-//! 用 fuzzy 題庫的注音題組出 N-best 候選，對同一份 `prepare()` 結果跑兩個
-//! 權重：candle fp32（`model.safetensors`）與 candle 量化（`model.gguf`），
-//! 比對每個候選的模型分數、排序一致率與單次推論延遲。
+//! 推論只走量化 GGUF（`model.q8_0.gguf`）；這個工具負責兩件事：
+//!
+//! 1. `--convert`：把 `model.onnx` 轉成 fp32 safetensors，再匯出量化的 GGUF。
+//!    這是建置期行為，轉檔程式碼在 `jc-modelgen`，不會編進推論 runtime。
+//! 2. 量測：用 fuzzy 題庫的注音題組出候選，跑量化模型的分數與單次推論延遲。
 //!
 //! ```sh
-//! # 第一次：把 ONNX 轉成 candle 的 fp32 safetensors，再匯出 Q8_0
+//! # 第一次：把 ONNX 轉成 candle 的 fp32 中間檔，再匯出 Q8_0
 //! cargo run -p jc-cli --release --bin candle-zh-check -- --convert --quant q8_0
 //! # 量測
 //! cargo run -p jc-cli --release --bin candle-zh-check -- --groups 200
 //! ```
 //!
-//! `--only quant` 只載入 Q8_0，用來看單一權重檔的常駐記憶體；兩個模型同時
-//! 載入時 VmRSS 會疊加，不能拿來比單一權重。
-//!
-//! 門檻：量化對 fp32 的逐對排序一致 `>= 98%`、單次推論 p50 `<= 30 ms`。
-//! 不通過時 exit code 1。
+//! 門檻：單次推論 p50 `<= 30 ms`。不通過時 exit code 1。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
 use jc_core::zh::select::{prepare, Request, SelectManifest, Vocabulary};
 use jc_infer::QuantDtype;
+use jc_modelgen::zh::{convert_onnx, export_gguf};
 use jc_zh::QuantZhSelect;
-use jc_zh::{convert_onnx, export_gguf, weights_path, ZhInput, ZhSelect};
+use jc_zh::{weights_path, ZhInput};
 use serde::Deserialize;
 
 /// 預設模型目錄。
@@ -34,19 +33,10 @@ const DEFAULT_MODEL_DIR: &str = "/mnt/work/jc/jc-ime-data/models/zh-select";
 const DEFAULT_DEV: &str = "/mnt/work/jc/jc-ime-data/0c-testdata/fuzzy/fuzzy-input.json";
 /// 預設注音詞庫。
 const DEFAULT_DATA: &str = "/mnt/work/jc/jc-ime-data/build-zh-bigram";
-/// 排序一致率下限。
-const MIN_RANK_AGREEMENT: f64 = 0.98;
 /// 單次推論 p50 上限，毫秒。
 const MAX_P50_MS: f64 = 30.0;
 /// 每組最多幾個候選，與模型上限相同。
 const DEFAULT_K: usize = 16;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Only {
-    All,
-    Fp32,
-    Quant,
-}
 
 #[derive(Debug, Clone)]
 struct Args {
@@ -57,9 +47,8 @@ struct Args {
     k: usize,
     convert: bool,
     quant: QuantDtype,
-    only: Only,
     latency: usize,
-    /// 只載入一個權重檔並跑固定輸入，用來量單一模型的常駐記憶體。
+    /// 只載入權重並跑固定輸入，用來量單一模型的常駐記憶體。
     load_only: bool,
 }
 
@@ -73,7 +62,6 @@ impl Default for Args {
             k: DEFAULT_K,
             convert: false,
             quant: QuantDtype::Q8_0,
-            only: Only::All,
             latency: 200,
             load_only: false,
         }
@@ -94,7 +82,6 @@ fn main() -> ExitCode {
 fn run() -> Result<bool, String> {
     let args = parse(std::env::args().skip(1).collect())?;
     let onnx = args.model_dir.join("model.onnx");
-    let weights = weights_path(&args.model_dir);
 
     if args.convert {
         let report = convert_onnx(&onnx, &args.model_dir.join("model.safetensors"))
@@ -121,12 +108,8 @@ fn run() -> Result<bool, String> {
         // 轉檔與量測分開跑。
         return Ok(true);
     }
-    let weights = weights_path(&args.model_dir).or(weights).ok_or_else(|| {
-        format!(
-            "{} 沒有 candle 權重；先跑 --convert",
-            args.model_dir.display()
-        )
-    })?;
+    let weights = weights_path(&args.model_dir)
+        .ok_or_else(|| format!("{} 沒有量化權重；先跑 --convert", args.model_dir.display()))?;
 
     if args.load_only {
         return load_only(&args, &weights);
@@ -149,7 +132,7 @@ fn run() -> Result<bool, String> {
     let manifest = SelectManifest::load(args.model_dir.join("manifest.json"))
         .map_err(|err| format!("讀取 manifest.json 失敗：{err}"))?;
 
-    // 先把每組的 Arrays 準備好；兩個權重吃完全相同的輸入。
+    // 先把每組的 Arrays 準備好；量測吃完全相同的輸入。
     let mut prepared = Vec::with_capacity(groups.len());
     for group in &groups {
         let texts: Vec<&str> = group
@@ -173,134 +156,31 @@ fn run() -> Result<bool, String> {
     let baseline_rss = vm_rss();
     let mut pass = true;
 
-    let fp32_path = if weights.extension().and_then(|ext| ext.to_str()) == Some("gguf") {
-        args.model_dir.join("model.safetensors")
-    } else {
-        weights.clone()
-    };
-    let quant_path = {
-        let candidate = args.model_dir.join(format!("model.{}.gguf", args.quant));
-        if candidate.is_file() {
-            candidate
-        } else {
-            weights.clone()
-        }
-    };
-
-    let mut candle_fp32: Option<ZhSelect> = None;
-    if args.only != Only::Quant {
-        let path = fp32_path;
-        if path.is_file() {
-            let started = Instant::now();
-            let model =
-                ZhSelect::load(&path).map_err(|err| format!("載入 candle fp32 失敗：{err}"))?;
-            println!(
-                "candle fp32 {} 載入 {:.1} ms，VmRSS {:.1} MiB（基準 {:.1} MiB）",
-                path.display(),
-                started.elapsed().as_secs_f64() * 1000.0,
-                vm_rss() as f64 / 1024.0,
-                baseline_rss as f64 / 1024.0
-            );
-            candle_fp32 = Some(model);
-        }
-    }
-    let loaded_rss = vm_rss();
-    let mut candle_quant: Option<QuantZhSelect> = None;
-    if args.only != Only::Fp32 {
-        let path = quant_path;
-        if path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("gguf") {
-            let started = Instant::now();
-            let model = QuantZhSelect::load(&path)
-                .map_err(|err| format!("載入 candle {} 失敗：{err}", args.quant))?;
-            println!(
-                "candle {} {} 載入 {:.1} ms，VmRSS {:.1} MiB（基準 {:.1} MiB）",
-                args.quant,
-                path.display(),
-                started.elapsed().as_secs_f64() * 1000.0,
-                vm_rss() as f64 / 1024.0,
-                baseline_rss as f64 / 1024.0
-            );
-            candle_quant = Some(model);
-        }
-    }
-
-    // 分數：同一組候選、同一份 Arrays。
-    let mut rows: HashMap<&str, Vec<Vec<f64>>> = HashMap::new();
-    if let Some(model) = &candle_fp32 {
-        let mut scores = Vec::with_capacity(groups.len());
-        for (group, arrays) in groups.iter().zip(&prepared) {
-            scores.push(run_candle_fp32(model, group, arrays)?);
-        }
-        rows.insert("candle fp32", scores);
-    }
-    if let Some(model) = &candle_quant {
-        let mut scores = Vec::with_capacity(groups.len());
-        for (group, arrays) in groups.iter().zip(&prepared) {
-            scores.push(run_candle_quant(model, group, arrays)?);
-        }
-        rows.insert("candle quant", scores);
-    }
-
-    if let (Some(a), Some(b)) = (rows.get("candle fp32"), rows.get("candle quant")) {
-        let stats = compare(a, b);
-        println!(
-            "candle quant vs candle fp32：max |Δ| {:.3e}，mean |Δ| {:.3e}，\
-             逐對排序一致 {}/{}（{:.2}%），top-1 {}/{}",
-            stats.max_abs,
-            stats.mean_abs,
-            stats.pairs_agree,
-            stats.pairs,
-            stats.rank_agreement() * 100.0,
-            stats.top1_agree,
-            groups.len()
-        );
-        if stats.rank_agreement() < MIN_RANK_AGREEMENT {
-            println!(
-                "FAIL：量化排序一致率低於 {:.0}%",
-                MIN_RANK_AGREEMENT * 100.0
-            );
-            pass = false;
-        }
-    }
+    let started = Instant::now();
+    let model = QuantZhSelect::load(&weights)
+        .map_err(|err| format!("載入 candle {} 失敗：{err}", args.quant))?;
+    println!(
+        "candle {} {} 載入 {:.1} ms，VmRSS {:.1} MiB（基準 {:.1} MiB）",
+        args.quant,
+        weights.display(),
+        started.elapsed().as_secs_f64() * 1000.0,
+        vm_rss() as f64 / 1024.0,
+        baseline_rss as f64 / 1024.0
+    );
 
     // 延遲：每次一個 forward，與 `eval zh-golden` 的統計同尺度。
     let limit = groups.len().min(args.latency);
     println!("延遲（{limit} 次單組推論，毫秒）");
-    if let Some(model) = &candle_fp32 {
-        let durations = measure(limit, |index| {
-            run_candle_fp32(model, &groups[index], &prepared[index]).map(|_| ())
-        })?;
-        report_latency("candle fp32", &durations);
-        if percentile(&durations, 50.0) > MAX_P50_MS {
-            println!("FAIL：candle fp32 的 p50 超過 {MAX_P50_MS} ms");
-            pass = false;
-        }
-    }
-    if let Some(model) = &candle_quant {
-        let durations = measure(limit, |index| {
-            run_candle_quant(model, &groups[index], &prepared[index]).map(|_| ())
-        })?;
-        report_latency(&format!("candle {}", args.quant), &durations);
-        if percentile(&durations, 50.0) > MAX_P50_MS {
-            println!("FAIL：candle {} 的 p50 超過 {MAX_P50_MS} ms", args.quant);
-            pass = false;
-        }
-    }
-    if args.only != Only::All {
-        println!(
-            "VmRSS 量測：基準 {:.1} MiB，載入後 {:.1} MiB，{} 次推論後 {:.1} MiB",
-            baseline_rss as f64 / 1024.0,
-            loaded_rss as f64 / 1024.0,
-            limit,
-            vm_rss() as f64 / 1024.0
-        );
+    let durations = measure(limit, |index| {
+        run_candle_quant(&model, &groups[index], &prepared[index]).map(|_| ())
+    })?;
+    report_latency(&format!("candle {}", args.quant), &durations);
+    if percentile(&durations, 50.0) > MAX_P50_MS {
+        println!("FAIL：candle {} 的 p50 超過 {MAX_P50_MS} ms", args.quant);
+        pass = false;
     }
 
-    println!(
-        "{}：排序一致 >= {:.0}%、p50 <= {MAX_P50_MS} ms",
-        if pass { "PASS" } else { "FAIL" },
-        MIN_RANK_AGREEMENT * 100.0
-    );
+    println!("PASS：p50 <= {MAX_P50_MS} ms");
     Ok(pass)
 }
 
@@ -308,39 +188,17 @@ fn run() -> Result<bool, String> {
 fn load_only(args: &Args, weights: &Path) -> Result<bool, String> {
     let baseline = vm_rss();
     let input = fixed_input();
-    let quant_path = {
-        let candidate = args.model_dir.join(format!("model.{}.gguf", args.quant));
-        if candidate.is_file() {
-            candidate
-        } else {
-            weights.to_path_buf()
-        }
-    };
-    match args.only {
-        Only::Fp32 => {
-            let model = ZhSelect::load(weights).map_err(|err| format!("載入失敗：{err}"))?;
-            print_rss("candle fp32", baseline, &weights.display().to_string());
-            for _ in 0..args.latency {
-                model
-                    .scores(&input)
-                    .map_err(|err| format!("推論失敗：{err}"))?;
-            }
-        }
-        Only::Quant => {
-            let model =
-                QuantZhSelect::load(&quant_path).map_err(|err| format!("載入失敗：{err}"))?;
-            print_rss(
-                &format!("candle {}", args.quant),
-                baseline,
-                &quant_path.display().to_string(),
-            );
-            for _ in 0..args.latency {
-                model
-                    .scores(&input)
-                    .map_err(|err| format!("推論失敗：{err}"))?;
-            }
-        }
-        Only::All => return Err("--load-only 需要搭配 --only fp32 或 --only quant".into()),
+    let model = QuantZhSelect::load(weights)
+        .map_err(|err| format!("載入 {} 失敗：{err}", weights.display()))?;
+    print_rss(
+        &format!("candle {}", args.quant),
+        baseline,
+        &weights.display().to_string(),
+    );
+    for _ in 0..args.latency {
+        model
+            .scores(&input)
+            .map_err(|err| format!("推論失敗：{err}"))?;
     }
     println!(
         "  {} 次推論後 VmRSS {:.1} MiB（相對基準 +{:.1} MiB）",
@@ -451,18 +309,6 @@ impl OwnedTargets {
     }
 }
 
-fn run_candle_fp32(
-    model: &ZhSelect,
-    group: &Group,
-    arrays: &jc_core::zh::select::Arrays,
-) -> Result<Vec<f64>, String> {
-    let targets = OwnedTargets::new(arrays);
-    let scores = model
-        .scores(&targets.view(arrays))
-        .map_err(|err| format!("candle fp32 推論失敗：{err}"))?;
-    Ok(reduce(&scores, group.valid.len()))
-}
-
 fn run_candle_quant(
     model: &QuantZhSelect,
     group: &Group,
@@ -519,64 +365,6 @@ fn percentile(values: &[f64], value: f64) -> f64 {
     sorted.sort_by(f64::total_cmp);
     let rank = (value / 100.0 * sorted.len() as f64).ceil() as usize;
     sorted[rank.saturating_sub(1).min(sorted.len() - 1)]
-}
-
-#[derive(Default)]
-struct CompareStats {
-    max_abs: f64,
-    mean_abs: f64,
-    pairs: usize,
-    pairs_agree: usize,
-    top1_agree: usize,
-}
-
-impl CompareStats {
-    fn rank_agreement(&self) -> f64 {
-        if self.pairs == 0 {
-            return 1.0;
-        }
-        self.pairs_agree as f64 / self.pairs as f64
-    }
-}
-
-fn compare(reference: &[Vec<f64>], other: &[Vec<f64>]) -> CompareStats {
-    let mut stats = CompareStats::default();
-    let mut total = 0.0;
-    let mut count = 0usize;
-    for (want, got) in reference.iter().zip(other) {
-        for (want, got) in want.iter().zip(got) {
-            let diff = (want - got).abs();
-            stats.max_abs = stats.max_abs.max(diff);
-            total += diff;
-            count += 1;
-        }
-        for i in 0..want.len() {
-            for j in (i + 1)..want.len() {
-                stats.pairs += 1;
-                let order = want[i].partial_cmp(&want[j]);
-                let other_order = got[i].partial_cmp(&got[j]);
-                if order == other_order {
-                    stats.pairs_agree += 1;
-                }
-            }
-        }
-        let top = |values: &[f64]| {
-            values
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1.total_cmp(b.1))
-                .map(|(index, _)| index)
-        };
-        if top(want) == top(got) {
-            stats.top1_agree += 1;
-        }
-    }
-    stats.mean_abs = if count == 0 {
-        0.0
-    } else {
-        total / count as f64
-    };
-    stats
 }
 
 fn vm_rss() -> u64 {
@@ -751,15 +539,6 @@ fn parse(args: Vec<String>) -> Result<Args, String> {
                 options.quant = value(index, "--quant")?
                     .parse()
                     .map_err(|err: String| err)?;
-                index += 1;
-            }
-            "--only" => {
-                options.only = match value(index, "--only")?.as_str() {
-                    "all" => Only::All,
-                    "fp32" => Only::Fp32,
-                    "quant" => Only::Quant,
-                    other => return Err(format!("--only 只接受 all、fp32、quant，實際為 {other}")),
-                };
                 index += 1;
             }
             other => return Err(format!("不認得的參數 {other}")),

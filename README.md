@@ -35,8 +35,9 @@ TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式
 |---|---|
 | `jc-core` | 鍵序列、注音音節與鍵盤、候選詞格與解碼、注音解碼、日文輸入與解碼、Mixed 路由、session、神經 runtime、輸出 |
 | `jc-data` | 日文 `0CJADIC` pack v1／v2 與注音 `lexicon.bin`／`lm.bin` 的零拷貝讀取、manifest 驗證 |
-| `jc-infer` | 共用推論 primitive：錯誤型別、量化矩陣乘法、GGUF／safetensors 載入與張量 helper |
+| `jc-infer` | 共用推論 primitive：錯誤型別、量化矩陣乘法、GGUF 載入與張量 helper |
 | `jc-ja` | 日文模型：reranker、Jinen、SentencePiece tokenizer 與模型 manifest |
+| `jc-modelgen` | 建置期轉檔：ONNX → fp32 safetensors → GGUF 量化；不進推論 runtime |
 | `jc-zh` | 中文注音選字模型（Q8_0）的 forward 與權重載入 |
 | `jc-proto` | 引擎與 wrapper 的 v3 訊框、請求／回應、版本握手、候選明細 |
 | `jc-platform` | 平台抽象：`InputHost`、`HostEvent`、`Clock`、`Scheduler` |
@@ -61,8 +62,8 @@ cargo build --workspace
 cargo check --workspace --all-targets
 ```
 
-模型推論使用 candle，讀模型目錄的 `model.safetensors` 或 `model.gguf`，
-不需要外部動態庫。需要驗證 reranker 時加 `--rerank on`。
+模型推論使用 candle，只讀模型目錄的量化權重（`model.gguf`／`model.q8_0.gguf`），
+不需要外部動態庫；fp32 轉檔只在建置期（`jc-modelgen`）使用。需要驗證 reranker 時加 `--rerank on`。
 
 ## 快速開始
 

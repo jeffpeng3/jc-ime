@@ -52,9 +52,10 @@ workspace 目前 20 個成員：`jc-core`、`jc-testdata`、`jc-data`、`jc-infe
 | `jc-core` | 注音音節與鍵盤、候選詞格與解碼、注音解碼、日文輸入與解碼、Mixed 路由、session、神經 runtime worker、輸出 | 檔案格式、IPC、任何 OS API |
 | `jc-data` | 日文 `0CJADIC` pack v1／v2、注音 `lexicon.bin`／`lm.bin` 的 mmap 讀取、manifest 驗證、連接矩陣與 bigram 查詢 | 匯入與寫檔（屬 `jc-jadic`）、轉換決策 |
 | `jc-jadic` | Mozc `dictionary_oss` 解析、去重排序、pack v2 與 manifest 寫出 | 執行期轉換 |
-| `jc-infer` | 共用推論 primitive：錯誤型別、量化矩陣乘法、GGUF／safetensors 載入、張量 helper | 語言特定的 prompt、tokenizer 與輸出解碼 |
+| `jc-infer` | 共用推論 primitive：錯誤型別、量化矩陣乘法、GGUF 載入、張量 helper | 語言特定的 prompt、tokenizer 與輸出解碼 |
 | `jc-ja` | 日文 reranker、Jinen、SentencePiece tokenizer、模型 manifest | 解碼排序、個人化、session |
-| `jc-zh` | 中文注音選字模型的 forward、權重載入與量化匯出 | 解碼排序、個人化、session |
+| `jc-zh` | 中文注音選字模型的 forward 與量化權重載入 | 解碼排序、個人化、session、轉檔 |
+| `jc-modelgen` | ONNX → fp32 safetensors → GGUF 的建置期轉檔與 `candle-quant`／`candle-zh-check` 用的工具函式 | 推論；`jc-engine` 的依賴樹不包含它 |
 | `jc-proto` | v7 訊框、請求／回應列舉、版本握手、錯誤碼、候選明細 | 組字狀態 |
 | `jc-platform` | `InputHost`、`HostEvent`、`Clock`、`Scheduler` 的語意契約 | 任何視窗或 OS handle |
 | `jc-engine` | 每條連線的請求迴圈、握手、資料與模型載入、把按鍵交給 `Session`、個人學習檔載入與 flush | 轉換邏輯 |

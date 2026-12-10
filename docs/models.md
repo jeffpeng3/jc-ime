@@ -42,8 +42,8 @@ manifest 沒有對應項目時才退回寫死的候選路徑。
 
 ## 推論 runtime
 
-2026-11-20 起只有 candle 一個推論後端，權重是 safetensors（fp32）或 GGUF
-（量化）：
+2026-11-20 起只有 candle 一個推論後端；2026-12-10 起推論只讀量化 GGUF，
+fp32 safetensors 的推論路徑已全部移除：
 
 ```text
 jc-core / jc-cli / jc-engine
@@ -51,12 +51,12 @@ jc-core / jc-cli / jc-engine
         ├── jc-ja（日文 reranker、Jinen）
         ├── jc-zh（注音選字）
         └── jc-infer（共用 GGUF／量化 primitive）
-                 └── candle-core（CPU，Rayon）── safetensors／GGUF
+                 └── candle-core（CPU，Rayon）── GGUF
 ```
 
-- `models/<角色>/model.safetensors` 走 fp32。
-- `models/<角色>/model.gguf` 與 `models/zh-select/model.q8_0.gguf` 走量化；副檔名自動分派。
+- `models/<角色>/model.gguf` 與 `models/zh-select/model.q8_0.gguf` 是唯一的推論權重。
 - `JC_RERANK_WEIGHTS`、`JC_ZH_SELECT_WEIGHTS` 可覆寫權重路徑。
+- 轉檔（ONNX → fp32 safetensors → GGUF）在 `jc-modelgen`，只在建置期使用。
 - ONNX Runtime 與 `--backend ort` 已移除；資料目錄的 `*.onnx` 保留，只當
   `candle-zh-check --convert` 的轉檔來源。
 
@@ -69,7 +69,6 @@ jc-core / jc-cli / jc-engine
 | 角色 | 檔案 | 大小 | SHA-256 |
 |---|---|---:|---|
 | `zh-select` | `model.q8_0.gguf`（隨安裝包散布） | 35,515,136 | `fbbafa210ad640ae4cba79b21ce7a28ca993d3f2f0528385e3be3d4ea5bbaed4` |
-| `zh-select` | `model.safetensors` | 130,559,104 | `098e8d47b9e658dd6859e3668783942abafebdf97de2f53592f42dc0daba85d4` |
 | `zh-select` | `model.onnx` | 130,723,137 | `4a80caf18acbaddde10c908dcbf35919908d616e94618cdde71fc3409c969261` |
 | `zh-select` | `vocab.json`（隨安裝包散布） | 312,708 | `556dffaffbf4c05211a846dcee55ef735cea68c5754f9bffcc6f9588124172b3` |
 | `zh-select` | `manifest.json`（下載時追加 `download` 區塊） | 2,901 | `8a7ee717f17c8449666f4c128c96a64a2b2e595f314f303f59822b0e51a67847` |
@@ -86,9 +85,9 @@ jc-core / jc-cli / jc-engine
 `zh-punct` 為 556 bytes／`70909d272d81fe8556efb5a0e2301c872f3c6fbdb9932a6651fedd214e39527c`。
 本機檔案是下載腳本追加 `download` 區塊後的版本，因此雜湊不同。
 
-Q8_0 是量測與建議使用的注音選字權重：35.5 MB（35,515,136 bytes）、推論 p50 9.36 ms、逐對排序
-一致 99.51%（5439/5466）；golden 由 `jc-cli eval zh-golden` 驗收，CI 有 gate。fp32 safetensors 與 ORT 的
-`model.onnx` 保留作對照。
+Q8_0 是唯一散布的注音選字權重：35.5 MB（35,515,136 bytes）、推論 p50 9.36 ms；golden 由
+`jc-cli eval zh-golden` 驗收，CI 有 gate。fp32 safetensors 已退役；ORT 的 `model.onnx`
+留在資料目錄，只當 `candle-zh-check --convert` 的轉檔來源。
 
 ### 日文模型
 
@@ -133,8 +132,7 @@ revision 的官方重量化檔，本專案沒有自行重新量化。用途是�
 ```
 
 `model` 欄位只決定模型集合的可用性判定；實際載入的權重由 candle 的 `weights_path`
-找 `model.safetensors`、`model.gguf` 或 `model.q8_0.gguf`。未填 `model` 時預設
-`model.safetensors`。引擎在集合 manifest 仍指向 ONNX 或 manifest 缺席時退回
+找 `model.gguf` 或 `model.q8_0.gguf`。未填 `model` 時預設 `model.gguf`。引擎在集合 manifest 仍指向 ONNX 或 manifest 缺席時退回
 `models/zh-select`，因此舊資料根目錄也能載入隨安裝包安裝的 GGUF。
 
 `zh-punct` 與 `ja-punct` 已於 2026-11-20 從程式移除，2026-11-21 也從集合
