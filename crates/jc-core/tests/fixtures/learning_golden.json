@@ -31,6 +31,33 @@
           "cost": 10
         }
       ]
+    },
+    {
+      "id": "ni3-boost-pull-forward",
+      "keys": "su3",
+      "preedit": "泥",
+      "candidates": [
+        {
+          "surface": "泥",
+          "cost": 20
+        },
+        {
+          "surface": "su3",
+          "cost": 0
+        },
+        {
+          "surface": "妮",
+          "cost": 5
+        },
+        {
+          "surface": "ㄋㄧˇ",
+          "cost": 8
+        },
+        {
+          "surface": "尼",
+          "cost": 10
+        }
+      ]
     }
   ]
 }

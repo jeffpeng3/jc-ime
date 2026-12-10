@@ -492,10 +492,17 @@ impl ZhEngine {
         if config.learning {
             // 與 `personal::rank_hypotheses` 相同的排序鍵 `(group, cost - lift)`；
             // group／lift 改從 hint 的 rank 來（`prepare` 已折進、與 rank_key
-            // 逐位元相同），引擎不再讀 personal store。
+            // 逐位元相同），引擎不再讀 personal store。P8c 再折抵 hint 的
+            // boost（surface＋reading＋context／clause 的總和，上限
+            // `learn::hint::BOOST_TOTAL_CAP`）：boost 是 rank 之外的額外一層，
+            // group 仍是主排序鍵，被跳過的詞不會因 boost 回到較高群組。
             hypotheses.sort_by_key(|item| {
-                let boost = hint.rank(&item.text, reading);
-                (boost.group, item.cost.saturating_sub(boost.lift))
+                let rank = hint.rank(&item.text, reading);
+                let boost = hint.boost_lift(&item.text, reading);
+                (
+                    rank.group,
+                    item.cost.saturating_sub(rank.lift).saturating_sub(boost),
+                )
             });
         }
         if let Some(options) = &config.rerank {

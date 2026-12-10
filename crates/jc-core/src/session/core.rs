@@ -3178,30 +3178,40 @@ impl Session {
         out
     }
 
-    /// 把最新 `personal` 借給學習引擎並重準備 hint（P2）。
+    /// 把最新 `personal` 借給學習引擎並重準備 hint（P8c）。
     ///
     /// 這一包仍不接事件（`LearningEngine::observe` 不被呼叫），session 內的學習
     /// （選字、忘記、跳過）仍直接寫 `personal`。hint 的 rank 必須跟得上，所以
-    /// 每次重建前用 [`LearningEngine::prepare`] 直接借 `personal` 算，
-    /// **不再整份複製 store**。引擎讀 `hint.rank` 的順序因此與直接讀
-    /// `personal::rank_key` 逐位元相同。
+    /// 用 [`LearningEngine::prepare`] 直接借 `personal` 算，**不再整份複製
+    /// store**。引擎讀 `hint.rank` 的順序因此與直接讀 `personal::rank_key`
+    /// 逐位元相同。
     ///
-    /// rank 是全域的（與 keys／left 無關），所以先折好；boost 需要真實的按鍵
-    /// 緩衝與左文單位，這裡填真的（`zh_syllable_keys` 串起來、`units` 轉成引擎
-    /// 的 [`crate::engine::Unit`]）——但引擎這一包仍只讀 rank，boost 不影響排序。
+    /// 守門是三件事：`revision`、按鍵緩衝、左文尾端。三個都沒變就整個跳過
+    /// （最常見的 rebuild：游標移動、開關候選窗，輸入沒動）。`revision` 變了
+    /// 走完整 `prepare`：rank 表從整份 store 折出來（大店鋪約 9ms），只在
+    /// 學習資料變動時做。只有 keys／left 變了走
+    /// [`LearningEngine::refresh_boost`]：rank／blocked／lane_bias 都還有效，
+    /// 只重折依賴 keys／left 的 boost，不重建 rank 表。
     ///
-    /// 學習紀錄沒變時直接回傳：`personal.revision()` 由所有寫入入口單調遞增，
-    /// 同一個 revision 代表同一份資料，不需要 clone（5000 筆約 0.8ms）再重建
-    /// rank 表（約 9ms）。
+    /// boost 從這包起影響排序：引擎排序鍵是
+    /// `(rank.group, cost - rank.lift - boost_lift)`。左文仍是組字 units
+    /// （P8b 的選擇）；`committed` 文字不進 hint。
     fn refresh_hint(&mut self) {
         let revision = self.personal.revision();
-        if self.hint_revision == revision {
-            return;
-        }
         // 真實的按鍵緩衝：目前注音 lane 各音節的原始按鍵接起來。
         let keys: String = self.zh_syllable_keys.concat();
-        // 真實的左文單位：把目前組字 units 轉成引擎的 Unit。只有 hint 的 boost
-        // 會用到 surface／keys；引擎這一包不讀 boost，所以不影響排序。
+        // 左文尾端只需要 units 的 surface；先比對，沒變就不轉 units。
+        let left_text: String = self
+            .units
+            .iter()
+            .map(|unit| unit.surface.as_str())
+            .collect();
+        let tail = crate::learn::hint::text_tail(crate::candidate::LanguageId::Zh, &left_text);
+        if self.hint_revision == revision && self.hint_keys == keys && self.hint_tail == tail {
+            return;
+        }
+        // 真實的左文單位：把目前組字 units 轉成引擎的 Unit。hint 的 boost
+        // 用到 surface／keys；P8c 起引擎讀 boost，這裡必須是真實值。
         let left: Vec<crate::engine::Unit> = self
             .units
             .iter()
@@ -3226,13 +3236,27 @@ impl Session {
                 },
             })
             .collect();
-        self.hint = self.learning.prepare(
-            &self.personal,
-            crate::candidate::LanguageId::Zh,
-            &keys,
-            &left,
-        );
+        self.hint = if self.hint_revision == revision {
+            // 學習資料沒變：rank 表、tombstone、lane_bias 都還有效，只重折
+            // keys／left 依賴的 boost。
+            Arc::new(self.learning.refresh_boost(
+                &self.hint,
+                &self.personal,
+                crate::candidate::LanguageId::Zh,
+                &keys,
+                &left,
+            ))
+        } else {
+            self.learning.prepare(
+                &self.personal,
+                crate::candidate::LanguageId::Zh,
+                &keys,
+                &left,
+            )
+        };
         self.hint_revision = revision;
+        self.hint_keys = keys;
+        self.hint_tail = tail;
     }
 
     /// 注音候選重建：組裝工作由 [`ZhEngine`](crate::engine::ZhEngine) 執行。
@@ -5151,5 +5175,66 @@ mod tests {
             before + 1,
             "同一個 revision 的後續 rebuild 不得再 prepare"
         );
+    }
+
+    /// P8c：只按鍵、revision 沒變 → `refresh_hint` 走 refresh_boost：
+    /// hint 的 boost 跟著新按鍵走，但不得多呼叫 prepare（rank 表不重建）。
+    ///
+    /// 這條守門是 boost 接線正確性的前提：boost 看的是「這次」的按鍵緩衝，
+    /// 用舊 keys 折出來的 boost 會套到不對的候選上。
+    #[test]
+    fn refresh_hint_tracks_keys_without_preparing() {
+        let mut store = PersonalStore::new();
+        writer::commit(
+            &mut store,
+            &[LearnOp::Namespace {
+                language: crate::personal::LanguageId::Zh,
+                surface: "我".to_string(),
+                reading: "ㄨㄛˇ".to_string(),
+                left: String::new(),
+                weight: 2,
+                at: 0,
+                short: false,
+            }],
+        );
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.zh_lexicon = Some(std::sync::Arc::new(lexicon()));
+        config.personal = store;
+        let mut s = Session::new(config);
+
+        // `Session::new` 的 hint 是空按鍵、空左文折的：沒有 boost。
+        assert_eq!(s.hint.surface("我"), 0, "空緩衝不得有 boost");
+        let before = s.learning.prepare_calls();
+
+        type_syllable(&mut s, "ㄨㄛˇ");
+        // 三個鍵都是 refresh_boost：boost 跟著緩衝，prepare 次數不動。
+        assert!(
+            s.hint.surface("我") > 0,
+            "按鍵變了，boost 要跟著新的按鍵緩衝"
+        );
+        assert!(s.hint.boost_lift("我", "ㄨㄛˇ") > 0);
+        assert_eq!(
+            s.learning.prepare_calls(),
+            before,
+            "revision 沒變不得走 prepare（rank 表不重建）"
+        );
+        // rank 還是在（refresh 不碰 rank 表）。
+        assert_eq!(s.hint.rank("我", "ㄨㄛˇ").group, 1);
+
+        // 學習資料變了：下一次 rebuild 才走完整 prepare。
+        writer::commit(
+            &mut s.personal,
+            &[LearnOp::Seed {
+                word: "我".to_string(),
+                units: 1.0,
+            }],
+        );
+        s.rebuild_zh(0);
+        assert_eq!(
+            s.learning.prepare_calls(),
+            before + 1,
+            "revision 變了要完整 prepare 一次"
+        );
+        assert!(s.hint.surface("我") > 0, "重新 prepare 後 boost 仍在");
     }
 }

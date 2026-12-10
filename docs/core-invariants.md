@@ -573,11 +573,16 @@ pipeline（interest → 並行 feed → 合併 → State）仍是目標，按鍵
 ### 學習引擎
 
 - `LearningEngine::prepare` 借 `&PersonalStore` 產生 `LearningHint`；`Session`
-  的 `hint` 只在學習紀錄變動時重算（`hint_revision` 快取），沒變不 clone。
+  的 `hint` 在學習紀錄變動時重算（`hint_revision` 快取），沒變不 clone；只按鍵
+  （keys／left 變、revision 沒變）時走 `refresh_boost` 重折 boost，不重建 rank 表。
 - 引擎的候選排序讀 `LearningHint::rank`（P8a），與 `Store::rank_key` 逐位元
   相同；`User` 位置與 `cursor..end()` 範圍不可調（§8）。
-- `LearningHint` 的 boost 欄位由 `prepare` 填入（P8b），讀取端留到 P8c 接線，
-  目前只有測試讀它們。
+- `LearningHint` 的 boost 欄位由 `prepare` 填入（P8b）；P8c 起引擎排序鍵是
+  `(rank.group, cost - rank.lift - boost_lift)`，`boost_lift` 是 surface＋reading＋
+  context／clause 的總和、上限 `learn::hint::BOOST_TOTAL_CAP`（兩份單類上限）。
+  `rank.group` 仍是主排序鍵：被跳過的詞（group 2）不會因 boost 回到較高群組。
+  空 store 時 boost 全 0，順序與接線前逐位元相同。ja 引擎目前不讀 hint
+  （ja 的學習排序走 `ja::personal::UnifiedLearning` 另一層）。
 
 ### Composite 節點（跨語言複合候選）
 

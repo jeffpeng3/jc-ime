@@ -11,7 +11,9 @@
 //! * [`LearningEngine::observe`]：維持 P7 的暫時證據／正式紀錄語意，呼叫端把
 //!   自己的 `&mut Store` 借進來，**Session 這一包仍不呼叫它**；Session 的學習
 //!   寫入一律走 [`writer`]（P3 的單一寫入 API）；
-//! * 引擎只讀 hint 的 `rank`，不讀 boost，所以排序與 P8a 逐位元相同；
+//! * 引擎讀 hint 的 `rank` 與 `boost_lift`（P8c）：排序鍵是
+//!   `(rank.group, cost - rank.lift - boost_lift)`。空 store 兩者都是 0，順序
+//!   與 P8a 逐位元相同；有學習紀錄時 boost 開始影響同群組內的順序；
 //! * `CrossLanguage` 暫時留在 [`crate::personal`]。
 //!
 //! 所以 production 行為零變化：`candidate_golden` 與 `bopomola` 的結果
@@ -173,6 +175,37 @@ impl LearningEngine {
             left,
             store.revision(),
         ))
+    }
+
+    /// keys／left 變了、學習資料沒變：只重折 boost，不重建 rank 表。
+    ///
+    /// [`prepare`](Self::prepare) 的 rank 表來自整份 store（大店鋪是每次
+    /// 按鍵都跑不起來的成本），所以 [`Session`](crate::session::Session) 用
+    /// revision 守著它；但 boost 只看 keys／left 與語言表，按鍵就會變。這條
+    /// 路徑拿既有 hint 的 rank／blocked／lane_bias（同一個 revision 都還有效），
+    /// 用 [`hint::populate_boost`] 重折 boost 與尾端。
+    ///
+    /// 同一組 `(store, pending, language, keys, left)` 與 [`prepare_uncached`]
+    /// 的結果逐欄相同（`prepare` 就是「空 hint＋同一組折入」）。回傳值不是
+    /// 快取內容；呼叫端自己決定要不要存。
+    pub fn refresh_boost(
+        &self,
+        hint: &LearningHint,
+        store: &PersonalStore,
+        language: LanguageId,
+        keys: &str,
+        left: &[Unit],
+    ) -> LearningHint {
+        let mut next = hint.clone();
+        hint::populate_boost(
+            &mut next,
+            store,
+            self.pending.records(),
+            language,
+            keys,
+            left,
+        );
+        next
     }
 
     /// apply 後的暫時證據；commit 才升級；undo 回滾。
@@ -720,6 +753,34 @@ mod tests {
             with_keys.rank("我", "ㄨㄛˇ"),
             no_keys.rank("我", "ㄨㄛˇ"),
             "rank 與 keys／left 無關，排序不變"
+        );
+    }
+
+    /// P8c：`refresh_boost` 與 `prepare` 對同一組輸入逐欄相同。
+    ///
+    /// refresh 路徑只是不重建 rank 表（重用同一個 revision 的舊 hint），
+    /// 結果不能有任何差異；Session 的 keys／left 守門靠這條等價性。
+    #[test]
+    fn refresh_boost_matches_prepare() {
+        let mut store = PersonalStore::new();
+        store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
+        let left = [unit("去")];
+
+        let mut fresh = LearningEngine::new();
+        let prepared = fresh.prepare(&store, LanguageId::Zh, "ji3", &left);
+
+        // 舊 hint：空緩衝、空左文（`Session::new` 的形狀）；再 refresh 成真實輸入。
+        let mut stale_engine = LearningEngine::new();
+        let stale = stale_engine.prepare(&store, LanguageId::Zh, "", &[]);
+        let refresh_engine = LearningEngine::new();
+        let refreshed = refresh_engine.refresh_boost(&stale, &store, LanguageId::Zh, "ji3", &left);
+
+        assert_eq!(refreshed, *prepared, "refresh_boost 與 prepare 逐欄相同");
+        assert_eq!(refreshed.tail, "去");
+        assert_eq!(refreshed.surface("我"), prepared.surface("我"));
+        assert_eq!(
+            refreshed.boost_lift("我", "ㄨㄛˇ"),
+            prepared.boost_lift("我", "ㄨㄛˇ")
         );
     }
 

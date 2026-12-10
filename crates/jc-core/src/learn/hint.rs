@@ -30,8 +30,9 @@
 //! 不會退回「把整個 store 倒進去」。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use crate::candidate::{BoostKey, BoostKind, LanguageId, LearningHint};
+use crate::candidate::{BoostKey, BoostKind, LanguageId, LearningHint, RankTables};
 use crate::engine::Unit;
 use crate::ja::input::{RomajiEvent, RomajiInput};
 use crate::key::Key;
@@ -61,6 +62,15 @@ pub const BOOST_UNIT: i32 = crate::personal::HIT_LIFT;
 /// 對齊 ranker 的 [`crate::personal::LIFT_CAP`]：`rank_key` 的 lift 上限就是
 /// 它，所以 hint 的 boost 不會超過一次排序能折抵的量。
 pub const BOOST_LIFT_CAP: i32 = crate::personal::LIFT_CAP;
+
+/// boost **總量**的上限（毫成本）：surface＋reading＋context／clause 的加總。
+///
+/// 每一類證據各自頂多 [`BOOST_LIFT_CAP`]；這裡擋的是多類疊加：總量最多兩份
+/// 滿額，第三類疊不進去。這讓 boost 層維持在 rank 層（lift 上限同樣是
+/// [`crate::personal::LIFT_CAP`]）的同一個量級，不會用證據堆疊壓過排序鍵的
+/// 語意——`rank.group` 仍是主排序鍵，被跳過達 [`crate::personal::SKIP_LIMIT`]
+/// 次的詞（group 2）不會因為 boost 回到較高群組。
+pub const BOOST_TOTAL_CAP: i32 = 2 * BOOST_LIFT_CAP;
 
 /// `cross_language.primary` 的每一次選取換算成多少 lane_bias。
 pub const PRIMARY_BIAS: f32 = 0.01;
@@ -261,6 +271,7 @@ pub(crate) fn lane_bias(store: &PersonalStore, language: LanguageId) -> f32 {
 /// `rank_key` 對未知詞的 `(group = 1, lift = 0)` 相同，所以引擎改讀 hint
 /// 之後排序逐位元相同。
 fn populate_rank(hint: &mut LearningHint, personal: &PersonalStore) {
+    let mut tables = RankTables::default();
     let mut surfaces: BTreeSet<&str> = BTreeSet::new();
     for text in personal.uni.keys() {
         surfaces.insert(text.as_str());
@@ -275,65 +286,56 @@ fn populate_rank(hint: &mut LearningHint, personal: &PersonalStore) {
         let skips = personal.skip_count(text).min(crate::personal::SKIP_LIMIT);
         let penalty = i32::try_from(skips).unwrap_or(0) * crate::personal::SKIP_PENALTY;
         let lift = (lift_base.min(crate::personal::LIFT_CAP) - penalty).max(0);
-        hint.rank_lift.insert(text.to_string(), lift);
+        tables.lift.insert(text.to_string(), lift);
         if skips >= crate::personal::SKIP_LIMIT {
-            hint.rank_demoted.insert(text.to_string());
+            tables.demoted.insert(text.to_string());
         }
     }
     for (text, readings) in &personal.vocab {
-        hint.rank_vocab
+        tables
+            .vocab
             .entry(text.clone())
             .or_default()
             .extend(readings.iter().cloned());
     }
     for (reading, words) in &personal.picked {
-        hint.rank_picked
+        tables
+            .picked
             .entry(reading.clone())
             .or_default()
             .extend(words.iter().cloned());
     }
+    hint.rank = Arc::new(tables);
 }
 
-/// 產生一次 hint。
-pub(crate) fn prepare(
+/// 把 keys／left 折進 hint 的 boost 與尾端（P8c 讀取端）。
+///
+/// 只動 boost 相關的部分：`tail`、pending 的詞面暫時證據、surface／reading／
+/// context／clause。`rank`、`blocked`、`lane_bias`、`depth`、`revision` 都只
+/// 跟 revision 有關，這裡不碰；[`prepare`](self::prepare) 與
+/// [`LearningEngine::refresh_boost`](super::LearningEngine::refresh_boost)
+/// 共用這一段，同一組輸入折出來的 boost 逐筆相同。
+pub(super) fn populate_boost(
+    hint: &mut LearningHint,
     store: &PersonalStore,
     pending: &[PendingRecord],
     language: LanguageId,
     keys: &str,
     left: &[Unit],
-    revision: u64,
-) -> LearningHint {
+) {
     let tail = left_tail(language, left);
-    let mut hint = LearningHint::none()
-        .with_lane_bias(lane_bias(store, language))
-        .with_depth(HINT_DEPTH);
-    hint.revision = revision;
-    // rank 是全域的（對齊 rank_key 讀的 uni／skips／vocab／picked），與語言
-    // namespace 無關；在任何 early return 之前折好，引擎一定查得到。
-    populate_rank(&mut hint, store);
+    hint.tail = tail.clone();
     for record in pending {
         if record.language != language {
             continue;
         }
-        hint = hint.with_boost(
+        hint.add_boost(
             BoostKey::new(BoostKind::Surface, record.surface.as_str()),
             super::events::PENDING_BOOST,
         );
     }
-    for surface in store
-        .language_tombstones
-        .get(language.as_str())
-        .into_iter()
-        .flat_map(|words| words.iter().map(String::as_str))
-    {
-        hint = hint.with_blocked(language, BoostKey::new(BoostKind::Surface, surface));
-    }
-    for surface in store.tombstones.iter().map(String::as_str) {
-        // 舊版全域 tombstone 沒有語言：讀取時對所有語言生效（只讀不寫）。
-        hint = hint.with_blocked(LanguageId::Und, BoostKey::new(BoostKind::Surface, surface));
-    }
     let Some(ns) = store.languages.get(language.as_str()) else {
-        return hint;
+        return;
     };
 
     // 這次可能出現的詞面。
@@ -375,10 +377,10 @@ pub(crate) fn prepare(
         if count == 0 {
             continue;
         }
-        hint = hint.with_boost(BoostKey::new(BoostKind::Surface, *surface), boost(count));
+        hint.add_boost(BoostKey::new(BoostKind::Surface, *surface), boost(count));
     }
     for (reading, count) in readings {
-        hint = hint.with_boost(BoostKey::new(BoostKind::Reading, reading), boost(count));
+        hint.add_boost(BoostKey::new(BoostKind::Reading, reading), boost(count));
     }
 
     // 左文：日文的尾端是一個文節，用 clause；其他語言用 context。
@@ -394,9 +396,40 @@ pub(crate) fn prepare(
             } else {
                 BoostKind::Context
             };
-            hint = hint.with_boost(BoostKey::new(kind, tail.as_str()), boost(total));
+            hint.add_boost(BoostKey::new(kind, tail.as_str()), boost(total));
         }
     }
+}
+
+/// 產生一次 hint。
+pub(crate) fn prepare(
+    store: &PersonalStore,
+    pending: &[PendingRecord],
+    language: LanguageId,
+    keys: &str,
+    left: &[Unit],
+    revision: u64,
+) -> LearningHint {
+    let mut hint = LearningHint::none()
+        .with_lane_bias(lane_bias(store, language))
+        .with_depth(HINT_DEPTH);
+    hint.revision = revision;
+    // rank 是全域的（對齊 rank_key 讀的 uni／skips／vocab／picked），與語言
+    // namespace 無關；在任何 early return 之前折好，引擎一定查得到。
+    populate_rank(&mut hint, store);
+    for surface in store
+        .language_tombstones
+        .get(language.as_str())
+        .into_iter()
+        .flat_map(|words| words.iter().map(String::as_str))
+    {
+        hint = hint.with_blocked(language, BoostKey::new(BoostKind::Surface, surface));
+    }
+    for surface in store.tombstones.iter().map(String::as_str) {
+        // 舊版全域 tombstone 沒有語言：讀取時對所有語言生效（只讀不寫）。
+        hint = hint.with_blocked(LanguageId::Und, BoostKey::new(BoostKind::Surface, surface));
+    }
+    populate_boost(&mut hint, store, pending, language, keys, left);
     hint
 }
 
@@ -652,5 +685,60 @@ mod tests {
         let want = PersonalStore::new().rank_key("沒學過", "ㄋㄧˇ", 500);
         assert_eq!(boost.group, want.0);
         assert_eq!(boost.lift, 500 - want.1);
+    }
+
+    /// P8c：`prepare` 把左文尾端折進 hint（`tail`），boost 掛在這個尾端上；
+    /// 空左文的尾端是空字串，context／clause 查不到東西。
+    #[test]
+    fn prepare_records_the_left_tail() {
+        let mut store = PersonalStore::new();
+        store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
+        let hint = prepare(&store, &[], LanguageId::Zh, "ji3", &[unit("去")], 0);
+        assert_eq!(hint.tail, "去");
+        // 尾端命中：context boost 掛在「去」上，boost_lift 讀得到。
+        assert_eq!(hint.context("去"), BOOST_LIFT_CAP);
+        assert!(hint.boost_lift("我", "ㄨㄛˇ") >= hint.surface("我"));
+
+        let empty = prepare(&store, &[], LanguageId::Zh, "ji3", &[], 0);
+        assert_eq!(empty.tail, "");
+        assert_eq!(empty.context(""), 0, "空尾端不得對到任何 context 鍵");
+    }
+
+    /// P8c：`BOOST_TOTAL_CAP` 是兩份單類上限；`boost_lift` 的總量 clamp 在它。
+    #[test]
+    fn boost_total_cap_bounds_the_sum() {
+        assert_eq!(BOOST_TOTAL_CAP, 2 * BOOST_LIFT_CAP);
+        let mut store = PersonalStore::new();
+        // 左文三次命中：context 頂到單類上限；詞面＋讀音也頂到。
+        store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 3, 0);
+        let hint = prepare(&store, &[], LanguageId::Zh, "ji3", &[unit("去")], 0);
+        assert_eq!(hint.surface("我"), BOOST_LIFT_CAP);
+        assert_eq!(hint.context("去"), BOOST_LIFT_CAP);
+        // 三類滿額 = 4500，clamp 到 3000。
+        assert_eq!(hint.boost_lift("我", "ㄨㄛˇ"), BOOST_TOTAL_CAP);
+    }
+
+    /// P8c：日文的左文尾端是一個字元，boost 掛成 clause（不是 context）；
+    /// 尾端相同才命中，換尾端不誤觸。
+    ///
+    /// 這只驗 `prepare` 算得出 clause；ja 引擎的排序目前不讀 hint（ja 的學習
+    /// 排序走 `ja::personal::UnifiedLearning`），接線不改變 ja 順序。
+    #[test]
+    fn ja_tail_is_one_char_and_uses_clause() {
+        let mut store = PersonalStore::new();
+        store.note_language_weighted(LanguageId::Ja, "き ょ う", "京", "は", 2, 0);
+
+        let hint = prepare(&store, &[], LanguageId::Ja, "kyou", &[unit("は")], 0);
+        assert_eq!(hint.tail, "は", "日文尾端取最後 1 個字元");
+        assert_eq!(hint.clause("は"), BOOST_LIFT_CAP, "尾端命中折成 clause");
+        assert_eq!(hint.context("は"), 0, "ja 不折 context");
+        // 詞面命中（左文路）：surface boost 照樣有。
+        assert_eq!(hint.surface("京"), BOOST_LIFT_CAP);
+
+        // 換尾端：clause 鍵不同，不誤觸。
+        let other = prepare(&store, &[], LanguageId::Ja, "kyou", &[unit("きょ")], 0);
+        assert_eq!(other.tail, "ょ", "日文尾端只取最後 1 個字元");
+        assert_eq!(other.clause("は"), 0, "不同尾端不得命中");
+        assert_eq!(other.clause("ょ"), 0, "尾端沒有紀錄");
     }
 }
