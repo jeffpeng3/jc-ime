@@ -4,7 +4,7 @@
 //! 模糊輸入題庫，讓新舊引擎可以在同一批題目上逐句比對。
 //!
 //! * [`Converter`] 是唯一的轉換介面；這個 crate 不依賴 `jc-core`。
-//! * [`evaluate`] 計算 top-1、top-k（預設 top-10）、詞邊界與延遲。
+//! * [`evaluate`] 計算 top-1、top-k（default k=5）與固定 top-10、詞邊界與延遲。
 //! * [`FuzzyReport`] 彙總模糊輸入題庫的語言×擾動 raw／fallback 指標。
 //! * [`Report`] 可以輸出成與 `ja/baseline.json` 相同形狀的 JSON 或表格。
 //! * [`RuleSet::gate`] 依 `rules.json` 的容許量判定是否退步。
@@ -52,6 +52,6 @@ pub use ja::{
 pub use metrics::{
     boundary_counts, chunks, edit_distance, evaluate, harmonic, is_han, percentile, ratio,
     segment_boundaries, CaseResult, Conversion, Converter, CorpusEvaluation, CorpusMetrics,
-    EvalCase, RunOptions, DEFAULT_TOP_K, TOP10, TOP5,
+    EvalCase, RunOptions, TOP10, TOP5,
 };
 pub use report::{CorpusRun, EngineInfo, GateResult, Report, Run, SCHEMA};
