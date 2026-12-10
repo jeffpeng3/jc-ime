@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use crate::candle::{quant, CandleReranker, QuantReranker};
+use crate::candle::{quant, QuantReranker};
 use crate::layout::{pack_batch, validate_layout, PackedBatch};
 use crate::manifest::ModelSpec;
 use crate::tokenizer::Tokenizer;
@@ -21,18 +21,13 @@ pub const MAX_TIMEOUT: Duration = Duration::from_millis(100);
 pub const MAX_THREADS: usize = 8;
 
 /// 日文重排模型。
+///
+/// 推論只走量化權重（GGUF）：fp32 safetensors 的 forward 已於 fp32 退役時
+/// 移除，safetensors 只在建置期轉檔（`jc-modelgen`）使用。
 pub struct Reranker {
-    engine: Engine,
+    engine: Mutex<QuantReranker>,
     tokenizer: Tokenizer,
     spec: ModelSpec,
-}
-
-/// 實際執行 forward 的權重格式。
-enum Engine {
-    /// candle fp32（`model.safetensors`）；forward 沒有內部可變狀態。
-    Fp32(Mutex<CandleReranker>),
-    /// candle + GGUF 量化權重。
-    Quant(Mutex<QuantReranker>),
 }
 
 impl Reranker {
@@ -43,28 +38,22 @@ impl Reranker {
 
     /// 以指定佈局載入角色目錄。
     ///
-    /// 依 [`crate::candle::weights_path`] 找 safetensors 或 GGUF；`.gguf`
-    /// 自動走量化路徑。找不到權重時回 [`ModelError::Candle`]，呼叫端退回
-    /// 統計排序。
+    /// 依 [`crate::candle::weights_path`] 找 `model.gguf`（或
+    /// `JC_RERANK_WEIGHTS` 指定的檔案）。找不到權重時回
+    /// [`ModelError::Candle`]，呼叫端退回統計排序。
     pub fn load_with_spec(dir: impl AsRef<Path>, spec: &ModelSpec) -> Result<Self> {
         validate(spec)?;
         let dir = dir.as_ref();
         let tokenizer = Tokenizer::load(dir.join(spec.vocab_file()))?;
-        let weights = crate::candle::weights_path(dir, spec).ok_or_else(|| {
+        let weights = crate::candle::weights_path(dir).ok_or_else(|| {
             ModelError::Candle(format!(
-                "找不到 candle 權重，預期 {} 或 ${} 指定的檔案",
-                dir.join(crate::candle::DEFAULT_WEIGHTS_FILE).display(),
+                "找不到量化權重 {}，或 ${} 指定的檔案",
+                dir.join(quant::DEFAULT_QUANT_FILE).display(),
                 crate::candle::WEIGHTS_ENV
             ))
         })?;
-        // `.gguf` 走量化權重；副檔名是 safetensors 時走 fp32。
-        let engine = if quant::is_gguf(&weights) {
-            Engine::Quant(Mutex::new(QuantReranker::load(&weights, spec)?))
-        } else {
-            Engine::Fp32(Mutex::new(CandleReranker::load(&weights, spec)?))
-        };
         Ok(Self {
-            engine,
+            engine: Mutex::new(QuantReranker::load(&weights, spec)?),
             tokenizer,
             spec: spec.clone(),
         })
@@ -135,20 +124,11 @@ impl Reranker {
         if batch.rows == 0 {
             return Ok(Vec::new());
         }
-        match &self.engine {
-            Engine::Fp32(model) => {
-                let model = model
-                    .lock()
-                    .map_err(|_| ModelError::Candle("模型鎖已損壞".into()))?;
-                model.score_packed(batch)
-            }
-            Engine::Quant(model) => {
-                let model = model
-                    .lock()
-                    .map_err(|_| ModelError::Candle("模型鎖已損壞".into()))?;
-                model.score_packed(batch)
-            }
-        }
+        let model = self
+            .engine
+            .lock()
+            .map_err(|_| ModelError::Candle("模型鎖已損壞".into()))?;
+        model.score_packed(batch)
     }
 }
 

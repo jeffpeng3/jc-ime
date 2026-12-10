@@ -495,7 +495,7 @@ lane 狀態與顯示組字仍在 `Session`。一次搬完會很難定位行為�
 **`jc-model` 該消失、改名，還是保留成薄 runtime？**
 
 **`jc-model` 應該消失。** 功能上留一個薄的 `jc-infer`，但這不是把
-`jc-model` 改名後繼續放語言程式。`jc-infer` 只處理 GGUF／safetensors 載入、
+`jc-model` 改名後繼續放語言程式。`jc-infer` 只處理 GGUF 載入、
 量化矩陣乘法、張量與錯誤型別，不知道 `zh-select`、`ja-rerank`、Jinen prompt
 或 SentencePiece 是哪個語言。若切割後 `jc-infer` 只剩兩個 trait 與型別別名，
 可以讓 `jc-zh`、`jc-ja` 直接依賴 candle，不要為了對稱保留空層；但只要還有

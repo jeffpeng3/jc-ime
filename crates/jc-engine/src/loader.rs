@@ -55,6 +55,11 @@ pub const JA_NEURAL_ENV: &str = "JC_JINEN";
 
 /// Jinen 推論的執行緒數。
 ///
+/// 這個值不只調 rayon 的 global pool：candle 的量化矩陣乘法（aarch64 的
+/// neon kernel）用 candle 自己的 barrier pool，大小是 `CANDLE_NUM_THREADS`
+/// （未設時退回 `RAYON_NUM_THREADS`），而 fp32 的 gemm 用 `RAYON_NUM_THREADS`。
+/// Jinen 是 GGUF 量化模型，兩條都要設，而且必須在第一個張量運算之前決定。
+///
 /// 180 ms 的預算下 8 threads 是量測到的甜蜜點：4 threads 在 ajimee-200 有
 /// 34／148 次逾時，20 threads 會因為 candle 的 barrier pool 過度競爭而
 /// 全部逾時。宿主已設定環境變數時尊重宿主的選擇。
@@ -530,7 +535,8 @@ fn manifest_file(root: &Path, role: DataRole) -> Option<PathBuf> {
 /// 模型缺席或載入失敗時回傳錯誤；呼叫端記一次警告後維持統計轉換即可。
 pub fn load_ja_neural(root: &Path) -> Result<Arc<NeuralRuntime>, LoadError> {
     let (gguf, tokenizer) = resolve_ja_neural(root)?;
-    // candle 的執行緒數必須在任何張量運算之前決定。
+    // candle 的執行緒數必須在任何張量運算之前決定；量化 kernel 的 barrier
+    // pool 看 CANDLE_NUM_THREADS，fp32 gemm 與 rayon 看 RAYON_NUM_THREADS。
     if std::env::var_os("RAYON_NUM_THREADS").is_none() {
         std::env::set_var("RAYON_NUM_THREADS", JA_NEURAL_THREADS.to_string());
     }

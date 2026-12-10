@@ -4287,6 +4287,7 @@ dependencies = [
  "jc-eval",
  "jc-infer",
  "jc-ja",
+ "jc-modelgen",
  "jc-platform",
  "jc-testdata",
  "jc-zh",
@@ -4386,8 +4387,6 @@ name = "jc-infer"
 version = "0.3.4"
 dependencies = [
  "candle-core",
- "candle-nn",
- "rayon",
  "thiserror 2.0.21",
 ]
 
@@ -4415,6 +4414,18 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "jc-modelgen"
+version = "0.3.4"
+dependencies = [
+ "candle-core",
+ "jc-infer",
+ "jc-ja",
+ "jc-testdata",
+ "jc-zh",
+ "serde_json",
 ]
 
 [[package]]
@@ -4519,7 +4530,6 @@ dependencies = [
  "candle-nn",
  "jc-infer",
  "jc-testdata",
- "rayon",
 ]
 
 [[package]]

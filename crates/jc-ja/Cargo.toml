@@ -23,7 +23,3 @@ tokenizers = { version = "0.23", default-features = false }
 
 [dev-dependencies]
 jc-testdata = { path = "../jc-testdata" }
-
-[[bin]]
-name = "candle-quant"
-path = "src/bin/candle-quant.rs"

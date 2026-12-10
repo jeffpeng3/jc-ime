@@ -17,24 +17,17 @@
 //! 同一個 encoder 只服務 reranker 的部署佈局；位置改成 `arange(seq)` 的
 //! 標點 forward 已於 2026-11-20 移除。
 //!
-//! 權重來自 PyTorch checkpoint 轉出的 safetensors，轉檔腳本見
-//! `scripts/convert-reranker-safetensors.py`。載入順序：
-//!
-//! 1. `JC_RERANK_WEIGHTS` 環境變數指定的檔案；
-//! 2. 模型目錄的 `model.safetensors`；
-//! 3. manifest `model` 欄位同名但副檔名換成 `.safetensors`。
-//!
+//! 權重只有量化 GGUF：`model.gguf`，或 `JC_RERANK_WEIGHTS` 指定的檔案。
 //! 模型檔不進 git；找不到時回 [`ModelError::Candle`]，呼叫端退回統計排序。
 //!
-//! 量化權重是同一條 forward 的另一種權重格式：[`QuantReranker`] 從 GGUF
-//! 讀 ggml 量化區塊，載入後不還原成 fp32。檔案放
-//! `models/quant/candle/<model>/<dtype>/model.gguf`，`.gguf` 副檔名會自動走
-//! 量化路徑。
+//! 量化權重是唯一推論格式：[`QuantReranker`] 從 GGUF 讀 ggml 量化區塊，載入
+//! 後不還原成 fp32。檔案放 `models/quant/candle/<model>/<dtype>/model.gguf`；
+//! fp32 safetensors 只在建置期轉檔（`jc-modelgen`）使用。
 
 use std::path::{Path, PathBuf};
 
 use candle_core::{DType, Device, Module, Tensor, D};
-use candle_nn::{ops::layer_norm, ops::softmax, Embedding, Linear, VarBuilder};
+use candle_nn::{ops::layer_norm, ops::softmax, Embedding, Linear};
 
 use jc_infer::candle::{inference, LinearOp, Lookup};
 use jc_infer::{ModelError, Result};
@@ -45,12 +38,7 @@ use crate::manifest::ModelSpec;
 pub mod jinen;
 pub mod quant;
 
-pub use quant::{
-    export_gguf, export_gguf_with_embedding, EmbeddingDtype, QuantDtype, QuantReranker,
-    DEFAULT_QUANT_FILE,
-};
-/// safetensors 權重檔的預設檔名。
-pub const DEFAULT_WEIGHTS_FILE: &str = "model.safetensors";
+pub use quant::{is_gguf, QuantDtype, QuantReranker, DEFAULT_QUANT_FILE};
 /// 覆寫 reranker 權重路徑的環境變數。
 pub const WEIGHTS_ENV: &str = "JC_RERANK_WEIGHTS";
 /// LayerNorm 的 epsilon，與 PyTorch `nn.LayerNorm` 預設值一致。
@@ -138,30 +126,23 @@ pub fn position_ids(spec: &ModelSpec) -> std::result::Result<Vec<u32>, String> {
     Ok(positions)
 }
 
-/// model 目錄裡實際要載入的 safetensors 路徑。
+/// model 目錄裡實際要載入的量化權重路徑。
 ///
-/// 依序看 [`WEIGHTS_ENV`]、`model.safetensors`、`<model 檔名>.safetensors`。
-/// 都不存在時回 `None`。
-pub fn weights_path(dir: &Path, spec: &ModelSpec) -> Option<PathBuf> {
-    weights_path_with_env(dir, spec, WEIGHTS_ENV)
+/// 依序看 [`WEIGHTS_ENV`]、`model.gguf`；都不存在時回 `None`。推論只讀
+/// 量化權重，safetensors 只在建置期轉檔（`jc-modelgen`）使用。
+pub fn weights_path(dir: &Path) -> Option<PathBuf> {
+    weights_path_with_env(dir, WEIGHTS_ENV)
 }
 
-fn weights_path_with_env(dir: &Path, spec: &ModelSpec, env: &str) -> Option<PathBuf> {
+fn weights_path_with_env(dir: &Path, env: &str) -> Option<PathBuf> {
     if let Some(value) = std::env::var_os(env) {
         let path = PathBuf::from(value);
         if path.is_file() {
             return Some(path);
         }
     }
-    let default = dir.join(DEFAULT_WEIGHTS_FILE);
-    if default.is_file() {
-        return Some(default);
-    }
-    let stem = Path::new(spec.model_file())
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())?;
-    let alternative = dir.join(format!("{stem}.safetensors"));
-    alternative.is_file().then_some(alternative)
+    let default = dir.join(DEFAULT_QUANT_FILE);
+    default.is_file().then_some(default)
 }
 
 struct Layer<L> {
@@ -173,62 +154,6 @@ struct Layer<L> {
     norm1_bias: Tensor,
     norm2_weight: Tensor,
     norm2_bias: Tensor,
-}
-
-impl Layer<Linear> {
-    fn load(vb: &VarBuilder, prefix: &str, config: &CandleConfig) -> Result<Self> {
-        let (d, ffn) = (config.d_model, config.ffn_dim);
-        let attn_in = Linear::new(
-            vb.get((3 * d, d), &format!("{prefix}.self_attn.in_proj_weight"))
-                .map_err(inference)?,
-            Some(
-                vb.get(3 * d, &format!("{prefix}.self_attn.in_proj_bias"))
-                    .map_err(inference)?,
-            ),
-        );
-        let attn_out = Linear::new(
-            vb.get((d, d), &format!("{prefix}.self_attn.out_proj.weight"))
-                .map_err(inference)?,
-            Some(
-                vb.get(d, &format!("{prefix}.self_attn.out_proj.bias"))
-                    .map_err(inference)?,
-            ),
-        );
-        let linear1 = Linear::new(
-            vb.get((ffn, d), &format!("{prefix}.linear1.weight"))
-                .map_err(inference)?,
-            Some(
-                vb.get(ffn, &format!("{prefix}.linear1.bias"))
-                    .map_err(inference)?,
-            ),
-        );
-        let linear2 = Linear::new(
-            vb.get((d, ffn), &format!("{prefix}.linear2.weight"))
-                .map_err(inference)?,
-            Some(
-                vb.get(d, &format!("{prefix}.linear2.bias"))
-                    .map_err(inference)?,
-            ),
-        );
-        Ok(Self::new(
-            attn_in,
-            attn_out,
-            linear1,
-            linear2,
-            (
-                vb.get(d, &format!("{prefix}.norm1.weight"))
-                    .map_err(inference)?,
-                vb.get(d, &format!("{prefix}.norm1.bias"))
-                    .map_err(inference)?,
-            ),
-            (
-                vb.get(d, &format!("{prefix}.norm2.weight"))
-                    .map_err(inference)?,
-                vb.get(d, &format!("{prefix}.norm2.bias"))
-                    .map_err(inference)?,
-            ),
-        ))
-    }
 }
 
 impl<L: LinearOp> Layer<L> {
@@ -400,86 +325,7 @@ impl<L: LinearOp> Encoder<L> {
     }
 }
 
-/// 已載入權重的 candle reranker。
-///
-/// `forward` 不做內部可變狀態，`&self` 可以跨執行緒共用；推論本身把 linear
-/// 的輸出維度切給 rayon 平行，數值與單執行緒相同。
-pub struct CandleReranker {
-    config: CandleConfig,
-    device: Device,
-    encoder: Encoder<Linear>,
-    positions: Vec<u32>,
-}
-
-impl CandleReranker {
-    /// 從 safetensors 載入權重。
-    pub fn load(weights: &Path, spec: &ModelSpec) -> Result<Self> {
-        let config = CandleConfig::for_spec(spec);
-        let positions = position_ids(spec).map_err(ModelError::Format)?;
-        let device = Device::Cpu;
-        // SAFETY: 權重檔在行程生命週期內不會被改寫；mmap 只讀取。
-        let vb = unsafe {
-            VarBuilder::from_mmaped_safetensors(&[weights], DType::F32, &device)
-                .map_err(inference)?
-        };
-        let d = config.d_model;
-        let token_embedding = Embedding::new(
-            vb.get((config.vocab_size, d), "token_embedding.weight")
-                .map_err(inference)?,
-            d,
-        );
-        let position_embedding = Embedding::new(
-            vb.get((MAX_POSITIONS, d), "position_embedding.weight")
-                .map_err(inference)?,
-            d,
-        );
-        let layers = (0..config.num_layers)
-            .map(|index| Layer::load(&vb, &format!("encoder.layers.{index}"), &config))
-            .collect::<Result<Vec<_>>>()?;
-        let score_head = Linear::new(
-            vb.get((1, d), "score_head.weight").map_err(inference)?,
-            Some(vb.get(1, "score_head.bias").map_err(inference)?),
-        );
-        let encoder = Encoder::new(
-            config,
-            Box::new(token_embedding),
-            position_embedding,
-            (
-                vb.get(d, "embedding_norm.weight").map_err(inference)?,
-                vb.get(d, "embedding_norm.bias").map_err(inference)?,
-            ),
-            layers,
-            (
-                vb.get(d, "encoder.norm.weight").map_err(inference)?,
-                vb.get(d, "encoder.norm.bias").map_err(inference)?,
-            ),
-            Some(score_head),
-        );
-        Ok(Self {
-            config,
-            device,
-            encoder,
-            positions,
-        })
-    }
-
-    /// 架構參數。
-    pub fn config(&self) -> &CandleConfig {
-        &self.config
-    }
-
-    /// 為已打包的 batch 打分。
-    ///
-    /// 先丟掉被遮罩的格子：key 被遮罩的 attention 權重是 0，對沒被遮罩的
-    /// query 沒有貢獻，所以只算真 token 與直接算 124 格等價。位置嵌入仍用
-    /// 原本的絕對位置，池化改成每個列自己的候選索引。序列長度 124 全滿時
-    /// 就是原本的計算。
-    pub fn score_packed(&self, batch: &PackedBatch) -> Result<Vec<f32>> {
-        score_packed_with(&self.encoder, &self.positions, &self.device, batch)
-    }
-}
-
-/// 兩個 reranker 共用的打分路徑；`positions` 是部署佈局的絕對位置表。
+/// reranker 的量化和式評分路徑；`positions` 是部署佈局的絕對位置表。
 fn score_packed_with<L: LinearOp>(
     encoder: &Encoder<L>,
     positions_table: &[u32],
@@ -578,68 +424,16 @@ mod tests {
     }
 
     #[test]
-    fn weights_path_prefers_the_default_file() {
+    fn weights_path_only_accepts_quantized_files() {
         let dir = std::env::temp_dir().join(format!("jc-candle-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(weights_path(&dir, &ModelSpec::default()), None);
-        std::fs::write(dir.join(DEFAULT_WEIGHTS_FILE), b"x").unwrap();
-        assert_eq!(
-            weights_path(&dir, &ModelSpec::default()),
-            Some(dir.join(DEFAULT_WEIGHTS_FILE))
-        );
+        assert_eq!(weights_path(&dir), None);
+        // safetensors 不再被接受：推論只讀量化權重。
+        std::fs::write(dir.join("model.safetensors"), b"x").unwrap();
+        assert_eq!(weights_path(&dir), None);
+        std::fs::write(dir.join(DEFAULT_QUANT_FILE), b"x").unwrap();
+        assert_eq!(weights_path(&dir), Some(dir.join(DEFAULT_QUANT_FILE)));
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// 固定輸入的 logits 必須與 ONNX fp32 一致；期望值由
-    /// `reranker-extra/model.onnx` 在相同 id／mask 上跑出來。
-    #[test]
-    fn matches_the_onnx_fp32_reference() {
-        // reranker-extra 的 fp32 權重不是出貨資料；CI 的資料包沒有它，直接跳過。
-        let Some(weights) = jc_testdata::path("models/reranker-extra/model.safetensors") else {
-            return;
-        };
-        let model = CandleReranker::load(&weights, &ModelSpec::default()).unwrap();
-        assert_eq!(model.config().vocab_size, 32768);
-        assert_eq!(model.config().d_model, 512);
-        assert_eq!(model.config().num_layers, 8);
-        let scores = model.score_packed(&reference_batch()).unwrap();
-        assert_eq!(scores.len(), 1);
-        let want = -0.802_918_6_f32;
-        let diff = (scores[0] - want).abs();
-        assert!(
-            diff < 1e-3,
-            "candle {} vs ONNX {want}，誤差 {diff}",
-            scores[0]
-        );
-    }
-
-    /// 半數格子留白，順便驗證 attention mask。
-    fn reference_batch() -> PackedBatch {
-        let seq = 124;
-        let mut ids = vec![0i64; seq];
-        let mut mask = vec![0i64; seq];
-        ids[0] = 2;
-        mask[0] = 1;
-        for (offset, id) in (100..130).enumerate() {
-            ids[31 + offset] = id;
-            mask[31 + offset] = 1;
-        }
-        ids[61] = 3;
-        mask[61] = 1;
-        ids[62] = 500;
-        mask[62] = 1;
-        ids[63] = 3;
-        mask[63] = 1;
-        for (offset, id) in (200..230).enumerate() {
-            ids[64 + offset] = id;
-            mask[64 + offset] = 1;
-        }
-        PackedBatch {
-            ids,
-            mask,
-            seq,
-            rows: 1,
-        }
     }
 }
