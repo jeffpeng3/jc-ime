@@ -623,7 +623,10 @@ pub struct Session {
     /// 沒變時走 [`LearningEngine::refresh_boost`]（只重折 boost，不重建
     /// rank 表）。
     pub(super) hint_keys: String,
-    /// `hint` 的 boost 對應的左文尾端（`left_tail(Zh, units)`）。
+    /// `hint` 的 boost 對應的左文尾端（`text_tail(Zh, committed)`）。
+    ///
+    /// 與寫入端存鍵時同一個正規化；左文是已送出的 `committed` 文字，不是
+    /// 組字中的 units。
     pub(super) hint_tail: String,
     pub(super) ctx: ScoreContext,
     pub(super) zh_lm: Option<Arc<crate::score::ZhLm>>,
@@ -864,7 +867,7 @@ impl Session {
         // 只接「讀」：不呼叫 observe、寫入仍走 `personal`。`observe` 的語意與
         // 測試保持 P7 不變（Session 不呼叫它）。
         let mut learning = LearningEngine::new();
-        let hint = learning.prepare(&personal, crate::candidate::LanguageId::Zh, "", &[]);
+        let hint = learning.prepare(&personal, crate::candidate::LanguageId::Zh, "", "");
         let lexicon = personal.augment_lexicon(&base_lexicon);
         let zh_lm = config.zh_lm.clone();
         let style = config.style.clone();
@@ -1101,9 +1104,9 @@ impl Session {
         let revision = store.revision();
         self.hint = self
             .learning
-            .prepare(&store, crate::candidate::LanguageId::Zh, "", &[]);
+            .prepare(&store, crate::candidate::LanguageId::Zh, "", "");
         self.hint_revision = revision;
-        // 與 `prepare(&store, Zh, "", &[])` 同一組輸入：空按鍵、空左文。
+        // 與 `prepare(&store, Zh, "", "")` 同一組輸入：空按鍵、空左文。
         self.hint_keys = String::new();
         self.hint_tail = String::new();
         self.personal = store;

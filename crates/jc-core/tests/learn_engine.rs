@@ -11,17 +11,8 @@ use std::sync::Arc;
 
 use jc_core::candidate::{BoostKey, BoostKind, LanguageId, LearnEvent, LearningHint};
 use jc_core::learn::writer::{self, LearnOp};
-use jc_core::learn::{hint, LangScript, LearningEngine, Provenance, Unit};
+use jc_core::learn::{hint, LearningEngine};
 use jc_core::personal::PersonalStore;
-
-fn unit(surface: &str) -> Unit {
-    Unit {
-        keys: Arc::from(""),
-        surface: Arc::from(surface),
-        lang_script: LangScript::ZhHan,
-        provenance: Provenance::Auto,
-    }
-}
 
 fn committed(seq: u64, reading: &str, left: &str, surface: &str) -> LearnEvent {
     LearnEvent::Committed {
@@ -40,10 +31,10 @@ fn public_prepare_is_pure_cache() {
     let mut store = PersonalStore::new();
     let mut engine = LearningEngine::new();
     engine.observe(&mut store, committed(1, "ㄨㄛˇ", "去", "我"));
-    let left = [unit("去")];
-    let first: Arc<LearningHint> = engine.prepare(&store, LanguageId::Zh, "ji3", &left);
-    let hit = engine.prepare(&store, LanguageId::Zh, "ji3", &left);
-    let uncached = engine.prepare_uncached(&store, LanguageId::Zh, "ji3", &left);
+    let left = "去";
+    let first: Arc<LearningHint> = engine.prepare(&store, LanguageId::Zh, "ji3", left);
+    let hit = engine.prepare(&store, LanguageId::Zh, "ji3", left);
+    let uncached = engine.prepare_uncached(&store, LanguageId::Zh, "ji3", left);
     assert_eq!(*first, *hit);
     assert_eq!(*hit, *uncached);
     assert_eq!(first.revision, store.revision());
@@ -57,12 +48,12 @@ fn public_prepare_is_pure_cache() {
 fn public_commit_bumps_revision() {
     let mut store = PersonalStore::new();
     let mut engine = LearningEngine::new();
-    let left = [unit("去")];
-    let before = engine.prepare(&store, LanguageId::Zh, "ji3", &left);
+    let left = "去";
+    let before = engine.prepare(&store, LanguageId::Zh, "ji3", left);
     assert_eq!(before.revision, 0);
     engine.observe(&mut store, committed(1, "ㄨㄛˇ", "去", "我"));
     assert_eq!(store.revision(), 1);
-    let after = engine.prepare(&store, LanguageId::Zh, "ji3", &left);
+    let after = engine.prepare(&store, LanguageId::Zh, "ji3", left);
     assert_eq!(after.revision, 1);
     assert_ne!(*after, *before);
 }
@@ -102,16 +93,16 @@ fn public_store_roundtrip_and_language_tombstones() {
         }],
     );
     let mut engine = LearningEngine::new();
-    let hint = engine.prepare(&store, LanguageId::Zh, "ji3", &[unit("去")]);
+    let hint = engine.prepare(&store, LanguageId::Zh, "ji3", "去");
     assert_eq!(hint.surface("我"), hint::BOOST_LIFT_CAP);
 
     engine.block(&mut store, LanguageId::Zh, "不要我");
     let key = BoostKey::new(BoostKind::Surface, "不要我");
     assert!(engine
-        .prepare(&store, LanguageId::Zh, "ji3", &[unit("去")])
+        .prepare(&store, LanguageId::Zh, "ji3", "去")
         .is_blocked(LanguageId::Zh, &key));
     assert!(!engine
-        .prepare(&store, LanguageId::Ja, "watasi", &[unit("去")])
+        .prepare(&store, LanguageId::Ja, "watasi", "去")
         .is_blocked(LanguageId::Ja, &key));
     assert_eq!(store.languages["zh"].surfaces["我"].count, 2);
     assert!(store.language_tombstones.contains_key("zh"));

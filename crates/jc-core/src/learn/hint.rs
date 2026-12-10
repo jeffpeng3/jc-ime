@@ -24,7 +24,8 @@
 //!    與 session 走同一條路。store 裡的讀音是「這個詞自己的讀音」，在整串
 //!    緩衝裡只會是尾端的一段，因此比對用後綴。
 //! 2. 左文尾端。左文表存的是「這個前文之後選過什麼」，所以尾端相同的詞面
-//!    都算可能出現。
+//!    都算可能出現。左文是**已送出的 `committed` 文字**，尾端用 [`text_tail`]
+//!    算；寫入端存鍵時也用 [`text_tail`]，兩邊同一個函式才對得上。
 //!
 //! 兩條路都拿不到時（例如緩衝不是單純的注音、左文又是空的）hint 就是空的，
 //! 不會退回「把整個 store 倒進去」。
@@ -33,7 +34,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::candidate::{BoostKey, BoostKind, LanguageId, LearningHint, RankTables};
-use crate::engine::Unit;
 use crate::ja::input::{RomajiEvent, RomajiInput};
 use crate::key::Key;
 use crate::zh::input::{ZhInput, ZhInputEvent};
@@ -88,7 +88,9 @@ pub const LANE_BIAS_CAP: f32 = 1.0;
 /// * 其他：最後 8 個字元。
 ///
 /// 尾端一律用**字串**定義，因為 [`crate::candidate::LearnEvent::Committed`]
-/// 只帶 `left: String`；紀錄與查詢兩邊套同一個規則才對得上。
+/// 只帶 `left: String`；紀錄與查詢兩邊套同一個規則才對得上。寫入端
+/// （`Session::learn_*_languages`）存的就是 [`text_tail`]`(committed)`，
+/// 查詢端（[`populate_boost`]）查的也是同一個函式算出的尾端。
 pub fn text_tail(language: LanguageId, text: &str) -> String {
     let keep = match language {
         LanguageId::Zh => 2,
@@ -100,12 +102,6 @@ pub fn text_tail(language: LanguageId, text: &str) -> String {
         chars.drain(..chars.len() - keep);
     }
     chars.into_iter().collect()
-}
-
-/// 左文 unit 串接後的尾端。
-pub fn left_tail(language: LanguageId, left: &[Unit]) -> String {
-    let text: String = left.iter().map(|unit| &*unit.surface).collect();
-    text_tail(language, &text)
 }
 
 /// 按鍵緩衝解出來的讀音；不是該語言的單純按鍵時回 `None`。
@@ -316,6 +312,11 @@ fn populate_rank(hint: &mut LearningHint, personal: &PersonalStore) {
 /// [`LearningEngine::refresh_boost`](super::LearningEngine::refresh_boost)
 /// 共用這一段，同一組輸入折出來的 boost 逐筆相同。
 ///
+/// `left` 是**已送出的左文文字**（Session 的 `committed`），尾端用
+/// [`text_tail`] 算——與寫入端存鍵時同一個函式、同一個來源，兩邊才對得上。
+/// 組字中的 units 不是左文：那是正在打的字（顯示的是首選字），拿它的尾巴
+/// 當左文鍵永遠對不到任何寫入鍵。
+///
 /// **先清後折**：開頭把舊 boost 全部清掉再重折。`prepare` 的起點是空 hint
 /// （clear 是 no-op）；`refresh_boost` 重用舊 hint 的外殼，而 Session 每鍵都
 /// 呼叫它——不清的話，上一鍵的 Surface／Reading 鍵會跨按鍵累積，直到學習
@@ -327,10 +328,10 @@ pub(super) fn populate_boost(
     pending: &[PendingRecord],
     language: LanguageId,
     keys: &str,
-    left: &[Unit],
+    left: &str,
 ) {
     hint.clear_boosts();
-    let tail = left_tail(language, left);
+    let tail = text_tail(language, left);
     hint.tail = tail.clone();
     for record in pending {
         if record.language != language {
@@ -414,7 +415,7 @@ pub(crate) fn prepare(
     pending: &[PendingRecord],
     language: LanguageId,
     keys: &str,
-    left: &[Unit],
+    left: &str,
     revision: u64,
 ) -> LearningHint {
     let mut hint = LearningHint::none()
@@ -443,18 +444,7 @@ pub(crate) fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{LangScript, Provenance, Unit};
     use crate::personal::PersonalStore;
-    use std::sync::Arc;
-
-    fn unit(surface: &str) -> Unit {
-        Unit {
-            keys: Arc::from(""),
-            surface: Arc::from(surface),
-            lang_script: LangScript::ZhHan,
-            provenance: Provenance::Auto,
-        }
-    }
 
     #[test]
     fn text_tail_keeps_per_language_lengths() {
@@ -463,14 +453,6 @@ mod tests {
         assert_eq!(text_tail(LanguageId::Ja, "きょうは"), "は");
         assert_eq!(text_tail(LanguageId::En, "abcdefghijkl"), "efghijkl");
         assert_eq!(text_tail(LanguageId::Und, "abc"), "abc");
-    }
-
-    #[test]
-    fn left_tail_joins_units_then_takes_tail() {
-        let left = [unit("我"), unit("們"), unit("今"), unit("天")];
-        assert_eq!(left_tail(LanguageId::Zh, &left), "今天");
-        assert_eq!(left_tail(LanguageId::En, &left), "我們今天");
-        assert_eq!(left_tail(LanguageId::Zh, &[]), "");
     }
 
     #[test]
@@ -524,7 +506,7 @@ mod tests {
         let mut store = PersonalStore::new();
         store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
         store.note_language_weighted(LanguageId::Zh, "ㄋㄧˇ", "你", "去", 1, 0);
-        let hint = prepare(&store, &[], LanguageId::Zh, "su3", &[unit("去")], 0);
+        let hint = prepare(&store, &[], LanguageId::Zh, "su3", "去", 0);
         assert_eq!(hint.surface("你"), BOOST_UNIT, "一次命中一千毫成本");
         assert_eq!(
             hint.surface("我"),
@@ -535,7 +517,7 @@ mod tests {
         assert_eq!(hint.context("去"), BOOST_LIFT_CAP, "三次命中頂到上限");
 
         // 換一個左文、換一個緩衝：只留讀音命中的那一個。
-        let hint = prepare(&store, &[], LanguageId::Zh, "su3", &[unit("你")], 0);
+        let hint = prepare(&store, &[], LanguageId::Zh, "su3", "你", 0);
         assert_eq!(hint.surface("你"), BOOST_UNIT);
         assert_eq!(hint.surface("我"), 0);
         assert_eq!(hint.context("你"), 0);
@@ -591,7 +573,7 @@ mod tests {
             .entry(LanguageId::Zh.as_str().to_string())
             .or_default()
             .insert("不要我".to_string());
-        let hint = prepare(&store, &[], LanguageId::Zh, "ji3", &[], 0);
+        let hint = prepare(&store, &[], LanguageId::Zh, "ji3", "", 0);
         let key = BoostKey::new(BoostKind::Surface, "不要我");
         assert!(hint.is_blocked(LanguageId::Zh, &key), "zh 的「不要」擋 zh");
         assert!(
@@ -601,7 +583,7 @@ mod tests {
 
         let mut store = PersonalStore::new();
         store.tombstones.insert("壞".to_string());
-        let hint = prepare(&store, &[], LanguageId::Zh, "ji3", &[], 0);
+        let hint = prepare(&store, &[], LanguageId::Zh, "ji3", "", 0);
         let key = BoostKey::new(BoostKind::Surface, "壞");
         assert!(hint.is_blocked(LanguageId::Zh, &key));
         assert!(
@@ -655,7 +637,7 @@ mod tests {
         let costs = [0i32, 7, 1000];
 
         // rank 是全域的（與 keys／left 無關），空緩衝即可折進所有 rank 鍵。
-        let hint = prepare(&store, &[], LanguageId::Zh, "", &[], 0);
+        let hint = prepare(&store, &[], LanguageId::Zh, "", "", 0);
 
         let mut compared = 0;
         for surface in &surfaces {
@@ -685,7 +667,7 @@ mod tests {
     #[test]
     fn rank_defaults_match_unknown_word() {
         let store = PersonalStore::new();
-        let hint = prepare(&store, &[], LanguageId::Zh, "", &[], 0);
+        let hint = prepare(&store, &[], LanguageId::Zh, "", "", 0);
         let boost = hint.rank("沒學過", "ㄋㄧˇ");
         assert_eq!(boost.group, 1);
         assert_eq!(boost.lift, 0);
@@ -700,13 +682,13 @@ mod tests {
     fn prepare_records_the_left_tail() {
         let mut store = PersonalStore::new();
         store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
-        let hint = prepare(&store, &[], LanguageId::Zh, "ji3", &[unit("去")], 0);
+        let hint = prepare(&store, &[], LanguageId::Zh, "ji3", "去", 0);
         assert_eq!(hint.tail, "去");
         // 尾端命中：context boost 掛在「去」上，boost_lift 讀得到。
         assert_eq!(hint.context("去"), BOOST_LIFT_CAP);
         assert!(hint.boost_lift("我", "ㄨㄛˇ") >= hint.surface("我"));
 
-        let empty = prepare(&store, &[], LanguageId::Zh, "ji3", &[], 0);
+        let empty = prepare(&store, &[], LanguageId::Zh, "ji3", "", 0);
         assert_eq!(empty.tail, "");
         assert_eq!(empty.context(""), 0, "空尾端不得對到任何 context 鍵");
     }
@@ -718,7 +700,7 @@ mod tests {
         let mut store = PersonalStore::new();
         // 左文三次命中：context 頂到單類上限；詞面＋讀音也頂到。
         store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 3, 0);
-        let hint = prepare(&store, &[], LanguageId::Zh, "ji3", &[unit("去")], 0);
+        let hint = prepare(&store, &[], LanguageId::Zh, "ji3", "去", 0);
         assert_eq!(hint.surface("我"), BOOST_LIFT_CAP);
         assert_eq!(hint.context("去"), BOOST_LIFT_CAP);
         // 三類滿額 = 4500，clamp 到 3000。
@@ -735,7 +717,7 @@ mod tests {
         let mut store = PersonalStore::new();
         store.note_language_weighted(LanguageId::Ja, "き ょ う", "京", "は", 2, 0);
 
-        let hint = prepare(&store, &[], LanguageId::Ja, "kyou", &[unit("は")], 0);
+        let hint = prepare(&store, &[], LanguageId::Ja, "kyou", "は", 0);
         assert_eq!(hint.tail, "は", "日文尾端取最後 1 個字元");
         assert_eq!(hint.clause("は"), BOOST_LIFT_CAP, "尾端命中折成 clause");
         assert_eq!(hint.context("は"), 0, "ja 不折 context");
@@ -743,7 +725,7 @@ mod tests {
         assert_eq!(hint.surface("京"), BOOST_LIFT_CAP);
 
         // 換尾端：clause 鍵不同，不誤觸。
-        let other = prepare(&store, &[], LanguageId::Ja, "kyou", &[unit("きょ")], 0);
+        let other = prepare(&store, &[], LanguageId::Ja, "kyou", "きょ", 0);
         assert_eq!(other.tail, "ょ", "日文尾端只取最後 1 個字元");
         assert_eq!(other.clause("は"), 0, "不同尾端不得命中");
         assert_eq!(other.clause("ょ"), 0, "尾端沒有紀錄");
