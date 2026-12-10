@@ -753,12 +753,20 @@ impl Session {
     /// 注音片段記成中文，挑出詞面與讀音；照字面的英數片段記成英文。
     /// 只在送出時呼叫，關閉學習時不寫入。注音片段的讀音短於
     /// [`SessionConfig::min_trigger_len`] 時只記詞面證據。
+    ///
+    /// 左文鍵用 [`text_tail`](crate::learn::hint::text_tail) 正規化：中文取
+    /// committed 最後 2 個字元、英文取最後 8 個字元。查詢端（`refresh_hint`）
+    /// 用同一個函式算尾端，兩邊才對得上；存整段 committed 的話鍵永遠比查詢
+    /// 尾端長，context 層永遠打不到。
     pub(super) fn learn_mixed_languages(&mut self) {
         if !self.config.learning || self.private {
             return;
         }
         let at = super::core::now_seconds();
-        let left = self.committed.clone();
+        let zh_left =
+            crate::learn::hint::text_tail(crate::personal::LanguageId::Zh, &self.committed);
+        let en_left =
+            crate::learn::hint::text_tail(crate::personal::LanguageId::En, &self.committed);
         let pieces = self.ascii.pieces().to_vec();
         // 字面 piece 是逐字元的；英文學習要先把相鄰字面接回同一個 run，
         // 否則 `hello` 會被當成五個單字母 token。
@@ -767,7 +775,7 @@ impl Session {
         for piece in pieces {
             match piece {
                 AsciiPiece::Zh(syllable) => {
-                    self.learn_literal_run(&mut literal_run, &left, at, &mut ops);
+                    self.learn_literal_run(&mut literal_run, &en_left, at, &mut ops);
                     let surface = self.decode_syllable(&syllable);
                     if surface.is_empty() {
                         continue;
@@ -793,7 +801,7 @@ impl Session {
                         language: crate::personal::LanguageId::Zh,
                         surface: surface.clone(),
                         reading: reading.to_string(),
-                        left: left.clone(),
+                        left: zh_left.clone(),
                         weight: 1,
                         at,
                         short: false,
@@ -802,7 +810,7 @@ impl Session {
                 AsciiPiece::Literal(text) => literal_run.push_str(&text),
             }
         }
-        self.learn_literal_run(&mut literal_run, &left, at, &mut ops);
+        self.learn_literal_run(&mut literal_run, &en_left, at, &mut ops);
         // 順序與逐筆直接呼叫相同（字面 run 先於後面的注音片段），一次提交。
         if !ops.is_empty() {
             writer::commit(&mut self.personal, &ops);
@@ -838,12 +846,15 @@ impl Session {
     ///
     /// 混打管線的 `learn_mixed_languages` 讀 `ascii.pieces()`；純注音組字走
     /// 注音狀態機，沒有那條按鍵流，改由已完成的音節解碼出詞面。
+    ///
+    /// 左文鍵與 `learn_mixed_languages` 相同：[`text_tail`](crate::learn::hint::text_tail)
+    /// 正規化（中文取 committed 最後 2 個字元），查詢端用同一個函式。
     pub(super) fn learn_zh_lane_languages(&mut self) {
         if !self.config.learning || self.private {
             return;
         }
         let at = super::core::now_seconds();
-        let left = self.committed.clone();
+        let left = crate::learn::hint::text_tail(crate::personal::LanguageId::Zh, &self.committed);
         let syllables = self.syllables.clone();
         let mut ops: Vec<LearnOp> = Vec::new();
         for syllable in syllables {

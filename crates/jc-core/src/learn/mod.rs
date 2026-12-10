@@ -123,25 +123,28 @@ impl LearningEngine {
         Self::default()
     }
 
-    /// 每鍵一次：借一份個人資料，給語言、按鍵緩衝、左文尾端，回這次要用的
-    /// hint。
+    /// 每鍵一次：借一份個人資料，給語言、按鍵緩衝、左文（已送出的 `committed`
+    /// 文字），回這次要用的 hint。
     ///
     /// 結果是純快取：同一個 key 連跑兩次、或關掉快取走
     /// [`LearningEngine::prepare_uncached`]，逐欄相同。快取 key 的 revision 用
     /// [`PersonalStore::revision`]（所有學習寫入都會遞增它），所以資料一變舊
     /// entry 自然不命中，不需要另外清快取。
+    ///
+    /// `left` 是已送出的左文文字；尾端用 [`hint::text_tail`] 算，與寫入端存鍵
+    /// 時同一個函式。組字中的 units 不是左文，不要拿它的尾巴當 `left`。
     pub fn prepare(
         &mut self,
         store: &PersonalStore,
         language: LanguageId,
         keys: &str,
-        left: &[Unit],
+        left: &str,
     ) -> Arc<LearningHint> {
         #[cfg(test)]
         {
             self.prepare_calls += 1;
         }
-        let tail = hint::left_tail(language, left);
+        let tail = hint::text_tail(language, left);
         let revision = store.revision();
         let key = CacheKey::new(language, keys, tail, revision);
         if let Some(hit) = self.cache.get(&key) {
@@ -165,7 +168,7 @@ impl LearningEngine {
         store: &PersonalStore,
         language: LanguageId,
         keys: &str,
-        left: &[Unit],
+        left: &str,
     ) -> Arc<LearningHint> {
         Arc::new(hint::prepare(
             store,
@@ -186,16 +189,17 @@ impl LearningEngine {
     /// 用 [`hint::populate_boost`] **先清掉舊 boost 再重折**：Session 每鍵都
     /// 呼叫這裡，不清的話上一鍵的 Surface／Reading 鍵會跨按鍵累積。
     ///
-    /// 同一組 `(store, pending, language, keys, left)` 與 [`prepare_uncached`]
-    /// 的結果逐欄相同——**與起始 hint 有沒有 boost 無關**（兩種起點都有測試）。
-    /// 回傳值不是快取內容；呼叫端自己決定要不要存。
+    /// `left` 是已送出的左文文字（[`hint::text_tail`] 算尾端，與寫入端同一個
+    /// 函式）。同一組 `(store, pending, language, keys, left)` 與
+    /// [`prepare_uncached`] 的結果逐欄相同——**與起始 hint 有沒有 boost 無關**
+    /// （兩種起點都有測試）。回傳值不是快取內容；呼叫端自己決定要不要存。
     pub fn refresh_boost(
         &self,
         hint: &LearningHint,
         store: &PersonalStore,
         language: LanguageId,
         keys: &str,
-        left: &[Unit],
+        left: &str,
     ) -> LearningHint {
         let mut next = hint.clone();
         hint::populate_boost(
@@ -324,16 +328,6 @@ impl LearningEngine {
 mod tests {
     use super::*;
     use crate::candidate::{BoostKey, BoostKind};
-    use crate::engine::{LangScript, Provenance, Unit};
-
-    fn unit(surface: &str) -> Unit {
-        Unit {
-            keys: Arc::from(""),
-            surface: Arc::from(surface),
-            lang_script: LangScript::ZhHan,
-            provenance: Provenance::Auto,
-        }
-    }
 
     fn committed(
         seq: u64,
@@ -378,13 +372,13 @@ mod tests {
             &mut store,
             committed(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"),
         );
-        let left = [unit("去")];
-        let first = engine.prepare(&store, LanguageId::Zh, "wo3", &left);
-        let second = engine.prepare(&store, LanguageId::Zh, "wo3", &left);
+        let left = "去";
+        let first = engine.prepare(&store, LanguageId::Zh, "wo3", left);
+        let second = engine.prepare(&store, LanguageId::Zh, "wo3", left);
         assert_eq!(*first, *second);
         assert_eq!(
             *first,
-            *engine.prepare_uncached(&store, LanguageId::Zh, "wo3", &left)
+            *engine.prepare_uncached(&store, LanguageId::Zh, "wo3", left)
         );
         assert_eq!(first.revision, store.revision());
         assert_eq!(first.surface("我"), hint::BOOST_UNIT);
@@ -400,22 +394,22 @@ mod tests {
             &mut store,
             committed(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"),
         );
-        let left = [unit("去")];
-        let miss = engine.prepare(&store, LanguageId::Zh, "wo3", &left);
-        let hit = engine.prepare(&store, LanguageId::Zh, "wo3", &left);
+        let left = "去";
+        let miss = engine.prepare(&store, LanguageId::Zh, "wo3", left);
+        let hit = engine.prepare(&store, LanguageId::Zh, "wo3", left);
         assert_eq!(engine.cache_len(), 1);
         assert_eq!(
             *hit,
-            *engine.prepare_uncached(&store, LanguageId::Zh, "wo3", &left)
+            *engine.prepare_uncached(&store, LanguageId::Zh, "wo3", left)
         );
         assert_eq!(*miss, *hit);
 
         // 塞滿快取、逼掉這一筆，再算一次仍然相同。
         for index in 0..(cache::CACHE_CAPACITY + 8) {
-            engine.prepare(&store, LanguageId::Zh, &format!("su{index}"), &left);
+            engine.prepare(&store, LanguageId::Zh, &format!("su{index}"), left);
         }
         assert_eq!(engine.cache_len(), cache::CACHE_CAPACITY);
-        let evicted = engine.prepare(&store, LanguageId::Zh, "wo3", &left);
+        let evicted = engine.prepare(&store, LanguageId::Zh, "wo3", left);
         assert_eq!(*evicted, *hit, "淘汰後重算的結果必須與命中時相同");
     }
 
@@ -424,8 +418,8 @@ mod tests {
     fn commit_bumps_revision_and_changes_the_hint() {
         let mut store = PersonalStore::new();
         let mut engine = LearningEngine::new();
-        let left = [unit("去")];
-        let before = engine.prepare(&store, LanguageId::Zh, "wo3", &left);
+        let left = "去";
+        let before = engine.prepare(&store, LanguageId::Zh, "wo3", left);
         assert_eq!(before.context("去"), 0);
         assert_eq!(store.revision(), 0);
 
@@ -436,7 +430,7 @@ mod tests {
         assert_eq!(outcome, ObserveOutcome::default());
         assert_eq!(store.revision(), 1, "commit 讓 revision +1");
 
-        let after = engine.prepare(&store, LanguageId::Zh, "wo3", &left);
+        let after = engine.prepare(&store, LanguageId::Zh, "wo3", left);
         assert_eq!(after.revision, 1);
         assert_ne!(*after, *before, "同一個 key 要拿到新 hint");
         assert_eq!(after.surface("我"), hint::BOOST_UNIT);
@@ -456,8 +450,8 @@ mod tests {
             &mut store,
             committed(2, LanguageId::Zh, "ㄋㄧˇ", "去", "你"),
         );
-        let left = [unit("去")];
-        let both = engine.prepare(&store, LanguageId::Zh, "su3", &left);
+        let left = "去";
+        let both = engine.prepare(&store, LanguageId::Zh, "su3", left);
         assert_eq!(both.surface("你"), hint::BOOST_UNIT);
         assert_eq!(both.surface("我"), hint::BOOST_UNIT);
         assert_eq!(engine.journal_len(), 2);
@@ -466,7 +460,7 @@ mod tests {
         assert_eq!(outcome, ObserveOutcome { undone: 1, lost: 0 });
         assert!(outcome.is_complete());
         assert_eq!(engine.journal_len(), 1);
-        let one = engine.prepare(&store, LanguageId::Zh, "su3", &left);
+        let one = engine.prepare(&store, LanguageId::Zh, "su3", left);
         assert_eq!(one.surface("你"), 0, "seq 2 之後的紀錄要回滾");
         assert_eq!(one.surface("我"), hint::BOOST_UNIT, "seq 1 要留著");
         assert_eq!(store.language_surface_count(LanguageId::Zh, "你"), 0);
@@ -544,9 +538,9 @@ mod tests {
         let ja_store = PersonalStore::new();
         let mut ja = LearningEngine::new();
 
-        let left = [unit("去")];
-        let zh_hint = zh.prepare(&ja_store, LanguageId::Ja, "watasi", &left);
-        let ja_hint = ja.prepare(&ja_store, LanguageId::Ja, "watasi", &left);
+        let left = "去";
+        let zh_hint = zh.prepare(&ja_store, LanguageId::Ja, "watasi", left);
+        let ja_hint = ja.prepare(&ja_store, LanguageId::Ja, "watasi", left);
         assert_eq!(zh_hint.surface("我"), 0, "zh 的紀錄不得進 ja 的 hint");
         assert_eq!(zh_hint.context("去"), 0);
         assert_eq!(zh_hint.reading("ㄨㄛˇ"), 0);
@@ -559,7 +553,7 @@ mod tests {
             &mut zh_store,
             committed(2, LanguageId::Ja, "わたし", "去", "私"),
         );
-        let zh_hint = zh.prepare(&zh_store, LanguageId::Zh, "wo3", &left);
+        let zh_hint = zh.prepare(&zh_store, LanguageId::Zh, "wo3", left);
         assert_eq!(zh_hint.surface("私"), 0);
         assert_eq!(zh_hint.surface("我"), hint::BOOST_UNIT);
     }
@@ -569,12 +563,12 @@ mod tests {
     fn applied_is_provisional_until_committed() {
         let mut store = PersonalStore::new();
         let mut engine = LearningEngine::new();
-        let left = [unit("去")];
+        let left = "去";
         engine.observe(&mut store, applied(7, LanguageId::Zh, "ㄨㄛˇ", "去", "我"));
         assert_eq!(engine.pending_len(), 1);
         assert!(store.languages.is_empty(), "Applied 不寫個人資料");
         assert_eq!(store.revision(), 0, "Applied 不寫 store，revision 不動");
-        let hint = engine.prepare(&store, LanguageId::Zh, "wo3", &left);
+        let hint = engine.prepare(&store, LanguageId::Zh, "wo3", left);
         assert_eq!(hint.surface("我"), events::PENDING_BOOST);
 
         engine.observe(
@@ -582,7 +576,7 @@ mod tests {
             committed(7, LanguageId::Zh, "ㄨㄛˇ", "去", "我"),
         );
         assert_eq!(engine.pending_len(), 0, "commit 之後沒有暫時證據");
-        let hint = engine.prepare(&store, LanguageId::Zh, "wo3", &left);
+        let hint = engine.prepare(&store, LanguageId::Zh, "wo3", left);
         assert_eq!(hint.surface("我"), hint::BOOST_UNIT, "升級成正式 boost");
         assert_eq!(store.language_surface_count(LanguageId::Zh, "我"), 1);
     }
@@ -654,7 +648,7 @@ mod tests {
         engine.observe(&mut store, applied(3, LanguageId::Zh, "ㄊㄚ", "去", "他"));
         engine.observe(&mut store, LearnEvent::Undone { seq: 1 });
         assert_eq!(engine.pending_len(), 0);
-        let hint = engine.prepare(&store, LanguageId::Zh, "wo3", &[unit("去")]);
+        let hint = engine.prepare(&store, LanguageId::Zh, "wo3", "去");
         assert_eq!(hint.surface("我"), 0);
         assert_eq!(hint.surface("他"), 0);
     }
@@ -665,8 +659,8 @@ mod tests {
         let mut store = PersonalStore::new();
         let mut engine = LearningEngine::new();
         engine.block(&mut store, LanguageId::Zh, "不要我");
-        let zh = engine.prepare(&store, LanguageId::Zh, "ji3", &[]);
-        let ja = engine.prepare(&store, LanguageId::Ja, "watasi", &[]);
+        let zh = engine.prepare(&store, LanguageId::Zh, "ji3", "");
+        let ja = engine.prepare(&store, LanguageId::Ja, "watasi", "");
         let key = BoostKey::new(BoostKind::Surface, "不要我");
         assert!(zh.is_blocked(LanguageId::Zh, &key), "zh 標記擋 zh");
         assert!(!ja.is_blocked(LanguageId::Ja, &key), "zh 標記不擋 ja");
@@ -678,10 +672,10 @@ mod tests {
         store.touch();
         let legacy = BoostKey::new(BoostKind::Surface, "壞");
         assert!(engine
-            .prepare(&store, LanguageId::Zh, "ji3", &[])
+            .prepare(&store, LanguageId::Zh, "ji3", "")
             .is_blocked(LanguageId::Zh, &legacy));
         assert!(engine
-            .prepare(&store, LanguageId::Ja, "watasi", &[])
+            .prepare(&store, LanguageId::Ja, "watasi", "")
             .is_blocked(LanguageId::Ja, &legacy));
         assert!(store.language_tombstones.is_empty(), "新寫入不碰舊欄位");
     }
@@ -695,10 +689,10 @@ mod tests {
             &mut store,
             committed(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"),
         );
-        let before = engine.prepare(&store, LanguageId::Zh, "wo3", &[unit("去")]);
+        let before = engine.prepare(&store, LanguageId::Zh, "wo3", "去");
         assert_eq!(before.surface("我"), hint::BOOST_UNIT);
         store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 3, 0);
-        let after = engine.prepare(&store, LanguageId::Zh, "wo3", &[unit("去")]);
+        let after = engine.prepare(&store, LanguageId::Zh, "wo3", "去");
         assert_eq!(
             after.surface("我"),
             hint::BOOST_LIFT_CAP,
@@ -706,7 +700,7 @@ mod tests {
         );
         assert_eq!(
             *after,
-            *engine.prepare_uncached(&store, LanguageId::Zh, "wo3", &[unit("去")])
+            *engine.prepare_uncached(&store, LanguageId::Zh, "wo3", "去")
         );
     }
 
@@ -717,19 +711,19 @@ mod tests {
         let mut store = PersonalStore::new();
         store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
         store.note_manual("你", "ㄋㄧˇ", 1);
-        let left = [unit("去")];
+        let left = "去";
 
         let mut engine = LearningEngine::new();
-        let cached = engine.prepare(&store, LanguageId::Zh, "ji3", &left);
+        let cached = engine.prepare(&store, LanguageId::Zh, "ji3", left);
         assert_eq!(
             *cached,
-            *engine.prepare_uncached(&store, LanguageId::Zh, "ji3", &left)
+            *engine.prepare_uncached(&store, LanguageId::Zh, "ji3", left)
         );
         assert_eq!(cached.revision, store.revision());
 
         let mut other = LearningEngine::new();
         assert_eq!(
-            *other.prepare(&store, LanguageId::Zh, "ji3", &left),
+            *other.prepare(&store, LanguageId::Zh, "ji3", left),
             *cached,
             "同一份資料、不同引擎也要逐欄相同"
         );
@@ -743,9 +737,9 @@ mod tests {
         store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
 
         let mut empty = LearningEngine::new();
-        let no_keys = empty.prepare(&store, LanguageId::Zh, "", &[]);
+        let no_keys = empty.prepare(&store, LanguageId::Zh, "", "");
         let mut real = LearningEngine::new();
-        let with_keys = real.prepare(&store, LanguageId::Zh, "ji3", &[unit("去")]);
+        let with_keys = real.prepare(&store, LanguageId::Zh, "ji3", "去");
 
         assert_eq!(no_keys.surface("我"), 0, "空緩衝不填 boost");
         assert!(with_keys.surface("我") > 0, "真實按鍵緩衝命中詞面 boost");
@@ -765,16 +759,16 @@ mod tests {
     fn refresh_boost_matches_prepare() {
         let mut store = PersonalStore::new();
         store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
-        let left = [unit("去")];
+        let left = "去";
 
         let mut fresh = LearningEngine::new();
-        let prepared = fresh.prepare(&store, LanguageId::Zh, "ji3", &left);
+        let prepared = fresh.prepare(&store, LanguageId::Zh, "ji3", left);
 
         // 舊 hint：空緩衝、空左文（`Session::new` 的形狀）；再 refresh 成真實輸入。
         let mut stale_engine = LearningEngine::new();
-        let stale = stale_engine.prepare(&store, LanguageId::Zh, "", &[]);
+        let stale = stale_engine.prepare(&store, LanguageId::Zh, "", "");
         let refresh_engine = LearningEngine::new();
-        let refreshed = refresh_engine.refresh_boost(&stale, &store, LanguageId::Zh, "ji3", &left);
+        let refreshed = refresh_engine.refresh_boost(&stale, &store, LanguageId::Zh, "ji3", left);
 
         assert_eq!(refreshed, *prepared, "refresh_boost 與 prepare 逐欄相同");
         assert_eq!(refreshed.tail, "去");
@@ -796,21 +790,21 @@ mod tests {
     fn refresh_boost_clears_stale_boosts() {
         let mut store = PersonalStore::new();
         store.note_language_weighted(LanguageId::Zh, "ㄋㄧˇ", "泥", "", 2, 0);
-        let left = [unit("去")];
+        let left = "去";
 
         let mut engine = LearningEngine::new();
         // 上一鍵的 hint：緩衝 "su3" 命中 ㄋㄧˇ，泥有 surface＋reading boost。
-        let with_boost = engine.prepare(&store, LanguageId::Zh, "su3", &left);
+        let with_boost = engine.prepare(&store, LanguageId::Zh, "su3", left);
         assert!(with_boost.surface("泥") > 0, "su3 應該折進泥的 boost");
         assert!(with_boost.reading("ㄋㄧˇ") > 0);
 
         // 退格成 "su"：緩衝解不出完整的 ㄋㄧˇ，完整 prepare 沒有泥的 boost。
-        let fresh = engine.prepare_uncached(&store, LanguageId::Zh, "su", &left);
+        let fresh = engine.prepare_uncached(&store, LanguageId::Zh, "su", left);
         assert_eq!(fresh.surface("泥"), 0, "su 緩衝不得命中泥");
         assert_eq!(fresh.boost_lift("泥", "ㄋㄧˇ"), 0);
 
         // 拿已帶 boost 的舊 hint 去 refresh：結果必須與完整 prepare 相同。
-        let refreshed = engine.refresh_boost(&with_boost, &store, LanguageId::Zh, "su", &left);
+        let refreshed = engine.refresh_boost(&with_boost, &store, LanguageId::Zh, "su", left);
         assert_eq!(
             refreshed.surface("泥"),
             0,
@@ -842,15 +836,15 @@ mod tests {
 
         let key = BoostKey::new(BoostKind::Surface, "井");
         let mut engine = LearningEngine::new();
-        let zh = engine.prepare(&store, LanguageId::Zh, "", &[]);
-        let ja = engine.prepare(&store, LanguageId::Ja, "", &[]);
+        let zh = engine.prepare(&store, LanguageId::Zh, "", "");
+        let ja = engine.prepare(&store, LanguageId::Ja, "", "");
         assert!(zh.is_blocked(LanguageId::Zh, &key), "zh forget 擋 zh");
         assert!(!ja.is_blocked(LanguageId::Ja, &key), "zh forget 不擋 ja");
 
         // legacy 全域 tombstone 仍是既有資料：讀取時擋所有語言。
         store.tombstones.insert("壞".to_string());
         store.touch();
-        let legacy = engine.prepare(&store, LanguageId::Ja, "", &[]);
+        let legacy = engine.prepare(&store, LanguageId::Ja, "", "");
         assert!(
             legacy.is_blocked(LanguageId::Ja, &BoostKey::new(BoostKind::Surface, "壞")),
             "legacy 全域 tombstone 照舊擋 ja"
@@ -871,7 +865,7 @@ mod tests {
 
         let before = serde_json::to_value(&loaded).expect("序列化");
         let mut engine = LearningEngine::new();
-        let hint = engine.prepare(&loaded, LanguageId::Zh, "wo3", &[unit("去")]);
+        let hint = engine.prepare(&loaded, LanguageId::Zh, "wo3", "去");
         assert_eq!(hint.surface("我"), hint::BOOST_LIFT_CAP);
         // 引擎沒有另外的存檔欄位，也不能改寫借進來的資料；`revision` 是
         // personal 自己的欄位（hint 守衛用），不是學習引擎額外寫進去的格式。

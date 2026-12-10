@@ -3194,48 +3194,20 @@ impl Session {
     /// 先清掉上一鍵的 boost 再按新的 keys／left 重折，不重建 rank 表。
     ///
     /// boost 從這包起影響排序：引擎排序鍵是
-    /// `(rank.group, cost - rank.lift - boost_lift)`。左文仍是組字 units
-    /// （P8b 的選擇）；`committed` 文字不進 hint。
+    /// `(rank.group, cost - rank.lift - boost_lift)`。左文是**已送出的
+    /// `committed` 文字**：寫入端存鍵時用 `text_tail(committed)`，查詢端這裡
+    /// 用同一個函式算尾端，兩邊才對得上。組字中的 units 不是左文——那是
+    /// 正在打的字（組字中顯示的是首選字），拿它的尾巴當左文鍵永遠對不到任何
+    /// 寫入鍵（context-key 修正前就是這個毛病）。
     fn refresh_hint(&mut self) {
         let revision = self.personal.revision();
         // 真實的按鍵緩衝：目前注音 lane 各音節的原始按鍵接起來。
         let keys: String = self.zh_syllable_keys.concat();
-        // 左文尾端只需要 units 的 surface；先比對，沒變就不轉 units。
-        let left_text: String = self
-            .units
-            .iter()
-            .map(|unit| unit.surface.as_str())
-            .collect();
-        let tail = crate::learn::hint::text_tail(crate::candidate::LanguageId::Zh, &left_text);
+        // 左文尾端：與寫入端同一個正規化（text_tail），來源是 committed。
+        let tail = crate::learn::hint::text_tail(crate::candidate::LanguageId::Zh, &self.committed);
         if self.hint_revision == revision && self.hint_keys == keys && self.hint_tail == tail {
             return;
         }
-        // 真實的左文單位：把目前組字 units 轉成引擎的 Unit。hint 的 boost
-        // 用到 surface／keys；P8c 起引擎讀 boost，這裡必須是真實值。
-        let left: Vec<crate::engine::Unit> = self
-            .units
-            .iter()
-            .map(|unit| crate::engine::Unit {
-                keys: std::sync::Arc::from(unit.keys.as_str()),
-                surface: std::sync::Arc::from(unit.surface.as_str()),
-                lang_script: match unit.meta {
-                    super::units::DisplayUnitMeta::Zhuyin => crate::engine::LangScript::ZhBopomofo,
-                    super::units::DisplayUnitMeta::Kana => crate::engine::LangScript::JaKana,
-                    super::units::DisplayUnitMeta::Han => {
-                        if unit.lang == Lang::Ja {
-                            crate::engine::LangScript::JaHan
-                        } else {
-                            crate::engine::LangScript::ZhHan
-                        }
-                    }
-                    _ => crate::engine::LangScript::Literal,
-                },
-                provenance: match unit.owner {
-                    crate::composition::Owner::User => crate::engine::Provenance::User,
-                    crate::composition::Owner::Auto => crate::engine::Provenance::Auto,
-                },
-            })
-            .collect();
         self.hint = if self.hint_revision == revision {
             // 學習資料沒變：rank 表、tombstone、lane_bias 都還有效，只重折
             // keys／left 依賴的 boost。
@@ -3244,14 +3216,14 @@ impl Session {
                 &self.personal,
                 crate::candidate::LanguageId::Zh,
                 &keys,
-                &left,
+                &self.committed,
             ))
         } else {
             self.learning.prepare(
                 &self.personal,
                 crate::candidate::LanguageId::Zh,
                 &keys,
-                &left,
+                &self.committed,
             )
         };
         self.hint_revision = revision;
@@ -5236,5 +5208,209 @@ mod tests {
             "revision 變了要完整 prepare 一次"
         );
         assert!(s.hint.surface("我") > 0, "重新 prepare 後 boost 仍在");
+    }
+
+    // -----------------------------------------------------------------------
+    // context-key：左文鍵的寫入與查詢對齊到同一個正規化（text_tail）。
+    // -----------------------------------------------------------------------
+
+    /// context 情境的詞典：ㄋㄧˇ 三個字（成本拉開）、前文用字 去／來。
+    fn context_lexicon() -> InMemoryLexicon {
+        let mut lex = InMemoryLexicon::new();
+        lex.push(LexEntry::new("妮", "ㄋㄧˇ", 5, 0));
+        lex.push(LexEntry::new("尼", "ㄋㄧˇ", 10, 0));
+        lex.push(LexEntry::new("泥", "ㄋㄧˇ", 20, 0));
+        lex.push(LexEntry::new("去", "ㄑㄩˋ", 0, 0));
+        lex.push(LexEntry::new("來", "ㄌㄞˊ", 0, 0));
+        lex
+    }
+
+    /// 成本拉開的 ㄋㄧˇ 詞典：常數 boost 不會把小成本全部折到 0 平手，
+    /// context 的順序效果才量得到。前文用字相同。
+    fn context_wide_lexicon() -> InMemoryLexicon {
+        let mut lex = InMemoryLexicon::new();
+        lex.push(LexEntry::new("妮", "ㄋㄧˇ", 2000, 0));
+        lex.push(LexEntry::new("尼", "ㄋㄧˇ", 2500, 0));
+        lex.push(LexEntry::new("泥", "ㄋㄧˇ", 3400, 0));
+        lex.push(LexEntry::new("去", "ㄑㄩˋ", 0, 0));
+        lex.push(LexEntry::new("來", "ㄌㄞˊ", 0, 0));
+        lex
+    }
+
+    fn context_session_with(store: PersonalStore, wide: bool) -> Session {
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.zh_lexicon = Some(std::sync::Arc::new(if wide {
+            context_wide_lexicon()
+        } else {
+            context_lexicon()
+        }));
+        config.max_candidates = 10;
+        config.personal = store;
+        Session::new(config)
+    }
+
+    /// 種一份「前文去之後選過泥三次」的命名空間紀錄：詞面＋左文兩張表，
+    /// 沒有讀音表——緩衝讀音因此折不動任何詞，順序差異只能來自 context。
+    ///
+    /// production 的注音寫入端對單音節讀音走 short 路徑（讀音短於
+    /// `min_trigger_len` 只記詞面證據），不寫左文鍵；這裡用 production 同一個
+    /// 寫入 API（`learn::writer`）直接種紀錄，測的是鍵對齊後的查詢端。
+    fn context_seed_store() -> PersonalStore {
+        let mut store = PersonalStore::new();
+        writer::commit(
+            &mut store,
+            &[LearnOp::Namespace {
+                language: crate::personal::LanguageId::Zh,
+                surface: "泥".to_string(),
+                reading: String::new(),
+                left: "去".to_string(),
+                weight: 3,
+                at: 0,
+                short: false,
+            }],
+        );
+        store
+    }
+
+    /// 把前文送出去：打一個讀音、該讀音在詞典裡只有這個字，Enter 收整段。
+    fn commit_prefix(session: &mut Session, reading: &str, surface: &str) {
+        type_syllable(session, reading);
+        session.press(Key::new(KeyCode::Enter, None, false));
+        let text = session.commit();
+        assert_eq!(text, surface, "前文要送出 {surface}");
+        assert_eq!(session.committed(), surface, "committed 要是 {surface}");
+    }
+
+    /// 驗收丙（hint 層）：查詢尾端來自 committed，與寫入端同一個正規化。
+    ///
+    /// 同前文「去」：尾端是 text_tail(committed)＝「去」，context 鍵命中、
+    /// 泥透過 context 命中得到詞面 boost。不同前文「來」：尾端「來」，
+    /// 不得命中。舊行為的尾端是組字 units 的尾巴（組字中顯示的是首選字），
+    /// 與任何寫入鍵都對不上——這兩條斷言在舊行為下是紅的。
+    #[test]
+    fn context_key_query_uses_committed_tail() {
+        let store = context_seed_store();
+
+        // 同前文「去」→ 打 ㄋㄧˇ。
+        let mut s = context_session_with(store.clone(), false);
+        commit_prefix(&mut s, "ㄑㄩˋ", "去");
+        type_syllable(&mut s, "ㄋㄧˇ");
+        assert_eq!(s.hint.tail, "去", "查詢尾端要是 committed 的尾端");
+        assert!(
+            s.hint.context("去") > 0,
+            "同前文必須命中 context，實際 {}",
+            s.hint.context("去")
+        );
+        assert!(
+            s.hint.surface("泥") > 0,
+            "context 命中要讓泥進入可能出現的詞面"
+        );
+
+        // 不同前文「來」→ 打 ㄋㄧˇ。
+        let mut s = context_session_with(store, false);
+        commit_prefix(&mut s, "ㄌㄞˊ", "來");
+        type_syllable(&mut s, "ㄋㄧˇ");
+        assert_eq!(s.hint.tail, "來", "查詢尾端要是 committed 的尾端");
+        assert_eq!(s.hint.context("來"), 0, "不同前文不得命中 context");
+        assert_eq!(s.hint.surface("泥"), 0, "不同前文不得給泥詞面 boost");
+    }
+
+    /// 驗收丙（順序層）＋戊（量測）：同前文把泥拉前；不同前文與空 store 控制組相同。
+    ///
+    /// 詞典成本拉開（妮 2000、尼 2500、泥 3400）：常數 context boost 不會把
+    /// 小成本全部折到 0 平手。泥的詞面 boost 只來自 context 命中（種進去的
+    /// 紀錄沒有讀音表，緩衝讀音折不動它）。
+    #[test]
+    fn context_key_pulls_forward_only_with_same_prefix() {
+        let order = |s: &Session| -> Vec<(String, i32)> {
+            s.candidates()
+                .iter()
+                .map(|c| (c.surface.clone(), c.cost))
+                .collect()
+        };
+
+        // 同前文「去」：泥被拉前，贏過妮與尼。
+        let mut same = context_session_with(context_seed_store(), true);
+        commit_prefix(&mut same, "ㄑㄩˋ", "去");
+        type_syllable(&mut same, "ㄋㄧˇ");
+        let same_order = order(&same);
+        println!("量測 同前文去（context 命中）：{same_order:?}");
+
+        // 不同前文「來」：泥不被拉前。
+        let mut other = context_session_with(context_seed_store(), true);
+        commit_prefix(&mut other, "ㄌㄞˊ", "來");
+        type_syllable(&mut other, "ㄋㄧˇ");
+        let other_order = order(&other);
+        println!("量測 不同前文來（context 不命中）：{other_order:?}");
+
+        // 空 store 控制組：沒有種子紀錄，順序是不被拉前的基準。
+        let mut control = context_session_with(PersonalStore::new(), true);
+        commit_prefix(&mut control, "ㄌㄞˊ", "來");
+        type_syllable(&mut control, "ㄋㄧˇ");
+        let control_order = order(&control);
+        println!("量測 空 store 控制組：{control_order:?}");
+
+        let position = |ord: &[(String, i32)], surface: &str| {
+            ord.iter()
+                .position(|(item, _)| item == surface)
+                .unwrap_or_else(|| panic!("候選清單沒有 {surface}：{ord:?}"))
+        };
+        assert!(
+            position(&same_order, "泥") < position(&same_order, "妮")
+                && position(&same_order, "泥") < position(&same_order, "尼"),
+            "同前文「去」選過的泥要被拉前到妮、尼之前：{same_order:?}"
+        );
+        assert_eq!(
+            other_order, control_order,
+            "不同前文「來」不得拉前泥：與空 store 控制組必須逐項相同"
+        );
+    }
+
+    /// 寫入端（注音）：左文鍵是 `text_tail(Zh, committed)`，不是整段 committed。
+    ///
+    /// production 的單音節讀音短於 `min_trigger_len` 走 short 路徑（只記詞面）；
+    /// 這裡把門檻設成 3 讓單音節讀音走完整路徑，驗的是完整路徑的鍵正規化。
+    /// committed「我今天」的尾端是「今天」：鍵必須是「今天\t妮」，不是「我今天\t妮」。
+    #[test]
+    fn zh_context_key_is_text_tail_of_committed() {
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.zh_lexicon = Some(std::sync::Arc::new(context_lexicon()));
+        config.min_trigger_len = 3;
+        let mut s = Session::new(config);
+        s.remember_committed("我今天");
+        type_syllable(&mut s, "ㄋㄧˇ");
+        s.learn_zh_lane_languages();
+        let ns = s.personal().languages.get("zh").expect("應有 zh 命名空間");
+        let keys: Vec<&str> = ns.contexts.keys().map(|key| key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["今天\t妮"],
+            "注音左文鍵要是 text_tail(committed)＝「今天」，不是整段「我今天」"
+        );
+    }
+
+    /// 寫入端（英文）：左文鍵是 `text_tail(En, committed)`（最後 8 個字元），
+    /// 不是整段 committed。En 的尾端長度是 8：「我今天天氣真的很好」9 字 →
+    /// 尾端「今天天氣真的很好」。
+    #[test]
+    fn en_context_key_is_bounded_tail() {
+        let mut s = Session::new(SessionConfig::new(Mode::Mixed));
+        s.remember_committed("我今天天氣真的很好");
+        for ch in "hello".chars() {
+            s.press(Key::char(ch, false));
+        }
+        // 空白把待定按鍵 flush 成字面 piece；Enter 走 finalize 觸發學習
+        // （`learn_candidate` 的預設分支呼叫 `learn_mixed_languages`）。
+        // 學習在 commit 的 `remember_committed` 之前，左文還是 9 字前文。
+        s.press(Key::new(KeyCode::Space, None, false));
+        s.press(Key::new(KeyCode::Enter, None, false));
+        s.commit();
+        let ns = s.personal().languages.get("en").expect("應有 en 命名空間");
+        let keys: Vec<&str> = ns.contexts.keys().map(|key| key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["今天天氣真的很好\thello"],
+            "英文左文鍵要是 text_tail(En, committed)＝最後 8 字元，不是整段 9 字"
+        );
     }
 }
