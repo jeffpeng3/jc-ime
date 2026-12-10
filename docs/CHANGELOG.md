@@ -4,6 +4,17 @@
 `[workspace.package] version`；release workflow 會抓 `## <version>` 段落放進
 GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.md` 可回溯。
 
+## 0.4.1 - 2026-12-10
+
+0.4.0 的程式與測試在 Linux 全數通過，但 Windows 的安裝器自訂動作測試有一條
+斷言沒有跟著名稱變更更新，導致 CI 的 Windows 測試 job 失敗、因此沒有發布。
+這一版修掉該測試，其餘內容與 0.4.0 相同。
+
+### 修正
+
+- Windows 安裝器（`ht-tip-register`）的字串測試期望值改為新的名稱；
+  不影響安裝行為。
+
 ## 0.4.0 - 2026-12-10
 
 ### 變更（破壞性）
