@@ -4,6 +4,28 @@
 `[workspace.package] version`；release workflow 會抓 `## <version>` 段落放進
 GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.md` 可回溯。
 
+## 0.4.0 - 2026-12-10
+
+### 變更（破壞性）
+
+- 品牌改名為 **HachiType**：安裝名稱、執行檔（`ht-engine.exe`、`ht-tsf.dll`、
+  `ht-cli.exe` 等）、安裝目錄（`%ProgramFiles%\hachitype`）、使用者資料目錄
+  （`%LOCALAPPDATA%\hachitype`）與環境變數（`HT_*`）全部更名。
+  **不支援從舊版升級**：請先移除舊版 `jc-ime`，再安裝本版。
+  既有個人學習紀錄不會自動搬移（全新安裝即重新開始）。
+
+### 改善
+
+- 混打（中文＋英數）lane 內的手選不再被丟棄：顯示與送出都是你選的字，
+  學習也記實際送出的字面。
+- 同音異形詞優先推薦台灣常用寫法（例如「分布」「散布」）。
+
+### 內部
+
+- 開發工具與出貨檔案分離：release 只建 5 個執行檔，轉檔與評測工具不再預設建置。
+- 評測改用 top-10（候選窗一頁 10 格，第一頁命中率即 top-10）。
+- 延遲預算測試改成連續量測窗，對 Windows 時鐘粒度不敏感，CI 不再偶發紅。
+
 ## 0.3.5 - 2026-12-10
 
 ### 改善
