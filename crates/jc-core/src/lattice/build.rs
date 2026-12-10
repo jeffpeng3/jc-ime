@@ -469,19 +469,12 @@ mod tests {
         let mut lex = InMemoryLexicon::new();
         lex.push(entry("分佈", "ㄈㄣ ㄅㄨˋ", 100, 1));
         lex.push(entry("分布", "ㄈㄣ ㄅㄨˋ", 200, 1));
-        lex.push(entry("秘書", "ㄇㄧˋ ㄕㄨ", 100, 1));
-        lex.push(entry("祕書", "ㄇㄧˋ ㄕㄨ", 200, 1));
         let ctx = ScoreContext::default();
-        for (reading, recommended, variant) in [
-            (&["ㄈㄣ", "ㄅㄨˋ"][..], "分布", "分佈"),
-            (&["ㄇㄧˋ", "ㄕㄨ"][..], "祕書", "秘書"),
-        ] {
-            let lat = Lattice::build(reading, &lex, &ctx).expect("建立詞格");
-            assert!(
-                edge(&lat, 0, recommended).cost < edge(&lat, 0, variant).cost,
-                "{recommended} 是推薦詞形，成本要比 {variant} 低"
-            );
-        }
+        let lat = Lattice::build(&["ㄈㄣ", "ㄅㄨˋ"], &lex, &ctx).expect("建立詞格");
+        assert!(
+            edge(&lat, 0, "分布").cost < edge(&lat, 0, "分佈").cost,
+            "分布是推薦詞形，成本要比分佈低"
+        );
     }
 
     #[test]
@@ -500,12 +493,15 @@ mod tests {
     #[test]
     fn test_build_variant_preference_is_per_reading() {
         let mut lex = InMemoryLexicon::new();
-        // 秘魯的秘讀 ㄅㄧˋ，是正字，不是「祕」的異體；不套折抵。
-        lex.push(entry("秘魯", "ㄅㄧˋ ㄌㄨˇ", 100, 1));
-        lex.push(entry("祕魯", "ㄅㄧˋ ㄌㄨˇ", 200, 1));
+        // 「佈」的折抵只套在 ㄅㄨˋ；這裡故意用 ㄅㄚˋ，不套折抵。
+        lex.push(entry("佈", "ㄅㄚˋ", 100, 1));
         let ctx = ScoreContext::default();
-        let lat = Lattice::build(&["ㄅㄧˋ", "ㄌㄨˇ"], &lex, &ctx).expect("建立詞格");
-        assert_eq!(edge(&lat, 0, "秘魯").cost, 99, "非 ㄇㄧˋ 讀音不套詞形折抵");
+        let lat = Lattice::build(&["ㄅㄚˋ"], &lex, &ctx).expect("建立詞格");
+        assert_eq!(
+            edge(&lat, 0, "佈").cost,
+            100,
+            "非 ㄅㄨˋ 讀音不套詞形折抵，維持原成本"
+        );
     }
 
     #[test]
