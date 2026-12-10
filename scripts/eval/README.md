@@ -135,9 +135,9 @@ cargo run --release -p jc-cli -- bopomola \
   --data /mnt/work/jc/jc-ime-data/build-zh-merged-b --top 32
 ```
 
-期望輸出：**n=1151、top-1 848、top-5 1062、oracle@32 1086、OOV 65**
-（73.7%／92.3%／94.4%／5.6%）。不同 worktree 只要 `--root` 指到同一個根，
-四個數字必須完全相同。
+期望輸出：**n=1151、top-1 848、top-5 1088、top-10 1105、oracle@32 1128、OOV 23**
+（73.7%／94.5%／96.0%／98.0%／2.0%）。不同 worktree 只要 `--root` 指到同一個根，
+這些數字必須完全相同。
 
 為什麼不進版控：這三份檔的授權見上表——`sw/sensitive-reading.txt` 上游未標示、
 `colloq-probe-words.tsv` 是 CC BY-ND 3.0 TW、`generated/*.readings` 是小麥詞庫
@@ -161,7 +161,9 @@ cargo run -p jc-cli -- bopomola --data /mnt/work/jc/jc-ime-data/build-zh  # 指�
 ## 指標定義
 
 - **正確率（top-1）**：候選第一項與正解完全相同。
-- **top-5**：正解出現在前 5 個候選。
+- **top-5**：正解出現在前 5 個候選（歷史相容欄位）。
+- **top-10**：正解出現在前 10 個候選；TSF 候選窗一頁 10 格
+  （`DEFAULT_ROWS = 10`），所以第一頁命中率＝top-10。
 - **oracle@N**：正解出現在前 N 個候選（N＝`--top`，預設 32）。
 - **OOV 比例**：正解不在前 N 個候選（＝1－oracle@N）。這是「引擎在前 N 名內無法讀到
   正解」的代理，**不是**「讀音不在詞庫」的嚴格 OOV。

@@ -101,9 +101,12 @@ pub struct Gate {
     /// top-1 命中率最多允許下降多少。
     #[serde(default)]
     pub max_top1_drop: f64,
-    /// top-5 命中率最多允許下降多少。
-    #[serde(default)]
-    pub max_top5_drop: f64,
+    /// top-10 命中率最多允許下降多少。
+    ///
+    /// 舊 `rules.json` 的 `max_top5_drop` 仍可讀；top-5 是歷史慣例，gate 已
+    /// 改判 top-10（候選窗第一頁）。
+    #[serde(default, alias = "max_top5_drop")]
+    pub max_top10_drop: f64,
     /// 邊界完全相同的比例最多允許下降多少。
     #[serde(default)]
     pub max_boundary_exact_drop: f64,
@@ -165,10 +168,10 @@ impl Gate {
                 self.max_top1_drop,
             );
             check(
-                "top5_rate",
-                got.top5_rate,
-                want.top5_rate,
-                self.max_top5_drop,
+                "top10_rate",
+                got.top10_rate,
+                want.top10_rate,
+                self.max_top10_drop,
             );
             check(
                 "boundary_exact_rate",
@@ -859,6 +862,52 @@ mod tests {
     }
 
     #[test]
+    fn gate_judges_top10_not_top5() {
+        let mut base = Report::new(EngineInfo::default(), "rules");
+        base.insert(
+            "a",
+            CorpusMetrics {
+                n: 10,
+                top1_rate: 0.5,
+                top5_rate: 0.9,
+                top10_rate: 0.9,
+                ..Default::default()
+            },
+        );
+        let mut now = Report::new(EngineInfo::default(), "rules");
+        now.insert(
+            "a",
+            CorpusMetrics {
+                n: 10,
+                top1_rate: 0.5,
+                // top-5 掉下去但 top-10 沒掉：gate 只看 top-10，應通過。
+                top5_rate: 0.8,
+                top10_rate: 0.9,
+                ..Default::default()
+            },
+        );
+        assert!(Gate::default().check(&now, &base).passed);
+
+        let mut dropped = now.clone();
+        dropped.corpora.get_mut("a").unwrap().top10_rate = 0.8;
+        let result = Gate::default().check(&dropped, &base);
+        assert!(!result.passed);
+        assert!(
+            result.problems.iter().any(|p| p.contains("top10_rate")),
+            "{:?}",
+            result.problems
+        );
+    }
+
+    #[test]
+    fn gate_reads_legacy_max_top5_drop() {
+        let gate: Gate = serde_json::from_str(r#"{"max_top5_drop":0.25}"#).unwrap();
+        assert_eq!(gate.max_top10_drop, 0.25);
+        let gate: Gate = serde_json::from_str(r#"{"max_top10_drop":0.5}"#).unwrap();
+        assert_eq!(gate.max_top10_drop, 0.5);
+    }
+
+    #[test]
     fn gate_allows_drop_within_tolerance() {
         let mut base = Report::new(EngineInfo::default(), "rules");
         base.insert(
@@ -1079,5 +1128,26 @@ mod tests {
         let modern = &baseline.corpora["modern-500"];
         assert_eq!(modern.n, 500);
         assert!(modern.boundary_n > 0);
+    }
+
+    #[test]
+    fn real_baseline_gates_itself_and_top10_covers_top5() {
+        let rules_path = jc_testdata::require_data!("0c-testdata/ja/rules.json");
+        let rules = load_rules(&rules_path).unwrap();
+        let baseline =
+            load_baseline(&jc_testdata::require_data!("0c-testdata/ja/baseline.json")).unwrap();
+        assert!(
+            rules.gate(&baseline, &baseline).passed,
+            "{:?}",
+            rules.gate(&baseline, &baseline).problems
+        );
+        for (name, metrics) in &baseline.corpora {
+            assert!(
+                metrics.top10_rate >= metrics.top5_rate,
+                "{name} 的 top10 {} 小於 top5 {}",
+                metrics.top10_rate,
+                metrics.top5_rate
+            );
+        }
     }
 }

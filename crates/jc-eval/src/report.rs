@@ -227,7 +227,7 @@ mod tests {
 
         let gate = crate::ja::Gate {
             max_top1_drop: 0.05,
-            max_top5_drop: 0.05,
+            max_top10_drop: 0.05,
             max_boundary_exact_drop: 0.05,
             max_boundary_f1_drop: 0.05,
         };

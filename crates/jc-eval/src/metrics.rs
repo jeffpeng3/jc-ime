@@ -607,7 +607,7 @@ mod tests {
         let case = EvalCase::new("a", "r", "target");
         let ev = evaluate(
             &Fixed(candidates.clone()),
-            &[case.clone()],
+            std::slice::from_ref(&case),
             &RunOptions::default(),
         );
         assert!(!ev.items[0].top5_hit);
@@ -632,7 +632,7 @@ mod tests {
         for k in [1, 5, 10, 15] {
             let ev = evaluate(
                 &Fixed(candidates.clone()),
-                &[case.clone()],
+                std::slice::from_ref(&case),
                 &RunOptions::new(k, 100),
             );
             assert!(ev.metrics.topk_rate >= previous, "k={k}");

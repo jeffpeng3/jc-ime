@@ -45,7 +45,7 @@
 | `jc-model` | 共用名稱，實際同時有日文 reranker／Jinen、中文注音選字與 candle primitive | `candle-*`、`tokenizers`、`prost` | `jc-core`、`jc-engine`、`jc-cli` | lib，隨 engine／cli |
 | `jc-proto` | v3 訊框、請求／回應、握手、錯誤碼、候選明細；直接轉出 `jc-core` 的 `Key`、`Mode`、`Snapshot` | `jc-core`、`serde_json` | `jc-engine`、`jc-windows`、`jc-tsf`、`jc-tsf-smoke`、`jc-linux`、`jc-mac` | lib，隨 engine／TSF／doctor |
 | `jc-platform` | `InputHost`、`HostEvent`、`Clock`、`Scheduler` 契約與測試宿主 | `serde` | 沒有正常依賴者；只有自己的 `tests/contract.rs` 使用 | 否 |
-| `jc-eval` | 題庫 loader、top-1／top-5／邊界／延遲指標、`Report`、gate | `serde` | `jc-cli` | 否 |
+| `jc-eval` | 題庫 loader、top-1／top-10／邊界／延遲指標、`Report`、gate | `serde` | `jc-cli` | 否 |
 | `jc-testdata` | 測試資料根目錄解析、`require_data!`；缺資料本機跳過，CI 嚴格模式失敗 | 無 | `jc-cli` 的正常依賴；`jc-core`、`jc-data`、`jc-model`、`jc-engine`、`jc-eval`、`jc-englishpack` 的 dev 依賴 | 否；但會進 `jc-cli` 的建置圖與授權清單 |
 | `jc-engine` | 引擎行程、請求迴圈、握手、資料與模型載入、設定、個人檔 flush、`--supervise` | `jc-core`、`jc-data`、`jc-model`、`jc-proto`、`jc-settings`、`jc-windows`、`interprocess` | `jc-cli` | `jc-engine.exe` |
 | `jc-engine-launcher` | 登入自動啟動用的無視窗啟動器；轉交原始命令列給 `jc-engine.exe` | `windows-sys`（只有 Windows target） | 無 | `jc-engine-launcher.exe` |

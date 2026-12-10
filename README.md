@@ -43,7 +43,7 @@ TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式
 | `jc-platform` | 平台抽象：`InputHost`、`HostEvent`、`Clock`、`Scheduler` |
 | `jc-engine` | 引擎行程，載入資料、模型與 `settings.json`，處理協定並把按鍵交給 `jc-core::Session`；`--supervise` 常駐 |
 | `jc-engine-launcher` | 登入自動啟動的無視窗啟動器，轉交命令列給 `jc-engine.exe` |
-| `jc-eval` | 題庫讀取、top-1／top-5／邊界／延遲指標、`Report` 與 gate |
+| `jc-eval` | 題庫讀取、top-1／top-10／邊界／延遲指標、`Report` 與 gate |
 | `jc-testdata` | 測試資料定位（`JC_TESTDATA`、`require_data!`） |
 | `jc-cli` | 開發工具：`eval`、`convert`、`bench`、`tokenize ja`、`data`，另有 `ja-eval` |
 | `jc-jadic` | Mozc `dictionary_oss` 匯入，產出 pack v2 與 manifest |
@@ -54,6 +54,9 @@ TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式
 | `jc-tsf` | Windows TSF 文字服務（x64 cdylib）：組字、候選窗、顯示屬性與按鍵 |
 | `jc-tsf-register` | 共用的 COM／TSF 註冊常式 |
 | `jc-tsf-smoke` | 免管理員的 TSF 註冊與載入冒煙測試 |
+
+評測指標以 top-1／top-10 為主：TSF 候選窗預設 10 列 × 1 欄（`DEFAULT_ROWS = 10`），
+所以使用者開窗第一頁的命中率就是 top-10。top-5 保留為歷史相容欄位，不再作為 gate 門檻。
 
 ## 建置
 
