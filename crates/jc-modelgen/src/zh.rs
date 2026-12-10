@@ -6,6 +6,10 @@
 //! 張量順序與 ONNX 節點一一對應。
 //!
 //! 推論只讀 [`export_gguf`] 的輸出；safetensors 只是轉檔的中繼格式。
+//!
+//! metadata 只放與環境無關的資訊：`general.name` 是固定的 `zh-select`，
+//! `jc.source` 只寫輸入檔名。寫絕對路徑或輸出目錄名會讓同一份輸入在不同
+//! 機器、不同目錄算出不同 SHA-256，產物就不可重現（見 crate 文件）。
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -14,12 +18,35 @@ use std::path::{Path, PathBuf};
 use candle_core::quantized::{gguf_file, GgmlDType, QTensor};
 use candle_core::{Device, Tensor};
 
+use crate::source_label;
 use jc_infer::candle::quant::{ExportEntry, ExportReport, QuantDtype, METADATA_QUANT};
 use jc_infer::{ModelError, Result};
 use jc_zh::ZhConfig;
 
 /// GGUF metadata 的架構名稱。
 const METADATA_ARCH: &str = "jc.zh-select";
+
+/// `general.name` 的固定值；不取輸出目錄名，否則同一個輸入換目錄就換一個檔。
+const GENERAL_NAME: &str = "zh-select";
+
+/// GGUF metadata；只放與環境無關的資訊（見 crate 文件的「產物必須可重現」）。
+fn gguf_metadata(input: &Path, quant: QuantDtype) -> [(&'static str, gguf_file::Value); 4] {
+    [
+        (
+            "general.architecture",
+            gguf_file::Value::String(METADATA_ARCH.into()),
+        ),
+        (
+            "general.name",
+            gguf_file::Value::String(GENERAL_NAME.into()),
+        ),
+        (
+            METADATA_QUANT,
+            gguf_file::Value::String(quant.as_str().into()),
+        ),
+        ("jc.source", gguf_file::Value::String(source_label(input))),
+    ]
+}
 
 /// 每層的 ONNX initializer 名稱，順序是 `q, k, v, out, gate+up, down`。
 ///
@@ -508,6 +535,8 @@ pub fn convert_onnx(input: &Path, output: &Path) -> Result<ConvertReport> {
 /// 把 fp32 safetensors 轉成指定等級的 GGUF。
 ///
 /// 只量化會做矩陣乘法的權重；LayerNorm、bias、位置頻率與 `out_ids` 留 fp32。
+/// metadata 只放與環境無關的資訊：`general.name` 是固定的 `zh-select`，
+/// `jc.source` 只寫輸入檔名；寫絕對路徑或輸出目錄名會讓產物不可重現。
 pub fn export_gguf(input: &Path, output: &Path, quant: QuantDtype) -> Result<ExportReport> {
     export_with_embedding(input, output, quant, true)
 }
@@ -544,21 +573,7 @@ pub fn export_with_embedding(
         });
         quantized.push((name, qtensor));
     }
-    let metadata = [
-        (
-            "general.architecture",
-            gguf_file::Value::String(METADATA_ARCH.into()),
-        ),
-        ("general.name", gguf_file::Value::String("zh-select".into())),
-        (
-            METADATA_QUANT,
-            gguf_file::Value::String(quant.as_str().into()),
-        ),
-        (
-            "jc.source",
-            gguf_file::Value::String(input.display().to_string()),
-        ),
-    ];
+    let metadata = gguf_metadata(input, quant);
     let metadata: Vec<(&str, &gguf_file::Value)> =
         metadata.iter().map(|(key, value)| (*key, value)).collect();
     if let Some(parent) = output.parent() {
@@ -628,6 +643,13 @@ fn tensor_names(config: &ZhConfig) -> Vec<String> {
 mod tests {
     use super::*;
     use jc_zh::{QuantZhSelect, ZhInput};
+
+    fn metadata_string(content: &gguf_file::Content, key: &str) -> String {
+        match content.metadata.get(key) {
+            Some(gguf_file::Value::String(value)) => value.clone(),
+            other => panic!("metadata {key} 不是字串：{other:?}"),
+        }
+    }
 
     fn reference_input() -> ZhInput<'static> {
         // `prepare()` 的 basic 案例：
@@ -699,6 +721,14 @@ mod tests {
         let gguf = dir.join("model.gguf");
         let report = export_gguf(&weights, &gguf, QuantDtype::Q8_0).unwrap();
         assert!(report.file_bytes < 40 * 1024 * 1024);
+        // metadata 不得帶環境資訊：路徑換了、輸出目錄換了，檔還是同一個。
+        let mut reader = std::io::BufReader::new(File::open(&gguf).unwrap());
+        let content = gguf_file::Content::read(&mut reader).unwrap();
+        let name = metadata_string(&content, "general.name");
+        assert_eq!(name, "zh-select");
+        let source = metadata_string(&content, "jc.source");
+        assert_eq!(source, "model.safetensors");
+        assert!(!source.contains(['/', '\\']), "來源含路徑：{source}");
         let model = QuantZhSelect::load(&gguf).unwrap();
         assert_eq!(model.quant(), QuantDtype::Q8_0);
         let scores = model.scores(&reference_input()).unwrap();
