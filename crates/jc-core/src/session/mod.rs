@@ -609,12 +609,22 @@ pub struct Session {
     /// 這一包只接「讀」；學習寫入仍走 `personal`（事件留給下一包），所以
     /// `observe` 不被呼叫。
     pub(super) learning: LearningEngine,
-    /// `learning.prepare` 產生、供引擎候選排序讀 `rank` 的提示。
+    /// `learning.prepare` 產生、供引擎候選排序讀 `rank` 與 `boost_lift` 的提示。
     pub(super) hint: Arc<LearningHint>,
     /// `hint` 對應的 `personal.revision()`。
     ///
-    /// 學習紀錄沒變時 `refresh_hint` 直接跳過：不 clone store、不重建 rank 表。
+    /// 學習紀錄沒變時 `refresh_hint` 不重建 rank 表：不 clone store、不重折
+    /// rank；但 keys／left 變了仍要重折 boost（見 [`Session::hint_keys`]）。
     pub(super) hint_revision: u64,
+    /// `hint` 的 boost 對應的按鍵緩衝（`zh_syllable_keys` 串接）。
+    ///
+    /// 與 [`hint_revision`](Self::hint_revision)、[`hint_tail`](Self::hint_tail)
+    /// 一起構成 `refresh_hint` 的守門：三個都沒變才跳過。按鍵變、revision
+    /// 沒變時走 [`LearningEngine::refresh_boost`]（只重折 boost，不重建
+    /// rank 表）。
+    pub(super) hint_keys: String,
+    /// `hint` 的 boost 對應的左文尾端（`left_tail(Zh, units)`）。
+    pub(super) hint_tail: String,
     pub(super) ctx: ScoreContext,
     pub(super) zh_lm: Option<Arc<crate::score::ZhLm>>,
     /// 注音以外的字面按鍵（標點、英文、直接輸入的注音符號）。
@@ -922,6 +932,10 @@ impl Session {
             learning,
             hint,
             hint_revision: personal_revision,
+            // 與上面 `prepare(&personal, Zh, "", &[])` 同一組輸入：空按鍵、
+            // 空左文（尾端也是空字串）。
+            hint_keys: String::new(),
+            hint_tail: String::new(),
             ctx,
             zh_lm,
             literal: String::new(),
@@ -1089,6 +1103,9 @@ impl Session {
             .learning
             .prepare(&store, crate::candidate::LanguageId::Zh, "", &[]);
         self.hint_revision = revision;
+        // 與 `prepare(&store, Zh, "", &[])` 同一組輸入：空按鍵、空左文。
+        self.hint_keys = String::new();
+        self.hint_tail = String::new();
         self.personal = store;
         self.fuzzy_cache.borrow_mut().take();
     }

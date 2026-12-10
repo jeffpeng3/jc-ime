@@ -5,12 +5,15 @@
 //! [`LearningHint`](jc_core::candidate::LearningHint) 的 `rank` 之後，必須
 //! **逐位元相同**。這是唯一能證明「學習搬走但順序不變」的證據。
 //!
-//! 三個情境（同一組讀音 `ㄋㄧˇ`，一次打出來看完整順序）：
+//! 四個情境（同一組讀音 `ㄋㄧˇ`，一次打出來看完整順序）：
 //!
 //! * **常用字被拉前**：`泥` 有 `uni` 權重，`rank_key` 用 `lift` 把高成本的它
 //!   折到前面（比沒有學習的 `妮` 前面）。
 //! * **被 skip 三次被壓後**：`尼` 被記三次跳過，`group` 進位到 2，排到最後。
 //! * **釘住的字**：`你` 被 `note_manual` 釘選，`group` 進位到 0，排到最前。
+//! * **boost 拉前（P8c）**：只有命名空間紀錄（讀音＋詞面表）的 `泥`，靠
+//!   `boost_lift` 折到無學習的字前面；詞典刻意沒有 cost 0 的字，避免折到 0
+//!   的同分平手。舊案例的 fixture 行不得變動，新案例只新增。
 //!
 //! 紅燈：把 `LearningHint::rank` 的 `lift` 改成 0（模擬沒有學習），`泥` 不再被
 //! 拉前、與 `妮` 交換，這支測試必須變紅——證明它真的在驗學習的影響。
@@ -30,7 +33,7 @@ use std::sync::{Arc, OnceLock};
 use jc_core::key::Key;
 use jc_core::lattice::{InMemoryLexicon, LexEntry};
 use jc_core::learn::writer::{self, HierarchyKind, LearnOp};
-use jc_core::personal::PersonalStore;
+use jc_core::personal::{LanguageId, PersonalStore};
 use jc_core::session::{Session, SessionConfig};
 use jc_core::Mode;
 use serde::{Deserialize, Serialize};
@@ -127,6 +130,42 @@ fn new_session() -> Session {
     Session::new(config)
 }
 
+/// boost 案例的詞典：沒有 cost 0 的字，避免 boost 折到 0 的同分平手。
+fn boost_lexicon() -> InMemoryLexicon {
+    let mut lex = InMemoryLexicon::new();
+    lex.push(LexEntry::new("妮", "ㄋㄧˇ", 5, 0));
+    lex.push(LexEntry::new("尼", "ㄋㄧˇ", 10, 0));
+    lex.push(LexEntry::new("泥", "ㄋㄧˇ", 20, 0));
+    lex
+}
+
+/// 只有 boost 紀錄的個人資料：`泥` 選過兩次（讀音＋詞面＋左文三張表），
+/// 沒有 `uni`／`skips`／`picked`——rank 層完全沒有這個字的紀錄。
+fn boost_store() -> PersonalStore {
+    let mut store = PersonalStore::new();
+    writer::commit(
+        &mut store,
+        &[LearnOp::Namespace {
+            language: LanguageId::Zh,
+            surface: "泥".to_string(),
+            reading: "ㄋㄧˇ".to_string(),
+            left: String::new(),
+            weight: 2,
+            at: 0,
+            short: false,
+        }],
+    );
+    store
+}
+
+fn new_boost_session() -> Session {
+    let mut config = SessionConfig::new(Mode::Mixed);
+    config.max_candidates = MAX_CANDIDATES;
+    config.zh_lexicon = Some(Arc::new(boost_lexicon()));
+    config.personal = boost_store();
+    Session::new(config)
+}
+
 // ---------------------------------------------------------------------------
 // 產生
 // ---------------------------------------------------------------------------
@@ -152,10 +191,35 @@ fn generate_case(id: &str, keys: &str) -> Case {
     }
 }
 
+/// boost 案例：只有命名空間紀錄，順序差異全部來自 `boost_lift`。
+fn generate_boost_case(id: &str, keys: &str) -> Case {
+    let mut session = new_boost_session();
+    for ch in keys.chars() {
+        session.press(Key::char(ch, false));
+    }
+    let candidates = session
+        .candidates()
+        .iter()
+        .map(|candidate| CandidateRec {
+            surface: candidate.surface.clone(),
+            cost: candidate.cost,
+        })
+        .collect::<Vec<_>>();
+    Case {
+        id: id.to_string(),
+        keys: keys.to_string(),
+        preedit: session.preedit(),
+        candidates,
+    }
+}
+
 fn generate() -> Golden {
     Golden {
         version: GOLDEN_VERSION,
-        cases: vec![generate_case("ni3-pinned-lift-skipped", "su3")],
+        cases: vec![
+            generate_case("ni3-pinned-lift-skipped", "su3"),
+            generate_boost_case("ni3-boost-pull-forward", "su3"),
+        ],
     }
 }
 

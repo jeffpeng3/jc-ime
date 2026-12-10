@@ -11,7 +11,9 @@
 //! * [`LearningEngine::observe`]：維持 P7 的暫時證據／正式紀錄語意，呼叫端把
 //!   自己的 `&mut Store` 借進來，**Session 這一包仍不呼叫它**；Session 的學習
 //!   寫入一律走 [`writer`]（P3 的單一寫入 API）；
-//! * 引擎只讀 hint 的 `rank`，不讀 boost，所以排序與 P8a 逐位元相同；
+//! * 引擎讀 hint 的 `rank` 與 `boost_lift`（P8c）：排序鍵是
+//!   `(rank.group, cost - rank.lift - boost_lift)`。空 store 兩者都是 0，順序
+//!   與 P8a 逐位元相同；有學習紀錄時 boost 開始影響同群組內的順序；
 //! * `CrossLanguage` 暫時留在 [`crate::personal`]。
 //!
 //! 所以 production 行為零變化：`candidate_golden` 與 `bopomola` 的結果
@@ -173,6 +175,38 @@ impl LearningEngine {
             left,
             store.revision(),
         ))
+    }
+
+    /// keys／left 變了、學習資料沒變：只重折 boost，不重建 rank 表。
+    ///
+    /// [`prepare`](Self::prepare) 的 rank 表來自整份 store（大店鋪是每次
+    /// 按鍵都跑不起來的成本），所以 [`Session`](crate::session::Session) 用
+    /// revision 守著它；但 boost 只看 keys／left 與語言表，按鍵就會變。這條
+    /// 路徑拿既有 hint 的 rank／blocked／lane_bias（同一個 revision 都還有效），
+    /// 用 [`hint::populate_boost`] **先清掉舊 boost 再重折**：Session 每鍵都
+    /// 呼叫這裡，不清的話上一鍵的 Surface／Reading 鍵會跨按鍵累積。
+    ///
+    /// 同一組 `(store, pending, language, keys, left)` 與 [`prepare_uncached`]
+    /// 的結果逐欄相同——**與起始 hint 有沒有 boost 無關**（兩種起點都有測試）。
+    /// 回傳值不是快取內容；呼叫端自己決定要不要存。
+    pub fn refresh_boost(
+        &self,
+        hint: &LearningHint,
+        store: &PersonalStore,
+        language: LanguageId,
+        keys: &str,
+        left: &[Unit],
+    ) -> LearningHint {
+        let mut next = hint.clone();
+        hint::populate_boost(
+            &mut next,
+            store,
+            self.pending.records(),
+            language,
+            keys,
+            left,
+        );
+        next
     }
 
     /// apply 後的暫時證據；commit 才升級；undo 回滾。
@@ -720,6 +754,72 @@ mod tests {
             with_keys.rank("我", "ㄨㄛˇ"),
             no_keys.rank("我", "ㄨㄛˇ"),
             "rank 與 keys／left 無關，排序不變"
+        );
+    }
+
+    /// P8c：`refresh_boost` 與 `prepare` 對同一組輸入逐欄相同。
+    ///
+    /// refresh 路徑只是不重建 rank 表（重用同一個 revision 的舊 hint），
+    /// 結果不能有任何差異；Session 的 keys／left 守門靠這條等價性。
+    #[test]
+    fn refresh_boost_matches_prepare() {
+        let mut store = PersonalStore::new();
+        store.note_language_weighted(LanguageId::Zh, "ㄨㄛˇ", "我", "去", 2, 0);
+        let left = [unit("去")];
+
+        let mut fresh = LearningEngine::new();
+        let prepared = fresh.prepare(&store, LanguageId::Zh, "ji3", &left);
+
+        // 舊 hint：空緩衝、空左文（`Session::new` 的形狀）；再 refresh 成真實輸入。
+        let mut stale_engine = LearningEngine::new();
+        let stale = stale_engine.prepare(&store, LanguageId::Zh, "", &[]);
+        let refresh_engine = LearningEngine::new();
+        let refreshed = refresh_engine.refresh_boost(&stale, &store, LanguageId::Zh, "ji3", &left);
+
+        assert_eq!(refreshed, *prepared, "refresh_boost 與 prepare 逐欄相同");
+        assert_eq!(refreshed.tail, "去");
+        assert_eq!(refreshed.surface("我"), prepared.surface("我"));
+        assert_eq!(
+            refreshed.boost_lift("我", "ㄨㄛˇ"),
+            prepared.boost_lift("我", "ㄨㄛˇ")
+        );
+    }
+
+    /// P8c 修正：起始 hint **已帶 boost** 時，`refresh_boost` 仍要與 `prepare`
+    /// 逐欄相同——舊的 Surface／Reading 鍵必須清掉，不能跨按鍵累積。
+    ///
+    /// Session 每鍵都用上一鍵的 hint 呼叫 `refresh_boost`；不清舊鍵的話，
+    /// `su3` 折進來的 `泥`／`ㄋㄧˇ` 會跟著退格後的 `su` 一直留到下一次
+    /// 學習寫入（revision bump）為止。上面的等價測試起始 hint 沒有 boost，
+    /// 測不到這件事；這支補起來。
+    #[test]
+    fn refresh_boost_clears_stale_boosts() {
+        let mut store = PersonalStore::new();
+        store.note_language_weighted(LanguageId::Zh, "ㄋㄧˇ", "泥", "", 2, 0);
+        let left = [unit("去")];
+
+        let mut engine = LearningEngine::new();
+        // 上一鍵的 hint：緩衝 "su3" 命中 ㄋㄧˇ，泥有 surface＋reading boost。
+        let with_boost = engine.prepare(&store, LanguageId::Zh, "su3", &left);
+        assert!(with_boost.surface("泥") > 0, "su3 應該折進泥的 boost");
+        assert!(with_boost.reading("ㄋㄧˇ") > 0);
+
+        // 退格成 "su"：緩衝解不出完整的 ㄋㄧˇ，完整 prepare 沒有泥的 boost。
+        let fresh = engine.prepare_uncached(&store, LanguageId::Zh, "su", &left);
+        assert_eq!(fresh.surface("泥"), 0, "su 緩衝不得命中泥");
+        assert_eq!(fresh.boost_lift("泥", "ㄋㄧˇ"), 0);
+
+        // 拿已帶 boost 的舊 hint 去 refresh：結果必須與完整 prepare 相同。
+        let refreshed = engine.refresh_boost(&with_boost, &store, LanguageId::Zh, "su", &left);
+        assert_eq!(
+            refreshed.surface("泥"),
+            0,
+            "舊 hint 的泥 boost 不得殘留到 su"
+        );
+        assert_eq!(refreshed.boost_lift("泥", "ㄋㄧˇ"), 0);
+        assert_eq!(
+            refreshed, *fresh,
+            "起點帶 boost 時 refresh_boost 仍要與 prepare 逐欄相同"
         );
     }
 

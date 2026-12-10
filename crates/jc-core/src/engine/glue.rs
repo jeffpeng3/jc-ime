@@ -126,8 +126,8 @@ pub fn embedded() -> &'static CrossTables {
 /// 複合候選的 δ 加權：`cost = 該邊界最佳單字候選 + 這個值`。
 ///
 /// 比注音單字候選之間的正常成本差距大，複合候選不搶同一邊界的第一名；
-/// 學習 boost（[`LearningHint::rank`] 的 lift）可以折抵，學過的詞面
-/// （例如 `T恤`）成本會降回來。
+/// 學習折抵（[`LearningHint::rank`] 的 lift＋[`LearningHint::boost_lift`]）
+/// 可以折回，學過的詞面（例如 `T恤`）成本會降回來。
 pub const COMPOSITE_COST_DELTA: i32 = 2000;
 
 /// 一個偵測到的跨語言邊界：大寫字母字面＋尾巴已完成的注音音節。
@@ -204,7 +204,8 @@ impl CrossBoundary {
 /// - `reading` = 字母讀音＋該詞的讀音（`ㄊㄧ`＋`ㄒㄩˋ` → `ㄊㄧㄒㄩˋ`）；
 /// - `keys` = 字母的原按鍵＋音節按鍵（`T`＋`vm4` → `Tvm4`）；
 /// - `cost` = 該邊界最佳單字候選（詞典候選的最小 cost）＋
-///   [`COMPOSITE_COST_DELTA`]，再折抵 [`LearningHint::rank`] 的 lift；
+///   [`COMPOSITE_COST_DELTA`]，再折抵 [`LearningHint::rank`] 的 lift 與
+///   [`LearningHint::boost_lift`]；
 /// - `source` 用既有的 [`CandidateSource::Lexicon`]，不新增 variant。
 ///
 /// `span`／`start` 不在這裡填：呼叫端（混打候選組裝）重建後由統一的
@@ -245,8 +246,10 @@ pub fn composite_candidates(
         }
         let reading = format!("{letter_reading}{}", candidate.reading);
         let keys = format!("{}{}", boundary.letters, boundary.syllable_keys);
-        let boost = hint.rank(&surface, &reading);
-        let cost = base.saturating_sub(boost.lift);
+        let rank = hint.rank(&surface, &reading);
+        let cost = base
+            .saturating_sub(rank.lift)
+            .saturating_sub(hint.boost_lift(&surface, &reading));
         out.push(
             Candidate::new(surface, reading, cost, CandidateSource::Lexicon)
                 .with_keys(keys)
@@ -456,6 +459,7 @@ fn parse_units(text: &str) -> Result<BTreeMap<String, UnitSpec>, CrossError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::candidate::{BoostKey, BoostKind};
 
     const UNITS: [&str; 20] = [
         "恤", "片", "群", "肝", "光", "彈", "書", "錢", "咖", "型", "腿", "罩", "貨", "金", "歌",
@@ -764,9 +768,12 @@ mod tests {
             syllable_keys: "vm4".to_string(),
         };
         let candidates = [decoded("續", "ㄒㄩˋ", 10888), decoded("恤", "ㄒㄩˋ", 13284)];
-        // rank_lift 是 prepare 折進來的詞面折抵表；這裡直接塞一個lift驗折抵。
+        // rank 表是 prepare 折進來的詞面折抵表；這裡直接塞一個 lift 驗折抵。
         let mut hint = LearningHint::none();
-        hint.rank_lift.insert("T恤".to_string(), 5000);
+        std::sync::Arc::get_mut(&mut hint.rank)
+            .expect("新建立的 hint 應為唯一擁有者")
+            .lift
+            .insert("T恤".to_string(), 5000);
         let out = composite_candidates(&boundary, &candidates, &hint);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].surface, "T恤");
@@ -774,6 +781,36 @@ mod tests {
             out[0].cost,
             10888 + COMPOSITE_COST_DELTA - 5000,
             "學習 boost 應折抵成本"
+        );
+    }
+
+    /// P8c：複合候選的成本同時折抵 `rank.lift` 與 `boost_lift`。
+    ///
+    /// 與 `rank_zh_hypotheses` 同一條排序鍵：`(group, cost - rank.lift -
+    /// boost_lift)`；這裡沒有 group，成本直接從 δ 加權的基底扣。
+    #[test]
+    fn composite_boost_lift_offsets_delta_too() {
+        let boundary = CrossBoundary {
+            letters: "T".to_string(),
+            syllable_keys: "vm4".to_string(),
+        };
+        let candidates = [decoded("續", "ㄒㄩˋ", 10888), decoded("恤", "ㄒㄩˋ", 13284)];
+        let mut hint = LearningHint::none();
+        std::sync::Arc::get_mut(&mut hint.rank)
+            .expect("新建立的 hint 應為唯一擁有者")
+            .lift
+            .insert("T恤".to_string(), 1000);
+        // 詞面 boost 1500：boost_lift = surface（尾端空，context 查不到）。
+        hint.add_boost(
+            BoostKey::new(BoostKind::Surface, "T恤"),
+            crate::learn::hint::BOOST_LIFT_CAP,
+        );
+        let out = composite_candidates(&boundary, &candidates, &hint);
+        assert_eq!(out.len(), 1);
+        assert_eq!(
+            out[0].cost,
+            10888 + COMPOSITE_COST_DELTA - 1000 - 1500,
+            "rank.lift 與 boost_lift 都應折抵"
         );
     }
 }

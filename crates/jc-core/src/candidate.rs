@@ -312,15 +312,17 @@ impl Default for RankBoost {
 /// 越優先；接線時直接用 `cost - boost`，不需要再換算。
 ///
 /// **rank（P8a）**：[`LearningHint::rank`] 重現 `rank_key` 的 `(group, lift)`。
-/// `prepare` 只把「這次會被查到、且有紀錄」的鍵折進來的四張表
-/// （[`LearningHint::rank_lift`] 等），不放整個 store；查不到的鍵回
-/// [`RankBoost::default`]，與 `rank_key` 對未知詞的結果相同。
+/// `prepare` 只把「這次會被查到、且有紀錄」的鍵折進 [`RankTables`]，不放整個
+/// store；查不到的鍵回 [`RankBoost::default`]，與 `rank_key` 對未知詞的結果相同。
+/// rank 表以 [`Arc`] 共用：`refresh_boost` 重折 boost 時只複製提示外殼，不複製
+/// rank 表（同一個 revision 的表直接共用）。
 ///
-/// **boost 讀取端（P8c 才用）**：[`LearningHint::surface`]／[`reading`]／
-/// [`context`]／[`clause`] 這四個 accessor 由學習引擎 `prepare` 填入，但引擎
-/// 的候選排序目前只讀 [`rank`]（P8a），不讀 boost；boost 的讀取端留到 P8c
-/// 接線，因此現在只有測試讀它們。不要因為「沒人讀」就刪：寫入端是學習管線
-/// 的一環，刪掉會改變學習行為。
+/// **boost 讀取端（P8c）**：[`LearningHint::surface`]／[`reading`]／
+/// [`context`]／[`clause`] 這四個 accessor 由學習引擎 `prepare` 填入；引擎的
+/// 候選排序透過 [`LearningHint::boost_lift`] 讀它們（surface＋reading＋
+/// context／clause 的總和，上限 [`crate::learn::hint::BOOST_TOTAL_CAP`]），
+/// 與 [`rank`] 的 lift 一起從成本扣掉。`rank.group` 仍是主排序鍵：boost 再大
+/// 也不能把被跳過的詞搬回較高群組。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LearningHint {
     /// 學習資料的修訂號；學習引擎更新後遞增。
@@ -333,17 +335,31 @@ pub struct LearningHint {
     blocked: BTreeSet<(LanguageId, BoostKey)>,
     /// 這次提示往上追了幾層文脈。
     pub depth: usize,
+    /// `prepare` 這份提示時用的左文尾端；context／clause boost 掛在這個尾端
+    /// 上（[`boost_lift`](Self::boost_lift) 查它）。[`none()`](Self::none) 與
+    /// 沒走 `prepare` 的提示是空字串。
+    pub(crate) tail: String,
+    /// rank 折抵表；[`Arc`] 共用，`refresh_boost` 不複製它。
+    pub(crate) rank: Arc<RankTables>,
+}
+
+/// `prepare` 折出來的 rank 表：[`LearningHint::rank`] 的資料來源。
+///
+/// 只放「這次會被查到、且有紀錄」的鍵，不放整個 store；同一個 revision 的表
+/// 在提示之間共用（[`Arc`]），重折 boost 不必重建。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct RankTables {
     /// 每個有紀錄詞面的 `lift`（毫成本，已含跳過懲罰、已 clamp）。
     ///
     /// 對齊 [`crate::personal::Store::rank_key`] 的 `lift`：`uni` 換成毫成本、
     /// 扣掉跳過懲罰。`prepare` 只放這次會被查到的鍵，不放整個 store。
-    pub(crate) rank_lift: BTreeMap<String, i32>,
+    pub(crate) lift: BTreeMap<String, i32>,
     /// 被跳過達 [`crate::personal::SKIP_LIMIT`] 次、不釘住時 `group = 2` 的詞面。
-    pub(crate) rank_demoted: BTreeSet<String>,
+    pub(crate) demoted: BTreeSet<String>,
     /// 自訂詞：詞面 → 登記的讀音；`rank` 用它重現 `vocab_has_reading`。
-    pub(crate) rank_vocab: BTreeMap<String, BTreeSet<String>>,
+    pub(crate) vocab: BTreeMap<String, BTreeSet<String>>,
     /// 手選釘選：讀音（單音節）→ 詞面；`rank` 用它重現 `is_picked`。
-    pub(crate) rank_picked: BTreeMap<String, BTreeSet<String>>,
+    pub(crate) picked: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl LearningHint {
@@ -380,6 +396,24 @@ impl LearningHint {
         self.boost(BoostKind::Clause, c)
     }
 
+    /// 這個候選的 boost 總量（毫成本）：surface＋reading＋context／clause。
+    ///
+    /// 引擎排序鍵的額外一層：`(rank.group, cost - rank.lift - boost_lift)`。
+    /// context／clause 查的是 [`prepare`](crate::learn) 這份提示自己的左文
+    /// 尾端（[`tail`](Self::tail)），同一份提示裡對所有候選是同一個值。
+    ///
+    /// 總量 clamp 在 [`crate::learn::hint::BOOST_TOTAL_CAP`]：多類證據頂多
+    /// 疊到兩份滿額，第三類疊不進去；[`rank`](Self::rank) 的 `group` 仍是
+    /// 主排序鍵，boost 不能把被跳過的詞搬回較高群組。沒有紀錄時是 `0`，
+    /// 空 store 的順序因此完全不變。
+    pub fn boost_lift(&self, surface: &str, reading: &str) -> i32 {
+        let total = self.surface(surface)
+            + self.reading(reading)
+            + self.context(&self.tail)
+            + self.clause(&self.tail);
+        total.min(crate::learn::hint::BOOST_TOTAL_CAP)
+    }
+
     /// 這筆鍵是否在 `language` 被封鎖（不得排出）。
     ///
     /// 帶語言封鎖只擋同一個 namespace；不分語言（[`LanguageId::Und`]）的封鎖
@@ -400,17 +434,19 @@ impl LearningHint {
     /// `0`；被跳過達 [`crate::personal::SKIP_LIMIT`] 次是 `2`；否則 `1`。
     /// `lift`：`prepare` 已把 `uni` 換成毫成本、扣掉跳過懲罰並 clamp。
     pub fn rank(&self, surface: &str, reading: &str) -> RankBoost {
-        let lift = self.rank_lift.get(surface).copied().unwrap_or(0);
-        let demoted = self.rank_demoted.contains(surface);
+        let lift = self.rank.lift.get(surface).copied().unwrap_or(0);
+        let demoted = self.rank.demoted.contains(surface);
         // 與 rank_key 相同：單音節讀音才查手選釘選。
         let single = reading.split_whitespace().count() == 1;
         let pinned = self
-            .rank_vocab
+            .rank
+            .vocab
             .get(surface)
             .is_some_and(|readings| readings.contains(reading))
             || (single
                 && self
-                    .rank_picked
+                    .rank
+                    .picked
                     .get(reading)
                     .is_some_and(|words| words.contains(surface)));
         let group = if pinned {
@@ -429,6 +465,19 @@ impl LearningHint {
     pub fn with_boost(mut self, key: BoostKey, weight: i32) -> Self {
         self.boosts.insert(key, weight);
         self
+    }
+
+    /// 原地加上一筆 boost；`prepare`／`refresh_boost` 一次折多筆時用。
+    ///
+    /// 與 [`with_boost`](Self::with_boost) 同一個語意，只是吃 `&mut self`。
+    pub(crate) fn add_boost(&mut self, key: BoostKey, weight: i32) {
+        self.boosts.insert(key, weight);
+    }
+
+    /// 清掉全部 boost；`populate_boost` 先清後折用（見
+    /// [`crate::learn::hint::populate_boost`] 的文件）。
+    pub(crate) fn clear_boosts(&mut self) {
+        self.boosts.clear();
     }
 
     /// 封鎖一筆鍵；builder 給測試與學習引擎用。
@@ -649,6 +698,76 @@ mod tests {
         assert_eq!(hint.surface("我"), 1000);
         // 直接從成本扣掉，不需要換算。
         assert_eq!(5000 - hint.surface("我"), 4000);
+    }
+
+    /// `boost_lift` 是 surface＋reading＋context／clause 的總和，查的是這份
+    /// 提示自己的尾端；沒有紀錄時是 0（空 store 的順序不變）。
+    #[test]
+    fn boost_lift_sums_kinds_and_reads_the_hint_tail() {
+        let hint = LearningHint::none();
+        assert_eq!(hint.boost_lift("我", "ㄨㄛˇ"), 0, "空提示不得折抵");
+
+        // 尾端是 prepare 折進來的；builder 建的提示尾端是空字串，
+        // context／clause 查不到東西。
+        let mut hint = LearningHint::none();
+        hint.tail = "去".to_string();
+        hint.add_boost(BoostKey::new(BoostKind::Surface, "我"), 1000);
+        hint.add_boost(BoostKey::new(BoostKind::Reading, "ㄨㄛˇ"), 1000);
+        hint.add_boost(BoostKey::new(BoostKind::Context, "去"), 500);
+        assert_eq!(hint.boost_lift("我", "ㄨㄛˇ"), 2500);
+        // 換一個詞面／讀音：只有 context 還在（它掛尾端，不掛詞）。
+        assert_eq!(hint.boost_lift("你", "ㄋㄧˇ"), 500);
+        // clause 與 context 同一個尾端鍵空間：ja 的提示折的是 clause。
+        hint.add_boost(BoostKey::new(BoostKind::Clause, "去"), 300);
+        assert_eq!(hint.boost_lift("我", "ㄨㄛˇ"), 2800);
+    }
+
+    /// 總量上限：多類證據疊到 [`crate::learn::hint::BOOST_TOTAL_CAP`] 為止，
+    /// 第三類疊不進去；`rank.group` 還是主排序鍵，boost 不能搬動群組。
+    #[test]
+    fn boost_lift_is_capped_and_rank_group_still_wins() {
+        let mut hint = LearningHint::none();
+        hint.tail = "去".to_string();
+        // 三類都頂到單類上限：總量 4500，clamp 到 2×1500。
+        hint.add_boost(
+            BoostKey::new(BoostKind::Surface, "我"),
+            crate::learn::hint::BOOST_LIFT_CAP,
+        );
+        hint.add_boost(
+            BoostKey::new(BoostKind::Reading, "ㄨㄛˇ"),
+            crate::learn::hint::BOOST_LIFT_CAP,
+        );
+        hint.add_boost(
+            BoostKey::new(BoostKind::Context, "去"),
+            crate::learn::hint::BOOST_LIFT_CAP,
+        );
+        assert_eq!(
+            hint.boost_lift("我", "ㄨㄛˇ"),
+            crate::learn::hint::BOOST_TOTAL_CAP
+        );
+        assert_eq!(
+            crate::learn::hint::BOOST_TOTAL_CAP,
+            2 * crate::learn::hint::BOOST_LIFT_CAP
+        );
+
+        // 排序鍵的語意：group 是主鍵。被跳過的詞（group 2）就算有最大
+        // boost，也排在 group 1 之後——與 `rank_zh_hypotheses` 同一條規則。
+        let skipped = RankBoost { group: 2, lift: 0 };
+        let normal = RankBoost::default();
+        let cost: i32 = 20;
+        let skipped_key = (
+            skipped.group,
+            cost.saturating_sub(skipped.lift)
+                .saturating_sub(hint.boost_lift("我", "ㄨㄛˇ")),
+        );
+        let normal_key = (
+            normal.group,
+            cost.saturating_sub(normal.lift).saturating_sub(0),
+        );
+        assert!(
+            skipped_key > normal_key,
+            "group 2 不得因 boost 排到 group 1 之前：{skipped_key:?} vs {normal_key:?}"
+        );
     }
 
     #[test]
