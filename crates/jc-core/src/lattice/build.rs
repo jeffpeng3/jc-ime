@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::candidate::CandidateSource;
-use crate::score::{ScoreContext, NON_PRIMARY_READING_PENALTY};
+use crate::score::{variant_preference_penalty, ScoreContext, NON_PRIMARY_READING_PENALTY};
 
 use super::candidate::Edge;
 use super::lexicon::{join_units, LexEntry, Lexicon, UNKNOWN_POS};
@@ -160,7 +160,9 @@ fn push_lexicon_edge<L: Lexicon + ?Sized>(
     if entry.reading != reading {
         return;
     }
-    let mut cost = ctx.word_cost(entry.cost, len);
+    let mut cost = ctx
+        .word_cost(entry.cost, len)
+        .saturating_add(variant_preference_penalty(&entry.surface, reading));
     if len == 1
         && entry.surface.chars().count() == 1
         && lexicon
@@ -460,6 +462,46 @@ mod tests {
 
         let lat = Lattice::build(&["ㄖˋ", "ㄔㄤˊ"], &lex, &ctx).expect("建立詞格");
         assert_eq!(edge(&lat, 0, "日常").cost, 4, "多字詞不受讀音懲罰");
+    }
+
+    #[test]
+    fn test_build_prefers_recommended_variant_when_reading_matches() {
+        let mut lex = InMemoryLexicon::new();
+        lex.push(entry("分佈", "ㄈㄣ ㄅㄨˋ", 100, 1));
+        lex.push(entry("分布", "ㄈㄣ ㄅㄨˋ", 200, 1));
+        let ctx = ScoreContext::default();
+        let lat = Lattice::build(&["ㄈㄣ", "ㄅㄨˋ"], &lex, &ctx).expect("建立詞格");
+        assert!(
+            edge(&lat, 0, "分布").cost < edge(&lat, 0, "分佈").cost,
+            "分布是推薦詞形，成本要比分佈低"
+        );
+    }
+
+    #[test]
+    fn test_build_variant_preference_does_not_override_large_cost_gap() {
+        let mut lex = InMemoryLexicon::new();
+        lex.push(entry("分佈", "ㄈㄣ ㄅㄨˋ", 100, 1));
+        lex.push(entry("分布", "ㄈㄣ ㄅㄨˋ", 4000, 1));
+        let ctx = ScoreContext::default();
+        let lat = Lattice::build(&["ㄈㄣ", "ㄅㄨˋ"], &lex, &ctx).expect("建立詞格");
+        assert!(
+            edge(&lat, 0, "分佈").cost < edge(&lat, 0, "分布").cost,
+            "字形折抵只影響接近的成本，不能蓋過大的成本差"
+        );
+    }
+
+    #[test]
+    fn test_build_variant_preference_is_per_reading() {
+        let mut lex = InMemoryLexicon::new();
+        // 「佈」的折抵只套在 ㄅㄨˋ；這裡故意用 ㄅㄚˋ，不套折抵。
+        lex.push(entry("佈", "ㄅㄚˋ", 100, 1));
+        let ctx = ScoreContext::default();
+        let lat = Lattice::build(&["ㄅㄚˋ"], &lex, &ctx).expect("建立詞格");
+        assert_eq!(
+            edge(&lat, 0, "佈").cost,
+            100,
+            "非 ㄅㄨˋ 讀音不套詞形折抵，維持原成本"
+        );
     }
 
     #[test]

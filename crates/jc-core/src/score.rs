@@ -47,6 +47,52 @@ pub const DEFAULT_LENGTH_BONUS: i32 = 1;
 /// 3000 足以讓「日」的 `ㄇㄧˋ` 落到 `秘` 之後，仍留在前 18 名候選內。
 pub const NON_PRIMARY_READING_PENALTY: i32 = 3000;
 
+/// 非推薦詞形的固定成本折抵。
+///
+/// 同一個詞有兩種寫法時，字典的詞頻常讓非推薦寫法更便宜；這個折抵把
+/// 推薦寫法往前提。它是**小額**折抵，不是硬性覆寫：只會翻掉詞頻接近的候選
+/// （例如「分部」／「分佈」差 1796），遇到詞頻差距較大的仍維持原排序。
+/// 但「小額」不代表不會改變看得到的手感——折抵量若超過某組詞的字面詞頻差，
+/// 連常見詞形都可能被推後；所以每一組都要先量過才收（見下）。
+///
+/// 來源：
+/// * 教育部《異形詞辨析手冊》（國家教育研究院，2024/11，ISBN 9786263455825）
+///   的「★分布／分佈」；相關的「散布／散佈」「遍布／遍佈」「密布／密佈」等
+///   也推薦「布」。
+///
+/// 只列有來源、同讀音、且自家資料實測不會退步的組。「佔／占」依《異體字字典》
+/// A00119 是分列的標準字體（占卜 vs 佔據），全域罰任一邊都會弄壞另一題，故不列入。
+/// 「唸／念」手冊推薦「念」，但自家題庫 `learn/cases/5` 的正解是「唸咒」，
+/// 兩者衝突；內部題庫優先，故也不列入。
+/// 「秘／祕」依《異體字字典》A02885-003「秘」是「祕」的異體，來源成立，但實測
+/// 折抵 3000 會把使用者最常打的「神秘」「秘密」翻成「神祕」「祕密」，並讓單打
+/// ㄇㄧˋ 時的候選從 [密, 秘, 蜜] 變成 [密, 日, 蜜]（「秘」被推到「日」之後），
+/// 連 2 支 `attested_cost` 與 4 支 `tone7` 既有測試都紅——那是使用者看得到的
+/// 行為改變，不是改善。輸入法的即時預設字不該只依辭典的主要詞形就翻掉最常見寫法，
+/// 所以這組不列入；詳見 `variant-order-fix2-result.md` §2.2。
+pub const VARIANT_PREFERENCE_PENALTY: i32 = 3000;
+
+/// 非推薦字形（字, 該字讀音, 推薦字形）。
+const VARIANT_PREFERENCE: &[(char, &str, char)] = &[('佈', "ㄅㄨˋ", '布')];
+
+/// 詞面中每個「非推薦字形」的固定成本折抵；讀音要對上才算。
+///
+/// 用讀音而不是只比字，才不會把同字但屬正字的其他讀音也一起罰。
+pub fn variant_preference_penalty(surface: &str, reading: &str) -> i32 {
+    let mut syllables = reading.split(' ');
+    let mut count = 0i32;
+    for ch in surface.chars() {
+        let syllable = syllables.next();
+        if VARIANT_PREFERENCE
+            .iter()
+            .any(|(variant, tone, _)| *variant == ch && syllable == Some(*tone))
+        {
+            count += 1;
+        }
+    }
+    VARIANT_PREFERENCE_PENALTY.saturating_mul(count)
+}
+
 /// 系統 bigram 與 unigram 的內插權重。
 ///
 /// 對應前身 `core/personal.DefaultParams().Mu`：0.7 表示 bigram 佔七成。
