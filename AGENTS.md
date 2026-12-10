@@ -106,6 +106,17 @@ scripts/check.sh --workspace --all-targets -- -D warnings
 
 mbx 只在明確呼叫時生效（`mbx ...`、`scripts/check.sh`）；plain `cargo` 走真 cargo，不經過共用快取。這是刻意留的逃生口：release 打包、簽章這類不能共用 hard link 的流程本來就該走真 cargo。要讓某條 cargo 指令強制繞過 mbx 用 `MBX_DISABLE=1`（`scripts/check.sh` 的 `HT_NO_MBX=1` 等價）。`[wrappers.cargo]` 與 `[env] _.path` 只在 mise 啟動的 shell 內有效，agent 的非互動 shell 吃不到，不要依賴。細節看 `docs/port/mbx.md`。
 
+## 出貨 bin 與 dev 工具
+
+`cargo build --release --workspace` 只建出貨的 5 支 bin（`ht-engine`、
+`ht-engine-launcher`、`ht-cli`、`ht-settings-ui`、`ht-tsf-smoke`）。開發工具靠
+`required-features = ["dev"]` 擋住，要 `--features dev` 才建：`candle-zh-check`、
+`ja-cost`、`ja-eval`、`jinen-eval`、`jinen-gate`、`zh-calibrate`、`zh-lexmerge`、
+`candle-quant`、`ht-jadic`、`ht-englishpack`。跑它們時要自己帶，例如
+`cargo run --release -p ht-cli --features dev --bin jinen-gate -- ...`。
+新增 bin 時先決定出貨還是開發：開發工具就標 `required-features = ["dev"]`，
+不要放進 `installer/build.ps1` 的 `$shippedBins` 或 CI 的出貨清單。
+
 ## 測試資料根目錄
 
 `HT_TESTDATA` 要指到資料根目錄（repo 上一層的 `hachitype-data`）：

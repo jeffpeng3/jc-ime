@@ -107,18 +107,23 @@ if ($Configuration -eq 'release') {
 # ht-tsf 是 cdylib：執行檔的建置用 --bin 挑 target，DLL 要單獨建，否則不會
 # 被建出來。
 #
-# 只建出貨的 bin：`-p ht-cli` 預設會連 src/bin 下的 jinen-eval、jinen-gate、
-# ja-eval、ja-cost、zh-calibrate、candle-zh-check 一起建置，每個 bin 各自做
-# 一次 thin LTO 連結，但它們不進安裝包。不能拆成第二次 cargo 呼叫：feature
-# 統一的範圍會從四個 package 變成只有 ht-cli，ht-core、ht-infer 等相依 crate
-# 全部換指紋重編，實測多花 3m27s。單次呼叫用 --bin 逐一挑出貨的 target。
-$cargoX64Args = @('build') + $profileArgs + @(
-    '--target', $Target,
-    '-p', 'ht-engine', '-p', 'ht-engine-launcher', '-p', 'ht-cli',
-    '-p', 'ht-settings-ui', '-p', 'ht-tsf-smoke',
-    '--bin', 'ht-engine', '--bin', 'ht-engine-launcher', '--bin', 'ht-cli',
-    '--bin', 'ht-settings-ui', '--bin', 'ht-tsf-smoke'
+# 只建出貨的 bin：dev 工具（candle-zh-check、ja-cost、ja-eval、jinen-eval、
+# jinen-gate、zh-calibrate、zh-lexmerge、candle-quant、ht-jadic、
+# ht-englishpack）已由各自的 Cargo.toml 標 `required-features = ["dev"]`，
+# 不帶 `--features dev` 的建置根本不會建它們，這裡不需要維護排除清單。
+# 不能拆成第二次 cargo 呼叫：feature 統一的範圍會從四個 package 變成只有
+# ht-cli，ht-core、ht-infer 等相依 crate 全部換指紋重編，實測多花 3m27s。
+# 單次呼叫用 --bin 逐一挑出貨的 target。
+$shippedBins = @(
+    'ht-engine', 'ht-engine-launcher', 'ht-cli', 'ht-settings-ui', 'ht-tsf-smoke'
 )
+$shippedPackages = @(
+    'ht-engine', 'ht-engine-launcher', 'ht-cli', 'ht-settings-ui', 'ht-tsf-smoke'
+)
+$cargoX64Args = @('build') + $profileArgs + @(
+    '--target', $Target
+) + @($shippedPackages | ForEach-Object { '-p'; $_ }) +
+    @($shippedBins | ForEach-Object { '--bin'; $_ })
 $cargoTsfX64Args = @('build') + $profileArgs + @(
     '--target', $Target, '-p', 'ht-tsf'
 )
@@ -195,6 +200,16 @@ $ReleaseDir = Resolve-ReleaseDir $Target $Configuration (Format-CargoCommand $ca
 $TsfDirX64 = Resolve-ReleaseDir $Target $Configuration (Format-CargoCommand $cargoTsfX64Args)
 $TsfDirX86 = Resolve-ReleaseDir $TargetX86 $Configuration (Format-CargoCommand $cargoTsfX86Args)
 Write-Host "==> 使用 x64 建置輸出 $ReleaseDir"
+
+# 出貨 bin 一定要在不帶 dev feature 的建置裡出現：dev 工具靠
+# `required-features = ["dev"]` 擋住，若有人把出貨 bin 誤標上去，上面的
+# cargo build 會直接報「requires the features: `dev`」；cargo 若改成靜默
+# 跳過，就在這裡用檔案存在與否擋下，不要把缺檔拖到 payload 的
+# Copy-FreshArtifact 才失敗。
+$missingBins = @($shippedBins | Where-Object { -not (Test-Path (Join-Path $ReleaseDir "$_.exe")) })
+if ($missingBins.Count -gt 0) {
+    throw "出貨 bin 沒有建出來：$($missingBins -join '、')。$ReleaseDir 實際存在的檔案：$(Get-ArtifactNames $ReleaseDir)。dev-only bin 的 required-features 不能加到出貨 bin 上；cargo build 的實際指令：$(Format-CargoCommand $cargoX64Args)。"
+}
 Write-Host "==> 使用 x64 TSF 輸出 $TsfDirX64"
 Write-Host "==> 使用 x86 TSF 輸出 $TsfDirX86"
 

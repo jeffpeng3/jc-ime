@@ -6,14 +6,65 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# 開發工具開關：下面的 dev bin 都標 required-features = ["dev"]，出貨建置
+# （cargo build --release --workspace，不帶 feature）不會建它們，也不會把它們
+# 放進 target/release。`--features dev` 才建。dev 只開啟轉檔工具需要的
+# ht-modelgen 相依，不多拉其他東西。
+dev = ["dep:ht-modelgen"]
+
+# dev bin 必須明列 [[bin]]：自動探索的 bin 沒有地方掛 required-features。
+[[bin]]
+name = "candle-zh-check"
+path = "src/bin/candle-zh-check.rs"
+required-features = ["dev"]
+
+[[bin]]
+name = "ja-cost"
+path = "src/bin/ja-cost.rs"
+required-features = ["dev"]
+
+[[bin]]
+name = "ja-eval"
+path = "src/bin/ja-eval.rs"
+required-features = ["dev"]
+
+[[bin]]
+name = "jinen-eval"
+path = "src/bin/jinen-eval.rs"
+required-features = ["dev"]
+
+[[bin]]
+name = "jinen-gate"
+path = "src/bin/jinen-gate.rs"
+required-features = ["dev"]
+
+[[bin]]
+name = "zh-calibrate"
+path = "src/bin/zh-calibrate.rs"
+required-features = ["dev"]
+
+[[bin]]
+name = "zh-lexmerge"
+path = "src/bin/zh-lexmerge.rs"
+required-features = ["dev"]
+
+# 這條整合測試要起 ja-eval 子行程（CARGO_BIN_EXE_ja-eval），沒有 dev
+# feature 時 bin 不存在，測試 target 也一起標 required-features。
+[[test]]
+name = "eval_ja_parity"
+path = "tests/eval_ja_parity.rs"
+required-features = ["dev"]
+
 [dependencies]
 ht-core = { path = "../ht-core" }
 ht-data = { path = "../ht-data" }
 ht-engine = { path = "../ht-engine" }
 ht-eval = { path = "../ht-eval" }
 ht-infer = { path = "../ht-infer" }
-# 建置期轉檔工具（candle-zh-check --convert）；推論 runtime 不依賴它。
-ht-modelgen = { path = "../ht-modelgen" }
+# 建置期轉檔工具（candle-zh-check --convert）；推論 runtime 不依賴它，只有
+# dev feature 開啟時才連進來。
+ht-modelgen = { path = "../ht-modelgen", optional = true }
 ht-platform = { path = "../ht-platform" }
 ht-zh = { path = "../ht-zh" }
 # tokenizer 對照用；tokenizer 本身不需要 ONNX Runtime。

@@ -785,6 +785,40 @@ mod tests {
     }
 
     #[test]
+    fn dev_only_onnx_is_not_shipped() {
+        // `models/zh-select/model.onnx` 只是 candle-zh-check 的轉檔來源，
+        // dev_only：不是 shipped 項，資料包與安裝包都不帶它。
+        for spec in CATALOG.iter().filter(|spec| spec.shipped) {
+            for candidate in spec.candidates {
+                assert!(
+                    !candidate.ends_with(".onnx"),
+                    "{candidate} 是 dev_only 的轉檔來源，不能標 shipped: true"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn generated_manifest_omits_dev_only_onnx() {
+        let dir = temp_dir("dev-onnx");
+        for spec in CATALOG.iter().filter(|spec| spec.shipped) {
+            write(&dir, spec.candidates[0], b"data");
+        }
+        // 開發資料目錄會有轉檔來源；它存在也不能進 manifest 的隨附清單。
+        write(&dir, "models/zh-select/model.onnx", b"dev-only");
+        let manifest = DataManifest::generate(&dir, "2026-11-20", "2026-11-20T00:00:00Z").unwrap();
+        assert!(
+            manifest
+                .files
+                .iter()
+                .all(|file| file.path != "models/zh-select/model.onnx"),
+            "dev_only 的 ONNX 不該進資料 manifest"
+        );
+        assert_eq!(manifest.shipped_files().count(), manifest.files.len());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn generated_manifest_records_real_size_and_hash() {
         let dir = temp_dir("generate");
         for spec in CATALOG.iter().filter(|spec| spec.shipped) {
