@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::decode::Hypothesis;
 use crate::lattice::Lexicon;
+use crate::learn::writer::{self, LearnOp};
 use crate::personal::Seg;
 use crate::zh::syllable::{class_of, key as reading_key, untone, Class, Composer, Syllable};
 
@@ -234,7 +235,13 @@ impl Session {
             return WordMark::refused(format!("「{word}」已在詞庫"));
         }
         let system = self.system_has(&word, &reading);
-        self.personal.add_vocab(&word, &reading);
+        writer::commit(
+            &mut self.personal,
+            &[LearnOp::Vocab {
+                word: word.clone(),
+                reading: Some(reading.clone()),
+            }],
+        );
         self.refresh_lexicon();
         self.mark_zh_user_syllables(start, end - start, &word);
         self.sync_zh_locks();

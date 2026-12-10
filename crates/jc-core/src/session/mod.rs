@@ -64,6 +64,7 @@ use crate::ja::personal as ja_personal;
 use crate::key::{Key, KeyCode};
 use crate::lang::{Lang, Mode};
 use crate::lattice::{InMemoryLexicon, Lattice};
+use crate::learn::writer::{self, LearnOp};
 use crate::learn::LearningEngine;
 use crate::mixed::{default_english, space_text, English, Spacing};
 use crate::output::{rune_offset, utf16_offset, MenuKind, MenuState, Snapshot};
@@ -1978,7 +1979,7 @@ impl Session {
         // 非鍵入口：排序資料可能變，§5 epoch +1，在飛的結果全部過期。
         self.bump_epoch();
         self.personal.accept_learning();
-        let undone = self.personal.undo_language_note();
+        let undone = writer::undo(&mut self.personal);
         if undone {
             // 排名資料變了，讓視窗 key 失配但保留前後已釘住的片段。
             self.zh_rank_epoch = self.zh_rank_epoch.wrapping_add(1);
@@ -2000,7 +2001,11 @@ impl Session {
         self.bump_epoch();
         self.personal.accept_learning();
         let language = self.forget_language_of(word);
-        let changed = self.personal.forget_in(language, word);
+        let op = LearnOp::Forget {
+            language,
+            word: word.to_string(),
+        };
+        let changed = writer::commit(&mut self.personal, &[op]).forget_changed;
         if changed {
             self.clear_candidate_highlight();
             // 排名資料變了，讓視窗 key 失配但保留前後已釘住的片段。
@@ -2033,6 +2038,7 @@ mod tests {
     use super::*;
     use crate::composition::Owner;
     use crate::lattice::LexEntry;
+    use crate::learn::writer::HierarchyKind;
 
     fn lexicon() -> InMemoryLexicon {
         let mut lex = InMemoryLexicon::new();
@@ -2266,7 +2272,13 @@ mod tests {
         lex.push(LexEntry::new("景", "ㄐㄧㄥˇ", 40, 0));
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(std::sync::Arc::new(lex));
-        config.personal.note_seed("井", 1.0);
+        writer::commit(
+            &mut config.personal,
+            &[LearnOp::Seed {
+                word: "井".to_string(),
+                units: 1.0,
+            }],
+        );
         let mut s = Session::new(config);
 
         type_syllable(&mut s, "ㄐㄧㄥˇ");
@@ -2290,10 +2302,16 @@ mod tests {
         lex.push(LexEntry::new("景", "ㄐㄧㄥˇ", 40, 0));
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(std::sync::Arc::new(lex));
-        config.personal.note_seed("井", 1.0);
+        let mut ops = vec![LearnOp::Seed {
+            word: "井".to_string(),
+            units: 1.0,
+        }];
         for _ in 0..crate::personal::SKIP_LIMIT {
-            config.personal.note_skip("井");
+            ops.push(LearnOp::Skip {
+                word: "井".to_string(),
+            });
         }
+        writer::commit(&mut config.personal, &ops);
         let mut s = Session::new(config);
         type_syllable(&mut s, "ㄐㄧㄥˇ");
         assert_ne!(s.candidates()[0].surface, "井", "跳過 3 次的詞不再排第一");
@@ -2729,7 +2747,15 @@ mod tests {
 
         let mut config = SessionConfig::new(Mode::Mixed);
         let mut personal = PersonalStore::new();
-        personal.note_manual("井", "ㄐㄧㄥˇ", 1);
+        writer::commit(
+            &mut personal,
+            &[LearnOp::Hierarchy {
+                surface: "井".to_string(),
+                reading: "ㄐㄧㄥˇ".to_string(),
+                syllables: 1,
+                kind: HierarchyKind::Manual,
+            }],
+        );
         config.personal = personal;
         let mut s = Session::new(config);
 
@@ -2762,9 +2788,27 @@ mod tests {
 
         // 被動學習不能把忘記的詞學回來。
         let mut personal = s.personal().clone();
-        personal.note_passive("井", "ㄐㄧㄥˇ");
-        personal.note_passive_evidence("井", personal.passive_weight());
-        personal.note_seed("井", 1.0);
+        writer::commit(
+            &mut personal,
+            &[
+                LearnOp::Hierarchy {
+                    surface: "井".to_string(),
+                    reading: "ㄐㄧㄥˇ".to_string(),
+                    syllables: 1,
+                    kind: HierarchyKind::Passive,
+                },
+                LearnOp::Hierarchy {
+                    surface: "井".to_string(),
+                    reading: String::new(),
+                    syllables: 0,
+                    kind: HierarchyKind::Short,
+                },
+                LearnOp::Seed {
+                    word: "井".to_string(),
+                    units: 1.0,
+                },
+            ],
+        );
         s.set_personal_store(personal);
         assert!(!s.personal().is_learned("井"), "忘記後被動學習不得再寫 uni");
         assert!(
@@ -2774,7 +2818,15 @@ mod tests {
 
         // 手動再選一次：清掉 zh tombstone，字可以再學。
         let mut personal = s.personal().clone();
-        personal.note_manual("井", "ㄐㄧㄥˇ", 1);
+        writer::commit(
+            &mut personal,
+            &[LearnOp::Hierarchy {
+                surface: "井".to_string(),
+                reading: "ㄐㄧㄥˇ".to_string(),
+                syllables: 1,
+                kind: HierarchyKind::Manual,
+            }],
+        );
         s.set_personal_store(personal);
         assert!(!s.personal().forgotten(LanguageId::Zh, "井"));
         assert!(s.personal().is_learned("井"), "手選可以再學");

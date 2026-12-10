@@ -233,7 +233,7 @@ impl Store {
     /// 要不要改變排序。大小寫保留在 `right`，鍵一律用小寫。
     ///
     /// 回傳是否真的寫入。
-    pub fn note_english_correction(&mut self, wrong: &str, right: &str) -> bool {
+    pub(crate) fn note_english_correction(&mut self, wrong: &str, right: &str) -> bool {
         if !english_token(wrong) || !english_token(right) {
             return false;
         }

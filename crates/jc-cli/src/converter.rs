@@ -15,9 +15,10 @@ use jc_core::ja::live::{
     self, is_punctuation, live_display, Controller as LiveController, Plan as LivePlan,
 };
 use jc_core::ja::personal::{
-    learn_unified, UnifiedLearning, UNIFIED_MANUAL_WEIGHT, UNIFIED_PASSIVE_WEIGHT,
+    unified_ops, UnifiedLearning, UNIFIED_MANUAL_WEIGHT, UNIFIED_PASSIVE_WEIGHT,
 };
 use jc_core::lattice::{InMemoryLexicon, Lattice};
+use jc_core::learn::writer;
 use jc_core::personal::PersonalStore;
 use jc_core::reading::Unit;
 use jc_core::score::ScoreContext;
@@ -692,7 +693,8 @@ pub fn convert(
                 } else {
                     UNIFIED_PASSIVE_WEIGHT
                 };
-                learn_unified(store, &chosen.clauses, &ctx.left, weight, now_seconds());
+                let ops = unified_ops(&chosen.clauses, &ctx.left, weight, now_seconds());
+                writer::commit(store, &ops);
                 if let Err(err) = data::save_personal(dir, store) {
                     eprintln!("警告：無法寫回個人資料：{err}");
                 }

@@ -267,42 +267,43 @@ pub const UNIFIED_PASSIVE_WEIGHT: u32 = 1;
 /// 選了非首選比照前身的手選來源，給兩倍證據，讓下一次優先反映這個選擇。
 pub const UNIFIED_MANUAL_WEIGHT: u32 = 2;
 
-/// 把一次提交的文節寫進共用 store 的日文命名空間。
+/// 把一次提交的文節轉成 `learn::writer` 的命名空間操作（**不寫入**）。
 ///
 /// 第一個文節的前文是 `left`，其餘用前一個文節的詞面；讀音以
-/// [`reading::key`] 的空白分隔形式儲存，和注音共用同一個鍵的形狀。
-/// 回傳實際記下的文節數。
-pub fn learn_unified(
-    store: &mut crate::personal::PersonalStore,
+/// [`reading::key`] 的空白分隔形式儲存，和注音共用同一個鍵的形狀。操作數
+/// 就是實際記下的文節數（舊 `learn_unified` 的回傳值）；呼叫端用
+/// [`crate::learn::writer::commit`] 一次提交。
+pub fn unified_ops(
     clauses: &[JaClause],
     left: &str,
     weight: u32,
     at: i64,
-) -> usize {
+) -> Vec<crate::learn::writer::LearnOp> {
     let mut left = left.to_string();
-    let mut recorded = 0;
+    let mut ops = Vec::new();
     for clause in clauses {
         let seq = clause_reading(clause);
         if seq.is_empty() || clause.surface.is_empty() {
             continue;
         }
-        store.note_language_weighted(
-            crate::personal::LanguageId::Ja,
-            &reading::key(&seq),
-            &clause.surface,
-            &normalize_left(&left),
+        ops.push(crate::learn::writer::LearnOp::Namespace {
+            language: crate::personal::LanguageId::Ja,
+            surface: clause.surface.clone(),
+            reading: reading::key(&seq),
+            left: normalize_left(&left),
             weight,
             at,
-        );
+            short: false,
+        });
         left = clause.surface.clone();
-        recorded += 1;
     }
-    recorded
+    ops
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::learn::writer;
     use crate::personal::{LanguageId, PersonalStore};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -354,10 +355,9 @@ mod tests {
     fn test_unified_learning_records_into_shared_store() {
         let mut store = PersonalStore::new();
         let clauses = [clause("きょう", "京", 1_400)];
-        assert_eq!(
-            learn_unified(&mut store, &clauses, "", UNIFIED_MANUAL_WEIGHT, 10),
-            1
-        );
+        let ops = unified_ops(&clauses, "", UNIFIED_MANUAL_WEIGHT, 10);
+        assert_eq!(ops.len(), 1);
+        writer::commit(&mut store, &ops);
         assert_eq!(
             store.language_reading_count(LanguageId::Ja, "き ょ う", "京"),
             2
@@ -377,7 +377,8 @@ mod tests {
         let mut store = PersonalStore::new();
         let clauses = [clause("きょう", "京", 1_400)];
         for _ in 0..40 {
-            learn_unified(&mut store, &clauses, "京", 1, 10);
+            let ops = unified_ops(&clauses, "京", 1, 10);
+            writer::commit(&mut store, &ops);
         }
         let learning = UnifiedLearning::new(&store);
         assert_eq!(learning.clause_bonus(&clauses[0], "京"), DEFAULT_MAX_BOOST);
@@ -388,13 +389,8 @@ mod tests {
         let mut store = PersonalStore::new();
         let winner = clause("きょう", "今日", 1_000);
         let picked = clause("きょう", "きょう", 3_000);
-        learn_unified(
-            &mut store,
-            std::slice::from_ref(&picked),
-            "",
-            UNIFIED_MANUAL_WEIGHT,
-            10,
-        );
+        let ops = unified_ops(std::slice::from_ref(&picked), "", UNIFIED_MANUAL_WEIGHT, 10);
+        writer::commit(&mut store, &ops);
         let learning = UnifiedLearning::new(&store);
         let mut results = vec![
             JaResult {
@@ -419,13 +415,8 @@ mod tests {
         let plain = clause("わた", "わた", 577);
         let kata = clause("わた", "ワタ", 1_851);
         for _ in 0..40 {
-            learn_unified(
-                &mut store,
-                std::slice::from_ref(&kata),
-                "",
-                UNIFIED_MANUAL_WEIGHT,
-                10,
-            );
+            let ops = unified_ops(std::slice::from_ref(&kata), "", UNIFIED_MANUAL_WEIGHT, 10);
+            writer::commit(&mut store, &ops);
         }
         let learning = UnifiedLearning::new(&store);
         assert_eq!(
@@ -454,12 +445,13 @@ mod tests {
     fn test_unified_undo_restores_ranking() {
         let mut store = PersonalStore::new();
         let clauses = [clause("きょう", "京", 1_400)];
-        learn_unified(&mut store, &clauses, "", UNIFIED_MANUAL_WEIGHT, 10);
+        let ops = unified_ops(&clauses, "", UNIFIED_MANUAL_WEIGHT, 10);
+        writer::commit(&mut store, &ops);
         assert_eq!(store.language_selections(LanguageId::Ja), 2);
-        assert!(store.undo_language_note());
+        assert!(writer::undo(&mut store));
         assert_eq!(store.language_selections(LanguageId::Ja), 0);
         assert!(!store.languages.contains_key("ja"));
-        assert!(!store.undo_language_note());
+        assert!(!writer::undo(&mut store));
     }
 
     #[test]
@@ -467,13 +459,13 @@ mod tests {
         let dir = TempDir::new("unified-json");
         let path = dir.join("personal.json");
         let mut store = PersonalStore::new();
-        learn_unified(
-            &mut store,
+        let ops = unified_ops(
             &[clause("きょう", "京", 1_400)],
             "",
             UNIFIED_MANUAL_WEIGHT,
             1_760_000_000,
         );
+        writer::commit(&mut store, &ops);
         store.save(&path).expect("寫出個人資料");
         let loaded = PersonalStore::load(&path).expect("讀回個人資料");
         assert_eq!(

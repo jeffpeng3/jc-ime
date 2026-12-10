@@ -8,6 +8,7 @@ use super::*;
 use crate::engine::zh_candidates::{zh_decoder, zh_scorer};
 use crate::engine::LanguageEngine;
 use crate::lattice::Lattice;
+use crate::learn::writer::{self, HierarchyKind, LearnOp};
 use crate::score::BigramLm;
 
 /// 「常用」候選標示的系統詞頻門檻，對照上游 `commonLabelProbability`。
@@ -1747,8 +1748,13 @@ impl Session {
                 .is_some_and(crate::zh::han::is_han)
         {
             self.personal.begin_rollback(now_millis());
-            self.personal
-                .note_manual(&candidate.surface, &reading, edit.len);
+            let op = LearnOp::Hierarchy {
+                surface: candidate.surface.clone(),
+                reading,
+                syllables: edit.len,
+                kind: HierarchyKind::Manual,
+            };
+            writer::commit(&mut self.personal, &[op]);
         } else if self.config.learning && crate::learn_guard::is_sensitive(&candidate.surface) {
             log::debug!("學習守門：片段候選像敏感資料，跳過寫入");
         }
@@ -2561,7 +2567,8 @@ impl Session {
         // 學習會改變排序；下一次重建不能沿用舊的顯示，但保留視窗讓
         // `rebuild_zh` 只重解受影響的區段。
         self.zh_rank_epoch = self.zh_rank_epoch.wrapping_add(1);
-        self.note_candidate_skips(index, &candidate.surface);
+        let mut ops: Vec<LearnOp> = Vec::new();
+        self.note_candidate_skips(index, &candidate.surface, &mut ops);
         let short = crate::personal::reading_len(&candidate.reading) < self.config.min_trigger_len;
         let hypothesis = self
             .last_hypotheses
@@ -2579,33 +2586,43 @@ impl Session {
                 }
                 let reading = units[segment.start..segment.end].join(" ");
                 let syllables = segment.end - segment.start;
-                if manual {
-                    self.personal
-                        .note_manual(&segment.word, &reading, syllables);
+                let kind = if manual {
+                    HierarchyKind::Manual
                 } else if short {
-                    self.personal
-                        .note_passive_evidence(&segment.word, self.personal.passive_weight());
+                    HierarchyKind::Short
                 } else {
-                    self.personal.note_passive(&segment.word, &reading);
-                }
+                    HierarchyKind::Passive
+                };
+                ops.push(LearnOp::Hierarchy {
+                    surface: segment.word.clone(),
+                    reading,
+                    syllables,
+                    kind,
+                });
             }
         } else if candidate.surface.chars().next().is_some_and(is_han) {
             if crate::learn_guard::is_sensitive(&candidate.surface) {
                 log::debug!("學習守門：注音候選像敏感資料，跳過寫入");
-                return;
-            }
-            // 模糊音或自訂詞候選沒有對應路徑，整串當一個單位學習。
-            let syllables = units.len();
-            if manual {
-                self.personal
-                    .note_manual(&candidate.surface, &candidate.reading, syllables);
-            } else if short {
-                self.personal
-                    .note_passive_evidence(&candidate.surface, self.personal.passive_weight());
             } else {
-                self.personal
-                    .note_passive(&candidate.surface, &candidate.reading);
+                // 模糊音或自訂詞候選沒有對應路徑，整串當一個單位學習。
+                let kind = if manual {
+                    HierarchyKind::Manual
+                } else if short {
+                    HierarchyKind::Short
+                } else {
+                    HierarchyKind::Passive
+                };
+                ops.push(LearnOp::Hierarchy {
+                    surface: candidate.surface.clone(),
+                    reading: candidate.reading.clone(),
+                    syllables: units.len(),
+                    kind,
+                });
             }
+        }
+        // 跳過訊號在前、hierarchy 在後：順序與逐筆直接呼叫相同，一次提交。
+        if !ops.is_empty() {
+            writer::commit(&mut self.personal, &ops);
         }
     }
 
@@ -2625,20 +2642,27 @@ impl Session {
         {
             return;
         }
+        let mut ops: Vec<LearnOp> = Vec::new();
         if let Some(target) = self.personal.english_correction_target(wrong) {
             let target = target.to_string();
             let key = wrong.to_lowercase();
             if chosen.eq_ignore_ascii_case(&target) {
-                self.personal.clear_skip(&key);
+                ops.push(LearnOp::ClearSkip { word: key });
             } else {
-                self.personal.note_skip(&key);
+                ops.push(LearnOp::Skip { word: key });
             }
         }
         // 修正不是原字的前綴；前綴補完只是把字補長，不當拼字修正學習。
         if !chosen.eq_ignore_ascii_case(wrong)
             && !chosen.to_lowercase().starts_with(&wrong.to_lowercase())
         {
-            self.personal.note_english_correction(wrong, chosen);
+            ops.push(LearnOp::English {
+                wrong: wrong.to_string(),
+                chosen: chosen.to_string(),
+            });
+        }
+        if !ops.is_empty() {
+            writer::commit(&mut self.personal, &ops);
         }
     }
 
@@ -2703,27 +2727,44 @@ impl Session {
             log::debug!("學習守門：日文文節像敏感資料，跳過寫入");
             return;
         }
-        self.note_ja_skips(index, &candidate.surface);
+        let mut ops: Vec<LearnOp> = Vec::new();
+        self.note_ja_skips(index, &candidate.surface, &mut ops);
         let at = now_seconds();
         let short = crate::personal::reading_len(&candidate.reading) < self.config.min_trigger_len;
         if short && !manual {
             for clause in &clauses {
-                self.personal.note_language_surface(
-                    crate::personal::LanguageId::Ja,
-                    &clause.surface,
+                ops.push(LearnOp::Namespace {
+                    language: crate::personal::LanguageId::Ja,
+                    surface: clause.surface.clone(),
+                    reading: String::new(),
+                    left: String::new(),
                     weight,
                     at,
-                );
+                    short: true,
+                });
             }
-            return;
+        } else {
+            // 文節轉命名空間操作（左文鏈與讀音鍵的換算在 ja 模組）；跳過訊號
+            // 在前、命名空間在後，與逐筆直接呼叫相同，一次提交。
+            ops.extend(ja_personal::unified_ops(
+                &clauses,
+                &self.committed,
+                weight,
+                at,
+            ));
         }
-        let left = self.committed.clone();
-        ja_personal::learn_unified(&mut self.personal, &clauses, &left, weight, at);
+        if !ops.is_empty() {
+            writer::commit(&mut self.personal, &ops);
+        }
     }
 
     /// 日文的弱負向訊號：選了非學習候選時，對前面被跳過的結果記一次跳過。
-    pub(super) fn note_ja_skips(&mut self, index: usize, chosen: &str) {
-        self.personal.clear_skip(chosen);
+    ///
+    /// 操作收集進 `ops`，由呼叫端一次提交（寫入走 `learn::writer`）。
+    pub(super) fn note_ja_skips(&mut self, index: usize, chosen: &str, ops: &mut Vec<LearnOp>) {
+        ops.push(LearnOp::ClearSkip {
+            word: chosen.to_string(),
+        });
         if self
             .personal
             .language_surface_count(crate::personal::LanguageId::Ja, chosen)
@@ -2743,7 +2784,7 @@ impl Session {
             })
             .collect();
         for surface in skipped {
-            self.personal.note_skip(&surface);
+            ops.push(LearnOp::Skip { word: surface });
         }
     }
 
@@ -2762,11 +2803,19 @@ impl Session {
             crate::personal::LanguageId::Zh
         };
         let changed = if self.personal.is_vocab(&candidate.surface) {
-            self.personal.remove_vocab(&candidate.surface);
+            let op = LearnOp::Vocab {
+                word: candidate.surface.clone(),
+                reading: None,
+            };
+            writer::commit(&mut self.personal, &[op]);
             self.refresh_lexicon();
             true
         } else if self.personal.is_learned(&candidate.surface) {
-            self.personal.forget_in(language, &candidate.surface)
+            let op = LearnOp::Forget {
+                language,
+                word: candidate.surface.clone(),
+            };
+            writer::commit(&mut self.personal, &[op]).forget_changed
         } else {
             false
         };
@@ -3715,9 +3764,16 @@ impl Session {
     ///
     /// 選到的詞若是學過的，等同使用者把它選回來，清掉跳過計數（自我修復）。
     /// 跳過只降權，不刪除；累積到 [`crate::personal::SKIP_LIMIT`] 次才不再
-    /// 自動排第一。
-    pub(super) fn note_candidate_skips(&mut self, index: usize, chosen: &str) {
-        self.personal.clear_skip(chosen);
+    /// 自動排第一。操作收集進 `ops`，由呼叫端一次提交（寫入走 `learn::writer`）。
+    pub(super) fn note_candidate_skips(
+        &mut self,
+        index: usize,
+        chosen: &str,
+        ops: &mut Vec<LearnOp>,
+    ) {
+        ops.push(LearnOp::ClearSkip {
+            word: chosen.to_string(),
+        });
         if self.personal.is_learned(chosen) {
             return;
         }
@@ -3729,7 +3785,7 @@ impl Session {
             .map(|candidate| candidate.surface.clone())
             .collect();
         for word in skipped {
-            self.personal.note_skip(&word);
+            ops.push(LearnOp::Skip { word });
         }
     }
 
@@ -4483,7 +4539,13 @@ mod tests {
     fn test_snapshot_label_marks_personal_vocab() {
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(std::sync::Arc::new(lexicon()));
-        config.personal.add_vocab("窩", "ㄨㄛˇ");
+        writer::commit(
+            &mut config.personal,
+            &[LearnOp::Vocab {
+                word: "窩".to_string(),
+                reading: Some("ㄨㄛˇ".to_string()),
+            }],
+        );
         let mut s = Session::new(config);
         type_syllable(&mut s, "ㄨㄛˇ");
         let at = s
@@ -4987,9 +5049,13 @@ mod tests {
     #[test]
     fn rebuild_does_not_prepare_when_learning_store_is_unchanged() {
         let mut store = PersonalStore::new();
-        for index in 0..5000 {
-            store.note_seed(&format!("詞{index:04}"), 1.0);
-        }
+        let seeds: Vec<LearnOp> = (0..5000)
+            .map(|index| LearnOp::Seed {
+                word: format!("詞{index:04}"),
+                units: 1.0,
+            })
+            .collect();
+        writer::commit(&mut store, &seeds);
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(std::sync::Arc::new(lexicon()));
         config.max_candidates = 20;
@@ -5057,7 +5123,13 @@ mod tests {
 
         let before = s.learning.prepare_calls();
         let revision = s.personal.revision();
-        s.personal.note_seed("泥", 2.0);
+        writer::commit(
+            &mut s.personal,
+            &[LearnOp::Seed {
+                word: "泥".to_string(),
+                units: 2.0,
+            }],
+        );
         assert_eq!(s.personal.revision(), revision + 1, "寫入要遞增 revision");
         s.rebuild_zh(0);
         assert_eq!(

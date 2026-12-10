@@ -10,6 +10,7 @@ use crate::engine::zh_candidates::{split_choices, split_tone_key};
 use crate::engine::{CandidateContext, LanguageEngine, SyllableKey};
 use crate::lang::Lang;
 use crate::lattice::Lexicon;
+use crate::learn::writer::{self, LearnOp};
 use crate::mixed::{default_english, prototype, English};
 use crate::zh::keyboard::Keyboard;
 use crate::zh::syllable::{class_of, parse_reading, Class, Composer, Syllable, TONE1};
@@ -762,10 +763,11 @@ impl Session {
         // 字面 piece 是逐字元的；英文學習要先把相鄰字面接回同一個 run，
         // 否則 `hello` 會被當成五個單字母 token。
         let mut literal_run = String::new();
+        let mut ops: Vec<LearnOp> = Vec::new();
         for piece in pieces {
             match piece {
                 AsciiPiece::Zh(syllable) => {
-                    self.learn_literal_run(&mut literal_run, &left, at);
+                    self.learn_literal_run(&mut literal_run, &left, at, &mut ops);
                     let surface = self.decode_syllable(&syllable);
                     if surface.is_empty() {
                         continue;
@@ -776,30 +778,41 @@ impl Session {
                     }
                     let reading = syllable.as_str();
                     if crate::personal::reading_len(reading) < self.config.min_trigger_len {
-                        self.personal.note_language_surface(
-                            crate::personal::LanguageId::Zh,
-                            &surface,
-                            1,
+                        ops.push(LearnOp::Namespace {
+                            language: crate::personal::LanguageId::Zh,
+                            surface: surface.clone(),
+                            reading: String::new(),
+                            left: String::new(),
+                            weight: 1,
                             at,
-                        );
+                            short: true,
+                        });
                         continue;
                     }
-                    self.personal.note_language(
-                        crate::personal::LanguageId::Zh,
-                        reading,
-                        &surface,
-                        &left,
+                    ops.push(LearnOp::Namespace {
+                        language: crate::personal::LanguageId::Zh,
+                        surface: surface.clone(),
+                        reading: reading.to_string(),
+                        left: left.clone(),
+                        weight: 1,
                         at,
-                    );
+                        short: false,
+                    });
                 }
                 AsciiPiece::Literal(text) => literal_run.push_str(&text),
             }
         }
-        self.learn_literal_run(&mut literal_run, &left, at);
+        self.learn_literal_run(&mut literal_run, &left, at, &mut ops);
+        // 順序與逐筆直接呼叫相同（字面 run 先於後面的注音片段），一次提交。
+        if !ops.is_empty() {
+            writer::commit(&mut self.personal, &ops);
+        }
     }
 
     /// 一段連續字面的英文學習；逐字元 piece 先接回完整 token。
-    fn learn_literal_run(&mut self, run: &mut String, left: &str, at: i64) {
+    ///
+    /// 操作收集進 `ops`，由呼叫端一次提交（寫入走 `learn::writer`）。
+    fn learn_literal_run(&mut self, run: &mut String, left: &str, at: i64, ops: &mut Vec<LearnOp>) {
         if run.trim().is_empty() {
             run.clear();
             return;
@@ -808,8 +821,15 @@ impl Session {
             if !crate::personal::english_token(token) || crate::learn_guard::is_sensitive(token) {
                 continue;
             }
-            self.personal
-                .note_language(crate::personal::LanguageId::En, "", token, left, at);
+            ops.push(LearnOp::Namespace {
+                language: crate::personal::LanguageId::En,
+                surface: token.to_string(),
+                reading: String::new(),
+                left: left.to_string(),
+                weight: 1,
+                at,
+                short: false,
+            });
         }
         run.clear();
     }
@@ -825,6 +845,7 @@ impl Session {
         let at = super::core::now_seconds();
         let left = self.committed.clone();
         let syllables = self.syllables.clone();
+        let mut ops: Vec<LearnOp> = Vec::new();
         for syllable in syllables {
             let surface = self.decode_syllable(&syllable);
             if surface.is_empty() || crate::learn_guard::is_sensitive(&surface) {
@@ -832,21 +853,29 @@ impl Session {
             }
             let reading = syllable.as_str();
             if crate::personal::reading_len(reading) < self.config.min_trigger_len {
-                self.personal.note_language_surface(
-                    crate::personal::LanguageId::Zh,
-                    &surface,
-                    1,
+                ops.push(LearnOp::Namespace {
+                    language: crate::personal::LanguageId::Zh,
+                    surface: surface.clone(),
+                    reading: String::new(),
+                    left: String::new(),
+                    weight: 1,
                     at,
-                );
+                    short: true,
+                });
             } else {
-                self.personal.note_language(
-                    crate::personal::LanguageId::Zh,
-                    reading,
-                    &surface,
-                    &left,
+                ops.push(LearnOp::Namespace {
+                    language: crate::personal::LanguageId::Zh,
+                    surface: surface.clone(),
+                    reading: reading.to_string(),
+                    left: left.clone(),
+                    weight: 1,
                     at,
-                );
+                    short: false,
+                });
             }
+        }
+        if !ops.is_empty() {
+            writer::commit(&mut self.personal, &ops);
         }
     }
 
@@ -5690,8 +5719,19 @@ mod tests {
         let mut config = SessionConfig::new(Mode::Mixed);
         config.zh_lexicon = Some(std::sync::Arc::new(display_lexicon()));
         if personal {
-            config.personal.note_seed("捰", 1.0);
-            config.personal.note_seed("台灣", 1.0);
+            writer::commit(
+                &mut config.personal,
+                &[
+                    LearnOp::Seed {
+                        word: "捰".to_string(),
+                        units: 1.0,
+                    },
+                    LearnOp::Seed {
+                        word: "台灣".to_string(),
+                        units: 1.0,
+                    },
+                ],
+            );
         }
         Session::new(config)
     }

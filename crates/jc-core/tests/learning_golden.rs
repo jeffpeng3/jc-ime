@@ -29,6 +29,7 @@ use std::sync::{Arc, OnceLock};
 
 use jc_core::key::Key;
 use jc_core::lattice::{InMemoryLexicon, LexEntry};
+use jc_core::learn::writer::{self, HierarchyKind, LearnOp};
 use jc_core::personal::PersonalStore;
 use jc_core::session::{Session, SessionConfig};
 use jc_core::Mode;
@@ -87,16 +88,34 @@ fn lexicon() -> InMemoryLexicon {
 }
 
 /// 有學習紀錄的個人資料：釘選、常用、跳過各一種。
+///
+/// 寫入走 `learn::writer`（單一寫入 API）；順序與逐筆呼叫相同。
 fn store() -> PersonalStore {
     let mut store = PersonalStore::new();
     // 釘住：單音節手選 → picked["ㄋㄧˇ"] 加入「你」，group 0。
-    store.note_manual("你", "ㄋㄧˇ", 1);
     // 常用字被拉前：uni["泥"]=2.0 → lift 頂到上限 1500。
-    store.note_seed("泥", 2.0);
+    writer::commit(
+        &mut store,
+        &[
+            LearnOp::Hierarchy {
+                surface: "你".to_string(),
+                reading: "ㄋㄧˇ".to_string(),
+                syllables: 1,
+                kind: HierarchyKind::Manual,
+            },
+            LearnOp::Seed {
+                word: "泥".to_string(),
+                units: 2.0,
+            },
+        ],
+    );
     // 被 skip 三次被壓後：skips["尼"]=3 → group 2。
-    for _ in 0..3 {
-        store.note_skip("尼");
-    }
+    let skips: Vec<LearnOp> = (0..3)
+        .map(|_| LearnOp::Skip {
+            word: "尼".to_string(),
+        })
+        .collect();
+    writer::commit(&mut store, &skips);
     store
 }
 
