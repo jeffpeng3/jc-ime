@@ -795,7 +795,7 @@ mod tests {
     #[test]
     fn windows_are_nul_terminated() {
         let value = wide("ht");
-        assert_eq!(value, vec![0x006A, 0x0063, 0]);
+        assert_eq!(value, vec![0x0068, 0x0074, 0]);
     }
 
     fn guid_text(guid: &GUID) -> String {
