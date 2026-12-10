@@ -32,13 +32,37 @@ pub struct Hypothesis {
     pub weak_prefix: bool,
 }
 
-/// 每個前詞狀態最多保留幾條中間路徑。
+/// 每個前詞狀態最少保留幾條中間路徑。
 ///
-/// 最終只輸出 `max_candidates` 條不同顯示字串；中間層同一個前詞狀態的第二條
-/// 以後幾乎不可能贏過其他前詞的最佳路徑，卻會在每一層被複製、排序。固定留 2
-/// 條，讓「同一詞面、不同分詞」仍有機會用較低的成本勝出。最後一層例外，必須
-/// 留滿 `k` 條，因為那裡每一條都會成為一個完整候選。
+/// 最終只輸出 `k` 條不同顯示字串；中間層同一個前詞狀態的第二條以後幾乎不可能
+/// 贏過其他前詞的最佳路徑，卻會在每一層被複製、排序。至少留 2 條，讓「同一
+/// 詞面、不同分詞」仍有機會用較低的成本勝出。最後一層例外，必須留滿 `k` 條，
+/// 因為那裡每一條都會成為一個完整候選。
 const CONTEXT_PATHS: usize = 2;
+
+/// 中間層最多保留幾條路徑；深層要求一律用這個值。
+///
+/// 固定留 [`CONTEXT_PATHS`] 條只保證第一名正確：同一個前詞狀態的第 3 條以後
+/// 分詞在中間層就被丟掉，後面接上任何字都不會再回到 n-best，`k` 再大也補不
+/// 回來（實測 `--top 200` 的 oracle 與 `--top 32` 完全相同）。深層要求改用
+/// 8 條；上限由延遲預算決定（`zh_long_latency` 的每鍵 p95 < 30ms）。
+const CONTEXT_PATHS_DEEP: usize = 8;
+
+/// 兩頁以內的候選視為淺層要求，維持原本的 [`CONTEXT_PATHS`] 條。
+///
+/// 淺層與深層用不同的保留數，是為了讓同一份深層候選在 `--top 32` 與
+/// `--top 200` 下排序一致；`k` 只要超過這個門檻就一律用
+/// [`CONTEXT_PATHS_DEEP`]。
+const CONTEXT_PATHS_SHALLOW_LIMIT: usize = 24;
+
+/// 要求 `k` 條候選時，中間層每個前詞狀態保留幾條路徑。
+fn context_paths(k: usize) -> usize {
+    if k < CONTEXT_PATHS_SHALLOW_LIMIT {
+        CONTEXT_PATHS
+    } else {
+        CONTEXT_PATHS_DEEP
+    }
+}
 
 /// 空路徑的虛擬根節點。
 const ROOT_NODE: u32 = 0;
@@ -207,7 +231,7 @@ impl Decoder<'_> {
             return (Vec::new(), stats);
         }
         let n = lat.len();
-        let keep = k.min(CONTEXT_PATHS);
+        let keep = context_paths(k);
         let mut arena = Arena::new();
         let mut states: Vec<BTreeMap<(&str, u16), Vec<u32>>> = vec![BTreeMap::new(); n + 1];
         states[0].insert(("", BOS), vec![ROOT_NODE]);
@@ -729,5 +753,33 @@ mod tests {
         assert_eq!(stats.scored_extensions, 5, "只展開一個前詞狀態");
         // beam 只影響展開的狀態數，最佳路徑仍是成本最低的一條。
         assert_eq!(limited[0], full[0]);
+    }
+
+    #[test]
+    fn nbest_keeps_third_segmentation_of_same_context_when_depth_is_large() {
+        // 同一個前詞狀態（庚）前面有三條同音詞路徑。只留 2 條中間路徑時，第三
+        // 條「己庚」在中間層就被丟掉，最後一層再留滿 `k` 條也補不回來；深層要
+        // 求（k ≥ 24）改用 8 條，第三條才進得了 n-best。
+        let mut lex = InMemoryLexicon::new();
+        lex.push(entry("丁", "ㄚ", 1));
+        lex.push(entry("戊", "ㄚ", 2));
+        lex.push(entry("己", "ㄚ", 3));
+        lex.push(entry("庚", "ㄅ", 10));
+        lex.push(entry("辛", "ㄘ", 1));
+        let ctx = ctx();
+        let lat = Lattice::build(&["ㄚ", "ㄅ", "ㄘ"], &lex, &ctx).expect("建立詞格");
+        let (rows, _) = Decoder::new(&lex, &ctx).nbest(&lat, &Locks::new(), false, 24);
+        let texts: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
+        assert!(
+            texts.contains(&"己庚辛"),
+            "同一個前詞的第三條分詞也要進 n-best：{texts:?}"
+        );
+        // 淺層要求（一頁以內）仍走原本的 2 條，第三條不會出現。
+        let (shallow, _) = Decoder::new(&lex, &ctx).nbest(&lat, &Locks::new(), false, 8);
+        let shallow: Vec<&str> = shallow.iter().map(|row| row.text.as_str()).collect();
+        assert!(
+            !shallow.contains(&"己庚辛"),
+            "淺層要求維持原本的中間層保留數：{shallow:?}"
+        );
     }
 }
