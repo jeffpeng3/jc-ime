@@ -47,6 +47,47 @@ pub const DEFAULT_LENGTH_BONUS: i32 = 1;
 /// 3000 足以讓「日」的 `ㄇㄧˋ` 落到 `秘` 之後，仍留在前 18 名候選內。
 pub const NON_PRIMARY_READING_PENALTY: i32 = 3000;
 
+/// 非推薦詞形的固定成本折抵。
+///
+/// 同一個詞有兩種寫法時，字典的詞頻常讓非推薦寫法更便宜；這個折抵把
+/// 推薦寫法拉回前面，但只影響成本接近的候選，不會蓋過整句的語言模型差。
+///
+/// 來源：
+/// * 教育部《異形詞辨析手冊》（國家教育研究院，2024/11，ISBN 9786263455825）
+///   的「★分布／分佈」與「★念書／唸書」；後者列出「念咒／唸咒」等相關詞，
+///   一律以「念」為推薦詞形。
+/// * 教育部《異體字字典》A02885-003：收「秘」為「祕」之異體。
+///
+/// 只列有來源、而且同讀音的組。「佔／占」依《異體字字典》A00119 是分列的
+/// 標準字體（占卜 vs 佔據），不是單純字形偏好，故不列入。
+pub const VARIANT_PREFERENCE_PENALTY: i32 = 3000;
+
+/// 非推薦字形（字, 該字讀音, 推薦字形）。
+const VARIANT_PREFERENCE: &[(char, &str, char)] = &[
+    ('佈', "ㄅㄨˋ", '布'),
+    ('唸', "ㄋㄧㄢˋ", '念'),
+    ('秘', "ㄇㄧˋ", '祕'),
+];
+
+/// 詞面中每個「非推薦字形」的固定成本折抵；讀音要對上才算。
+///
+/// 用讀音而不是只比字，才不會把「秘魯」的「秘」（ㄅㄧˋ，正字）或
+/// 「唸」的ㄉㄧㄢˋ讀音也一起罰。
+pub fn variant_preference_penalty(surface: &str, reading: &str) -> i32 {
+    let mut syllables = reading.split(' ');
+    let mut count = 0i32;
+    for ch in surface.chars() {
+        let syllable = syllables.next();
+        if VARIANT_PREFERENCE
+            .iter()
+            .any(|(variant, tone, _)| *variant == ch && syllable == Some(*tone))
+        {
+            count += 1;
+        }
+    }
+    VARIANT_PREFERENCE_PENALTY.saturating_mul(count)
+}
+
 /// 系統 bigram 與 unigram 的內插權重。
 ///
 /// 對應前身 `core/personal.DefaultParams().Mu`：0.7 表示 bigram 佔七成。

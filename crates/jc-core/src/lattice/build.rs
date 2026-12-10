@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::candidate::CandidateSource;
-use crate::score::{ScoreContext, NON_PRIMARY_READING_PENALTY};
+use crate::score::{variant_preference_penalty, ScoreContext, NON_PRIMARY_READING_PENALTY};
 
 use super::candidate::Edge;
 use super::lexicon::{join_units, LexEntry, Lexicon, UNKNOWN_POS};
@@ -160,7 +160,9 @@ fn push_lexicon_edge<L: Lexicon + ?Sized>(
     if entry.reading != reading {
         return;
     }
-    let mut cost = ctx.word_cost(entry.cost, len);
+    let mut cost = ctx
+        .word_cost(entry.cost, len)
+        .saturating_add(variant_preference_penalty(&entry.surface, reading));
     if len == 1
         && entry.surface.chars().count() == 1
         && lexicon
@@ -460,6 +462,53 @@ mod tests {
 
         let lat = Lattice::build(&["ㄖˋ", "ㄔㄤˊ"], &lex, &ctx).expect("建立詞格");
         assert_eq!(edge(&lat, 0, "日常").cost, 4, "多字詞不受讀音懲罰");
+    }
+
+    #[test]
+    fn test_build_prefers_recommended_variant_when_reading_matches() {
+        let mut lex = InMemoryLexicon::new();
+        lex.push(entry("分佈", "ㄈㄣ ㄅㄨˋ", 100, 1));
+        lex.push(entry("分布", "ㄈㄣ ㄅㄨˋ", 200, 1));
+        lex.push(entry("唸咒", "ㄋㄧㄢˋ ㄓㄡˋ", 100, 1));
+        lex.push(entry("念咒", "ㄋㄧㄢˋ ㄓㄡˋ", 200, 1));
+        lex.push(entry("秘書", "ㄇㄧˋ ㄕㄨ", 100, 1));
+        lex.push(entry("祕書", "ㄇㄧˋ ㄕㄨ", 200, 1));
+        let ctx = ScoreContext::default();
+        for (reading, recommended, variant) in [
+            (&["ㄈㄣ", "ㄅㄨˋ"][..], "分布", "分佈"),
+            (&["ㄋㄧㄢˋ", "ㄓㄡˋ"][..], "念咒", "唸咒"),
+            (&["ㄇㄧˋ", "ㄕㄨ"][..], "祕書", "秘書"),
+        ] {
+            let lat = Lattice::build(reading, &lex, &ctx).expect("建立詞格");
+            assert!(
+                edge(&lat, 0, recommended).cost < edge(&lat, 0, variant).cost,
+                "{recommended} 是推薦詞形，成本要比 {variant} 低"
+            );
+        }
+    }
+
+    #[test]
+    fn test_build_variant_preference_does_not_override_large_cost_gap() {
+        let mut lex = InMemoryLexicon::new();
+        lex.push(entry("分佈", "ㄈㄣ ㄅㄨˋ", 100, 1));
+        lex.push(entry("分布", "ㄈㄣ ㄅㄨˋ", 4000, 1));
+        let ctx = ScoreContext::default();
+        let lat = Lattice::build(&["ㄈㄣ", "ㄅㄨˋ"], &lex, &ctx).expect("建立詞格");
+        assert!(
+            edge(&lat, 0, "分佈").cost < edge(&lat, 0, "分布").cost,
+            "字形折抵只影響接近的成本，不能蓋過大的成本差"
+        );
+    }
+
+    #[test]
+    fn test_build_variant_preference_is_per_reading() {
+        let mut lex = InMemoryLexicon::new();
+        // 秘魯的秘讀 ㄅㄧˋ，是正字，不是「祕」的異體；不套折抵。
+        lex.push(entry("秘魯", "ㄅㄧˋ ㄌㄨˇ", 100, 1));
+        lex.push(entry("祕魯", "ㄅㄧˋ ㄌㄨˇ", 200, 1));
+        let ctx = ScoreContext::default();
+        let lat = Lattice::build(&["ㄅㄧˋ", "ㄌㄨˇ"], &lex, &ctx).expect("建立詞格");
+        assert_eq!(edge(&lat, 0, "秘魯").cost, 99, "非 ㄇㄧˋ 讀音不套詞形折抵");
     }
 
     #[test]
