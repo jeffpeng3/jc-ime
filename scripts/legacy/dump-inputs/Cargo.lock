@@ -683,6 +683,68 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
+name = "ht-core"
+version = "0.3.5"
+dependencies = [
+ "crc32fast",
+ "ht-data",
+ "ht-infer",
+ "ht-ja",
+ "ht-zh",
+ "log",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "unicode-script",
+ "unicode_categories",
+]
+
+[[package]]
+name = "ht-data"
+version = "0.3.5"
+dependencies = [
+ "crc32fast",
+ "memmap2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ht-infer"
+version = "0.3.5"
+dependencies = [
+ "candle-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ht-ja"
+version = "0.3.5"
+dependencies = [
+ "candle-core",
+ "candle-nn",
+ "candle-transformers",
+ "ht-infer",
+ "prost",
+ "serde",
+ "serde_json",
+ "tokenizers",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "ht-zh"
+version = "0.3.5"
+dependencies = [
+ "candle-core",
+ "candle-nn",
+ "ht-infer",
+]
+
+[[package]]
 name = "ident_case"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -721,71 +783,6 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
-
-[[package]]
-name = "jc-core"
-version = "0.1.43"
-dependencies = [
- "crc32fast",
- "jc-data",
- "jc-infer",
- "jc-ja",
- "jc-zh",
- "log",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
- "unicode-script",
- "unicode_categories",
-]
-
-[[package]]
-name = "jc-data"
-version = "0.1.43"
-dependencies = [
- "crc32fast",
- "memmap2",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jc-infer"
-version = "0.1.43"
-dependencies = [
- "candle-core",
- "candle-nn",
- "rayon",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jc-ja"
-version = "0.1.43"
-dependencies = [
- "candle-core",
- "candle-nn",
- "candle-transformers",
- "jc-infer",
- "prost",
- "serde",
- "serde_json",
- "tokenizers",
- "unicode-normalization",
-]
-
-[[package]]
-name = "jc-zh"
-version = "0.1.43"
-dependencies = [
- "candle-core",
- "candle-nn",
- "jc-infer",
- "rayon",
-]
 
 [[package]]
 name = "js-sys"
@@ -1057,8 +1054,8 @@ checksum = "1d8f70e07b9c3962945a74e59ca1c511bba65b6419468acc217c457d93f3c740"
 name = "quant-dump-inputs"
 version = "0.1.0"
 dependencies = [
- "jc-core",
- "jc-ja",
+ "ht-core",
+ "ht-ja",
  "serde",
  "serde_json",
 ]

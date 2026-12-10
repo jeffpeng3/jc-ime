@@ -45,7 +45,7 @@ _.path = ["~/.local/share/mbx/bin"]
 驗證 shim 有生效：
 
 ```sh
-cargo build -p jc-proto
+cargo build -p ht-proto
 # 結尾應該出現 mbx[cache]: ... 或 mbx[savings]: ...
 ```
 
@@ -53,13 +53,13 @@ cargo build -p jc-proto
 shim，直接呼叫 rustup 的 cargo 絕對路徑：
 
 ```sh
-/home/jeff/.cargo/bin/cargo nextest run -p jc-core
-/home/jeff/.cargo/bin/cargo build -p jc-engine
+/home/jeff/.cargo/bin/cargo nextest run -p ht-core
+/home/jeff/.cargo/bin/cargo build -p ht-engine
 ```
 
-### `JC_NO_MBX=1` 與真 cargo 絕對路徑
+### `HT_NO_MBX=1` 與真 cargo 絕對路徑
 
-- `JC_NO_MBX=1`：只給 `scripts/check.sh` 用。腳本會 `exec` `$CARGO`，沒設定
+- `HT_NO_MBX=1`：只給 `scripts/check.sh` 用。腳本會 `exec` `$CARGO`，沒設定
   時用 `$HOME/.cargo/bin/cargo`，所以即使 `cargo` 本身是 shim，也會走真正的
   cargo。找不到絕對路徑時退回 `command -v cargo`，並提示可能仍走 shim。
 - `scripts/test.sh`、`scripts/test-plan.sh`、`scripts/verify-keybinds.sh`
@@ -74,7 +74,7 @@ scripts/check.sh --workspace --all-targets -- -D warnings
 ```
 
 - 找得到 `mbx` 就用 `mbx clippy`，找不到就退回 `cargo clippy`。
-- `JC_NO_MBX=1` 會直接執行真正 cargo 的絕對路徑，CI、除錯或懷疑快取污染時
+- `HT_NO_MBX=1` 會直接執行真正 cargo 的絕對路徑，CI、除錯或懷疑快取污染時
   用。
 - 執行前會印一行「使用 mbx（共用快取）」或「使用 cargo（...）」，回報時可以
   確認到底走了哪條路。
@@ -129,5 +129,5 @@ mbx 把 store 的物件 hard link 進各 worktree 的 `target/`。如果在 `tar
 /home/jeff/.cargo/bin/cargo build ...
 ```
 
-或先複製到別的位置再改。`JC_NO_MBX=1` 只涵蓋 `scripts/check.sh`，不是通用的
+或先複製到別的位置再改。`HT_NO_MBX=1` 只涵蓋 `scripts/check.sh`，不是通用的
 繞過開關。

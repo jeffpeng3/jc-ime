@@ -7,7 +7,7 @@
 set -eu
 
 SOURCE=${1:-/mnt/work/jc/ref/0c-ime/data/english}
-OUT=${2:-/mnt/work/jc/jc-ime-data/english}
+OUT=${2:-/mnt/work/jc/hachitype-data/english}
 
 if [ ! -d "$SOURCE" ]; then
     echo "找不到來源目錄：$SOURCE" >&2
@@ -20,4 +20,4 @@ if [ -d "$OUT" ] && [ -n "$(ls -A "$OUT")" ]; then
     exit 1
 fi
 
-exec cargo run -q -p jc-englishpack --release -- build --source "$SOURCE" --out "$OUT"
+exec cargo run -q -p ht-englishpack --release -- build --source "$SOURCE" --out "$OUT"

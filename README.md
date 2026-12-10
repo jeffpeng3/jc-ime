@@ -1,8 +1,8 @@
-# jc-ime
+# HachiType
 
 Windows 優先的輸入法，核心全部以 Rust 實作，平台整合由獨立 wrapper 完成。
 
-M0–M4 完成：注音 golden 由 `jc-cli eval zh-golden` 驗收、模糊音 919 題、日文統計與
+M0–M4 完成：注音 golden 由 `ht-cli eval zh-golden` 驗收、模糊音 919 題、日文統計與
 Jinen 神經轉換、Mixed 6/6、注音選字模型與個人化都已接線。M5 的引擎端與 Windows
 TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式與安裝器完成，
 更新器不做。逐項現況見
@@ -15,45 +15,45 @@ TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式
 
 | 能力 | 現況 |
 |---|---|
-| 注音（大千鍵盤） | 聲調選填、候選翻頁、Tab 補全、簡繁轉換、Ctrl＋標點、mixed ASCII 推斷；golden 由 `jc-cli eval zh-golden` 驗收，CI 有 gate |
+| 注音（大千鍵盤） | 聲調選填、候選翻頁、Tab 補全、簡繁轉換、Ctrl＋標點、mixed ASCII 推斷；golden 由 `ht-cli eval zh-golden` 驗收，CI 有 gate |
 | 模糊音 | 固定全開（`z-zh`、`c-ch`、`s-sh`、`en-eng`）；919 題 top-1 16.4%，注音 319 題 44.5% |
-| 注音選字模型 | candle Q8_0，35.5 MB（35,515,136 bytes）、推論 p50 9.36 ms、逐對排序一致 99.51%；golden 由 `jc-cli eval zh-golden` 驗收，CI 有 gate |
+| 注音選字模型 | candle Q8_0，35.5 MB（35,515,136 bytes）、推論 p50 9.36 ms、逐對排序一致 99.51%；golden 由 `ht-cli eval zh-golden` 驗收，CI 有 gate |
 | 日文（羅馬字→かな→漢字） | Mozc pack v2 與 context ID 矩陣；預設 Jinen small 門檻混合，`auto` 92.2%、`quality` 93.6% |
 | 日文神經轉換 | Jinen v2 small Q4_K_M；`auto` 只在成本差與候選數達門檻時呼叫；逐鍵前綴拼不出詞就保留かな，互動等待上限 60 ms，逾時回退統計結果 |
 | Mixed 路由 | 注音／日文／英文分段、英文直通與前綴補完；`eval mixed` 6/6 |
-| 個人化 | rollback window、弱負向訊號、最短觸發長度；機制在 `jc-core`，資料可寫成 `personal.json` |
+| 個人化 | rollback window、弱負向訊號、最短觸發長度；機制在 `ht-core`，資料可寫成 `personal.json` |
 | 引擎行程 | stdio、Unix domain socket、Windows named pipe；`--supervise` 提供單一實例與崩潰重啟 |
-| Windows TSF | x64 `setup.exe` 安裝「jc 注音」：組字、候選窗、滑鼠點選、虛線底線、`Win+Space` |
-| 設定程式 | `jc-settings-ui`（GPUI Kit）讀寫 `settings.json`，引擎每秒 stat 熱重載 |
-| client crate | `jc-transport` 已支援 Windows named pipe 與 Unix domain socket |
-| 平台 wrapper | Windows TSF 完成（x64）；Linux／macOS adapter 尚未實作，未來用 `jc-fcitx5`／`jc-ibus`／`jc-macos` |
+| Windows TSF | x64 `setup.exe` 安裝「HachiType 注音」：組字、候選窗、滑鼠點選、虛線底線、`Win+Space` |
+| 設定程式 | `ht-settings-ui`（GPUI Kit）讀寫 `settings.json`，引擎每秒 stat 熱重載 |
+| client crate | `ht-transport` 已支援 Windows named pipe 與 Unix domain socket |
+| 平台 wrapper | Windows TSF 完成（x64）；Linux／macOS adapter 尚未實作，未來用 `ht-fcitx5`／`ht-ibus`／`ht-macos` |
 
 
 ## Crate
 
 | Crate | 內容 |
 |---|---|
-| `jc-core` | 鍵序列、注音音節與鍵盤、候選詞格與解碼、注音解碼、日文輸入與解碼、Mixed 路由、session、神經 runtime、輸出 |
-| `jc-data` | 日文 `0CJADIC` pack v1／v2 與注音 `lexicon.bin`／`lm.bin` 的零拷貝讀取、manifest 驗證 |
-| `jc-infer` | 共用推論 primitive：錯誤型別、量化矩陣乘法、GGUF 載入與張量 helper |
-| `jc-ja` | 日文模型：reranker、Jinen、SentencePiece tokenizer 與模型 manifest |
-| `jc-modelgen` | 建置期轉檔：ONNX → fp32 safetensors → GGUF 量化；不進推論 runtime |
-| `jc-zh` | 中文注音選字模型（Q8_0）的 forward 與權重載入 |
-| `jc-proto` | 引擎與 wrapper 的 v3 訊框、請求／回應、版本握手、候選明細 |
-| `jc-platform` | 平台抽象：`InputHost`、`HostEvent`、`Clock`、`Scheduler` |
-| `jc-engine` | 引擎行程，載入資料、模型與 `settings.json`，處理協定並把按鍵交給 `jc-core::Session`；`--supervise` 常駐 |
-| `jc-engine-launcher` | 登入自動啟動的無視窗啟動器，轉交命令列給 `jc-engine.exe` |
-| `jc-eval` | 題庫讀取、top-1／top-10／邊界／延遲指標、`Report` 與 gate |
-| `jc-testdata` | 測試資料定位（`JC_TESTDATA`、`require_data!`） |
-| `jc-cli` | 開發工具：`eval`、`convert`、`bench`、`tokenize ja`、`data`，另有 `ja-eval` |
-| `jc-jadic` | Mozc `dictionary_oss` 匯入，產出 pack v2 與 manifest |
-| `jc-englishpack` | 英文詞表建置與打包 |
-| `jc-settings` | 設定與模型包的資料模型、驗證、原子寫檔 |
-| `jc-settings-ui` | GPUI Kit 設定程式，讀寫 `settings.json` |
-| `jc-transport` | wrapper 端 client：named pipe 傳輸、握手、逾時與重連、pipe 名稱解析 |
-| `jc-tsf` | Windows TSF 文字服務（x64 cdylib）：組字、候選窗、顯示屬性與按鍵 |
-| `jc-tsf-register` | 共用的 COM／TSF 註冊常式 |
-| `jc-tsf-smoke` | 免管理員的 TSF 註冊與載入冒煙測試 |
+| `ht-core` | 鍵序列、注音音節與鍵盤、候選詞格與解碼、注音解碼、日文輸入與解碼、Mixed 路由、session、神經 runtime、輸出 |
+| `ht-data` | 日文 `0CJADIC` pack v1／v2 與注音 `lexicon.bin`／`lm.bin` 的零拷貝讀取、manifest 驗證 |
+| `ht-infer` | 共用推論 primitive：錯誤型別、量化矩陣乘法、GGUF 載入與張量 helper |
+| `ht-ja` | 日文模型：reranker、Jinen、SentencePiece tokenizer 與模型 manifest |
+| `ht-modelgen` | 建置期轉檔：ONNX → fp32 safetensors → GGUF 量化；不進推論 runtime |
+| `ht-zh` | 中文注音選字模型（Q8_0）的 forward 與權重載入 |
+| `ht-proto` | 引擎與 wrapper 的 v3 訊框、請求／回應、版本握手、候選明細 |
+| `ht-platform` | 平台抽象：`InputHost`、`HostEvent`、`Clock`、`Scheduler` |
+| `ht-engine` | 引擎行程，載入資料、模型與 `settings.json`，處理協定並把按鍵交給 `ht-core::Session`；`--supervise` 常駐 |
+| `ht-engine-launcher` | 登入自動啟動的無視窗啟動器，轉交命令列給 `ht-engine.exe` |
+| `ht-eval` | 題庫讀取、top-1／top-10／邊界／延遲指標、`Report` 與 gate |
+| `ht-testdata` | 測試資料定位（`HT_TESTDATA`、`require_data!`） |
+| `ht-cli` | 開發工具：`eval`、`convert`、`bench`、`tokenize ja`、`data`，另有 `ja-eval` |
+| `ht-jadic` | Mozc `dictionary_oss` 匯入，產出 pack v2 與 manifest |
+| `ht-englishpack` | 英文詞表建置與打包 |
+| `ht-settings` | 設定與模型包的資料模型、驗證、原子寫檔 |
+| `ht-settings-ui` | GPUI Kit 設定程式，讀寫 `settings.json` |
+| `ht-transport` | wrapper 端 client：named pipe 傳輸、握手、逾時與重連、pipe 名稱解析 |
+| `ht-tsf` | Windows TSF 文字服務（x64 cdylib）：組字、候選窗、顯示屬性與按鍵 |
+| `ht-tsf-register` | 共用的 COM／TSF 註冊常式 |
+| `ht-tsf-smoke` | 免管理員的 TSF 註冊與載入冒煙測試 |
 
 評測指標以 top-1／top-10 為主：TSF 候選窗預設 10 列 × 1 欄（`DEFAULT_ROWS = 10`），
 所以使用者開窗第一頁的命中率就是 top-10。top-5 保留為歷史相容欄位，不再作為 gate 門檻。
@@ -66,59 +66,59 @@ cargo check --workspace --all-targets
 ```
 
 模型推論使用 candle，只讀模型目錄的量化權重（`model.gguf`／`model.q8_0.gguf`），
-不需要外部動態庫；fp32 轉檔只在建置期（`jc-modelgen`）使用。需要驗證 reranker 時加 `--rerank on`。
+不需要外部動態庫；fp32 轉檔只在建置期（`ht-modelgen`）使用。需要驗證 reranker 時加 `--rerank on`。
 
 ## 快速開始
 
 ```sh
 # 啟動引擎（Unix domain socket；--supervise 常駐並自動重啟）
-cargo run -p jc-engine --release -- --data /mnt/work/jc/jc-ime-data --socket /tmp/jc-engine.sock
+cargo run -p ht-engine --release -- --data /mnt/work/jc/hachitype-data --socket /tmp/ht-engine.sock
 
-# Windows：同一個參數走 named pipe；沒給 --socket 時用 jc-ime-<SID 尾段>
-cargo run -p jc-engine --release -- --data <資料根> --supervise
+# Windows：同一個參數走 named pipe；沒給 --socket 時用 hachitype-<SID 尾段>
+cargo run -p ht-engine --release -- --data <資料根> --supervise
 ```
 
 ## 安裝（Windows）
 
-下載 `jc-ime-<version>-x64-setup.exe` 後雙擊，步驟與反安裝見
-[`docs/install.md`](docs/install.md)。安裝後用 `Win+Space` 選「jc 注音」，
-設定用開始功能表的「jc 設定」。未簽章警告與其他限制見
+下載 `hachitype-<version>-x64-setup.exe` 後雙擊，步驟與反安裝見
+[`docs/install.md`](docs/install.md)。安裝後用 `Win+Space` 選「HachiType 注音」，
+設定用開始功能表的「ht 設定」。未簽章警告與其他限制見
 [`docs/release.md`](docs/release.md)。
 
 ## 跑評測
 
 ```sh
 # 注音 golden（45 例）
-cargo run -p jc-cli --release -- eval zh-golden
+cargo run -p ht-cli --release -- eval zh-golden
 
 # 日文題庫（預設 --neural auto；quality 提高覆蓋、off 回到統計）
-cargo run -p jc-cli --release -- eval ja --corpus modern-500
-cargo run -p jc-cli --release -- eval ja --corpus hard-cases --neural quality
-cargo run -p jc-cli --release -- eval ja --corpus modern-500 --neural off
+cargo run -p ht-cli --release -- eval ja --corpus modern-500
+cargo run -p ht-cli --release -- eval ja --corpus hard-cases --neural quality
+cargo run -p ht-cli --release -- eval ja --corpus modern-500 --neural off
 
 # 模糊輸入與 Mixed
-cargo run -p jc-cli --release -- eval fuzzy
-cargo run -p jc-cli --release -- eval mixed
+cargo run -p ht-cli --release -- eval fuzzy
+cargo run -p ht-cli --release -- eval mixed
 
 # 單句轉換
-cargo run -p jc-cli --release -- convert "わたしはほんをよむ。"
+cargo run -p ht-cli --release -- convert "わたしはほんをよむ。"
 
 # 改讀真實注音資料包（預設仍是凍結 TSV）
-cargo run -p jc-cli --release -- convert "ㄨㄛˇ ㄞˋ" --data /mnt/work/jc/jc-ime-data/build-zh-bigram
+cargo run -p ht-cli --release -- convert "ㄨㄛˇ ㄞˋ" --data /mnt/work/jc/hachitype-data/build-zh-bigram
 ```
 
 golden 題庫（注音 45 例與 mixed）已進版控，放在 `testdata/golden/`，`eval zh-golden`
-預設讀這一份。其餘題庫與詞典不在 git 內，預設讀 `/mnt/work/jc/jc-ime-data`；
-可用 `JC_TESTDATA` 或 `--testdata` 改路徑。日文 pack 的解析順序是 `--pack` →
-`JC_JA_PACK` → `packs/ja-lexicon-mozc-v2.pack` → v1 pack。Jinen 模型路徑可用
-`JC_JINEN_GGUF`、`JC_JINEN_TOKENIZER` 覆寫，`JC_JINEN=off` 關閉。
+預設讀這一份。其餘題庫與詞典不在 git 內，預設讀 `/mnt/work/jc/hachitype-data`；
+可用 `HT_TESTDATA` 或 `--testdata` 改路徑。日文 pack 的解析順序是 `--pack` →
+`HT_JA_PACK` → `packs/ja-lexicon-mozc-v2.pack` → v1 pack。Jinen 模型路徑可用
+`HT_JINEN_GGUF`、`HT_JINEN_TOKENIZER` 覆寫，`HT_JINEN=off` 關閉。
 
 ## 產生日文詞典
 
 ```sh
-cargo run -p jc-jadic --release -- import \
-  --mozc /mnt/work/jc/jc-ime-data/mozc-3.35.6354 \
-  --out /mnt/work/jc/jc-ime-data/packs
+cargo run -p ht-jadic --release -- import \
+  --mozc /mnt/work/jc/hachitype-data/mozc-3.35.6354 \
+  --out /mnt/work/jc/hachitype-data/packs
 ```
 
 輸出 `ja-lexicon-mozc-v2.pack` 與 `.manifest.json`。目前實測為 1,220,427 筆
@@ -131,11 +131,11 @@ cargo nextest run --workspace     # 單元＋整合
 cargo test --workspace --doc      # nextest 不跑 doctest
 ```
 
-需要外部資料的測試用 `jc_testdata::require_data!`。golden 題庫在 repo 的
-`testdata/golden/`，用 `jc_testdata::require_golden!` 讀，不需要 `JC_TESTDATA`。
-本機未設 `JC_REQUIRE_DATA` 時，缺資料會印 `SKIP：` 並跳過；CI 設
-`JC_REQUIRE_DATA=1`，缺資料直接失敗。
-`jc-cli eval zh-golden` 未達 45/45 或案例數不是 45 時會非零 exit，CI 有這一步。
+需要外部資料的測試用 `ht_testdata::require_data!`。golden 題庫在 repo 的
+`testdata/golden/`，用 `ht_testdata::require_golden!` 讀，不需要 `HT_TESTDATA`。
+本機未設 `HT_REQUIRE_DATA` 時，缺資料會印 `SKIP：` 並跳過；CI 設
+`HT_REQUIRE_DATA=1`，缺資料直接失敗。
+`ht-cli eval zh-golden` 未達 45/45 或案例數不是 45 時會非零 exit，CI 有這一步。
 開發期間的內圈用 `scripts/test-plan.sh --run`（只跑受影響範圍），
 細節見 [`docs/port/testing.md`](docs/port/testing.md) 與
 [`docs/blaze.md`](docs/blaze.md)。
@@ -145,8 +145,8 @@ cargo test --workspace --doc      # nextest 不跑 doctest
 資料根目錄的預期內容（全部不進 git；golden 例外，見 `testdata/golden/`）：
 
 ```text
-/mnt/work/jc/jc-ime-data/
-  0c-testdata/      凍結題庫：ja、fuzzy、eval（golden 已進 repo）
+/mnt/work/jc/hachitype-data/
+  ht-testdata/      凍結題庫：ja、fuzzy、eval（golden 已進 repo）
   build-zh/         注音詞典 lexicon.bin（8,791,416 bytes）與 lm.bin
   build-zh-bigram/  加上新酷音 bigram 的版本（lm.bin 32,879,418 bytes）
   packs/            日文 pack v2 與 manifest
@@ -157,7 +157,7 @@ cargo test --workspace --doc      # nextest 不跑 doctest
 ```
 
 取得方式：題庫與注音資料來自前身 `0c-ime` 的 release／testdata；Mozc 由
-上游 `dictionary_oss` 下載後用 `jc-jadic` 匯入；新酷音 bigram 用
+上游 `dictionary_oss` 下載後用 `ht-jadic` 匯入；新酷音 bigram 用
 `scripts/fetch_chewing_bigram.sh`（固定 commit 並驗 SHA-256）；模型由
 Hugging Face 下載後記下 revision 與 SHA-256。每個檔案都要能對回大小與雜湊。
 
@@ -177,12 +177,12 @@ Hugging Face 下載後記下 revision 與 SHA-256。每個檔案都要能對回�
 
 ## 致謝
 
-`jc-ime` 是獨立實作。除下列明確標示的資料、模型與前身專案的程式移植外，程式碼沒有
+`HachiType` 是獨立實作。除下列明確標示的資料、模型與前身專案的程式移植外，程式碼沒有
 複製自其他專案；專案名稱與行為描述只作為介面與行為的參考。逐項授權、修改標示與待確認
 事項見 [`legal/THIRD-PARTY-NOTICES.md`](legal/THIRD-PARTY-NOTICES.md) 第 17～19 節。
 
 - **[0c-ime](https://github.com/0c-biggo/0c-ime)**（AGPL-3.0，同一著作權人）：本專案的
-  前身。核心行為、注音與日文題庫、資料流程由它帶入；`jc-tsf` 的 service、候選窗、
+  前身。核心行為、注音與日文題庫、資料流程由它帶入；`ht-tsf` 的 service、候選窗、
   edit、uielement、keys、session、IPC、privacy、langbar、DLL 註冊等模組**起始自**它的
   `platforms/windows/tsf` 移植，之後大幅改寫、現況可能與上游不同，原始檔註解逐檔標出
   起始來源。repo 的 `testdata/golden/` 也由它帶入。
@@ -217,7 +217,7 @@ Hugging Face 下載後記下 revision 與 SHA-256。每個檔案都要能對回�
 - **Funmula `0c-sequence-d512`／`0c-punct-d512`**（MIT，第三方模型）：注音選字與注音
   標點。選字模型以本地轉出的 Q8_0 GGUF（35,515,136 bytes）隨 MSI 散布；標點模型
   自 2026-11-20 起不再使用，也不散布。
-- **GPUI Kit** 與 **GPUI（Zed）**（Apache-2.0）：`jc-settings-ui` 的視窗、繪圖與 UI
+- **GPUI Kit** 與 **GPUI（Zed）**（Apache-2.0）：`ht-settings-ui` 的視窗、繪圖與 UI
   元件（`gpui-kit` 等 5 個 crate 0.10.0、`gpui-pre` 0.3.12）。
 - **Mozkey**（BSD-3-Clause）：日文學習與神經轉換的行為參考，包括 rollback window、
   弱負向訊號、feedback 最短長度與模型輸出的驗證順序；沒有複製程式碼。
@@ -227,7 +227,7 @@ Hugging Face 下載後記下 revision 與 SHA-256。每個檔案都要能對回�
   `/zy`、5 個聲調出自 `/sd`，編號 62 個分散在 5 個分類。是否照抄待確認，見法務稽核
   第 19 節。
 - **CPython 3.12 `big5` codec**（PSF-2.0，全文與散布方式待確認）：
-  `crates/jc-core/data/big5/big5.bin` 的 13,710 筆 Big5→Unicode 映射由它產生。
+  `crates/ht-core/data/big5/big5.bin` 的 13,710 筆 Big5→Unicode 映射由它產生。
 - **Inno Setup 繁體中文翻譯檔**（GoneTone，6.5.0+）：`setup.exe` 的繁中介面字串，
   只在建置時讀取。
 

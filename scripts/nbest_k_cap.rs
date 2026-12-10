@@ -1,19 +1,19 @@
 //! 量測 `max_candidates` 對注音單鍵延遲、候選數量與 State JSON 大小的影響。
 //!
-//! 由 `scripts/bench-nbest-k.sh` 複製到 `crates/jc-engine/tests/` 執行；直接
+//! 由 `scripts/bench-nbest-k.sh` 複製到 `crates/ht-engine/tests/` 執行；直接
 //! 放在 `scripts/` 是為了讓量測程式本身可以跟報告一起留下來，而不是多一個
 //! 產品測試。每一列輸出都是 `RESULT <json>`，方便腳本或人工彙整。
 //!
-//! 需要 `JC_TESTDATA`（預設 `/mnt/work/jc/jc-ime-data`），缺少時直接失敗，
+//! 需要 `HT_TESTDATA`（預設 `/mnt/work/jc/hachitype-data`），缺少時直接失敗，
 //! 不產生空表格。
 
 use std::time::{Duration, Instant};
 
-use jc_core::session::{Session, SessionConfig};
-use jc_core::zh::keyboard::Keyboard;
-use jc_core::zh::syllable::parse_reading;
-use jc_core::{Key, KeyCode, Mode};
-use jc_engine::loader::load_engine_data;
+use ht_core::session::{Session, SessionConfig};
+use ht_core::zh::keyboard::Keyboard;
+use ht_core::zh::syllable::parse_reading;
+use ht_core::{Key, KeyCode, Mode};
+use ht_engine::loader::load_engine_data;
 
 const K_VALUES: [usize; 5] = [20, 40, 80, 200, 500];
 const SYLLABLES: [&str; 4] = ["ㄨㄛˇ", "ㄕˋ", "ㄧˋ", "ㄊㄞˊ ㄨㄢˊ"];
@@ -68,13 +68,13 @@ fn median(mut values: Vec<f64>) -> f64 {
 }
 
 fn state_bytes(session: &Session) -> usize {
-    serde_json::to_vec(&jc_proto::Response::state(session.snapshot()))
+    serde_json::to_vec(&ht_proto::Response::state(session.snapshot()))
         .expect("State 可序列化")
         .len()
 }
 
 fn candidate_bytes(session: &Session) -> usize {
-    let struct_size = std::mem::size_of::<jc_core::candidate::Candidate>();
+    let struct_size = std::mem::size_of::<ht_core::candidate::Candidate>();
     session
         .candidates()
         .iter()
@@ -133,7 +133,7 @@ fn measure_once(config: &SessionConfig, keys: &str) -> Samples {
         let started = Instant::now();
         let snapshot = session.press(Key::new(KeyCode::Down, None, false));
         samples.down.push(started.elapsed());
-        samples.down_state_bytes = serde_json::to_vec(&jc_proto::Response::state(snapshot))
+        samples.down_state_bytes = serde_json::to_vec(&ht_proto::Response::state(snapshot))
             .expect("State 可序列化")
             .len();
     }
@@ -183,7 +183,7 @@ fn dump(k: usize, reading: &str, keys: &str, passes: &[Samples]) {
     println!("RESULT {value}");
 }
 
-fn config_for(data: &jc_engine::loader::EngineData, k: usize) -> SessionConfig {
+fn config_for(data: &ht_engine::loader::EngineData, k: usize) -> SessionConfig {
     let mut config = data.session_config(Mode::Mixed);
     config.max_candidates = k;
     // 學習會改寫候選順序，量測時固定住。
@@ -193,14 +193,14 @@ fn config_for(data: &jc_engine::loader::EngineData, k: usize) -> SessionConfig {
 
 #[test]
 fn nbest_cap_measurements() {
-    let root = jc_testdata::root().expect("缺少測試資料：JC_TESTDATA");
+    let root = ht_testdata::root().expect("缺少測試資料：HT_TESTDATA");
     let data = load_engine_data(&root).expect("載入引擎資料");
     println!(
         "DATA root={} zh_entries={} has_bigram={} select_model={}",
         root.display(),
         data.zh.lexicon.len(),
         data.zh.lm.as_ref().is_some_and(|lm| lm.bigrams() > 0),
-        jc_core::zh::select::installed().is_some()
+        ht_core::zh::select::installed().is_some()
     );
 
     let configs: Vec<(usize, SessionConfig)> = K_VALUES

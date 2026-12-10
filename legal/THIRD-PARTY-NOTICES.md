@@ -1,6 +1,6 @@
 # 第三方授權與聲明
 
-本檔逐來源列出 jc-ime 使用的第三方資料、模型與題庫。散布時保留本檔與
+本檔逐來源列出 HachiType 使用的第三方資料、模型與題庫。散布時保留本檔與
 [`licenses/`](licenses/) 的完整條款。來源方未背書本專案，也未參與本專案的模型訓練或輸出。
 
 Rust crate 的授權另外列在 [`RUST-THIRD-PARTY-NOTICES.md`](RUST-THIRD-PARTY-NOTICES.md)，
@@ -9,7 +9,7 @@ crate，那些不是資料，所以不混進這份由人工維護的清單。
 
 ## 獨立實作聲明
 
-本專案（jc-ime）為獨立實作。除本檔與 [`licenses/`](licenses/) 明確標示的資料檔、模型與
+本專案（HachiType）為獨立實作。除本檔與 [`licenses/`](licenses/) 明確標示的資料檔、模型與
 第三方檔案，以及起始自前身專案 0c-ime 的程式移植（同一著作權人，AGPL-3.0；該部分之後
 經過多輪重寫，現況可能與上游大幅不同）之外，程式碼未複製自任何第三方專案。
 
@@ -19,13 +19,13 @@ crate，那些不是資料，所以不混進這份由人工維護的清單。
 
 若發現任何未標註的來源，請開 issue 指正。
 
-jc-ime is an independent implementation. Except for the data files, models, third-party files
+HachiType is an independent implementation. Except for the data files, models, third-party files
 explicitly identified in this file and [`licenses/`](licenses/), and code originally ported from
 the predecessor project 0c-ime (same copyright holder, AGPL-3.0; since rewritten in multiple
 rounds, the current state may differ substantially from upstream), no code was copied from any
 third-party project. Project names and behavior descriptions cited in the documentation are
 references for interface and behavior compatibility only; all trademarks and copyrights remain
-with their respective owners. jc-ime has no affiliation with, sponsorship by, or endorsement from
+with their respective owners. HachiType has no affiliation with, sponsorship by, or endorsement from
 any source project, and no source project participated in this project's model training or output.
 Open an issue if you find an unattributed source.
 
@@ -191,13 +191,13 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
 
 ## 13. 評測題庫（L-18，不散布）
 
-`0c-testdata` 只用於內部評測，不隨產品散布。若未來要散布，必須逐檔補上：
+`ht-testdata` 只用於內部評測，不隨產品散布。若未來要散布，必須逐檔補上：
 
 - `ja/modern_500.json`、`ja/hard_cases.json`：CC0-1.0。
 - `ja/anthy_corpus1.json`：Public Domain（Anthy `calctrans/corpus.1.txt`）。
 - `ja/ajimee_200.json`：CC-BY-SA-3.0；程式 CC0-1.0。全文見
   [`licenses/CC-BY-SA-3.0.txt`](licenses/CC-BY-SA-3.0.txt) 與
-  `0c-testdata/ja/LICENSE-ajimee.txt`。
+  `ht-testdata/ja/LICENSE-ajimee.txt`。
 - `golden`、`eval`、`fuzzy`：0c 自製或由上述題庫衍生；來源與授權見各目錄 README。
 
 ## 14. GPUI Kit 與 GPUI（L-26、L-27）
@@ -208,7 +208,7 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
     `gpui-component-macros` 0.10.0。
   - GPUI：<https://github.com/zed-industries/zed>，crates.io `gpui-pre` 0.3.12；GPUI Kit
     以 `gpui` 名稱引入，另含 `gpui-pre-*` 系列。
-- 使用：`crates/jc-settings-ui/` 的視窗、繪圖與 UI 元件，連進設定程式執行檔散布。
+- 使用：`crates/ht-settings-ui/` 的視窗、繪圖與 UI 元件，連進設定程式執行檔散布。
 - 授權：Apache-2.0。
 - 著作權：
   - Copyright 2024 - 2026 Longbridge <https://longbridge.com>（GPUI Kit 各 crate 的
@@ -266,45 +266,45 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
 
 這張表是「用了就要寫」的反查表：repo 內每個第三方痕跡都要能在這裡找到對應列。
 `程式碼` 欄只列 Cargo 依賴；行為與演算法是介面相容的參考，沒有貼上上游原始碼。
-唯一的大量程式碼來源是前身 0c-ime（同一著作權人，AGPL-3.0）：`jc-tsf` 的多個模組
+唯一的大量程式碼來源是前身 0c-ime（同一著作權人，AGPL-3.0）：`ht-tsf` 的多個模組
 **起始自** 0c `platforms/windows/tsf` 的移植，之後經過多輪重寫，現況可能與上游大幅
 不同。逐檔註解（`起始自 0c ...`）只標示**起始來源**，不代表現況與上游相同；比較時
 以上游當時的 commit 為準（註解裡有 `main 8f443af` 這類標記）。
 
 | 來源（帳本 ID） | 使用方式 | 具體部分（檔案／行為／演算法） | 授權 | 位置（repo／資料根） |
 |---|---|---|---|---|
-| 前身 0c-ime（L-00，同一著作權人） | 程式碼移植＋資料 | `crates/jc-tsf/` 的 `service.rs`、`candidate.rs`、`edit.rs`、`uielement.rs`、`keys.rs`、`session.rs`、`ipc.rs`、`privacy.rs`、`cuas.rs`、`langbar.rs`、`dll.rs` 等**起始自** 0c `platforms/windows/tsf` 的移植，之後大幅改寫，現況可能與上游不同；`jc-core` 多個模組標「對照前身」；`testdata/golden/` 由 0c 帶入 | AGPL-3.0-only（與本專案相同） | 各原始檔開頭的 `起始自 0c ...` 註解（只標示起始來源，不代表現況與上游相同）；repo `testdata/golden/` |
-| Mozc OSS `dictionary_oss`（L-01） | 資料＋行為 | `dictionary00.txt`～`dictionary09.txt` 共 1,289,076 列、`id.def`（81 POS、46 活用型、30 活用形）、`connection_single_column.txt`；去重後 1,220,427 詞條、983,412 詞面、2,672 context。行為：詞成本／連接成本尺度、context ID 矩陣語意、Viterbi 與文節合併 | BSD-3-Clause AND NAIST-IPAdic AND ICOT-Free-Software；沖繩辭書 Public Domain | 資料根 `packs/ja-lexicon-mozc-v2.pack`；`crates/jc-jadic/`；`crates/jc-core/src/ja/decode.rs`、`ja/lexicon.rs` |
+| 前身 0c-ime（L-00，同一著作權人） | 程式碼移植＋資料 | `crates/ht-tsf/` 的 `service.rs`、`candidate.rs`、`edit.rs`、`uielement.rs`、`keys.rs`、`session.rs`、`ipc.rs`、`privacy.rs`、`cuas.rs`、`langbar.rs`、`dll.rs` 等**起始自** 0c `platforms/windows/tsf` 的移植，之後大幅改寫，現況可能與上游不同；`ht-core` 多個模組標「對照前身」；`testdata/golden/` 由 0c 帶入 | AGPL-3.0-only（與本專案相同） | 各原始檔開頭的 `起始自 0c ...` 註解（只標示起始來源，不代表現況與上游相同）；repo `testdata/golden/` |
+| Mozc OSS `dictionary_oss`（L-01） | 資料＋行為 | `dictionary00.txt`～`dictionary09.txt` 共 1,289,076 列、`id.def`（81 POS、46 活用型、30 活用形）、`connection_single_column.txt`；去重後 1,220,427 詞條、983,412 詞面、2,672 context。行為：詞成本／連接成本尺度、context ID 矩陣語意、Viterbi 與文節合併 | BSD-3-Clause AND NAIST-IPAdic AND ICOT-Free-Software；沖繩辭書 Public Domain | 資料根 `packs/ja-lexicon-mozc-v2.pack`；`crates/ht-jadic/`；`crates/ht-core/src/ja/decode.rs`、`ja/lexicon.rs` |
 | 現代書き言葉UniDic 2025.12（L-02） | 資料 | public-core pack 的詞條與活用（備援，不在 manifest） | BSD-3-Clause（本專案選用） | 資料根 `packs/ja-lexicon-public-core.pack` |
 | MeCab IPADic 2.7.0（L-03） | 資料 | public-core pack 的 fallback 詞條 | NAIST-IPAdic ＋ ICOT Free Software | 同上 |
 | 0C curated／0c_collect（L-04、L-05、L-19） | 資料 | 自家人工詞條；unigram 詞頻（197 萬篇、7.4 億詞次）；public-core 的 6 筆 curated 詞條 | CC-BY-SA-4.0；public-core 為 CC-BY-4.0 | 資料根 `build-zh/`、`build-zh-bigram/` |
-| libchewing-data `chewing_v4`（L-06） | 資料＋行為 | `tsi_unigram.arpa`、`bigram_p50.arpa` → 7,028,326 筆 bigram；符號選單分類參考 `symbols.dat`（未複製序列） | CC-BY-4.0（資料）；libchewing 程式 LGPL-2.1-or-later（僅行為參考） | 資料根 `build-zh-bigram/lm.bin`；`crates/jc-core/src/symbols.rs` |
-| OpenCC 1.4.2（L-07） | 資料＋行為 | repo 內 5 個字典共 8,799 行（`TSCharacters` 5,062、`TSPhrases` 484、`TWVariantsRevPhrases` 1,154、`TWVariants` 55、`CJK_Compatibility_Ideographs` 2,044，含註解）；`tw2s` 的正規化、分段、兩組字典最長匹配流程 | Apache-2.0 | `crates/jc-core/data/opencc/`（repo 內副本，與資料根同雜湊）、`crates/jc-core/src/zhconv.rs` |
-| ESDB／SCOWL（L-08） | 資料 | `words.bin` 82,015 詞；排序用 ESDB size prior 加自家產品詞先驗，不是語料詞頻 | SCOWL permission（MIT-like） | 資料根 `english/words.bin`；`crates/jc-englishpack/` |
+| libchewing-data `chewing_v4`（L-06） | 資料＋行為 | `tsi_unigram.arpa`、`bigram_p50.arpa` → 7,028,326 筆 bigram；符號選單分類參考 `symbols.dat`（未複製序列） | CC-BY-4.0（資料）；libchewing 程式 LGPL-2.1-or-later（僅行為參考） | 資料根 `build-zh-bigram/lm.bin`；`crates/ht-core/src/symbols.rs` |
+| OpenCC 1.4.2（L-07） | 資料＋行為 | repo 內 5 個字典共 8,799 行（`TSCharacters` 5,062、`TSPhrases` 484、`TWVariantsRevPhrases` 1,154、`TWVariants` 55、`CJK_Compatibility_Ideographs` 2,044，含註解）；`tw2s` 的正規化、分段、兩組字典最長匹配流程 | Apache-2.0 | `crates/ht-core/data/opencc/`（repo 內副本，與資料根同雜湊）、`crates/ht-core/src/zhconv.rs` |
+| ESDB／SCOWL（L-08） | 資料 | `words.bin` 82,015 詞；排序用 ESDB size prior 加自家產品詞先驗，不是語料詞頻 | SCOWL permission（MIT-like） | 資料根 `english/words.bin`；`crates/ht-englishpack/` |
 | 0c-ja-reranker（L-09） | 資料（不散布） | reranker 權重與共用 tokenizer | CC-BY-SA-4.0 | 資料根 `models/reranker-extra/` |
 | 0c-ja-punct（L-10） | 資料（不散布） | 標點模型權重與共用 tokenizer（2026-11-20 起不再載入） | MIT | 資料根 `models/punctuation-public-core/` |
 | Funmula `0c-sequence-d512`（L-11） | 資料 | `model.q8_0.gguf` 35,515,136 bytes、`vocab.json` 312,708 bytes、兩份 manifest | MIT | 資料根 `models/zh-select/`（隨 MSI 散布） |
 | Funmula `0c-punct-d512`（L-12） | 資料（不散布） | `model.onnx` 130,584,075 bytes、`vocab.json` | MIT | 資料根 `models/zh-punct/` |
-| 小麥注音 McBopomofo（L-13） | 資料＋行為 | `BPMFBase.txt` 26,535 列、`BPMFMappings.txt` 145,603 列、`phrase.occ` 161,806 列、破音字優先表 611 列；行為：兩字以上才加詞、聲調選填、候選翻頁、全形標點、大千鍵位 | MIT | 資料根 `build-zh/`、`build-zh-bigram/`；`crates/jc-core/src/session/misc.rs`、`session/input_style.rs`、`zh/keyboard.rs` |
+| 小麥注音 McBopomofo（L-13） | 資料＋行為 | `BPMFBase.txt` 26,535 列、`BPMFMappings.txt` 145,603 列、`phrase.occ` 161,806 列、破音字優先表 611 列；行為：兩字以上才加詞、聲調選填、候選翻頁、全形標點、大千鍵位 | MIT | 資料根 `build-zh/`、`build-zh-bigram/`；`crates/ht-core/src/session/misc.rs`、`session/input_style.rs`、`zh/keyboard.rs` |
 | libtabe | 資料（間接） | `tsi.src` 詞庫，只經 McBopomofo 的 `BPMFMappings` 進來，沒有獨立檔案 | BSD | 同 McBopomofo；無獨立路徑 |
 | 全字庫 CNS11643（L-14） | 資料 | 注音屬性與 CNS→Unicode 對照 | 政府資料開放授權條款第 1 版 | 資料根 `build-zh/` |
 | CC-CEDICT（L-15） | 資料 | 詞條與拼音（轉注音），未取釋義 | CC-BY-SA-4.0 | 資料根 `build-zh/` |
 | 中文維基百科 n-gram（L-16） | 資料 | 文字衍生的詞頻與詞對統計，當 LM fallback | CC-BY-SA-4.0 | 資料根 `build-zh/lm.bin`、`build-zh-bigram/lm.bin` |
 | 政府開放資料（L-17） | 資料 | 內政部路名／村里、教育部學校、健保署醫院、檔案管理局機關名錄 | 政府資料開放授權條款第 1 版 | 資料根 `build-zh/` |
-| `0c-testdata`（L-18） | 資料（不散布） | `modern_500`、`hard_cases`（CC0）；`anthy_corpus1`（Anthy Unicode `calctrans/corpus.1.txt`，Public Domain）；`ajimee_200`（azooKey AJIMEE-Bench，CC-BY-SA-3.0）；golden／eval／fuzzy | CC0-1.0、Public Domain、CC-BY-SA-3.0 | 資料根 `0c-testdata/`；repo `testdata/golden/`（由 0c-ime 帶入） |
+| `ht-testdata`（L-18） | 資料（不散布） | `modern_500`、`hard_cases`（CC0）；`anthy_corpus1`（Anthy Unicode `calctrans/corpus.1.txt`，Public Domain）；`ajimee_200`（azooKey AJIMEE-Bench，CC-BY-SA-3.0）；golden／eval／fuzzy | CC0-1.0、Public Domain、CC-BY-SA-3.0 | 資料根 `ht-testdata/`；repo `testdata/golden/`（由 0c-ime 帶入） |
 | zenz v2 xsmall（L-20）、zenz v3.2 small／xsmall（L-22、L-23）、duet（L-24） | 資料（不散布） | 各自的 GGUF／ExecuTorch spike 權重 | CC-BY-SA-4.0 | 資料根 `models/external/` 各目錄 |
 | Shizuku judge 權重（L-25） | 資料（不散布） | `rinna/japanese-gpt2-xsmall` 的本地 q8_0 轉檔 | MIT；產生程式 GPL-3.0-or-later | 資料根 `models/external/shizuku-judge/` |
 | Jinen v2 small（L-21） | 資料 | `jinen-v2-small-Q4_K_M.gguf` 72,123,008 bytes、`tokenizer.json` 2,047,498 bytes | CC-BY-SA-4.0 | 資料根 `models/external/jinen-v2-small/`、`models/quant/jinen-v2-xsmall/` |
-| GPUI Kit（L-26） | 程式碼（依賴） | `gpui-kit`、`gpui-base`、`gpui-component`、`gpui-kit-assets`、`gpui-component-macros` 皆 0.10.0 | Apache-2.0 | `crates/jc-settings-ui/Cargo.toml` |
+| GPUI Kit（L-26） | 程式碼（依賴） | `gpui-kit`、`gpui-base`、`gpui-component`、`gpui-kit-assets`、`gpui-component-macros` 皆 0.10.0 | Apache-2.0 | `crates/ht-settings-ui/Cargo.toml` |
 | GPUI（L-27） | 程式碼（依賴） | `gpui-pre` 0.3.12（以 crate 名 `gpui` 引入，含 `gpui-pre-*`） | Apache-2.0 | 同上 |
-| BopoMola 合併詞庫層（L-28） | 資料＋行為 | 上游 `mcbpmf-data.txt`（175,802 列）的小麥基底差分、`sandhi-add.tsv` 3,021 列、`names-add.tsv` 8,554 列、`acg-add.tsv` 45,016 列、`it-add.tsv` 1,021 列、`beauty-add.tsv` 539 列；排除 `萌典補詞` 19,607 列（BY-ND）。合併結果：既有 271,170 詞條、輸入 595,231 列、合併後 650,649 詞條、新詞面 370,643、補讀音 1,811、丟棄 2,185；B+ 不照抄上游分數，改用自家 LM unigram 計分（墊高 356,812 條候選路徑）。行為：4 欄 TSV 格式轉換。另含 name-suggestion-index（BSD-3-Clause）與 Wikipedia／Wiktionary 貢獻者的資料；`colloq` 讀音依教育部《重編國語辭典修訂本》決定，辭典內容不散布（CC BY-ND） | 逐檔 CC-BY-SA-4.0／MIT／BSD-3-Clause／OGDL v1／CC0 | 資料根 `build-zh/`、`build-zh-bigram/`；`crates/jc-cli/src/bin/zh-lexmerge.rs`、`crates/jc-data/src/zh/merge.rs` |
+| BopoMola 合併詞庫層（L-28） | 資料＋行為 | 上游 `mcbpmf-data.txt`（175,802 列）的小麥基底差分、`sandhi-add.tsv` 3,021 列、`names-add.tsv` 8,554 列、`acg-add.tsv` 45,016 列、`it-add.tsv` 1,021 列、`beauty-add.tsv` 539 列；排除 `萌典補詞` 19,607 列（BY-ND）。合併結果：既有 271,170 詞條、輸入 595,231 列、合併後 650,649 詞條、新詞面 370,643、補讀音 1,811、丟棄 2,185；B+ 不照抄上游分數，改用自家 LM unigram 計分（墊高 356,812 條候選路徑）。行為：4 欄 TSV 格式轉換。另含 name-suggestion-index（BSD-3-Clause）與 Wikipedia／Wiktionary 貢獻者的資料；`colloq` 讀音依教育部《重編國語辭典修訂本》決定，辭典內容不散布（CC BY-ND） | 逐檔 CC-BY-SA-4.0／MIT／BSD-3-Clause／OGDL v1／CC0 | 資料根 `build-zh/`、`build-zh-bigram/`；`crates/ht-cli/src/bin/zh-lexmerge.rs`、`crates/ht-data/src/zh/merge.rs` |
 | BopoMola 評測 fixture（L-34） | 資料 | `eval/` 子集 9 檔、845 行，逐字複製，與上游 SHA-256 相同 | CC0 | `testdata/eval/bopomola/` |
-| Mozkey（L-29） | 行為／想法 | rollback window 5 秒、跳過 3 次後降權 40、feedback 最短自動套用 7 字元、神經輸出的 6 條驗證（空輸出、無變化、`reading_len * 3 + 8` 長度、echo 重疊 4 字元、絵文字序列、截斷）、180 ms／60 ms 預算 | BSD-3-Clause | `crates/jc-core/src/personal/`、`session/neural.rs`、`crates/jc-cli/src/bin/jinen-gate.rs` |
-| vChewing／唯音（前身威注音）（L-30） | 行為／想法 | 符號選單的分頁概念；組字中加詞至少兩個字（與小麥注音相同的規則） | MulanPSL-2.0；核心引擎 LGPL-3.0 | `crates/jc-core/src/symbols.rs`、`session/misc.rs` |
-| RIME `rime-prelude`（L-31） | 行為／資料順序（待確認） | `symbols.yaml` 的分類與順序；注音分頁 42 個中 37 個出自 `/zy`、5 個聲調出自 `/sd`；編號分頁 62 個分散在 `/szq`、`/szh`、`/hzh`、`/lmd`、`/lm` 五類，不是照抄單一分類（數法見第 19 節） | LGPL-3.0 | `crates/jc-core/src/symbols.rs` |
-| CPython 3.12 `big5` codec（L-32） | 資料 | `big5.bin` 13,710 筆映射；其中 7 個碼位（`0xA15A`、`0xA1C3`、`0xA1C5`、`0xA1FE`、`0xA240`、`0xA2CC`、`0xA2CE`）沿用 CP950 | PSF-2.0（全文未附，待確認） | `crates/jc-core/data/big5/big5.bin`、`crates/jc-core/src/big5.rs`、`scripts/gen-big5-table.py` |
+| Mozkey（L-29） | 行為／想法 | rollback window 5 秒、跳過 3 次後降權 40、feedback 最短自動套用 7 字元、神經輸出的 6 條驗證（空輸出、無變化、`reading_len * 3 + 8` 長度、echo 重疊 4 字元、絵文字序列、截斷）、180 ms／60 ms 預算 | BSD-3-Clause | `crates/ht-core/src/personal/`、`session/neural.rs`、`crates/ht-cli/src/bin/jinen-gate.rs` |
+| vChewing／唯音（前身威注音）（L-30） | 行為／想法 | 符號選單的分頁概念；組字中加詞至少兩個字（與小麥注音相同的規則） | MulanPSL-2.0；核心引擎 LGPL-3.0 | `crates/ht-core/src/symbols.rs`、`session/misc.rs` |
+| RIME `rime-prelude`（L-31） | 行為／資料順序（待確認） | `symbols.yaml` 的分類與順序；注音分頁 42 個中 37 個出自 `/zy`、5 個聲調出自 `/sd`；編號分頁 62 個分散在 `/szq`、`/szh`、`/hzh`、`/lmd`、`/lm` 五類，不是照抄單一分類（數法見第 19 節） | LGPL-3.0 | `crates/ht-core/src/symbols.rs` |
+| CPython 3.12 `big5` codec（L-32） | 資料 | `big5.bin` 13,710 筆映射；其中 7 個碼位（`0xA15A`、`0xA1C3`、`0xA1C5`、`0xA1FE`、`0xA240`、`0xA2CC`、`0xA2CE`）沿用 CP950 | PSF-2.0（全文未附，待確認） | `crates/ht-core/data/big5/big5.bin`、`crates/ht-core/src/big5.rs`、`scripts/gen-big5-table.py` |
 | Inno Setup 繁中翻譯檔（L-33） | 建置資源 | `ChineseTraditional.isl` 的介面字串（GoneTone，6.5.0+） | Inno Setup license（待確認） | `installer/languages/ChineseTraditional.isl` |
-| Microsoft 注音 | 行為 | 反引號前導、`` `u ``／`` `b `` 碼位查詢、`Ctrl+` 標點；只做行為相容，沒有複製程式碼或資料 | 無開源授權（行為不受著作權保護的部分） | `crates/jc-core/src/engine/prefix.rs`、`session/input_style.rs` |
+| Microsoft 注音 | 行為 | 反引號前導、`` `u ``／`` `b `` 碼位查詢、`Ctrl+` 標點；只做行為相容，沒有複製程式碼或資料 | 無開源授權（行為不受著作權保護的部分） | `crates/ht-core/src/engine/prefix.rs`、`session/input_style.rs` |
 | Rust crates | 程式碼（依賴） | `Cargo.lock` 的 600 多個散布 crate | 逐 crate 見 `RUST-THIRD-PARTY-NOTICES.md` | `Cargo.lock` |
 
 ## 18. 僅行為參考、未隨附的專案
@@ -313,12 +313,12 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
 「為什麼這樣做」可追溯，不代表任何授權關係。
 
 - **Mozkey**（<https://github.com/koyasi777/mozkey>，BSD-3-Clause）：日文學習與神經轉換的採用條件。
-  引用點：`crates/jc-core/src/session/neural.rs`（驗證順序、預算）、
-  `crates/jc-core/src/personal/mod.rs`、`crates/jc-core/src/session/core.rs`
+  引用點：`crates/ht-core/src/session/neural.rs`（驗證順序、預算）、
+  `crates/ht-core/src/personal/mod.rs`、`crates/ht-core/src/session/core.rs`
   （rollback window、弱負向訊號、最短自動套用長度）、
-  `crates/jc-cli/src/bin/jinen-gate.rs`（三條輸出檢查）。
+  `crates/ht-cli/src/bin/jinen-gate.rs`（三條輸出檢查）。
 - **vChewing／唯音**（<https://github.com/vChewing/vChewing-macOS>，前身「威注音」，MulanPSL-2.0；核心模組 LGPL-3.0）：
-  `crates/jc-core/src/symbols.rs` 的符號分頁概念、`crates/jc-core/src/session/misc.rs`
+  `crates/ht-core/src/symbols.rs` 的符號分頁概念、`crates/ht-core/src/session/misc.rs`
   的「加詞至少兩個字」。
 - **RIME `rime-prelude`**（<https://github.com/rime/rime-prelude>，LGPL-3.0）：`symbols.yaml` 的分類與符號順序；是否照抄
   待確認，見第 19 節。
@@ -329,11 +329,11 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
 以下是 2026-12-08 法務稽核掃到的落差。本節只記錄事實與待辦，不做法律判斷。
 
 1. **CPython `big5` codec（L-32，已申報但仍待確認）**：<https://github.com/python/cpython/tree/3.12/Modules/cjkcodecs>。
-   `crates/jc-core/data/big5/big5.bin` 是從 CPython 3.12 `big5` codec 產生的查表，`include_bytes!` 編進 `jc-core`，屬散布
+   `crates/ht-core/data/big5/big5.bin` 是從 CPython 3.12 `big5` codec 產生的查表，`include_bytes!` 編進 `ht-core`，屬散布
    內容。PSF-2.0 的全文目前沒有放進 `licenses/`；是否需要在安裝包附全文、或改用
    Unicode 官方 `BIG5.TXT` 重做，待法務與資料來源確認。7 個 CP950 特例另外涉及微軟的
    對照資料，來源與授權待確認。
-2. **RIME `symbols.yaml`（L-31）**：`crates/jc-core/src/symbols.rs` 的
+2. **RIME `symbols.yaml`（L-31）**：`crates/ht-core/src/symbols.rs` 的
    `name: "注音"` 分頁共 42 個符號，其中 37 個（ㄅ～ㄦ）與上游 `punctuator/symbols`
    段的 `/zy` 清單相同，另 5 個聲調符號（ˉˊˇˋ˙）與 `/sd` 相同；整段 42 個只有在把
    `/zy` 與 `/sd` 兩段接起來時才連續，不是 RIME 的單一分類。`name: "編號"` 分頁共
@@ -351,14 +351,14 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
    `installer/languages/ChineseTraditional.isl` 來自 `jrsoftware/issrc` 的翻譯集（GoneTone 維護）。它只在建置時被 ISCC 讀取，字串會進
    `setup.exe`，但檔案本身不隨安裝包散布。Inno Setup 的授權是否要求在建置產物中署名，
    待確認。
-4. **微軟注音行為**：`crates/jc-core/src/engine/prefix.rs` 與 `session/input_style.rs`
+4. **微軟注音行為**：`crates/ht-core/src/engine/prefix.rs` 與 `session/input_style.rs`
    對照微軟注音的前導字元與標點行為。行為本身不受著作權保護，沒有複製程式碼；列在
    第 17 節是為了完整，不需要授權檔。
-5. **0c-ime 移植**：`crates/jc-tsf/` 多個檔案**起始自** 0c `platforms/windows/tsf` 的
+5. **0c-ime 移植**：`crates/ht-tsf/` 多個檔案**起始自** 0c `platforms/windows/tsf` 的
    移植（`service.rs`、`candidate.rs`、`edit.rs`、`uielement.rs`、`keys.rs`、`session.rs`、
    `ipc.rs`、`privacy.rs`、`cuas.rs`、`langbar.rs`、`dll.rs`），之後經過多輪改寫，現況可能
-   與上游大幅不同；`crates/jc-core/` 多個模組也標「對照前身」。0c-ime 與本專案同為
+   與上游大幅不同；`crates/ht-core/` 多個模組也標「對照前身」。0c-ime 與本專案同為
    Funmula／0C contributors 的 AGPL-3.0 著作，不是第三方；此列僅供追溯。
-6. **Unicode 15.0 漢字區段**：`crates/jc-core/src/zh/han.rs` 固定了 Unicode 15.0
+6. **Unicode 15.0 漢字區段**：`crates/ht-core/src/zh/han.rs` 固定了 Unicode 15.0
    Script=Han 的區段頭尾。這是事實性區段，不是程式碼；但 Unicode 資料檔的授權
    （Unicode-3.0）通常要求保留著作權聲明，是否需要在 `licenses/` 補一份待確認。

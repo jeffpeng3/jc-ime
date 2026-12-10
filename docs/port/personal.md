@@ -1,7 +1,7 @@
 # 個人化學習
 
-個人化資料存在 `personal.json`，由 `jc-engine` 載入與 flush；預設
-`%LOCALAPPDATA%\jc-ime\personal.json`，可用 `--personal-dir` 改。內容是注音、日文
+個人化資料存在 `personal.json`，由 `ht-engine` 載入與 flush；預設
+`%LOCALAPPDATA%\hachitype\personal.json`，可用 `--personal-dir` 改。內容是注音、日文
 與英文共用的學習紀錄，不進資料包 manifest。
 
 `personal.json` 只有 engine 可寫，其他程式只讀。不加跨行程鎖，單一 writer 就是
@@ -51,7 +51,7 @@ JSON、snake_case、`format = 1`。讀到較新的格式回 `PersonalError::Newe
 
 | 檔案 | 內容 |
 |---|---|
-| `crates/jc-core/src/personal/mod.rs` | `Store`、`Model`、`Learn`、`Prob`、候選排序入口 |
+| `crates/ht-core/src/personal/mod.rs` | `Store`、`Model`、`Learn`、`Prob`、候選排序入口 |
 | `personal/evidence.rs`、`diversity.rs`、`preference.rs`、`corrections.rs`、`pronoun.rs` | 證據、多樣性、偏好與修正 |
 | `personal/prune.rs`、`unlearn.rs` | 容量淘汰、忘記與復原 |
 | `personal/vocab.rs` | 自訂詞與讀音 |

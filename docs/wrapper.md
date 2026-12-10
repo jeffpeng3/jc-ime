@@ -1,7 +1,7 @@
 # wrapper 作者規格（協定 v7）
 
 這份文件給寫 Windows TSF、Fcitx5、macOS 外殼的人看。只描述 wrapper 與
-`jc-engine` 之間的介面，不需要讀 Rust 原始碼。
+`ht-engine` 之間的介面，不需要讀 Rust 原始碼。
 
 契約本體是 [`docs/proto.md`](proto.md)。本文補的是「實作 wrapper 時實際上
 會遇到的決策」：誰啟動引擎、按鍵什麼時候送、組字怎麼畫、錯誤怎麼收。
@@ -12,26 +12,26 @@
 
 | 能力 | 狀態 | 對應程式 |
 |---|---|---|
-| stdio 傳輸 | 已實作 | `crates/jc-engine/src/main.rs` |
+| stdio 傳輸 | 已實作 | `crates/ht-engine/src/main.rs` |
 | AF_UNIX socket | 已實作，限 unix；Linux 是 abstract socket（無檔案節點），macOS／其他 unix 是 `/tmp/` 檔案路徑 | 同上 |
-| Windows named pipe | 已實作，`--socket` 或 `--supervise` 走 pipe | `crates/jc-engine/src/pipe_listener.rs` |
-| 長度前綴＋JSON 訊框 | 已實作，上限 1 MiB | `crates/jc-proto/src/frame.rs` |
-| 版本握手 | 已實作，精確比對 `7` | `crates/jc-engine/src/lib.rs` |
-| 按鍵／快照／提交／關機 | 已實作 | `jc-proto` 的 `Request`／`Response` |
+| Windows named pipe | 已實作，`--socket` 或 `--supervise` 走 pipe | `crates/ht-engine/src/pipe_listener.rs` |
+| 長度前綴＋JSON 訊框 | 已實作，上限 1 MiB | `crates/ht-proto/src/frame.rs` |
+| 版本握手 | 已實作，精確比對 `7` | `crates/ht-engine/src/lib.rs` |
+| 按鍵／快照／提交／關機 | 已實作 | `ht-proto` 的 `Request`／`Response` |
 | 候選明細與分段 | 已實作，v3 新增；日文候選帶 `pos` | `State.details`、`State.segments` |
 | IME 開關 | 引擎沒有這個概念，由 wrapper 自己管 | 無 |
-| 設定 | 啟動時讀 `settings.json`；`apply_settings` 只收下未套用 | `crates/jc-engine/src/config.rs`、`lib.rs` |
-| 主動通知 | **未實作**，只有請求／回應 | `crates/jc-engine/src/lib.rs` |
-| 並行連線 | 已實作，每條連線一個 worker thread | `crates/jc-engine/src/main.rs`、`pipe_listener.rs` |
-| `Ready.max_frame` | **未實作**，握手沒有通告上限 | `crates/jc-proto/src/lib.rs` 的 `Response::Ready` |
-| `Ready.features` | **部分**：`health` 的 `capabilities` 有旗標，`Ready` 沒有 | `crates/jc-engine/src/lib.rs` 的 `HealthInfo` |
-| `undo_learning`／`forget_word` | 核心有方法，協定沒有請求，**未實作** | `crates/jc-core/src/session/mod.rs`；`jc-proto` 無對應 `Request` |
-| client crate | `jc-transport` 已實作；Linux／macOS adapter 尚未實作 | `crates/jc-transport` |
-| 神經模型（注音選字） | 已接線，資料與模型存在時啟動即安裝 | `crates/jc-core/src/zh/select.rs` |
-| 神經模型（日文轉換） | 已接線，Jinen small 預設開啟，逾時回退統計 | `crates/jc-core/src/session/neural.rs` |
+| 設定 | 啟動時讀 `settings.json`；`apply_settings` 只收下未套用 | `crates/ht-engine/src/config.rs`、`lib.rs` |
+| 主動通知 | **未實作**，只有請求／回應 | `crates/ht-engine/src/lib.rs` |
+| 並行連線 | 已實作，每條連線一個 worker thread | `crates/ht-engine/src/main.rs`、`pipe_listener.rs` |
+| `Ready.max_frame` | **未實作**，握手沒有通告上限 | `crates/ht-proto/src/lib.rs` 的 `Response::Ready` |
+| `Ready.features` | **部分**：`health` 的 `capabilities` 有旗標，`Ready` 沒有 | `crates/ht-engine/src/lib.rs` 的 `HealthInfo` |
+| `undo_learning`／`forget_word` | 核心有方法，協定沒有請求，**未實作** | `crates/ht-core/src/session/mod.rs`；`ht-proto` 無對應 `Request` |
+| client crate | `ht-transport` 已實作；Linux／macOS adapter 尚未實作 | `crates/ht-transport` |
+| 神經模型（注音選字） | 已接線，資料與模型存在時啟動即安裝 | `crates/ht-core/src/zh/select.rs` |
+| 神經模型（日文轉換） | 已接線，Jinen small 預設開啟，逾時回退統計 | `crates/ht-core/src/session/neural.rs` |
 | 神經模型（日文重排） | 程式在，但預設關閉，不建議使用 | `loader.rs` 的 `ja_rerank` |
-| 學習資料持久化 | 已實作，啟動載入 `personal.json`，定期與關線時寫回 | `crates/jc-engine/src/main.rs`、`lib.rs` |
-| Windows TSF wrapper | 已實作（x64／x86 DLL），可安裝並用 `Win+Space` 選取 | `crates/jc-tsf` |
+| 學習資料持久化 | 已實作，啟動載入 `personal.json`，定期與關線時寫回 | `crates/ht-engine/src/main.rs`、`lib.rs` |
+| Windows TSF wrapper | 已實作（x64／x86 DLL），可安裝並用 `Win+Space` 選取 | `crates/ht-tsf` |
 
 ## 1. 生命週期
 
@@ -43,14 +43,14 @@ wrapper 啟動引擎，引擎不自我常駐，也不是系統服務。引擎只
 啟動指令：
 
 ```sh
-jc-engine --data <資料根目錄> \
+ht-engine --data <資料根目錄> \
           [--socket <路徑或 pipe 名稱>] [--max-frame <bytes>]
 ```
 
 | 參數 | 說明 |
 |---|---|
-| `--data <dir>` | 資料根目錄；沒給時讀 `JC_DATA`，兩者都沒有就結束（exit 1） |
-| `--socket <path>` | Linux：完整字串原樣當 abstract socket 名稱，不會建立檔案；macOS／其他 unix：取最後一段掛到 `/tmp/`；Windows：取最後一段掛到 `\\.\pipe\`；`--supervise` 不給時用 `jc-ime-<SID 尾段>` |
+| `--data <dir>` | 資料根目錄；沒給時讀 `HT_DATA`，兩者都沒有就結束（exit 1） |
+| `--socket <path>` | Linux：完整字串原樣當 abstract socket 名稱，不會建立檔案；macOS／其他 unix：取最後一段掛到 `/tmp/`；Windows：取最後一段掛到 `\\.\pipe\`；`--supervise` 不給時用 `hachitype-<SID 尾段>` |
 | `--max-frame` | 單一訊框上限，預設 1048576 |
 | `--allow-empty-data` | 不載入資料，只給協定測試用；**產品不可使用** |
 
@@ -76,7 +76,7 @@ jc-engine --data <資料根目錄> \
 timeout；握手完成前把狀態顯示成「初始化中」。Jinen 的載入與推論成本見
 `docs/port/neural.md`。
 
-`jc-engine --version` 會印 `jc-engine <版本>（協定 7）` 後結束。這段文字是給
+`ht-engine --version` 會印 `ht-engine <版本>（協定 7）` 後結束。這段文字是給
 人看的，不是穩定格式。wrapper 判斷版本一律以握手回應為準。
 
 ### 1.2 何時啟動
@@ -102,7 +102,7 @@ timeout；握手完成前把狀態顯示成「初始化中」。Jinen 的載入�
 
 引擎可用 `--supervise` 常駐：監督者用 Local mutex 保證單一實例，子行程結束
 就依退避重啟（0.5 s、1 s、2 s、5 s、10 s，上限 30 s），health check 失敗走
-同一條路徑，log 寫成環狀檔。Windows 預設 `%LOCALAPPDATA%\jc-ime\supervisor.log`。
+同一條路徑，log 寫成環狀檔。Windows 預設 `%LOCALAPPDATA%\hachitype\supervisor.log`。
 
 沒有用 `--supervise` 時，引擎沒有 supervisor、沒有 health check、沒有自動重啟。
 wrapper 要自己做：
@@ -161,11 +161,11 @@ Windows 的 `--socket` 一律取最後一段掛到 `\\.\pipe\`：
 
 | 輸入 | 實際 pipe |
 |---|---|
-| `jc-engine` | `\\.\pipe\jc-engine` |
-| `\\.\pipe\jc-engine` | `\\.\pipe\jc-engine` |
+| `ht-engine` | `\\.\pipe\ht-engine` |
+| `\\.\pipe\ht-engine` | `\\.\pipe\ht-engine` |
 | `C:\tmp\engine.pipe` | `\\.\pipe\engine.pipe` |
 | `/tmp/engine.sock` | `\\.\pipe\engine.sock` |
-| `\\otherhost\pipe\jc-engine` | `\\.\pipe\jc-engine`（不會連到遠端） |
+| `\\otherhost\pipe\ht-engine` | `\\.\pipe\ht-engine`（不會連到遠端） |
 
 pipe 用 `PIPE_UNLIMITED_INSTANCES`，每條連線一個 instance；SDDL 的 DACL
 授權目前使用者 SID，並**刻意**保留兩個 AppContainer ACE：
@@ -186,22 +186,22 @@ AppContainer ACE 與 Store／Terminal 的實際連線仍需 Windows 實機確認
 `hello` 握手閘，但沒有身分驗證，所以沙箱程式完成握手後仍可清學習資料或關引擎。
 這個取捨是刻意選擇：寧可承擔殘餘風險，也不要讓 Store App 打不出字。
 
-`--supervise` 沒給 `--socket` 時，名稱由 `jc-transport::resolve_pipe_name` 決定，
-`jc-tsf`、監督者與子行程共用同一份規則。安裝器的 Run 值因此不帶
+`--supervise` 沒給 `--socket` 時，名稱由 `ht-transport::resolve_pipe_name` 決定，
+`ht-tsf`、監督者與子行程共用同一份規則。安裝器的 Run 值因此不帶
 `--socket`，避免引擎拿到固定名稱而與 TIP 不同：
 
 | 順序 | 來源 | 值 |
 |---|---|---|
-| 1 | 環境變數 `JC_IME_PIPE` | 原樣使用（trim 後非空才生效） |
-| 2 | `HKCU\Software\jc-ime\EnginePipe`（REG_SZ） | 原樣使用 |
-| 3 | 目前使用者的 SID | `jc-ime-<SID 最後一段>`，例如 `…-1001` → `jc-ime-1001` |
-| 4 | 取不到 SID | `jc-ime`（共用名稱）＋ 一次警告 |
+| 1 | 環境變數 `HT_IME_PIPE` | 原樣使用（trim 後非空才生效） |
+| 2 | `HKCU\Software\hachitype\EnginePipe`（REG_SZ） | 原樣使用 |
+| 3 | 目前使用者的 SID | `hachitype-<SID 最後一段>`，例如 `…-1001` → `hachitype-1001` |
+| 4 | 取不到 SID | `hachitype`（共用名稱）＋ 一次警告 |
 
 SID 只取最後一段（RID），名稱只含 `[A-Za-z0-9-]`。同一台機器上不同使用者會
 得到不同 pipe；同一使用者開兩個 RDP session 仍共用一個名稱，這是已知限制。
-要讓自訂名稱同時套用到 IME 與引擎，必須寫進 `JC_IME_PIPE` 或上述註冊機碼，
-不能只改一方的 `--socket`。非 Windows 平台沒有 SID，固定用 `JC_IME_PIPE`
-或 `jc-ime`，不產生警告。
+要讓自訂名稱同時套用到 IME 與引擎，必須寫進 `HT_IME_PIPE` 或上述註冊機碼，
+不能只改一方的 `--socket`。非 Windows 平台沒有 SID，固定用 `HT_IME_PIPE`
+或 `hachitype`，不產生警告。
 
 ### 2.2 stdio
 
@@ -214,7 +214,7 @@ SID 只取最後一段（RID），名稱只含 `[A-Za-z0-9-]`。同一台機器�
 ### 2.3 Unix local socket
 
 底層都是 AF_UNIX，但名稱語意分平台。實作在
-`crates/jc-transport/src/transport.rs` 的 `socket_name`／`ns_name`，走
+`crates/ht-transport/src/transport.rs` 的 `socket_name`／`ns_name`，走
 interprocess 的 `GenericNamespaced`：
 
 | 平台 | `--socket <path>` 解讀 | 檔案系統 |
@@ -224,15 +224,15 @@ interprocess 的 `GenericNamespaced`：
 
 **Linux 上用檔案系統路徑 `connect()` 必定失敗**，即使字串長得像路徑：名稱
 只是 abstract namespace 的識別子，沒有檔案節點，路徑 connect 會回
-`NotFound`（`ENOENT`）。名稱建議仍沿用 `$XDG_RUNTIME_DIR/jc-ime/engine.sock`
-或 `/run/user/<uid>/jc-ime/engine.sock` 這類每使用者字串；Linux 保留完整
+`NotFound`（`ENOENT`）。名稱建議仍沿用 `$XDG_RUNTIME_DIR/hachitype/engine.sock`
+或 `/run/user/<uid>/hachitype/engine.sock` 這類每使用者字串；Linux 保留完整
 字串，就是為了讓不同使用者天然區隔名稱。
 
-可用的連線寫法（以 `--socket /run/user/1000/jc-ime/engine.sock` 為例）：
+可用的連線寫法（以 `--socket /run/user/1000/hachitype/engine.sock` 為例）：
 
-- 用 `jc-transport`（推薦，見 §10）：`Client::connect` 或 `LocalSocket::connect`
+- 用 `ht-transport`（推薦，見 §10）：`Client::connect` 或 `LocalSocket::connect`
   傳與 `--socket` 相同的名稱字串，內部自動處理 abstract namespace 與 `/tmp/`
-  路徑的平台差異。`crates/jc-engine/tests/socket.rs` 的整合測試就是這樣連。
+  路徑的平台差異。`crates/ht-engine/tests/socket.rs` 的整合測試就是這樣連。
 - 原生 Rust 直接連 Linux abstract socket：
 
   ```rust
@@ -240,14 +240,14 @@ interprocess 的 `GenericNamespaced`：
   use std::os::unix::net::UnixStream;
 
   let addr = std::os::unix::net::SocketAddr::from_abstract_name(
-      b"/run/user/1000/jc-ime/engine.sock",
+      b"/run/user/1000/hachitype/engine.sock",
   )?;
   let stream = UnixStream::connect_addr(&addr)?;
   ```
 
 - 其他語言的 AF_UNIX client 同樣要送「前導 NUL byte＋名稱」的抽象位址，
   不是檔案路徑：C 的 `struct sockaddr_un` 把 `sun_path[0]` 設成 `\0`、名稱
-  接在後面；Python 用 `connect(b"\0/run/user/1000/jc-ime/engine.sock")`。
+  接在後面；Python 用 `connect(b"\0/run/user/1000/hachitype/engine.sock")`。
 
 名稱上限與啟動行為：
 
@@ -331,10 +331,10 @@ interprocess 的 `GenericNamespaced`：
 ```text
 wrapper                                   engine
    │  {"id":1,"op":"hello","protocol":7,   │
-   │   "client":"jc-tsf/<version>"}       │
+   │   "client":"ht-tsf/<version>"}       │
    │ ────────────────────────────────────▶ │
    │  {"id":1,"op":"ready","protocol":7,   │
-   │   "engine":"jc-engine <版本>","session":1} │
+   │   "engine":"ht-engine <版本>","session":1} │
    │ ◀──────────────────────────────────── │
 ```
 
@@ -433,7 +433,7 @@ Shift+Tab 有兩種表示：`{"kind":"shift_tab"}` 配 `shift:true`，或
 前者並把 `shift` 設 `true`。
 
 `ctrl` 目前只有一個用途：`Ctrl+,` 輸出全形逗號，而且要在 `settings.json` 開啟
-`features.ctrl-punctuation`（用 `jc-engine --print-settings` 確認生效值）。
+`features.ctrl-punctuation`（用 `ht-engine --print-settings` 確認生效值）。
 其他 Ctrl 組合引擎直接忽略。
 
 ### 4.4 IME 開關
@@ -611,7 +611,7 @@ Fcitx5、macOS 這類沒有 display attribute 的 wrapper 用同一個視覺規�
 ### 5.7 焦點與組字
 
 引擎不知道焦點在哪個應用程式，組字狀態是全引擎共用的。切換焦點時沒有
-`FocusLost` 事件可送，`HostEvent` 目前只存在於 `jc-platform`，引擎沒有
+`FocusLost` 事件可送，`HostEvent` 目前只存在於 `ht-platform`，引擎沒有
 對應的入口。
 
 wrapper 必須在焦點離開時主動收尾，否則使用者在另一個應用程式打字會接續
@@ -683,7 +683,7 @@ wrapper 可以用它決定候選窗的視覺強調，例如 `true` 時才畫選�
 自己推。
 
 協定沒有滑鼠事件。Windows TSF 候選窗已接滑鼠回呼，會把頁內索引送到 service
-並組成 `select` 請求，但 `jc-proto` 沒有 `select` op，引擎目前回 `unknown_op`。
+並組成 `select` 請求，但 `ht-proto` 沒有 `select` op，引擎目前回 `unknown_op`。
 **狀態：部分實作**，TSF 的點選路徑還沒打通；修法是在協定加 `select` 請求，
 或由外殼改送數字鍵。
 
@@ -904,10 +904,10 @@ stdout。
 
 ## 10. client crate
 
-`jc-transport` 是跨平台的 local socket client：Windows 走 named pipe，Unix 走
+`ht-transport` 是跨平台的 local socket client：Windows 走 named pipe，Unix 走
 AF_UNIX（Linux 是 abstract namespace、macOS／其他 unix 是 `/tmp/` 路徑）。
-它只依賴 `jc-proto`，訊框與版本常數沿用同一份實作。
-Linux／macOS adapter 尚未實作，未來分別用 `jc-fcitx5`、`jc-ibus`、`jc-macos`。
+它只依賴 `ht-proto`，訊框與版本常數沿用同一份實作。
+Linux／macOS adapter 尚未實作，未來分別用 `ht-fcitx5`、`ht-ibus`、`ht-macos`。
 
 ### 10.1 介面
 
@@ -925,12 +925,12 @@ Linux／macOS adapter 尚未實作，未來分別用 `jc-fcitx5`、`jc-ibus`、`
 
 ```rust
 use std::time::Duration;
-use jc_proto::{Request, Response};
-use jc_transport::Client;
+use ht_proto::{Request, Response};
+use ht_transport::Client;
 
 let mut client = Client::connect_with_retry(
-    "jc-engine",
-    "jc-tsf/<version>",
+    "ht-engine",
+    "ht-tsf/<version>",
     Duration::from_secs(1),
     5,
     Duration::from_millis(500),
@@ -955,18 +955,18 @@ if let Response::State(state) = response {
 - `connect_with_retry` 只在啟動階段使用，每次失敗後固定等 `backoff`。
 - 已連線後斷線不自動重送請求；要不要重連由 wrapper 決定。
 - 版本不符不重試其他版本：兩邊版本必須相同。
-- 握手一律送 `jc_proto::PROTOCOL_VERSION`，沒有寫死數字。
+- 握手一律送 `ht_proto::PROTOCOL_VERSION`，沒有寫死數字。
 
 ### 10.4 平台狀態
 
 | crate | 狀態 | 傳輸 |
 |---|---|---|
-| `jc-transport` | 實作完成 | Windows named pipe、AF_UNIX（`LocalSocket`；Linux abstract namespace、macOS／其他 unix `/tmp/` 路徑） |
+| `ht-transport` | 實作完成 | Windows named pipe、AF_UNIX（`LocalSocket`；Linux abstract namespace、macOS／其他 unix `/tmp/` 路徑） |
 
-`jc-transport` 的 `LocalSocket` 用 `interprocess` 的 `GenericNamespaced`：
+`ht-transport` 的 `LocalSocket` 用 `interprocess` 的 `GenericNamespaced`：
 Windows 是 named pipe，Linux 是 abstract namespace，macOS／其他 unix 是
-`/tmp/` 路徑。Linux／macOS adapter 尚未實作；未來用 `jc-fcitx5`／
-`jc-ibus`／`jc-macos`，不建 `jc-linux`／`jc-mac` 空殼。
+`/tmp/` 路徑。Linux／macOS adapter 尚未實作；未來用 `ht-fcitx5`／
+`ht-ibus`／`ht-macos`，不建 `ht-linux`／`ht-mac` 空殼。
 
 ## 11. 已知限制
 
@@ -975,7 +975,7 @@ Windows 是 named pipe，Linux 是 abstract namespace，macOS／其他 unix 是
 1. **沒有學習次數與來源權重**。`details` 有讀音、來源、成本、`learned` 與
    `pos`，但沒有次數、時間或來源權重。
 2. **協定沒有滑鼠事件**。TSF 候選窗有滑鼠回呼，但 `select` op 還沒進
-   `jc-proto`，點選目前回 `unknown_op`；其他 wrapper 仍要自己把點選與滾輪
+   `ht-proto`，點選目前回 `unknown_op`；其他 wrapper 仍要自己把點選與滾輪
    轉成 `Key`。
 3. **沒有候選窗開關旗標**。只能用 `candidates` 是否為空推測。
 4. **沒有選字即時提交**。Space／數字選字後要補一次 `Commit`，見 §7.2。
@@ -1020,13 +1020,13 @@ Windows 是 named pipe，Linux 是 abstract namespace，macOS／其他 unix 是
 
 ## 附錄 A：最小往返
 
-以下流程和 `crates/jc-engine/tests/stdio.rs` 的整合測試一致（測試送不帶
+以下流程和 `crates/ht-engine/tests/stdio.rs` 的整合測試一致（測試送不帶
 `id` 的裸請求），用 `--allow-empty-data` 就能重現；範例顯示 v6 起外殼實際
 送的 `id` 信封形狀。
 
 ```text
-→ [len]"{"id":1,"op":"hello","protocol":7,"client":"jc-tsf/<version>"}"
-← [len]"{"id":1,"op":"ready","protocol":7,"engine":"jc-engine <version>","session":1}"
+→ [len]"{"id":1,"op":"hello","protocol":7,"client":"ht-tsf/<version>"}"
+← [len]"{"id":1,"op":"ready","protocol":7,"engine":"ht-engine <version>","session":1}"
 
 → [len]"{"id":2,"op":"key","key":{"code":{"kind":"char","value":"ㄇ"},"text":"ㄇ","shift":false}}"
 ← [len]"{"id":2,"op":"state","preedit":"ㄇ","cursor":1,"candidates":[],"cursor_rune":1}"
@@ -1053,7 +1053,7 @@ Windows 是 named pipe，Linux 是 abstract namespace，macOS／其他 unix 是
 
 有載入注音資料時，依序送 `j`、`i`、`3`，`candidates[0]` 會是 `我`；
 再送 `Commit` 會拿到 `{"op":"committed","text":"我"}`。這是
-`crates/jc-engine/tests/engine_data.rs` 驗證過的行為。要拿到兩個以上候選
+`crates/ht-engine/tests/engine_data.rs` 驗證過的行為。要拿到兩個以上候選
 與 Space 選字，需要實際詞典資料，流程見 §6.3 與 §7.2。
 
 `[len]` 是 4 bytes 小端，值是後面 JSON 的 byte 數。上面的 JSON 為了可讀
@@ -1063,19 +1063,19 @@ Windows 是 named pipe，Linux 是 abstract namespace，macOS／其他 unix 是
 
 | 主題 | 檔案 |
 |---|---|
-| 請求／回應型別、版本常數 | `crates/jc-proto/src/lib.rs` |
-| 訊框編解碼、上限 | `crates/jc-proto/src/frame.rs` |
-| 讀寫完整訊息 | `crates/jc-proto/src/message.rs` |
-| 引擎命令列、傳輸 | `crates/jc-engine/src/main.rs` |
-| Windows named pipe server | `crates/jc-engine/src/pipe_listener.rs` |
-| 握手、請求分派、連線迴圈 | `crates/jc-engine/src/lib.rs` |
-| 資料載入與模型安裝 | `crates/jc-engine/src/loader.rs` |
-| 按鍵型別 | `crates/jc-core/src/key.rs` |
-| 按鍵行為、候選、提交 | `crates/jc-core/src/session/core.rs`、`session/mod.rs` |
-| 快照欄位 | `crates/jc-core/src/output/mod.rs` |
-| 注音選字模型與逾時 | `crates/jc-core/src/zh/select.rs` |
-| Jinen 神經轉換與驗證 | `crates/jc-core/src/session/neural.rs` |
-| wrapper client（跨平台） | `crates/jc-transport/src/lib.rs`、`pipe_name.rs`、`transport.rs`、`worker.rs` |
-| stdio 整合測試 | `crates/jc-engine/tests/stdio.rs` |
-| socket 整合測試 | `crates/jc-engine/tests/socket.rs` |
-| 未來的行程內契約 | `crates/jc-platform/src/host.rs`，引擎尚未依賴它 |
+| 請求／回應型別、版本常數 | `crates/ht-proto/src/lib.rs` |
+| 訊框編解碼、上限 | `crates/ht-proto/src/frame.rs` |
+| 讀寫完整訊息 | `crates/ht-proto/src/message.rs` |
+| 引擎命令列、傳輸 | `crates/ht-engine/src/main.rs` |
+| Windows named pipe server | `crates/ht-engine/src/pipe_listener.rs` |
+| 握手、請求分派、連線迴圈 | `crates/ht-engine/src/lib.rs` |
+| 資料載入與模型安裝 | `crates/ht-engine/src/loader.rs` |
+| 按鍵型別 | `crates/ht-core/src/key.rs` |
+| 按鍵行為、候選、提交 | `crates/ht-core/src/session/core.rs`、`session/mod.rs` |
+| 快照欄位 | `crates/ht-core/src/output/mod.rs` |
+| 注音選字模型與逾時 | `crates/ht-core/src/zh/select.rs` |
+| Jinen 神經轉換與驗證 | `crates/ht-core/src/session/neural.rs` |
+| wrapper client（跨平台） | `crates/ht-transport/src/lib.rs`、`pipe_name.rs`、`transport.rs`、`worker.rs` |
+| stdio 整合測試 | `crates/ht-engine/tests/stdio.rs` |
+| socket 整合測試 | `crates/ht-engine/tests/socket.rs` |
+| 未來的行程內契約 | `crates/ht-platform/src/host.rs`，引擎尚未依賴它 |

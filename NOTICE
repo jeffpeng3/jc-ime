@@ -1,6 +1,6 @@
 # NOTICE
 
-jc-ime
+HachiType
 
 Copyright (C) 2026 Funmula Co., Limited 與 0C contributors。
 
@@ -17,7 +17,7 @@ Copyright (C) 2026 Funmula Co., Limited 與 0C contributors。
 本模型。署名、修訂版與散布條件見 [`legal/THIRD-PARTY-NOTICES.md`](legal/THIRD-PARTY-NOTICES.md)
 第 15 節。
 
-設定程式 `jc-settings-ui` 使用 GPUI Kit 與 GPUI（皆 Apache-2.0；Copyright 2024 - 2026
+設定程式 `ht-settings-ui` 使用 GPUI Kit 與 GPUI（皆 Apache-2.0；Copyright 2024 - 2026
 Longbridge，Copyright 2022 - 2025 Zed Industries, Inc.）。聲明見
 [`legal/THIRD-PARTY-NOTICES.md`](legal/THIRD-PARTY-NOTICES.md) 第 14 節。
 

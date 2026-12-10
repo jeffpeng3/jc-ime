@@ -5,11 +5,11 @@
 #
 # 預設跑兩組，分別統計、分別指定白名單：
 #   neural off  基準組，沿用原本的 --expect。
-#   neural on   以 JC_REPLAY_NEURAL=on 讓 replay 對引擎送 --neural on。
+#   neural on   以 HT_REPLAY_NEURAL=on 讓 replay 對引擎送 --neural on。
 #
 # 選項：
-#   --data <dir>            引擎資料目錄；預設 JC_TESTDATA，其次 JC_DATA。
-#   --corpus <file>         語料；預設 crates/jc-engine/tests/corpus/compose.txt。
+#   --data <dir>            引擎資料目錄；預設 HT_TESTDATA，其次 HT_DATA。
+#   --corpus <file>         語料；預設 crates/ht-engine/tests/corpus/compose.txt。
 #   --expect <file>         neural off 組的白名單，一行一項：name || key-index。
 #   --expect-neural <file>  neural on 組的白名單，語法同上。
 #                           key-index 是該案例的第幾個事件（0 起算）；`*` 表示全部。
@@ -19,14 +19,14 @@
 #   --mode <mode>           mixed、zh 或 ja；預設 mixed。
 #
 # 環境變數：
-#   JC_REPLAY_BIN          已建好的 replay 執行檔；沒給時用 cargo run 建置並執行。
+#   HT_REPLAY_BIN          已建好的 replay 執行檔；沒給時用 cargo run 建置並執行。
 #   CARGO                  cargo 執行檔；預設 cargo。
-#   JC_DIFF_TIMEOUT        neural off 單次 replay 的秒數上限；預設 1800，0 表示不限。
-#   JC_NEURAL_DIFF_TIMEOUT neural on 單次 replay 的秒數上限；預設 7200，0 表示不限。
-#   JC_NEURAL_PROBE_TIMEOUT neural 模型檢查的秒數上限；預設 300，0 表示不限。
+#   HT_DIFF_TIMEOUT        neural off 單次 replay 的秒數上限；預設 1800，0 表示不限。
+#   HT_NEURAL_DIFF_TIMEOUT neural on 單次 replay 的秒數上限；預設 7200，0 表示不限。
+#   HT_NEURAL_PROBE_TIMEOUT neural 模型檢查的秒數上限；預設 300，0 表示不限。
 #
 # neural on 的模型檢查：
-#   執行前用 replay + head 引擎跑一個小案例，確認 JC_REPLAY_NEURAL=on 真的送成
+#   執行前用 replay + head 引擎跑一個小案例，確認 HT_REPLAY_NEURAL=on 真的送成
 #   引擎的 `--neural on`（log 出現「選字 neural」），且 Jinen 模型與 tokenizer
 #   真的載入。資料包缺模型或 tokenizer 時不靜默退回統計轉換，而是印出引擎回報
 #   的缺檔原因，並以 2 結束。neural off 組不需要模型，--only-off 不觸發檢查。
@@ -42,8 +42,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-CORPUS="$ROOT/crates/jc-engine/tests/corpus/compose.txt"
-DATA=${JC_TESTDATA:-${JC_DATA:-}}
+CORPUS="$ROOT/crates/ht-engine/tests/corpus/compose.txt"
+DATA=${HT_TESTDATA:-${HT_DATA:-}}
 MODE=mixed
 EXPECT_OFF=
 EXPECT_NEURAL=
@@ -153,7 +153,7 @@ done
 
 [[ -n $BASE && -n $HEAD ]] || { usage >&2; exit 2; }
 [[ $MODE == mixed || $MODE == zh || $MODE == ja ]] || fail "--mode 只接受 mixed、zh、ja"
-[[ -n $DATA ]] || fail "缺少資料目錄：設 JC_TESTDATA／JC_DATA 或給 --data"
+[[ -n $DATA ]] || fail "缺少資料目錄：設 HT_TESTDATA／HT_DATA 或給 --data"
 [[ -d $DATA ]] || fail "資料目錄不存在：$DATA"
 [[ -f $CORPUS ]] || fail "語料不存在：$CORPUS"
 
@@ -197,15 +197,15 @@ if [[ -n $EXPECT_NEURAL ]]; then
 fi
 
 CARGO_BIN=${CARGO:-cargo}
-REPLAY=${JC_REPLAY_BIN:-}
+REPLAY=${HT_REPLAY_BIN:-}
 if [[ -n $REPLAY ]]; then
   REPLAY=$(resolve_engine "$REPLAY")
-  [[ -x $REPLAY ]] || fail "JC_REPLAY_BIN 不可執行：$REPLAY"
+  [[ -x $REPLAY ]] || fail "HT_REPLAY_BIN 不可執行：$REPLAY"
 else
   command -v "$CARGO_BIN" >/dev/null 2>&1 || fail "找不到 cargo：$CARGO_BIN"
 fi
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/jc-behavior-diff.XXXXXX")
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/ht-behavior-diff.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 
 run_side() {
@@ -214,15 +214,15 @@ run_side() {
   local neural=$3
   local seconds=$4
   local -a command
-  local -a envs=(JC_ENGINE_BIN="$engine" JC_REPLAY_NEURAL="$neural")
-  # neural on 時清掉 JC_JINEN，避免使用者環境的 JC_JINEN=off 讓引擎靜默退回統計轉換。
+  local -a envs=(HT_ENGINE_BIN="$engine" HT_REPLAY_NEURAL="$neural")
+  # neural on 時清掉 HT_JINEN，避免使用者環境的 HT_JINEN=off 讓引擎靜默退回統計轉換。
   if [[ $neural == on ]]; then
-    envs+=(JC_JINEN=)
+    envs+=(HT_JINEN=)
   fi
   if [[ -n $REPLAY ]]; then
     command=("$REPLAY" --data "$DATA" --mode "$MODE" --script "$CORPUS")
   else
-    command=("$CARGO_BIN" run --quiet -p jc-engine --example replay -- \
+    command=("$CARGO_BIN" run --quiet -p ht-engine --example replay -- \
       --data "$DATA" --mode "$MODE" --script "$CORPUS")
   fi
   if [[ $seconds != 0 ]] && command -v timeout >/dev/null 2>&1; then
@@ -238,38 +238,38 @@ run_side() {
 }
 
 # 用 head 引擎實際跑一個小案例，同時確認兩件事：
-#   1. replay 真的把 JC_REPLAY_NEURAL=on 傳成引擎的 `--neural on`
+#   1. replay 真的把 HT_REPLAY_NEURAL=on 傳成引擎的 `--neural on`
 #      （引擎 log 應回報「選字 neural」）。
 #   2. Jinen 模型與 tokenizer 真的載入，沒有靜默退回統計轉換。
 # 只檢查檔案存在不夠：引擎載入失敗時仍會啟動，輸出看起來完全正常。
 probe_neural() {
   local script="$TMP/neural-probe.txt"
   local log="$TMP/neural-probe.log"
-  local seconds=${JC_NEURAL_PROBE_TIMEOUT:-300}
+  local seconds=${HT_NEURAL_PROBE_TIMEOUT:-300}
   local status=0
   local -a command
   printf 'neural-probe | a\n' > "$script"
   if [[ -n $REPLAY ]]; then
     command=("$REPLAY" --data "$DATA" --mode ja --script "$script")
   else
-    command=("$CARGO_BIN" run --quiet -p jc-engine --example replay -- \
+    command=("$CARGO_BIN" run --quiet -p ht-engine --example replay -- \
       --data "$DATA" --mode ja --script "$script")
   fi
   if [[ $seconds != 0 ]] && command -v timeout >/dev/null 2>&1; then
-    (cd "$ROOT" && JC_ENGINE_BIN="$HEAD" JC_REPLAY_NEURAL=on JC_JINEN='' \
-      JC_ENGINE_LOG=info timeout "$seconds" "${command[@]}" \
+    (cd "$ROOT" && HT_ENGINE_BIN="$HEAD" HT_REPLAY_NEURAL=on HT_JINEN='' \
+      HT_ENGINE_LOG=info timeout "$seconds" "${command[@]}" \
       >/dev/null 2>"$log") || status=$?
   else
-    (cd "$ROOT" && JC_ENGINE_BIN="$HEAD" JC_REPLAY_NEURAL=on JC_JINEN='' \
-      JC_ENGINE_LOG=info "${command[@]}" \
+    (cd "$ROOT" && HT_ENGINE_BIN="$HEAD" HT_REPLAY_NEURAL=on HT_JINEN='' \
+      HT_ENGINE_LOG=info "${command[@]}" \
       >/dev/null 2>"$log") || status=$?
   fi
   if [[ $status == 124 ]]; then
-    fail "neural on 無法執行：檢查模型載入超過 ${seconds}s（JC_NEURAL_PROBE_TIMEOUT）"
+    fail "neural on 無法執行：檢查模型載入超過 ${seconds}s（HT_NEURAL_PROBE_TIMEOUT）"
   fi
   if ! grep -q '選字 neural' "$log"; then
     if grep -q '選字 statistical' "$log"; then
-      fail "neural on 無法執行：replay 沒有把 JC_REPLAY_NEURAL=on 傳成 --neural on（引擎回報選字 statistical）"
+      fail "neural on 無法執行：replay 沒有把 HT_REPLAY_NEURAL=on 傳成 --neural on（引擎回報選字 statistical）"
     fi
     fail "neural on 無法執行：引擎沒有回報選字 neural（exit $status）"
   fi
@@ -414,11 +414,11 @@ if [[ $ONLY != off ]]; then
 fi
 
 if [[ $ONLY != neural ]]; then
-  run_group off "neural off" off "$EXPECT_OFF" "${JC_DIFF_TIMEOUT:-1800}"
+  run_group off "neural off" off "$EXPECT_OFF" "${HT_DIFF_TIMEOUT:-1800}"
 fi
 
 if [[ $ONLY != off ]]; then
-  run_group on "neural on" on "$EXPECT_NEURAL" "${JC_NEURAL_DIFF_TIMEOUT:-7200}"
+  run_group on "neural on" on "$EXPECT_NEURAL" "${HT_NEURAL_DIFF_TIMEOUT:-7200}"
 fi
 
 if [[ $ANY_REGRESSED == 1 ]]; then

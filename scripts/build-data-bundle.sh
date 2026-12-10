@@ -1,39 +1,39 @@
 #!/usr/bin/env bash
-# 從資料根目錄產生可安裝的 jc-ime 資料包（tar.zst）與 SHA-256。
+# 從資料根目錄產生可安裝的 hachitype 資料包（tar.zst）與 SHA-256。
 #
 # 用法：
 #   scripts/build-data-bundle.sh <資料根目錄> <輸出.tar.zst>
 #
-# 只收 jc-data catalog 標成 shipped: true 的檔案。注音部分固定是：
+# 只收 ht-data catalog 標成 shipped: true 的檔案。注音部分固定是：
 #   build-zh/lexicon.bin           詞典
 #   build-zh/manifest.json         詞典驗證用 manifest
 #   build-zh-bigram/lm.bin         bigram 語言模型（不再收 build-zh/lm.bin）
 # 另外收 english/、models/、packs/ 的 shipped 檔案。
 #
-# 另外把測試資料 0c-testdata/ 原路徑放進 bundle（fuzzy／eval／ja fixtures，
-# 約 1.1 MB）。CI 的 jc-testdata 從資料根目錄讀 0c-testdata/，少了它所有
+# 另外把測試資料 ht-testdata/ 原路徑放進 bundle（fuzzy／eval／ja fixtures，
+# 約 1.1 MB）。CI 的 ht-testdata 從資料根目錄讀 ht-testdata/，少了它所有
 # require_data! 都會靜默跳過，fuzzy／engine 資料測試等於沒跑。golden 題庫
 # （zh 45 例與 mixed）已進版控，放在 repo 的 testdata/golden/，不再放進
 # bundle。測試資料不是產品資料：root manifest.json 仍只描述 shipped
-# 檔案，0c-testdata/ 只出現在 tar 裡，不列進 manifest、也不帶 role／授權。
+# 檔案，ht-testdata/ 只出現在 tar 裡，不列進 manifest、也不帶 role／授權。
 # 保留原路徑（而不是另開 testdata/）是為了讓解開後的資料根目錄直接能當
-# JC_TESTDATA 用，不必再搬一層。
+# HT_TESTDATA 用，不必再搬一層。
 #
 # 另外把測試會直接讀、但不在 shipped 清單的檔案原路徑放進 bundle（約 90 KB）：
 #   build-zh-bigram/manifest.json  注音 bigram 資料包的 manifest；
-#                                  jc_data::zh::Manifest 用它驗 lexicon.bin 的
+#                                  ht_data::zh::Manifest 用它驗 lexicon.bin 的
 #                                  size／SHA-256，測試沒有它就直接失敗
 #   ja-src/                        日文策展詞典來源（connection.tsv、
 #                                  lexicon/words.tsv、symbols/…）
 # 少了這兩個，第一次真的跑資料測試的 CI 會紅（run 46264317161 的 7 條）。
-# 出貨成本可以忽略，因此跟 0c-testdata/ 走同一條「測試支援」路徑：只放進 tar，
+# 出貨成本可以忽略，因此跟 ht-testdata/ 走同一條「測試支援」路徑：只放進 tar，
 # 不列進根 manifest。build-zh-bigram/manifest.json 是整包 bigram 的索引，
 # 不是引擎啟動時驗證的路徑（ZhLm::open 驗檔內 magic／CRC32），所以不需要
 # 把整個 build-zh-bigram/ 收進來。
 #
 # 測試只用生產環境的 shipped 資料：packs/ja-lexicon-public-core.pack 與
 # opencc/ 都不放進 bundle。日文測試改用 shipped 的 packs/ja-lexicon-mozc-v2.pack；
-# 繁體轉簡體用編進 jc-core 的 tw2s 字典，不讀資料根目錄的 opencc/。
+# 繁體轉簡體用編進 ht-core 的 tw2s 字典，不讀資料根目錄的 opencc/。
 #
 # 為什麼 bigram 不用同目錄 manifest.json：引擎用 `ZhLm::open` 直接讀
 # build-zh-bigram/lm.bin，驗證檔內 magic、版本、CRC32 與索引版面；這個檔案
@@ -41,7 +41,7 @@
 # 引擎啟動時的 check_data_manifest 會驗它。
 #
 # 環境：
-#   JC_CLI_BIN         已編好的 jc-cli；未設定時用 cargo run -p jc-cli
+#   HT_CLI_BIN         已編好的 ht-cli；未設定時用 cargo run -p ht-cli
 #   DATA_VERSION       根 manifest 的 version；預設 local
 #   SOURCE_DATE_EPOCH  tar mtime 與 manifest generated_at；預設 0
 #   OUT_DIR            未給第二個參數時的輸出目錄；預設 .
@@ -78,7 +78,7 @@ if [[ ! -d ${root} ]]; then
     exit 2
 fi
 if [[ -z ${out} ]]; then
-    out="${out_dir}/jc-ime-data-${data_version}.tar.zst"
+    out="${out_dir}/hachitype-data-${data_version}.tar.zst"
 fi
 if ! [[ ${source_date_epoch} =~ ^[0-9]+$ ]]; then
     echo "SOURCE_DATE_EPOCH 必須是整數秒：${source_date_epoch}" >&2
@@ -113,10 +113,10 @@ mkdir -p "${stage}"
 
 # manifest 由 catalog 產生，避免手動維護路徑、role 與授權代號。
 cli=()
-if [[ -n ${JC_CLI_BIN:-} ]]; then
-    cli=("${JC_CLI_BIN}")
+if [[ -n ${HT_CLI_BIN:-} ]]; then
+    cli=("${HT_CLI_BIN}")
 else
-    cli=(cargo run -q -p jc-cli --)
+    cli=(cargo run -q -p ht-cli --)
 fi
 
 echo "產生 root manifest：${stage}/manifest.json"
@@ -194,39 +194,39 @@ if not any(row[0] == "build-zh-bigram/lm.bin" for row in rows):
     raise SystemExit("資料包缺少 build-zh-bigram/lm.bin")
 
 # 測試資料跟著 bundle 走，但不算 shipped 產品資料：不寫進根 manifest。
-# golden 已進 repo 的 testdata/golden/，這裡跳過 0c-testdata/golden，避免
+# golden 已進 repo 的 testdata/golden/，這裡跳過 ht-testdata/golden，避免
 # 同一份題庫同時存在版控與資料包。
 # 逐檔建立符號連結，不列目錄，讓 tar 只套用 0644 到檔案；目錄若也套 0644
 # 會少了 x 位，解開後無法進入。
-testdata = root / "0c-testdata"
+testdata = root / "ht-testdata"
 if not testdata.is_dir():
     raise SystemExit(
-        f"缺少測試資料目錄：{testdata}；資料包必須包含 0c-testdata/，"
+        f"缺少測試資料目錄：{testdata}；資料包必須包含 ht-testdata/，"
         "否則 CI 的 fuzzy／engine 資料測試會全部跳過"
     )
 if (testdata / "golden").exists():
-    print("略過 0c-testdata/golden：golden 已進 repo 的 testdata/golden")
+    print("略過 ht-testdata/golden：golden 已進 repo 的 testdata/golden")
 
 testdata_rows = []
 for source in sorted(p for p in testdata.rglob("*") if p.is_file()):
-    relative = PurePosixPath("0c-testdata") / PurePosixPath(
+    relative = PurePosixPath("ht-testdata") / PurePosixPath(
         source.relative_to(testdata).as_posix()
     )
-    if relative.parts[:2] == ("0c-testdata", "golden"):
+    if relative.parts[:2] == ("ht-testdata", "golden"):
         continue
     target = stage / Path(*relative.parts)
     target.parent.mkdir(parents=True, exist_ok=True)
     os.symlink(source.resolve(), target)
     testdata_rows.append((str(relative), source.stat().st_size))
 
-# 測試直接讀、但不在 shipped 清單的資料。跟 0c-testdata/ 一樣只放進 tar，
+# 測試直接讀、但不在 shipped 清單的資料。跟 ht-testdata/ 一樣只放進 tar，
 # 不列根 manifest：這些是測試支援檔，不是引擎啟動時要驗的產品資料。
 support = []
 bigram_manifest = root / "build-zh-bigram" / "manifest.json"
 if not bigram_manifest.is_file():
     raise SystemExit(
         f"缺少 build-zh-bigram/manifest.json：{bigram_manifest}；"
-        "jc_data::zh::Manifest 讀它驗 lexicon.bin，資料測試會失敗"
+        "ht_data::zh::Manifest 讀它驗 lexicon.bin，資料測試會失敗"
     )
 support.append((PurePosixPath("build-zh-bigram/manifest.json"), bigram_manifest))
 

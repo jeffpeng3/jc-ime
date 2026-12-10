@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 手動驗證：快捷鍵由引擎解析，且設定檔熱重載後立刻生效。
 #
-#   1. 起 jc-engine（socket 模式）並送 ctrl+alt+;
+#   1. 起 ht-engine（socket 模式）並送 ctrl+alt+;
 #   2. 確認 handled=true 且 state 有符號選單候選
 #   3. 改 settings.json 的 symbol_menu
 #   4. 1.5 秒後送舊鍵（應放行）與新鍵（應命中），並確認 revision 變了
@@ -10,13 +10,13 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
-engine=${JC_ENGINE:-$root/target/debug/jc-engine}
+engine=${HT_ENGINE:-$root/target/debug/ht-engine}
 if [[ ! -x $engine ]]; then
-    echo "建置 jc-engine..."
-    cargo build -p jc-engine
+    echo "建置 ht-engine..."
+    cargo build -p ht-engine
 fi
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/jc-keybinds.XXXXXX")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/ht-keybinds.XXXXXX")
 sock=$tmp/engine.sock
 settings=$tmp/settings.json
 log=$tmp/engine.log
@@ -56,7 +56,7 @@ sock_path, settings_path = sys.argv[1], sys.argv[2]
 
 
 def connect(deadline=5.0):
-    # jc-transport 在 Linux 把 --socket 當 abstract namespace 名稱（不建檔案）。
+    # ht-transport 在 Linux 把 --socket 當 abstract namespace 名稱（不建檔案）。
     address = b"\0" + sock_path.encode()
     end = time.monotonic() + deadline
     while time.monotonic() < end:

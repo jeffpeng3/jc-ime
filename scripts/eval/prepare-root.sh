@@ -5,7 +5,7 @@
 # `sw/sensitive-reading.txt`、`probe/colloq-probe-words.tsv` 三份本機快取。它們
 # 不進版控（授權見 scripts/eval/README.md），只存在於當初那個 worktree；換一個
 # worktree 跑就會掉集（n=731），分母漂移讓「有沒有退步」不可比。共用根讓所有
-# worktree 都能用同一份資料跑 `jc-cli bopomola --root <root>`。
+# worktree 都能用同一份資料跑 `ht-cli bopomola --root <root>`。
 #
 # 用法：
 #   scripts/eval/prepare-root.sh [--out /mnt/work/jc/eval/bopomola]
@@ -19,12 +19,12 @@
 #   5 寫 MANIFEST（題數、產生時間、來源 commit）
 #
 # 參考 repo／小麥詞庫不存在時直接報錯，不靜默跳過（跳過正是分母漂移的來源）。
-# 路徑可用 JC_BOPOMOLA_REF 覆寫參考 repo（預設 /mnt/work/jc/ref/bopomola）。
+# 路徑可用 HT_BOPOMOLA_REF 覆寫參考 repo（預設 /mnt/work/jc/ref/bopomola）。
 set -eu
 
 REPO=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 DEFAULT_OUT=/mnt/work/jc/eval/bopomola
-REF=${JC_BOPOMOLA_REF:-/mnt/work/jc/ref/bopomola}
+REF=${HT_BOPOMOLA_REF:-/mnt/work/jc/ref/bopomola}
 EXPECTED_TOTAL=1151
 
 usage() {
@@ -71,15 +71,15 @@ need_ref_file() {
     git -C $REF checkout b310201
     # 需要 reference/proto/ime.py、data/lexicon/mcbpmf-data.txt（產生讀音）
     # 以及 eval/sets/moedict.txt、eval/sw/sensitive-reading.txt、
-    # eval/probe/colloq-probe-words.tsv（上游檔，不進 jc 版控）
-  取得方式見 scripts/eval/README.md；路徑可用 JC_BOPOMOLA_REF 覆寫。"
+    # eval/probe/colloq-probe-words.tsv（上游檔，不進 ht 版控）
+  取得方式見 scripts/eval/README.md；路徑可用 HT_BOPOMOLA_REF 覆寫。"
 }
 
 [ -d "$REF" ] || fail "找不到 BopoMola 参考 repo：$REF
-  請先取得（本機參考，不進 jc 版控）：
+  請先取得（本機參考，不進 ht 版控）：
     git clone <bopomola> $REF
     git -C $REF checkout b310201
-  或設 JC_BOPOMOLA_REF 指到既有 checkout；取得方式見 scripts/eval/README.md。"
+  或設 HT_BOPOMOLA_REF 指到既有 checkout；取得方式見 scripts/eval/README.md。"
 
 need_ref_file "$REF/reference/proto/ime.py"
 need_ref_file "$REF/data/lexicon/mcbpmf-data.txt"
@@ -95,7 +95,7 @@ if [ -d "$REF/.git" ]; then
 else
 	REF_COMMIT=unknown
 fi
-JC_COMMIT=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)
+HT_COMMIT=$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)
 
 echo "prepare-root: repo=$REPO"
 echo "prepare-root: ref=$REF（$REF_COMMIT）"
@@ -120,18 +120,18 @@ cp "$REF/eval/sw/sensitive-reading.txt" "$OUT/sw/sensitive-reading.txt" ||
 cp "$REF/eval/probe/colloq-probe-words.tsv" "$OUT/probe/colloq-probe-words.tsv" ||
 	fail "複製 probe/colloq-probe-words.tsv 失敗"
 
-# 4 數題：規則與 jc-eval 的 load_pipe／load_learn 一致（略過空行、`#` 註解、
+# 4 數題：規則與 ht-eval 的 load_pipe／load_learn 一致（略過空行、`#` 註解、
 #   壞列；只算有讀音、可評分的列）。輸出每集表、驗證總計，並寫 MANIFEST（5）。
-if ! python3 - "$OUT" "$EXPECTED_TOTAL" "$REPO" "$JC_COMMIT" "$REF" "$REF_COMMIT" <<'PY'
+if ! python3 - "$OUT" "$EXPECTED_TOTAL" "$REPO" "$HT_COMMIT" "$REF" "$REF_COMMIT" <<'PY'
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 root = Path(sys.argv[1])
 expected = int(sys.argv[2])
-repo, jc_commit, ref, ref_commit = sys.argv[3:7]
+repo, ht_commit, ref, ref_commit = sys.argv[3:7]
 
-# (顯示名稱, 相對路徑, 載入方式)。順序與 jc-cli 的 SETS 一致。
+# (顯示名稱, 相對路徑, 載入方式)。順序與 ht-cli 的 SETS 一致。
 SETS = [
     ("dev/user-typing", "dev/user-typing.txt", "pipe"),
     ("dev/user-reported", "dev/user-reported.txt", "pipe"),
@@ -218,8 +218,8 @@ with open(manifest, "w", encoding="utf-8", newline="\n") as out:
     out.write("# BopoMola 評測資料根 manifest（scripts/eval/prepare-root.sh 產生）\n")
     out.write(f"generated_at: {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}\n")
     out.write(f"root: {root}\n")
-    out.write(f"jc_repo: {repo}\n")
-    out.write(f"jc_commit: {jc_commit}\n")
+    out.write(f"ht_repo: {repo}\n")
+    out.write(f"ht_commit: {ht_commit}\n")
     out.write(f"ref_repo: {ref}\n")
     out.write(f"ref_commit: {ref_commit}\n")
     out.write(f"total: {total}\n")
@@ -233,4 +233,4 @@ then
 fi
 
 echo "prepare-root: 跑 baseline："
-echo "  cargo run --release -p jc-cli -- bopomola --root $OUT --data <build-zh-merged-b> --top 32"
+echo "  cargo run --release -p ht-cli -- bopomola --root $OUT --data <build-zh-merged-b> --top 32"

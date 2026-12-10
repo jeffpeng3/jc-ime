@@ -1,0 +1,17 @@
+[package]
+name = "ht-engine-launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# 只有 windows 的 main 會裝 panic hook；非 Windows 的 main 是印訊息即結束的
+# stub，不依賴 ht-platform。
+[target.'cfg(windows)'.dependencies]
+ht-platform = { path = "../ht-platform" }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Environment",
+    "Win32_System_Threading",
+] }

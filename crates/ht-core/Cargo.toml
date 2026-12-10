@@ -1,0 +1,23 @@
+[package]
+name = "ht-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+thiserror.workspace = true
+log.workspace = true
+crc32fast = "1"
+unicode-script = "0.5"
+unicode_categories = "0.1"
+ht-data = { path = "../ht-data" }
+ht-infer = { path = "../ht-infer" }
+ht-ja = { path = "../ht-ja" }
+ht-zh = { path = "../ht-zh" }
+
+[dev-dependencies]
+ht-testdata = { path = "../ht-testdata" }

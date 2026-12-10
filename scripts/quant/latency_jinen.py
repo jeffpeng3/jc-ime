@@ -15,8 +15,8 @@ import time
 import unicodedata
 from pathlib import Path
 
-ROOT = Path("/mnt/work/jc/jc-ime-data/models/quant/jinen-v2-xsmall")
-CORPUS = Path("/mnt/work/jc/jc-ime-data/0c-testdata/ja/ajimee_200.json")
+ROOT = Path("/mnt/work/jc/hachitype-data/models/quant/jinen-v2-xsmall")
+CORPUS = Path("/mnt/work/jc/hachitype-data/ht-testdata/ja/ajimee_200.json")
 OUT = Path("/tmp/opencode/jinen-latency.json")
 QUANTS = ("f16", "q8_0", "q5_k_m", "q4_k_m")
 ITEMS = 100

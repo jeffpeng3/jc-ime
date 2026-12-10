@@ -1,6 +1,6 @@
 # 專案背景與決策
 
-`jc-ime` 是以 Rust 重寫的 Windows 輸入法，前身是 `0c-ime`（Go）。這一頁保留
+`HachiType` 是以 Rust 重寫的 Windows 輸入法，前身是 `0c-ime`（Go）。這一頁保留
 「為什麼重寫」與已定案的決策，避免後續重新嘗試已知不可行的路線；逐日合併紀錄與
 舊版進度留在 git 歷史。
 
@@ -23,7 +23,7 @@
 | 核心語言 | Rust | 無 GC、可嵌入、MSVC 原生 |
 | 平台策略 | Windows 先做，其他平台之後 | 使用者實際需求 |
 | 整合方式 | 核心為獨立行程，wrapper 極薄 | 崩潰隔離、核心可在 Linux 開發 |
-| 抽象化 | `jc-platform` trait，核心不碰 OS API | 未來 Fcitx5／macOS 只補 wrapper |
+| 抽象化 | `ht-platform` trait，核心不碰 OS API | 未來 Fcitx5／macOS 只補 wrapper |
 | 模型 | candle 推論；Jinen v2 small 為日文預設 | 可重現、可量化 |
 | 日文詞典 | Mozc OSS `dictionary_oss` | 唯一能達到可用品質的來源 |
 | 注音詞典 | 沿用前身資料 | 前身已達可用品質 |
@@ -44,7 +44,7 @@
 
 - 前身 repo：`github.com/jeffpeng3/0c-ime`（AGPL-3.0），本機參考克隆在
   `/mnt/work/jc/ref/0c-ime`。
-- 題庫 `0c-testdata`：`ja/`（modern-500、hard-cases、ajimee-200 等）、`eval/`、
+- 題庫 `ht-testdata`：`ja/`（modern-500、hard-cases、ajimee-200 等）、`eval/`、
   `fuzzy/`（919 題）；`golden/`（注音 45 例與 mixed）已進 repo 的 `testdata/golden/`。
 - 模型與資料的來源、revision 與雜湊見 [`models.md`](models.md)。
 
@@ -55,7 +55,7 @@
 | 主機 | GB10，128 GB UMA，20 核心 |
 | Rust | 1.100.0 |
 | 網路 | GitHub、Hugging Face 可通 |
-| 資料路徑 | 由 `JC_DATA`／`--data` 指定，不進 git |
+| 資料路徑 | 由 `HT_DATA`／`--data` 指定，不進 git |
 
 Windows 實機驗證需要一台可安裝／解除安裝測試包的 Windows 11；Linux 只驗證核心、
 評測與型別檢查。

@@ -6,7 +6,7 @@
 # 那才是判準。
 #
 # 參數會原樣傳給 `cargo nextest run`，所以可以只跑單一 crate 或模組：
-#   scripts/test.sh -p jc-core session::mixed
+#   scripts/test.sh -p ht-core session::mixed
 #
 # nextest 不跑 doctest，最後一步補上。
 set -euo pipefail

@@ -6,30 +6,30 @@
 
 ## 監督者
 
-`jc-engine --supervise` 啟動父行程與子行程：
+`ht-engine --supervise` 啟動父行程與子行程：
 
-- 父行程持有 `Local\jc-ime-engine-supervisor` 單一實例鎖；第二個監督者拿到
+- 父行程持有 `Local\hachitype-engine-supervisor` 單一實例鎖；第二個監督者拿到
   `ERROR_SHARING_VIOLATION` 後以 exit 0 結束。
 - 子行程被結束或崩潰後，父行程以退避重啟。
-- log 由 `LogRing` 寫進 `%LOCALAPPDATA%\jc-ime\supervisor.log`，不依賴 console。
+- log 由 `LogRing` 寫進 `%LOCALAPPDATA%\hachitype\supervisor.log`，不依賴 console。
 - `--instance` 預設 `main`；個人資料前綴 `--personal-prefix` 預設 `personal`，
   存成 `personal.json`。
 
 ## 登入自動啟動
 
-`jc-engine.exe` 是 console subsystem，直接由 HKLM `Run` 啟動會出現終端機視窗。
-安裝器寫入的 Run 值改用無視窗的 `jc-engine-launcher.exe`：
+`ht-engine.exe` 是 console subsystem，直接由 HKLM `Run` 啟動會出現終端機視窗。
+安裝器寫入的 Run 值改用無視窗的 `ht-engine-launcher.exe`：
 
 ```text
-"<安裝目錄>\jc-engine-launcher.exe" --supervise --data "<ProgramData>\jc-ime\data" --settings "%LOCALAPPDATA%\jc-ime\settings.json" --personal-dir "%LOCALAPPDATA%\jc-ime" --personal-prefix personal
+"<安裝目錄>\ht-engine-launcher.exe" --supervise --data "<ProgramData>\hachitype\data" --settings "%LOCALAPPDATA%\hachitype\settings.json" --personal-dir "%LOCALAPPDATA%\hachitype" --personal-prefix personal
 ```
 
-- `jc-engine-launcher.exe` 自己是 `windows` subsystem，以 `CREATE_NO_WINDOW`
-  啟動 `jc-engine.exe`，並把啟動器收到的 argv 原樣轉交。
+- `ht-engine-launcher.exe` 自己是 `windows` subsystem，以 `CREATE_NO_WINDOW`
+  啟動 `ht-engine.exe`，並把啟動器收到的 argv 原樣轉交。
 - `--personal-dir` 必須指向使用者目錄；資料根目錄在 `ProgramData`，引擎寫入
   個人資料會失敗。
-- **不要加 `--socket`**：引擎與 TIP 都呼叫 `jc_transport::resolve_pipe_name()`，
-  用目前使用者的 SID 尾段推出同一條 `jc-ime-<rid>`。登入時另外指定 `--socket`
+- **不要加 `--socket`**：引擎與 TIP 都呼叫 `ht_transport::resolve_pipe_name()`，
+  用目前使用者的 SID 尾段推出同一條 `hachitype-<rid>`。登入時另外指定 `--socket`
   會讓兩邊名稱不一致，TIP 就連不上。`--socket` 只留給手動除錯或 Unix socket。
 - `--supervise` 不能省；直接伺服模式沒給 `--socket` 會退回 stdio。
 
@@ -46,12 +46,12 @@ pipe 時會自行啟動引擎：
 | connect 得到 `NotFound`／`PipeBusy` | spawn 引擎，等 pipe 出現後再連一次 |
 | 其他錯誤 | 只記日誌，不 spawn |
 
-實作在 `crates/jc-tsf/src/ipc.rs`（`spawn_engine`、`spawn_server`、`connect`、
-`may_spawn`）與 `crates/jc-tsf/src/ipc_transport.rs`（`engine_command`）。
+實作在 `crates/ht-tsf/src/ipc.rs`（`spawn_engine`、`spawn_server`、`connect`、
+`may_spawn`）與 `crates/ht-tsf/src/ipc_transport.rs`（`engine_command`）。
 
-- TIP 直接啟動 `<安裝目錄>\jc-engine.exe`，只帶 `--supervise` 與 `--data`。
+- TIP 直接啟動 `<安裝目錄>\ht-engine.exe`，只帶 `--supervise` 與 `--data`。
   pipe 名稱由 `resolve_pipe_name()` 決定，不自己算 `--socket`；個人資料目錄用
-  引擎預設的 `%LOCALAPPDATA%\jc-ime`。
+  引擎預設的 `%LOCALAPPDATA%\hachitype`。
 - 用 `Command::args([...])` 逐項傳 argv，不把整串命令列交給
   `CreateProcessW::lpCommandLine`；`\"` 與末尾 `\` 的解析會讓 `--data` 吃到後面的
   參數。
@@ -64,9 +64,9 @@ pipe 時會自行啟動引擎：
 
 ## pipe 與連線
 
-- Windows 用 named pipe，名稱由 `jc_transport::resolve_pipe_name()` 決定，預設
-  `jc-ime-<SID 尾段>`；`JC_IME_PIPE` 或
-  `HKCU\Software\jc-ime\EnginePipe` 可覆寫。
+- Windows 用 named pipe，名稱由 `ht_transport::resolve_pipe_name()` 決定，預設
+  `hachitype-<SID 尾段>`；`HT_IME_PIPE` 或
+  `HKCU\Software\hachitype\EnginePipe` 可覆寫。
 - Unix 用 AF_UNIX local socket：Linux 是 abstract namespace（無檔案節點），macOS／其他 Unix 是 `/tmp/` 檔案路徑；手動啟動時可用 `--socket` 指定名稱。
 - 訊框是 4-byte 小端長度前綴加 JSON，預設上限 1 MiB。
 - 每條連線一個 worker thread，可並行。
@@ -76,9 +76,9 @@ pipe 時會自行啟動引擎：
 
 | 項目 | 位置 |
 |---|---|
-| 監督與重啟 | `crates/jc-engine/src/main.rs`（`run_supervisor`、`child_args`） |
-| 單一實例與 log | `crates/jc-engine/src/supervise.rs` |
-| 登入用無視窗啟動器 | `crates/jc-engine-launcher/src/main.rs`、`lib.rs` |
-| TIP 連線與按需 spawn | `crates/jc-tsf/src/ipc.rs`（`spawn_engine`、`spawn_server`、`connect`） |
-| TIP 的引擎命令 | `crates/jc-tsf/src/ipc_transport.rs`（`engine_command`） |
-| pipe 名稱 | `crates/jc-transport/src/pipe_name.rs`、`crates/jc-tsf/src/ipc.rs` |
+| 監督與重啟 | `crates/ht-engine/src/main.rs`（`run_supervisor`、`child_args`） |
+| 單一實例與 log | `crates/ht-engine/src/supervise.rs` |
+| 登入用無視窗啟動器 | `crates/ht-engine-launcher/src/main.rs`、`lib.rs` |
+| TIP 連線與按需 spawn | `crates/ht-tsf/src/ipc.rs`（`spawn_engine`、`spawn_server`、`connect`） |
+| TIP 的引擎命令 | `crates/ht-tsf/src/ipc_transport.rs`（`engine_command`） |
+| pipe 名稱 | `crates/ht-transport/src/pipe_name.rs`、`crates/ht-tsf/src/ipc.rs` |

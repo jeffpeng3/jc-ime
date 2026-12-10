@@ -6,7 +6,7 @@ checkpoint 的 `state_dict` 名稱與 `oc_training.model.punctuation.Punctuation
 
     python3 scripts/convert-punctuation-safetensors.py \
         --checkpoint /mnt/work/0c/runs/p2-24a-punctuation-public-core/best.pt \
-        --output /mnt/work/jc/jc-ime-data/models/punctuation-public-core/model.safetensors
+        --output /mnt/work/jc/hachitype-data/models/punctuation-public-core/model.safetensors
 
 沒有 checkpoint 時可以用 `--onnx` 指定 fp32 ONNX，權重改從 initializer 取。
 ONNX 匯出把 linear 權重轉置並匿名成 `onnx::MatMul_*`；它們在 initializer

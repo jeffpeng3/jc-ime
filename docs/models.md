@@ -5,12 +5,12 @@
 資料目錄，不再被載入，也不隨安裝包出貨。2026-11-21 起兩者也不再列於集合
 manifest，解析器明確過濾舊資料目錄的殘留鍵。資料來源：
 
-- 注音：`jc-ime-data/models/zh-select/manifest.json`；`zh-punct/manifest.json` 是
+- 注音：`hachitype-data/models/zh-select/manifest.json`；`zh-punct/manifest.json` 是
   歷史來源，2026-11-21 從 catalog 移除，仍保留供回溯（下載時追加的 `download` 區塊）。
-- 日文 reranker：`jc-ime-data/models/manifest.json` 的角色對應，以及前身固定的
+- 日文 reranker：`hachitype-data/models/manifest.json` 的角色對應，以及前身固定的
   `ref/0c-ime/models/pairing.lock.json`。
-- 日文神經轉換：`jc-ime-data/models/external/jinen-v2-small/manifest.json`。
-- 集合 manifest：`jc-ime-data/models/manifest.json`（schema `jc.model-set/1`）。
+- 日文神經轉換：`hachitype-data/models/external/jinen-v2-small/manifest.json`。
+- 集合 manifest：`hachitype-data/models/manifest.json`（schema `ht.model-set/1`）。
 
 授權帳本與完整聲明見 [`legal/README.md`](../legal/README.md) 與
 [`legal/THIRD-PARTY-NOTICES.md`](../legal/THIRD-PARTY-NOTICES.md)。
@@ -30,7 +30,7 @@ manifest，解析器明確過濾舊資料目錄的殘留鍵。資料來源：
 `legal/licenses/MIT-Funmula.txt` 的 copyright 與授權全文。`model.onnx` 只是轉檔來源，
 不進安裝包。`zh-punct` 已移除，不散布。日文 reranker 不再是預設路徑：`SessionConfig::ja_rerank`
 預設 `false`，由 Jinen small 的門檻混合取代。`ja-neural` 沒有 `Role` 列舉，
-`jc-engine` 直接依 `models/external/jinen-v2-small/jinen-v2-small-Q4_K_M.gguf`
+`ht-engine` 直接依 `models/external/jinen-v2-small/jinen-v2-small-Q4_K_M.gguf`
 載入；tokenizer 沿用 `models/quant/jinen-v2-xsmall/tokenizer.json`。資料根目錄
 `manifest.json` 以 `ja_neural` 收錄 Jinen GGUF、以 `ja_tokenizer` 收錄 tokenizer，
 兩筆都標 `shipped: true`、授權 `L-21`；引擎優先用 manifest 解析這兩條路徑，
@@ -46,21 +46,21 @@ manifest 沒有對應項目時才退回寫死的候選路徑。
 fp32 safetensors 的推論路徑已全部移除：
 
 ```text
-jc-core / jc-cli / jc-engine
+ht-core / ht-cli / ht-engine
         │
-        ├── jc-ja（日文 reranker、Jinen）
-        ├── jc-zh（注音選字）
-        └── jc-infer（共用 GGUF／量化 primitive）
+        ├── ht-ja（日文 reranker、Jinen）
+        ├── ht-zh（注音選字）
+        └── ht-infer（共用 GGUF／量化 primitive）
                  └── candle-core（CPU，Rayon）── GGUF
 ```
 
 - `models/<角色>/model.gguf` 與 `models/zh-select/model.q8_0.gguf` 是唯一的推論權重。
-- `JC_RERANK_WEIGHTS`、`JC_ZH_SELECT_WEIGHTS` 可覆寫權重路徑。
-- 轉檔（ONNX → fp32 safetensors → GGUF）在 `jc-modelgen`，只在建置期使用。
+- `HT_RERANK_WEIGHTS`、`HT_ZH_SELECT_WEIGHTS` 可覆寫權重路徑。
+- 轉檔（ONNX → fp32 safetensors → GGUF）在 `ht-modelgen`，只在建置期使用。
 - ONNX Runtime 與 `--backend ort` 已移除；資料目錄的 `*.onnx` 保留，只當
   `candle-zh-check --convert` 的轉檔來源。
 - 轉檔產物必須可重現：同一份輸入不論放在哪個目錄、輸出到哪裡，GGUF 都逐位元組
-  相同。因此 metadata 不含絕對路徑或輸出目錄名——`jc.source` 只寫輸入檔名
+  相同。因此 metadata 不含絕對路徑或輸出目錄名——`ht.source` 只寫輸入檔名
   （`model.onnx`／`model.safetensors`），`general.name` 是固定的 `zh-select`／
   `ja-rerank`。換掉規則會讓同一份權重算出不同 SHA-256，本表與資料包雜湊就對不上。
 
@@ -90,7 +90,7 @@ jc-core / jc-cli / jc-engine
 本機檔案是下載腳本追加 `download` 區塊後的版本，因此雜湊不同。
 
 Q8_0 是唯一散布的注音選字權重：35.5 MB（35,515,136 bytes）、推論 p50 9.36 ms；golden 由
-`jc-cli eval zh-golden` 驗收，CI 有 gate。fp32 safetensors 已退役；ORT 的 `model.onnx`
+`ht-cli eval zh-golden` 驗收，CI 有 gate。fp32 safetensors 已退役；ORT 的 `model.onnx`
 留在資料目錄，只當 `candle-zh-check --convert` 的轉檔來源。
 
 ### 日文模型
@@ -104,7 +104,7 @@ Q8_0 是唯一散布的注音選字權重：35.5 MB（35,515,136 bytes）、推�
 | 共用 | `ja-tokenizer/public_core_ja.model` | 614,451 | `b25260c9c3d90a754c719e62eea6b8125f08448d48dd4d1755c18edbd00e2078` |
 
 `ja-rerank` 已棄用，仍保留權重、manifest 與訓練碼供回溯；`SessionConfig::ja_rerank`
-預設 `false`，`jc-engine` 只在明確開啟時使用。`ja-punct` 已不再載入。
+預設 `false`，`ht-engine` 只在明確開啟時使用。`ja-punct` 已不再載入。
 
 ### 日文神經轉換（Jinen）
 
@@ -118,7 +118,7 @@ Q8_0 是唯一散布的注音選字權重：35.5 MB（35,515,136 bytes）、推�
 109.5M 級，Q4_K_M 量化，檔案 68.8 MiB（約 69 MB）。Q4_K_M 是上游 HF repo 同
 revision 的官方重量化檔，本專案沒有自行重新量化。用途是日文轉換的
 第二階段：統計結果先算好，`top2 - top1 < 460` 時才送 Jinen，通過五條
-驗證才替換；互動路徑等待上限 60 ms，CLI 評測／批次 180 ms，逾時回退統計結果。`jc-engine` 預設載入，`JC_JINEN=off`
+驗證才替換；互動路徑等待上限 60 ms，CLI 評測／批次 180 ms，逾時回退統計結果。`ht-engine` 預設載入，`HT_JINEN=off`
 關閉。詳細門檻與量測見 [`docs/port/neural.md`](port/neural.md)。
 
 ## 集合 manifest
@@ -127,7 +127,7 @@ revision 的官方重量化檔，本專案沒有自行重新量化。用途是�
 
 ```json
 {
-  "schema": "jc.model-set/1",
+  "schema": "ht.model-set/1",
   "models": {
     "zh-select": { "dir": "zh-select", "model": "model.q8_0.gguf", "vocab": "vocab.json" },
     "ja-rerank": { "dir": "reranker-extra" }
@@ -140,12 +140,12 @@ revision 的官方重量化檔，本專案沒有自行重新量化。用途是�
 `models/zh-select`，因此舊資料根目錄也能載入隨安裝包安裝的 GGUF。
 
 `zh-punct` 與 `ja-punct` 已於 2026-11-20 從程式移除，2026-11-21 也從集合
-manifest 移除。`crates/jc-core/src/model_set.rs` 把兩者列為已知舊角色，
+manifest 移除。`crates/ht-core/src/model_set.rs` 把兩者列為已知舊角色，
 `ModelSet::load` 遇到時直接跳過且不印警告；其他不認得角色仍照舊警告。
 舊資料目錄可用 `scripts/clean-model-set-manifest.sh` 清除兩鍵，
 `scripts/prepare-zh-select.sh` 重新產生集合 manifest 時也會一併移除。
-Jinen 不在這個集合 manifest 內，路徑由 `jc-engine` 的 `resolve_ja_neural` 解析，
-可用 `JC_JINEN_GGUF` 覆寫；資料根目錄的 `manifest.json` 另有 `ja_neural` 一筆，
+Jinen 不在這個集合 manifest 內，路徑由 `ht-engine` 的 `resolve_ja_neural` 解析，
+可用 `HT_JINEN_GGUF` 覆寫；資料根目錄的 `manifest.json` 另有 `ja_neural` 一筆，
 `shipped` 為 `true`。
 
 清理前資料目錄的 SHA-256：`c069d44ff0aaa68fcec47f8030fe5075468dba0ef0c63ebc27a02a7acce0f56c`
@@ -154,10 +154,10 @@ Jinen 不在這個集合 manifest 內，路徑由 `jc-engine` 的 `resolve_ja_ne
 
 Jinen 的 GGUF 與 tokenizer 另由資料根目錄的 `manifest.json` 記錄：
 `ja_neural` 與 `ja_tokenizer` 各一筆、`shipped: true`、授權 `L-21`。
-`jc-engine` 先讀 manifest 解析路徑，缺 `ja_tokenizer` 只記一次警告並維持統計
+`ht-engine` 先讀 manifest 解析路徑，缺 `ja_tokenizer` 只記一次警告並維持統計
 轉換，不擋啟動；`data verify` 仍把缺席的隨附檔算成錯誤，出貨前會擋下。
 `models/ja-tokenizer/public_core_ja.model` 是 reranker 與標點時代的共用分詞器，
-引擎啟動已不再探測它；檔案只供 `jc-cli tokenize ja` 與回溯使用，因此不需要
+引擎啟動已不再探測它；檔案只供 `ht-cli tokenize ja` 與回溯使用，因此不需要
 進 catalog 的隨附清單。
 
 ## 首次啟動

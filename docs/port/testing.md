@@ -9,7 +9,7 @@ crate／模組，底層是 nextest，最後補 doctest。mbx 只快取編譯，�
 所以這一層要自己選；**test 一律不走 mbx**，nextest 與 cargo test 都直接跑。
 
 clippy／check 則統一走 `scripts/check.sh`：有 mbx 就用共用快取，沒有就退回
-cargo，`JC_NO_MBX=1` 可強制走 cargo。範圍與 gc 政策見
+cargo，`HT_NO_MBX=1` 可強制走 cargo。範圍與 gc 政策見
 [`docs/port/mbx.md`](mbx.md)。
 
 ## 兩層分工
@@ -18,7 +18,7 @@ cargo，`JC_NO_MBX=1` 可強制走 cargo。範圍與 gc 政策見
 |---|---|---|
 | 內圈 | `scripts/test-plan.sh --run` | 只跑 diff 推出來的 crate／模組 |
 | 內圈（直接跑全部） | `scripts/test.sh` | 全部 nextest 加 doctest |
-| clippy／check | `scripts/check.sh` | 走 mbx 共用快取；`JC_NO_MBX=1` 退回 cargo |
+| clippy／check | `scripts/check.sh` | 走 mbx 共用快取；`HT_NO_MBX=1` 退回 cargo |
 | gate（Linux／CI） | `cargo nextest run --workspace` + `cargo test --workspace --doc` | 全部，不准選擇性跳過 |
 | 相容性守門 | `scripts/check-nextest-compat.sh` | 同一份 workspace 上比對 nextest 與 `cargo test` |
 | checker／gate 並行度 | `scripts/test-run.sh <core\|engine\|workspace>` | 槽位＋背壓，動態決定執行緒數（見下節） |
@@ -32,10 +32,10 @@ Windows 的 `windows (msvc)` job 已改用 `cargo nextest run --workspace` 加
 資料包也能編過、跑得動，另外涵蓋 i686 與 installer 的獨立 workspace，和資料
 齊全的 gate 分工不同。
 
-切 Windows nextest 時要注意 `jc-tsf` 的 host 測試：它們用
+切 Windows nextest 時要注意 `ht-tsf` 的 host 測試：它們用
 `host_test_lock::serial()` 序列化，但這把鎖是行程內的 `Mutex`，nextest 每個
-測試一個 process，跨 process 不會互斥。若下一輪 CI 出現 jc-tsf host 測試
-flaky，用 nextest 的 test group 把 `jc-tsf` 限成同時一支，而不是回頭用
+測試一個 process，跨 process 不會互斥。若下一輪 CI 出現 ht-tsf host 測試
+flaky，用 nextest 的 test group 把 `ht-tsf` 限成同時一支，而不是回頭用
 `cargo test`。實測若仍超過 15 分鐘，再用
 `cargo nextest run --workspace --partition count:N/idx:M` 切成 2～3 個 job。
 
@@ -44,24 +44,24 @@ flaky，用 nextest 的 test group 把 `jc-tsf` 限成同時一支，而不是�
 `AGENTS.md` 的 checker 並行度原本是寫死的 `NEXTEST_TEST_THREADS=8/3/6`，
 現在改走 `scripts/test-run.sh`：`-j` 用 `max(1, 0.9 × cores)`，槽位限制同時跑
 的重測試數量，跑之前對 `/proc/loadavg` 做一次背壓；同時活著的
-`jc-engine` 子行程數另外由全域令牌池限制（見下節「引擎令牌池」）。
+`ht-engine` 子行程數另外由全域令牌池限制（見下節「引擎令牌池」）。
 
 ### 介面
 
 ```sh
-scripts/test-run.sh core        # cargo nextest run -p jc-core
-scripts/test-run.sh engine      # cargo nextest run -p jc-engine
+scripts/test-run.sh core        # cargo nextest run -p ht-core
+scripts/test-run.sh engine      # cargo nextest run -p ht-engine
 scripts/test-run.sh workspace   # cargo nextest run --workspace
 # 自訂參數原樣傳給 cargo nextest run：
-scripts/test-run.sh -- -p jc-core -E 'test(/session::mixed/)'
+scripts/test-run.sh -- -p ht-core -E 'test(/session::mixed/)'
 ```
 
 ### 槽位
 
 - 槽位檔 `/tmp/opencode/test-slot.{0..N-1}.lock`，數目預設 4，
-  `JC_TEST_SLOTS` 可覆寫。
+  `HT_TEST_SLOTS` 可覆寫。
 - 非阻塞輪詢搶槽位：搶不到會印「等待槽位」與已等秒數，每 2 秒重試一輪；
-  上限 `JC_TEST_WAIT` 秒（預設 600），逾時不跑，exit 1。
+  上限 `HT_TEST_WAIT` 秒（預設 600），逾時不跑，exit 1。
 - 用 `flock`；沒有 `flock` 的環境（macOS）退回 `mkdir` 原子鎖，鎖目錄記
   pid，持有者已死視為殘鎖、清掉重試。
 - 結束（含失敗、訊號中斷）釋放槽位。cargo 明確不繼承鎖的 fd
@@ -77,27 +77,27 @@ scripts/test-run.sh -- -p jc-core -E 'test(/session::mixed/)'
 
 ```
 threads         = max(1, 0.9 × cores)      # 單一 run 的執行緒上限，20 核 → 18
-JC_TEST_TOKENS  = max(2, 1.5 × cores)      # 所有 run 共用的引擎總量，20 核 → 30
+HT_TEST_TOKENS  = max(2, 1.5 × cores)      # 所有 run 共用的引擎總量，20 核 → 30
 ```
 
-- `jc-engine` 的整合測試每支 spawn 一個引擎子行程，但同時引擎數由令牌池
+- `ht-engine` 的整合測試每支 spawn 一個引擎子行程，但同時引擎數由令牌池
   限制，不再靠把 `-j` 折半：一個被分到 2 threads 的 run 會變成長尾，改成
   資源層令牌後，測試結束令牌立刻釋放、等待中的測試馬上接手。
-- `JC_TEST_THREADS` 直接覆寫執行緒數；`JC_TEST_TOKENS` 已設定時沿用，
+- `HT_TEST_THREADS` 直接覆寫執行緒數；`HT_TEST_TOKENS` 已設定時沿用，
   不覆寫。
 - `CARGO_BUILD_JOBS` 一律 6：編譯並行與測試並行分開，避免多 agent 同時
   編譯時互相超車。
 - 診斷訊息一律走 stderr，cargo 的輸出原樣轉發，格式不變。
 
-### 引擎令牌池（`jc_testdata::token`）
+### 引擎令牌池（`ht_testdata::token`）
 
-`jc-engine` 的整合測試在 spawn 前呼叫 `jc_testdata::token::acquire_engine_token()`，
+`ht-engine` 的整合測試在 spawn 前呼叫 `ht_testdata::token::acquire_engine_token()`，
 拿到的 `EngineToken` 跟著測試／handle 活到結束，drop 時釋放。
 
-- 鎖檔 `<tmp>/opencode/jc-test-tokens`（`JC_TEST_TOKEN_FILE` 可覆寫），長度
+- 鎖檔 `<tmp>/opencode/ht-test-tokens`（`HT_TEST_TOKEN_FILE` 可覆寫），長度
   至少等於令牌數（只增不減，Rust 對 EOF 之後的 byte 一樣能加鎖）；每個令牌
   是檔案裡的一個 byte。
-- 令牌數 `JC_TEST_TOKENS`，預設 `max(2, 1.5 × cores)`（20 核 → 30）；這是
+- 令牌數 `HT_TEST_TOKENS`，預設 `max(2, 1.5 × cores)`（20 核 → 30）；這是
   所有 run 共用的總量。單一 run 的執行緒另有 `0.9 × cores` 上限（20 核 →
   18），所以單 run 最多 18 顆引擎、兩個 run 並行才逼近 30 顆。
 - Linux 優先 `F_OFD_SETLK`（鎖屬於 open file description），核心／檔案系統
@@ -106,11 +106,11 @@ JC_TEST_TOKENS  = max(2, 1.5 × cores)      # 所有 run 共用的引擎總量�
   兩個執行緒靠 `Mutex`＋已持有清單避免拿到同一個 byte。
 - crash 安全：byte lock 由作業系統在行程結束時釋放（含 `kill -9`），
   不需要清理殘鎖，鎖檔本身可以重複使用。
-- 沒有接令牌的 `jc-engine` spawn 等於繞過上限；新增子行程測試一律走
+- 沒有接令牌的 `ht-engine` spawn 等於繞過上限；新增子行程測試一律走
   `tests/support/engine.rs` 的 `spawn_engine`。
-- 行為測試在 `crates/jc-testdata/tests/tokens.rs`：同程序兩個執行緒不得
+- 行為測試在 `crates/ht-testdata/tests/tokens.rs`：同程序兩個執行緒不得
   拿到同一個 byte；4 個子行程搶 2 個令牌時同時持有數不得超過 2。
-- `JC_TEST_TOKEN_TRACE=<path>` 會把 acquire／release（含負責的引擎 pid、
+- `HT_TEST_TOKEN_TRACE=<path>` 會把 acquire／release（含負責的引擎 pid、
   release 時引擎是否還活著）追加到檔案；量「同時引擎數」與查交接空窗用。
 
 ### 為什麼不用 load 動態縮 `-j`（會震盪）
@@ -126,11 +126,11 @@ load 又升高……在門檻附近反覆震盪。而且 `loadavg` 是過去 1 �
 
 | 變數 | 預設 | 用途 |
 |---|---|---|
-| `JC_TEST_SLOTS` | 4 | 槽位數（同時跑的重測試數） |
-| `JC_TEST_WAIT` | 600 | 等槽位上限秒數；逾時不跑，exit 1 |
-| `JC_TEST_THREADS` | `max(1, 0.9 × cores)` | 覆寫執行緒數（單 run 上限） |
-| `JC_TEST_TOKENS` | `max(2, 1.5 × cores)` | 所有 run 共用的同時引擎數；已設定則沿用 |
-| `JC_TEST_TOKEN_FILE` | `<tmp>/opencode/jc-test-tokens` | 覆寫令牌鎖檔（測試隔離用） |
+| `HT_TEST_SLOTS` | 4 | 槽位數（同時跑的重測試數） |
+| `HT_TEST_WAIT` | 600 | 等槽位上限秒數；逾時不跑，exit 1 |
+| `HT_TEST_THREADS` | `max(1, 0.9 × cores)` | 覆寫執行緒數（單 run 上限） |
+| `HT_TEST_TOKENS` | `max(2, 1.5 × cores)` | 所有 run 共用的同時引擎數；已設定則沿用 |
+| `HT_TEST_TOKEN_FILE` | `<tmp>/opencode/ht-test-tokens` | 覆寫令牌鎖檔（測試隔離用） |
 
 ### 與 `test-plan.sh` 的分工
 
@@ -140,26 +140,26 @@ load 又升高……在門檻附近反覆震盪。而且 `loadavg` 是過去 1 �
 
 ## 缺資料與 golden gate
 
-需要外部資料的測試用 `jc_testdata::require_data!`，行為依環境分兩段：
+需要外部資料的測試用 `ht_testdata::require_data!`，行為依環境分兩段：
 
 | 環境 | 缺測試資料 | 輸出 |
 |---|---|---|
-| 本機未設 `JC_REQUIRE_DATA` | 跳過該測試，不讓內圈紅 | stderr 印 `SKIP：缺少測試資料：…` |
-| CI／`JC_REQUIRE_DATA=1` | 直接 panic，測試失敗 | `JC_REQUIRE_DATA=1，但缺少測試資料：…` |
+| 本機未設 `HT_REQUIRE_DATA` | 跳過該測試，不讓內圈紅 | stderr 印 `SKIP：缺少測試資料：…` |
+| CI／`HT_REQUIRE_DATA=1` | 直接 panic，測試失敗 | `HT_REQUIRE_DATA=1，但缺少測試資料：…` |
 
-`JC_REQUIRE_DATA` 空字串、`0`、`false` 都視同未設定；其他值都算開啟。手寫
-`let Some(...) else` 的站點用 `jc_testdata::skip_missing!`，走同一套判定。
+`HT_REQUIRE_DATA` 空字串、`0`、`false` 都視同未設定；其他值都算開啟。手寫
+`let Some(...) else` 的站點用 `ht_testdata::skip_missing!`，走同一套判定。
 刻意允許缺席的開發者 fixture 用 `report_optional_missing`，不受嚴格模式影響。
 
-CI 的 `linux` nextest 與 `test-compat` 都設 `JC_REQUIRE_DATA=1`，所以缺資料
-不會被跳過。`linux` job 另外跑 `cargo run -q -p jc-cli -- eval zh-golden` 當
+CI 的 `linux` nextest 與 `test-compat` 都設 `HT_REQUIRE_DATA=1`，所以缺資料
+不會被跳過。`linux` job 另外跑 `cargo run -q -p ht-cli -- eval zh-golden` 當
 注音 golden gate：案例數必須是 45，且全部通過；未達 45/45 或案例數不是 45
-時 `jc-cli` 以非零 exit 結束，CI 就紅。
+時 `ht-cli` 以非零 exit 結束，CI 就紅。
 
 注音 golden 與 mixed golden 已進版控，放在 repo 的 `testdata/golden/`。
-`eval zh-golden` 未指定 `--testdata` 時優先讀這一份，不需要 `JC_TESTDATA`；
-`--testdata` 仍可覆寫。`jc_testdata::golden_path` 先找 repo 的 `testdata/`，
-沒有才退回外部資料根的 `0c-testdata/`。
+`eval zh-golden` 未指定 `--testdata` 時優先讀這一份，不需要 `HT_TESTDATA`；
+`--testdata` 仍可覆寫。`ht_testdata::golden_path` 先找 repo 的 `testdata/`，
+沒有才退回外部資料根的 `ht-testdata/`。
 
 **規則：測試期望必須進版控，不得只存在資料包。** 會改變 golden 行為的
 修改，要跟 `testdata/golden/` 的 `cases.json` 與 `expected/*.jsonl` 一起
@@ -175,10 +175,10 @@ scripts/test-plan.sh
 scripts/test-plan.sh --base origin/main
 
 # 直接給檔案清單，不讀 git（測試與 CI 除錯用）
-scripts/test-plan.sh --files crates/jc-core/src/session/mixed.rs
+scripts/test-plan.sh --files crates/ht-core/src/session/mixed.rs
 
 # 位置參數也可以
-scripts/test-plan.sh crates/jc-core/src/session/mixed.rs
+scripts/test-plan.sh crates/ht-core/src/session/mixed.rs
 
 # 真的執行建議指令；不加 --run 只印不跑
 scripts/test-plan.sh --run
@@ -187,7 +187,7 @@ scripts/test-plan.sh --run
 scripts/test.sh
 
 # 只跑單一 crate 或模組；參數原樣傳給 nextest
-scripts/test.sh -p jc-core -E 'test(/session::mixed/)'
+scripts/test.sh -p ht-core -E 'test(/session::mixed/)'
 ```
 
 `cargo`、`cargo nextest`、`mbx` 都直接在 PATH 上，指令不需要再包一層。
@@ -199,21 +199,21 @@ scripts/test.sh -p jc-core -E 'test(/session::mixed/)'
 
 ```
 建議指令（nextest 跑單元＋整合，cargo test --doc 補 doctest）：
-  cargo nextest run -p jc-engine
-  cargo nextest run -p jc-core -E 'test(/session::mixed/)'
-  cargo nextest run -p jc-core -E 'test(/session::input_style/)'
-  cargo nextest run -p jc-core --test attested_cost
-  cargo test -p jc-core --doc
-  cargo test -p jc-engine --doc
+  cargo nextest run -p ht-engine
+  cargo nextest run -p ht-core -E 'test(/session::mixed/)'
+  cargo nextest run -p ht-core -E 'test(/session::input_style/)'
+  cargo nextest run -p ht-core --test attested_cost
+  cargo test -p ht-core --doc
+  cargo test -p ht-engine --doc
 ```
 
 ## 延遲量測
 
-完整句輸入延遲的入口是 `crates/jc-engine/benches/input_latency.rs`：
+完整句輸入延遲的入口是 `crates/ht-engine/benches/input_latency.rs`：
 
 ```sh
-JC_TESTDATA=/mnt/work/jc/jc-ime-data \
-  cargo bench -p jc-engine --bench input_latency
+HT_TESTDATA=/mnt/work/jc/hachitype-data \
+  cargo bench -p ht-engine --bench input_latency
 ```
 
 它走引擎的真實路徑：`load_engine_data` → `session_config(Mode::Mixed)` → 逐鍵
@@ -222,24 +222,24 @@ JC_TESTDATA=/mnt/work/jc/jc-ime-data \
 C 外來語人名、D 混打五組，印出轉換次數與 `neural_requests`。資料包不在時整組跳過。
 
 `bench` profile 繼承 `release`。只有 release／bench 的數字有意義；debug 建置的
-延遲不能拿來比較，也不該寫進文件。要改樣本數用 `JC_BENCH_REPEATS`（預設 50）
-與 `JC_BENCH_SELECT_REPEATS`（預設 10）；日文前綴用 `JC_BENCH_JA_REPEATS`
-（預設 25），只跑日文可用 `JC_BENCH_JA_ONLY=1`。
+延遲不能拿來比較，也不該寫進文件。要改樣本數用 `HT_BENCH_REPEATS`（預設 50）
+與 `HT_BENCH_SELECT_REPEATS`（預設 10）；日文前綴用 `HT_BENCH_JA_REPEATS`
+（預設 25），只跑日文可用 `HT_BENCH_JA_ONLY=1`。
 
 ### 預算測試量 CPU time
 
-所有「量執行時間並斷言」的測試（`jc-core` 的 `tone7`、`long_run_latency`、
+所有「量執行時間並斷言」的測試（`ht-core` 的 `tone7`、`long_run_latency`、
 `long_run_mixed_latency`、`zh_long_latency`，以及 session 模組的
-`test_ja_live_per_key_cost_budget`）用 `jc_testdata::cpu` 量**執行緒
+`test_ja_live_per_key_cost_budget`）用 `ht_testdata::cpu` 量**執行緒
 CPU time**：unix 走 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，Windows 走
 `GetThreadTimes`，其他平台退回 wall-clock 只求編譯。wall-clock 仍記錄並印出，
 但不當門檻；斷言失敗時兩個數字都在訊息裡，方便分辨「真的算太久」與「只是被
-排隊」。helper 另提供 `jc_testdata::cpu::process`（`getrusage`／`GetProcessTimes`）
+排隊」。helper 另提供 `ht_testdata::cpu::process`（`getrusage`／`GetProcessTimes`）
 給跨執行緒的量測，目前沒有測試用到。
 
 規則：
 
-- 共用 helper 只有 `crates/jc-testdata/src/cpu.rs` 一份；測試檔不要自建私有
+- 共用 helper 只有 `crates/ht-testdata/src/cpu.rs` 一份；測試檔不要自建私有
   `cpu_time` 模組。
 - CPU time 看不到「阻塞型」退化：`thread::sleep` 或同步 IO 不耗 CPU 卻會凍結
   UI。`session::tests::test_ja_live_per_key_cost_budget` 因此另留一張
@@ -258,7 +258,7 @@ CPU time**：unix 走 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，Windows 走
   release 生效，debug gate 不受影響。
 - 時間斷言只在 release 生效的測試，debug 建置只驗正確性；驗收數字以 release
   為準。
-- `jc-engine` 的 IPC／子行程測試（`hardening`、`socket`、`client`、`prewarm`）
+- `ht-engine` 的 IPC／子行程測試（`hardening`、`socket`、`client`、`prewarm`）
   量的是 wall：round-trip 本質是 wall，這些測試不在 CPU time 遷移範圍。
 
 ## 對應規則
@@ -275,7 +275,7 @@ CPU time**：unix 走 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，Windows 走
 | `Cargo.toml`、`Cargo.lock`、crate 根目錄 `build.rs` | `nextest run --workspace` |
 | 任何受影響的 crate（有 lib target） | 最後補一行 `cargo test -p <name> --doc`；binary-only crate（沒有 lib target）不補，否則 cargo 會 exit 101 |
 | `docs/`、`scripts/` | 不跑 Rust 測試 |
-| `installer/` | 不跑 Rust 測試；另外提醒跑 `installer/validate-linux.sh` 與 `jc-tsf-smoke --json`（doctor） |
+| `installer/` | 不跑 Rust 測試；另外提醒跑 `installer/validate-linux.sh` 與 `ht-tsf-smoke --json`（doctor） |
 | 其他無法判斷的路徑、未追蹤的未知檔案 | `nextest run --workspace` + `cargo test --workspace --doc` |
 
 `src/<dir>/build.rs` 是普通模組，不當成 build script。`src/` 底下非 `.rs` 的檔案
@@ -286,16 +286,16 @@ CPU time**：unix 走 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，Windows 走
 - **每個測試獨立 process**。nextest 會為每個測試啟動新的 process，`static`、
   環境變數、panic hook、thread local 都不會跨測試共用。這比 libtest 的
   thread-per-test 隔離更強，但也表示依賴同一個 process 內共享狀態的測試會
-  行為改變。目前 workspace 沒這種測試：`set_var` 只出現在 `jc-testdata`
-  自己會還原環境變數的測試，以及 `jc-engine` 載入模型的正式程式碼；沒有
+  行為改變。目前 workspace 沒這種測試：`set_var` 只出現在 `ht-testdata`
+  自己會還原環境變數的測試，以及 `ht-engine` 載入模型的正式程式碼；沒有
   `static mut`、沒有依賴 `--test-threads` 或測試順序。
 - **不跑 doctest**。`nextest run` 只跑 lib／bin／integration target。doctest
   一定要另外跑 `cargo test --workspace --doc`。
 - **`#[ignore]` 的統計名稱不同**。cargo test 算 `ignored`，nextest 算
   `skipped`。目前 workspace 的程式測試沒有 `#[ignore]`；唯一的 ignored 是
-  `jc-testdata` 的 `require_data!` 文件範例（`crates/jc-testdata/src/lib.rs`
+  `ht-testdata` 的 `require_data!` 文件範例（`crates/ht-testdata/src/lib.rs`
   第 44 行），本來就標成 `ignore`，保留不動。另有一個會執行的 doctest 在
-  `jc-transport` 的 `pipe_name::name_from_sid`。
+  `ht-transport` 的 `pipe_name::name_from_sid`。
 - **預設 fail-fast**。nextest 遇到第一個失敗會取消其餘測試；要完整統計用
   `--no-fail-fast`。失敗時 exit code 是 100，cargo test 是 101。兩者都會讓
   `set -e` 的腳本停下。
@@ -319,8 +319,8 @@ CPU time**：unix 走 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，Windows 走
 刻意讓一個測試失敗時，nextest 的輸出足以定位：
 
 ```
-FAIL [   0.005s] (1/2) jc-core::__nextest_fail_probe fails_on_purpose
-  thread 'fails_on_purpose' panicked at crates/jc-core/tests/__nextest_fail_probe.rs:10:5:
+FAIL [   0.005s] (1/2) ht-core::__nextest_fail_probe fails_on_purpose
+  thread 'fails_on_purpose' panicked at crates/ht-core/tests/__nextest_fail_probe.rs:10:5:
   assertion `left == right` failed: nextest failure output probe
     left: 4
    right: 5
@@ -345,7 +345,7 @@ nextest 漏跑、多跑或行為不同，不能只看兩邊都綠就放過。
 
 - 模組過濾是對測試全名做 regex 子字串比對，只涵蓋名稱含該模組路徑的測試。
   整合測試不一定帶模組前綴；改 `src/` 不會自動跑 `tests/` 的每一支。
-- 跨 crate 的間接影響（例如改 `jc-core` 的行為讓 `jc-engine` 測試失敗）抓不到。
+- 跨 crate 的間接影響（例如改 `ht-core` 的行為讓 `ht-engine` 測試失敗）抓不到。
   這種改動要自己加跑下游 crate，或直接跑 workspace。
 - `--run` 只執行印出來的指令。延遲預算測試已改量 CPU time（見上文），和其他
   agent 同時跑重測試不會再讓時間斷言偽失敗，不需要為測試正確性排隊；

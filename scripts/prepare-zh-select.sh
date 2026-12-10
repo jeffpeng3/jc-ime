@@ -4,7 +4,7 @@
 # 用法：
 #   scripts/prepare-zh-select.sh [資料根目錄]
 #
-# 資料根目錄省略時讀 JC_DATA_ROOT，預設 /mnt/work/jc/jc-ime-data。
+# 資料根目錄省略時讀 HT_DATA_ROOT，預設 /mnt/work/jc/hachitype-data。
 # 這支腳本由 orchestrator 在打包 HF 資料包前執行；CI 只下載打包好的資料包。
 #
 # 處理順序：
@@ -16,13 +16,13 @@
 #   5. 重新產生資料根目錄的 manifest.json，讓 GGUF 與 vocab.json 成為 shipped 檔。
 #
 # 環境：
-#   JC_CLI_DIR   已有 jc-cli 與 candle-zh-check 執行檔的目錄；沒給時用 cargo run --release 編譯。
+#   HT_CLI_DIR   已有 ht-cli 與 candle-zh-check 執行檔的目錄；沒給時用 cargo run --release 編譯。
 #   ONNX_URL  覆寫 ONNX 來源；沒給時用下列固定 revision。
 set -euo pipefail
 
 export LC_ALL=C
 
-root=${1:-${JC_DATA_ROOT:-/mnt/work/jc/jc-ime-data}}
+root=${1:-${HT_DATA_ROOT:-/mnt/work/jc/hachitype-data}}
 model_dir="$root/models/zh-select"
 onnx="$model_dir/model.onnx"
 gguf="$model_dir/model.q8_0.gguf"
@@ -50,12 +50,12 @@ fi
 echo "轉換 ONNX → Q8_0 GGUF"
 # 先移除舊檔，避免 GGUF 是符號連結時把內容寫回來源。
 rm -f "$gguf"
-if [[ -n ${JC_CLI_DIR:-} ]]; then
-    converter=("$JC_CLI_DIR/candle-zh-check")
-    cli=("$JC_CLI_DIR/jc-cli")
+if [[ -n ${HT_CLI_DIR:-} ]]; then
+    converter=("$HT_CLI_DIR/candle-zh-check")
+    cli=("$HT_CLI_DIR/ht-cli")
 else
-    converter=(cargo run --release -p jc-cli --bin candle-zh-check --)
-    cli=(cargo run --release -p jc-cli --)
+    converter=(cargo run --release -p ht-cli --bin candle-zh-check --)
+    cli=(cargo run --release -p ht-cli --)
 fi
 "${converter[@]}" --convert --quant q8_0 --model-dir "$model_dir"
 

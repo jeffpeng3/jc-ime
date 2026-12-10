@@ -909,7 +909,7 @@ BopoMola 可散布詞庫層的結果。本節記錄合併時各檔的授權、�
 
 修改內容（CC BY-SA 4.0 要求標示修改）：
 - 格式轉換：BopoMola 的 4 欄 TSV（讀音以 `-` 相接、詞面、log10 分數、標籤）
-  轉成 jc-ime 的 `lexicon.bin`（音節 ID 序列 + `P(r|w)`）與 `lm.bin`。
+  轉成 hachitype 的 `lexicon.bin`（音節 ID 序列 + `P(r|w)`）與 `lm.bin`。
 - 去重：鍵 `(詞面, 讀音)` 重複保留最高分；同詞不同讀音全留。
 - 排除 BY-ND：`overlay-add.tsv` 的 `萌典補詞` 19,607 列（CC BY-ND 3.0 TW，
   不可改作）排除；`eval/*`（BY-ND）只用於評測、不進詞庫。
@@ -917,7 +917,7 @@ BopoMola 可散布詞庫層的結果。本節記錄合併時各檔的授權、�
   （`ScoreMode=from-lm`：unigram 權重 `mcbopomofo=2`、`0c_collect=1`，
   `UnigramAlpha=0.5`），lm 沒登錄的新詞給固定偽計數 unigram 1e-6，並用墊高規則
   （`DisplaceEpsilon=100` 毫成本、路徑級墊高）避免新詞擠掉既有第一名。
-- 重新編譯：用 `jc-data` 的寫入器（`encode_lexicon`／`encode_lm`）與 `jc-core`
+- 重新編譯：用 `ht-data` 的寫入器（`encode_lexicon`／`encode_lm`）與 `ht-core`
   的 `lm::Compact`（`build`／`encode`）編出 `lexicon.bin`／`lm.bin`。
 
 逐檔授權與署名：
@@ -925,7 +925,7 @@ BopoMola 可散布詞庫層的結果。本節記錄合併時各檔的授權、�
 1. `data/lexicon/mcbpmf-data.txt`（小麥注音基底，差分併入）
    授權：MIT（McBopomofo 3.1.1；片語源自 libtabe `tsi.src`，libtabe 為 BSD）
    署名：小麥注音（McBopomofo）、libtabe
-   處理：jc 已有 mcbopomofo 基底；差分（不在 jc 的詞面）併入，控制列
+   處理：ht 已有 mcbopomofo 基底；差分（不在 ht 的詞面）併入，控制列
      （`_ctrl_`／`_punctuation_`／`_kana_`／`_letter_`／`_number_`／`_numpad_`）
      跳過。
    MIT 全文見本檔「小麥注音輸入法詞庫資料（BPMFBase、BPMFMappings、phrase.occ、
@@ -989,7 +989,7 @@ BopoMola 可散布詞庫層的結果。本節記錄合併時各檔的授權、�
 - `data/lm/*`（模型檔不在 git，授權鏈不清）
 - `variant-order.tsv`、`demote.tsv`、`std-exempt.tsv`、`word-boost.tsv`、
   `rerank-protect.tsv`、`mixed-words.tsv`（BopoMola 的執行期機制：異體排序／
-  降權／加分／重排保護／中英混合；jc-ime 沒有對應機制，留待另案）
+  降權／加分／重排保護／中英混合；hachitype 沒有對應機制，留待另案）
 
 簡轉繁（OpenCC）：
 合并用 OpenCC 的 `TSCharacters.txt`（正體→簡體，反向後簡→繁，只收唯一且

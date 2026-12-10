@@ -12,7 +12,7 @@
 # 執行緒固定 8（RAYON_NUM_THREADS），不另外調參。
 set -euo pipefail
 
-ROOT=${ROOT:-/mnt/work/jc/jc-ime-data}
+ROOT=${ROOT:-/mnt/work/jc/hachitype-data}
 MODELS=${MODELS:-$ROOT/models}
 DATA=${DATA:-/mnt/work/0c}
 OUT=${OUT:-$PWD/bench}

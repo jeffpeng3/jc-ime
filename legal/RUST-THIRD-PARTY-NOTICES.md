@@ -7,8 +7,8 @@
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)，本專案自己的授權見
 [`../LICENSE`](../LICENSE)（AGPL-3.0-only）。
 
-範圍：從 `Cargo.lock` 解析 `jc-tsf`、`jc-engine`、`jc-cli`、`jc-settings-ui`、
-`jc-tsf-smoke` 的**正常依賴**，聯集
+範圍：從 `Cargo.lock` 解析 `ht-tsf`、`ht-engine`、`ht-cli`、`ht-settings-ui`、
+`ht-tsf-smoke` 的**正常依賴**，聯集
 `x86_64-pc-windows-msvc`
 `i686-pc-windows-msvc`
 `x86_64-unknown-linux-gnu`

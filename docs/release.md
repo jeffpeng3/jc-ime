@@ -40,8 +40,8 @@ tag 到達 runner 有 race，只靠 `git tag --points-at HEAD` 會漏掉（run 4
 - 標籤必須是 `v<version>`，而且與 `Cargo.toml` 完全相同；不同就讓 `check-tag`（CI）／`verify`（手動測試）失敗。
 - 版本格式是 `x.y.z` 或 `x.y.z-<pre-release>`，例如 `0.1.0`、`0.1.0-rc.1`。
 - Release 標題、artifact 名稱、setup.exe 檔名都用完整版本：
-  - `jc-ime-<version>-x64-setup.exe`
-  - `jc-ime-<version>-linux-x86_64.tar.gz`
+  - `hachitype-<version>-x64-setup.exe`
+  - `hachitype-<version>-linux-x86_64.tar.gz`
 - 手動觸發不會建立 Release；要發佈仍要在 main commit 上打 annotated tag，並用
   `--follow-tags` 一起 push。
 - pre-release 版本的 GitHub Release 會標成 pre-release，不會蓋掉 Latest 版。
@@ -64,7 +64,7 @@ setup.exe 的 `AppVersion` 與檔名可以帶 pre-release 後綴，但
 - `check-tag`／`verify` 用 `^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$` 驗完整版本，接受 `-rc.1`。
 - `iso_version` 是完整版本 `-` 之前的三段數字；Windows job 用 `-IsoVersion`
   傳進 `installer/build.ps1`。
-- `build.ps1` 的 `-IsoVersion` 是選項，接受三段或四段；`-MsiVersion` 保留為別名。
+- `build.ps1` 的 `-IsoVersion` 是選項，接受三段或四段。
   沒給時從 `Cargo.toml` 推導：正式版是 `x.y.z.0`，`x.y.z-rc.N` 是 `x.y.z.N`。
   給三段時補上從完整版本推出的 rc 序號，所以既有 CI 不必改。第四段只認
   `rc.<數字>`，其他 pre-release 要明確傳四段 `-IsoVersion`。本機建置不必手動指定。
@@ -72,9 +72,8 @@ setup.exe 的 `AppVersion` 與檔名可以帶 pre-release 後綴，但
   Release 標題與說明仍用完整版本。
 - `AppId` 固定不變（`{{EF7AD1D4-1BA4-41AE-AD3A-768BEA4D64B4}`），Windows 靠它
   認出同一個程式的新版本。改了會變成兩個項目並存。
-- 升級時 `PrepareToInstall` 會先移除舊 MSI（`WindowsInstaller=1` 且
-  `DisplayName` 以「jc 注音」開頭），再讓舊 DLL／EXE 改名為 `.old-<時間戳>`。
-  第一次從 MSI 換到 Inno 不需要使用者手動移除舊版。
+- 重裝時 `PrepareToInstall` 先停引擎，再讓舊 DLL／EXE 改名為 `.old-<時間戳>`。
+  安裝程式不處理舊 MSI 或其他舊安裝項目。
 - 版本一致性檢查沒有放寬：tag 去掉 `v` 仍必須等於 `Cargo.toml` 的完整版本。
 
 發布 RC 的流程與正式版相同，只是 tag 帶後綴：
@@ -88,7 +87,7 @@ git push --follow-tags origin main
 
 ### 1. 資料包（必要）
 
-資料與模型不進 git，Windows runner 也沒有 `/mnt/work/jc/jc-ime-data`。setup.exe 需要
+資料與模型不進 git，Windows runner 也沒有 `/mnt/work/jc/hachitype-data`。setup.exe 需要
 資料根目錄，因此 build job 會下載一個預先打包的資料包。沒有資料包 URL
 時 `windows` job 會直接失敗，不會產出缺資料的安裝程式。
 
@@ -96,48 +95,48 @@ git push --follow-tags origin main
 **不使用 repo secret**，讓 fork PR 也能重現同一份資料包。優先序是
 `workflow_dispatch` 輸入 → repo variable：
 
-- repo variable `JC_DATA_BUNDLE_URL`
+- repo variable `HT_DATA_BUNDLE_URL`
 - `workflow_dispatch` 輸入 `data_bundle_url`
 
-`JC_DATA_BUNDLE_SHA256` 同樣只支援 variable 與輸入。workflow 下載後會實際算
+`HT_DATA_BUNDLE_SHA256` 同樣只支援 variable 與輸入。workflow 下載後會實際算
 SHA-256；不一致就讓 `windows` job 失敗，錯誤訊息會印出預期與實際值。沒有提供
 這個值時只警告並繼續，之後仍由 `scripts/verify-bundle.py` 驗 manifest 內每個檔案的
-大小與雜湊（與 `jc-cli data verify` 的 Full 驗證等價）。正式發版建議一定要鎖 SHA-256。
+大小與雜湊（與 `ht-cli data verify` 的 Full 驗證等價）。正式發版建議一定要鎖 SHA-256。
 
 CI 的 `linux`／`windows` job 也下載這同一份資料包，但只讀公開 repo variable
-`JC_DATA_BUNDLE_URL`／`JC_DATA_BUNDLE_SHA256`（不讀 secret、也不吃 workflow_dispatch
+`HT_DATA_BUNDLE_URL`／`HT_DATA_BUNDLE_SHA256`（不讀 secret、也不吃 workflow_dispatch
 輸入）。因為是公開 variable，fork PR 也讀得到；兩個值任一為空或 SHA 不符就讓 CI
-失敗，不會退回沒有資料的降級環境。CI 把找到的資料根目錄寫進 `JC_IMEDATA`，同時
-寫進測試用的 `JC_TESTDATA`（`0c-testdata/`、`build-zh-bigram/manifest.json` 與
-`ja-src/` 也在資料包裡，沒設 `JC_TESTDATA` 或漏了其中一個，資料測試會失敗），
+失敗，不會退回沒有資料的降級環境。CI 把找到的資料根目錄寫進 `HT_IMEDATA`，同時
+寫進測試用的 `HT_TESTDATA`（`ht-testdata/`、`build-zh-bigram/manifest.json` 與
+`ja-src/` 也在資料包裡，沒設 `HT_TESTDATA` 或漏了其中一個，資料測試會失敗），
 並在 log 印出根目錄與 manifest 的 `version` 供核對。`linux` job 用
 `scripts/verify-data-bundle-tests.sh` 在解開後的目錄上跑全量 nextest，順便驗
-bundle 自足；這一步設 `JC_REQUIRE_DATA=1`，缺資料直接失敗，不會 skip。腳本
+bundle 自足；這一步設 `HT_REQUIRE_DATA=1`，缺資料直接失敗，不會 skip。腳本
 也可在本機直接驗壓縮檔或已解開的目錄：
 
 ```sh
-JC_REQUIRE_DATA=1 scripts/verify-data-bundle-tests.sh /tmp/opencode/jc-ime-data-0125.tar.zst
+HT_REQUIRE_DATA=1 scripts/verify-data-bundle-tests.sh /tmp/opencode/hachitype-data-0125.tar.zst
 ```
 
-bundle 可以帶 test-only 資料（`0c-testdata/`、`ja-src/`、`build-zh-bigram/manifest.json`），
+bundle 可以帶 test-only 資料（`ht-testdata/`、`ja-src/`、`build-zh-bigram/manifest.json`），
 但這些不會列進根 manifest 的 `shipped: true`。`installer/build.ps1` 只複製 shipped
 清單的 13 個檔案，payload 的 `data/` 不會出現 test-only 資料；`check-data-bundle.sh`
-會比對 manifest 與 `installer/jc.iss` 的 `data/` 條目，避免兩邊走鐘。
+會比對 manifest 與 `installer/hachitype.iss` 的 `data/` 條目，避免兩邊走鐘。
 
-`linux` job 另外跑一次 `cargo run -q -p jc-cli -- eval zh-golden` 當注音
-golden gate：案例數必須是 45 且全部通過，否則 `jc-cli` 以非零 exit 結束，
+`linux` job 另外跑一次 `cargo run -q -p ht-cli -- eval zh-golden` 當注音
+golden gate：案例數必須是 45 且全部通過，否則 `ht-cli` 以非零 exit 結束，
 CI 就紅。
 
 解開後約 240 MB，因此 `linux`、兩個 `windows-msvc-*`、`build-windows` 都用
-`actions/cache` 快取 `${{ runner.temp }}/jc-ime-data`，key 直接綁
-`jc-ime-data-<runner.os>-<JC_DATA_BUNDLE_SHA256>`：資料包沒換就整段跳過下載與解開，
+`actions/cache` 快取 `${{ runner.temp }}/hachitype-data`，key 直接綁
+`hachitype-data-<runner.os>-<HT_DATA_BUNDLE_SHA256>`：資料包沒換就整段跳過下載與解開，
 換了 SHA 自然換 key、不必手動清。只有 `linux` 與 `build-windows` 負責存檔（各自對應
 一個 `runner.os`），其餘 job 只還原，避免同一份快取被多個 job 同時上傳；PR 不存檔，
-因為 PR 的快取只有自己讀得到。快取命中時不會跑原本寫 `JC_IMEDATA`／`JC_DATA_ROOT`
+因為 PR 的快取只有自己讀得到。快取命中時不會跑原本寫 `HT_IMEDATA`／`HT_DATA_ROOT`
 的那一步，改由緊接的「設定資料根目錄」負責。
 
 資料包格式可以是 `.tar.zst`、`.tzst`、`.tar.gz`、`.tgz` 或 `.zip`，內容是資料
-根目錄；上層多一層 `jc-ime-data/` 也可以，workflow 會自動找有 `manifest.json`
+根目錄；上層多一層 `hachitype-data/` 也可以，workflow 會自動找有 `manifest.json`
 的那一層。Windows runner 的 `tar` 若不支援 zstd，workflow 會退回 7-Zip；兩者都
 沒有時請改用 `.tar.gz`。
 
@@ -147,13 +146,13 @@ GGUF、`vocab.json` 與兩份 model manifest 變成 catalog 的 `shipped: true` 
 ONNX 與中間的 safetensors 會被刪掉；`zh-punct` 已於 2026-11-21 從 catalog 移除：
 
 ```sh
-# 1. 轉檔並重算 manifest（需要 jc-cli；ONNX 缺席時腳本會抓並驗 SHA-256）。
-scripts/prepare-zh-select.sh /mnt/work/jc/jc-ime-data
+# 1. 轉檔並重算 manifest（需要 ht-cli；ONNX 缺席時腳本會抓並驗 SHA-256）。
+scripts/prepare-zh-select.sh /mnt/work/jc/hachitype-data
 
 # 2. 打包。腳本只收 manifest 的 shipped: true 項目與 manifest.json。
-JC_DATA_MANIFEST=/mnt/work/jc/jc-ime-data/manifest.json \
+HT_DATA_MANIFEST=/mnt/work/jc/hachitype-data/manifest.json \
 OUT_DIR=/tmp/opencode \
-scripts/build-data-bundle.sh /mnt/work/jc/jc-ime-data
+scripts/build-data-bundle.sh /mnt/work/jc/hachitype-data
 ```
 
 catalog 目前沒有 `shipped: false` 的下載項。`scripts/verify-bundle.py` 會把 GGUF、
@@ -162,22 +161,22 @@ catalog 目前沒有 `shipped: false` 的下載項。`scripts/verify-bundle.py` 
 
 腳本用 `tar --sort=name`、固定 mtime、固定 UID/GID 與 `gzip -n`／`zstd -n`
 讓同一份 manifest 產生相同 SHA-256。沒有 `zstd` 時會退回 `.tar.gz` 並在輸出
-說明。檔名預設是 `jc-ime-data-<manifest version>.tar.zst`。
+說明。檔名預設是 `hachitype-data-<manifest version>.tar.zst`。
 
 workflow 會把 `-Manifest <資料根>/manifest.json` 傳給 `build.ps1`，直接複製這份
 對完整資料根目錄產生的 manifest。payload 只複製 `shipped: true` 的檔案，所以
 `model.q8_0.gguf`、`vocab.json` 與兩份 manifest 會進 setup.exe，原始 ONNX 不會。
-如果沒有 `-Manifest`，`build.ps1` 會用 `jc-cli data manifest` 重新掃描資料根目錄；
+如果沒有 `-Manifest`，`build.ps1` 會用 `ht-cli data manifest` 重新掃描資料根目錄；
 那種情況資料包必須含上述四筆隨附檔。
 
 ### 2. 資料 bundle 託管
 
-建議把 bundle 放在 Hugging Face 的 `jeffpeng3/jc-ime-data` repo。若是 dataset
+建議把 bundle 放在 Hugging Face 的 `jeffpeng3/hachitype-data` repo。若是 dataset
 repo，URL 前面要加 `/datasets`。用固定 commit 的 URL，不要用 `main` 或可移動的
 tag：
 
 ```text
-https://huggingface.co/jeffpeng3/jc-ime-data/resolve/<commit>/jc-ime-data-<data-version>.tar.zst
+https://huggingface.co/jeffpeng3/hachitype-data/resolve/<commit>/hachitype-data-<data-version>.tar.zst
 ```
 
 HF 會把 `resolve` 轉到 CDN，`Invoke-WebRequest` 會跟隨 redirect。`<commit>` 是
@@ -187,7 +186,7 @@ HF 會把 `resolve` 轉到 CDN，`Invoke-WebRequest` 會跟隨 redirect。`<comm
 資料版本命名規則：
 
 - 版本來源是 manifest 的 `version`，預設是產生當天的 UTC 日期 `YYYY-MM-DD`。
-- 檔名用 `jc-ime-data-<data-version>.tar.zst`，版本字元只留英數、`.`、`_`、`-`。
+- 檔名用 `hachitype-data-<data-version>.tar.zst`，版本字元只留英數、`.`、`_`、`-`。
 - 同一天要換資料時，重新產生 manifest 並指定遞增版本，例如
   `--version 2026-11-20.2`，不要覆蓋同名的舊 bundle。
 - HF 上的 commit message 或 tag 可以用 `data-<data-version>` 方便人看，但 workflow
@@ -197,10 +196,10 @@ HF 會把 `resolve` 轉到 CDN，`Invoke-WebRequest` 會跟隨 redirect。`<comm
 
 1. 用新的 `--version` 重新產生 manifest，確認 `shipped: true` 清單正確。
 2. 跑 `scripts/build-data-bundle.sh`，記下輸出的 SHA-256、檔案大小與資料版本。
-3. 上傳到 `jeffpeng3/jc-ime-data`，取得上傳後的 commit SHA。
-4. 更新公開 repo variable `JC_DATA_BUNDLE_URL` 為
-   `https://huggingface.co/datasets/jeffpeng3/jc-ime-data/resolve/<commit>/jc-ime-data-<data-version>.tar.zst`。
-5. 更新公開 repo variable `JC_DATA_BUNDLE_SHA256` 為腳本印出的 SHA-256。
+3. 上傳到 `jeffpeng3/hachitype-data`，取得上傳後的 commit SHA。
+4. 更新公開 repo variable `HT_DATA_BUNDLE_URL` 為
+   `https://huggingface.co/datasets/jeffpeng3/hachitype-data/resolve/<commit>/hachitype-data-<data-version>.tar.zst`。
+5. 更新公開 repo variable `HT_DATA_BUNDLE_SHA256` 為腳本印出的 SHA-256。
 6. 手動觸發 CI 或 Release workflow 驗一次，確認 log
    沒有「跳過資料包雜湊檢查」的警告，且安裝包內的 `data/manifest.json` 版本正確。
 7. 如果資料版本會影響使用者，更新 `docs/CHANGELOG.md` 與相關資料文件。
@@ -220,14 +219,14 @@ HF 會把 `resolve` 轉到 CDN，`Invoke-WebRequest` 會跟隨 redirect。`<comm
 | `SIGNING_PFX_PASSWORD` | PFX 密碼；沒有密碼可留空 |
 
 ```sh
-base64 -w0 jc-ime.pfx > jc-ime.pfx.b64
-# 或 macOS：openssl base64 -A -in jc-ime.pfx -out jc-ime.pfx.b64
+base64 -w0 hachitype.pfx > hachitype.pfx.b64
+# 或 macOS：openssl base64 -A -in hachitype.pfx -out hachitype.pfx.b64
 ```
 
 有 `SIGNING_PFX_BASE64` 時，workflow 會把 PFX 寫到 runner 暫存目錄，找 Windows
-SDK 的 x64 `signtool.exe` 加進 PATH，然後設定 `JC_SIGN_CERT`／`JC_SIGN_PASSWORD`
-給 `installer/build.ps1`。`build.ps1` 會簽 payload 內的 `jc-tsf.dll`、
-`jc-engine.exe`、`jc-settings-ui.exe` 等執行檔，最後再簽 setup.exe。時間戳預設用
+SDK 的 x64 `signtool.exe` 加進 PATH，然後設定 `HT_SIGN_CERT`／`HT_SIGN_PASSWORD`
+給 `installer/build.ps1`。`build.ps1` 會簽 payload 內的 `ht-tsf.dll`、
+`ht-engine.exe`、`ht-settings-ui.exe` 等執行檔，最後再簽 setup.exe。時間戳預設用
 `http://timestamp.digicert.com`。
 
 要關閉簽章，刪掉 `SIGNING_PFX_BASE64` secret。若 secret 存在但找不到
@@ -237,7 +236,7 @@ SDK 的 x64 `signtool.exe` 加進 PATH，然後設定 `JC_SIGN_CERT`／`JC_SIGN_
 驗證簽章（Windows）：
 
 ```bat
-signtool verify /pa /v jc-ime-<version>-x64-setup.exe
+signtool verify /pa /v hachitype-<version>-x64-setup.exe
 ```
 
 ## Job 內容
@@ -247,17 +246,17 @@ signtool verify /pa /v jc-ime-<version>-x64-setup.exe
 | `check-tag` | `fetch-tags: true` + `git fetch --tags --force origin`，用 `github.sha` 比對 `v*` 標籤（最多三次，間隔 3 秒）；輸出 `has_tag`／`version`／`iso_version` |
 | `linux`（測試） | 下載資料包 → fmt／clippy／Windows target check／test → 清理快取 |
 | `windows-msvc-1`／`windows-msvc-2`（測試） | 兩個平行 job，各跑 `cargo nextest run --workspace --no-fail-fast --partition slice:1/2`／`slice:2/2`；建置與資料包步驟相同，1/2 另外跑 Doctest 與 partition 覆蓋驗證，2/2 只還原快取（見〈Windows 測試拆分〉） |
-| `test-windows`（測試） | 所有 push／PR；`cargo test --workspace --exclude jc-settings-ui` → Windows 專屬 crate 的 clippy → i686 型別檢查 → `installer/jc-tip-register` 測試 |
+| `test-windows`（測試） | 所有 push／PR；`cargo test --workspace --exclude ht-settings-ui` → Windows 專屬 crate 的 clippy → i686 型別檢查 → `installer/ht-tip-register` 測試 |
 | `build-windows` | `needs: check-tag`，與測試同時起步；下載資料包並驗 SHA → `verify-bundle.py` → Inno Setup 6 → `installer/build.ps1 -IsoVersion <x.y.z>`（腳本補上 rc 序號）→ setup.exe、checksum、`data-manifest.json`，輸出 `signed`；每次 push main 與 `workflow_dispatch` 都跑 |
 | `install-smoke` | `needs: [check-tag, build-windows]`，條件同 `build-windows`；下載 setup.exe → 靜默安裝 → 跑 `post-install-doctor.ps1` → 斷言 TSF profile 機碼與語言清單 → `unins000.exe` 反安裝 → 斷言清乾淨 |
-| `build-linux` | `needs: check-tag`，與測試同時起步；GPUI 系統依賴 → `cargo build --release -p jc-engine -p jc-cli -p jc-settings-ui` → tar.gz 與 checksum → 清理快取 |
+| `build-linux` | `needs: check-tag`，與測試同時起步；GPUI 系統依賴 → `cargo build --release -p ht-engine -p ht-cli -p ht-settings-ui` → tar.gz 與 checksum → 清理快取 |
 | `publish` | `needs: [check-tag, linux, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]`；全部成功才下載兩個 artifact、建立或更新 GitHub Release，不查 CI run |
 
 Windows 建置必須指定 target（`--target x86_64-pc-windows-msvc`），否則 `build.ps1` 的 payload 路徑會不符。執行檔與兩支 TSF DLL 都用 `--release`，產物在 `target/<triple>/release`（x86 DLL 在 `target/i686-pc-windows-msvc/release`）。`build.ps1` 找不到目錄就直接失敗。
 
-`Cargo.toml` 的 `[profile.release]` 開 `strip = "symbols"`、`lto = "thin"`，`codegen-units` 維持預設 16，panic 維持預設 `unwind`：TSF DLL 用 `catch_unwind` 攔下 COM 邊界的 panic 回 HRESULT，不能改成 abort，單一 profile 也不用在 Windows 多編一份依賴圖。執行檔不被宿主載入，`jc-engine`、`jc-cli`、`jc-engine-launcher`、`jc-tsf-smoke` 在 `main` 裝 `jc_platform::install_panic_hook`：panic 時印一行 log 後 `abort()`，結束碼 SIGABRT（134），stderr 不印 backtrace；`jc-tsf` 不裝（見 `crates/jc-platform/src/panic_hook.rs` 的模組註解）。注意 cargo 對 `cdylib + rlib` 的 unit 在 windows-msvc 不會傳 `-C lto=thin`，DLL 實際只吃到 `strip`。`installer/jc-tip-register` 是獨立 workspace，`[profile.release]` 寫在它自己的 `Cargo.toml`。
+`Cargo.toml` 的 `[profile.release]` 開 `strip = "symbols"`、`lto = "thin"`，`codegen-units` 維持預設 16，panic 維持預設 `unwind`：TSF DLL 用 `catch_unwind` 攔下 COM 邊界的 panic 回 HRESULT，不能改成 abort，單一 profile 也不用在 Windows 多編一份依賴圖。執行檔不被宿主載入，`ht-engine`、`ht-cli`、`ht-engine-launcher`、`ht-tsf-smoke` 在 `main` 裝 `ht_platform::install_panic_hook`：panic 時印一行 log 後 `abort()`，結束碼 SIGABRT（134），stderr 不印 backtrace；`ht-tsf` 不裝（見 `crates/ht-platform/src/panic_hook.rs` 的模組註解）。注意 cargo 對 `cdylib + rlib` 的 unit 在 windows-msvc 不會傳 `-C lto=thin`，DLL 實際只吃到 `strip`。`installer/ht-tip-register` 是獨立 workspace，`[profile.release]` 寫在它自己的 `Cargo.toml`。
 
-`+crt-static` 是 Windows 出貨條件，TSF DLL 不能依賴 `vcruntime140.dll`。旗標統一放在 `.cargo/config.toml` 的 `[target.x86_64-pc-windows-msvc]` 與 `[target.i686-pc-windows-msvc]`；`build.ps1` 的 `cargo build` 依照這組 rustflags，不會因 `RUSTFLAGS` 變動而全量重編。資料驗證改走 Python 後，workflow 不再為了驗證單獨編一次 `jc-cli`。
+`+crt-static` 是 Windows 出貨條件，TSF DLL 不能依賴 `vcruntime140.dll`。旗標統一放在 `.cargo/config.toml` 的 `[target.x86_64-pc-windows-msvc]` 與 `[target.i686-pc-windows-msvc]`；`build.ps1` 的 `cargo build` 依照這組 rustflags，不會因 `RUSTFLAGS` 變動而全量重編。資料驗證改走 Python 後，workflow 不再為了驗證單獨編一次 `ht-cli`。
 
 Windows 的 Python 輸出必須是 UTF-8。Windows job 設 `PYTHONUTF8=1`，`build.ps1` 另外設 `PYTHONIOENCODING=utf-8`，避免 Python 3.12 的 cp1252 讓 `check-payload.py` 與 `verify-bundle.py` 印中文時失敗。
 
@@ -271,7 +270,7 @@ build job 不跑 `cargo fmt`、clippy、test；那些由 `ci.yml` 在日常 push
 每加一包測試就往上限推。基線一律用 **run 48470387909 的 attempt 2：24:08**
 （2783/2783 全過）。同一個 run 的 attempt 1 是重跑前那一次（27:36＝job 的
 `started_at`→`completed_at`，log 的 step 加總 27:32），2782 passed／1 failed：
-`jc-engine::prewarm` 的 CPU 5.27 s 超過 5 s 門檻（wall 只有 3.5 s，平行負載造成
+`ht-engine::prewarm` 的 CPU 5.27 s 超過 5 s 門檻（wall 只有 3.5 s，平行負載造成
 的偽失敗），exit 1 後才重跑；拿 27 分半那次當基線會把節省時間估多約 4 分鐘，不要用。
 現在拆成 `windows-msvc-1`／`windows-msvc-2` 兩個平行 job，同一個 commit、
 同一批測試，各跑 `--partition slice:1/2` 與 `slice:2/2`。
@@ -313,14 +312,14 @@ Windows 的程式有 66 處 `#[cfg(windows)]`，Linux 的 `cargo test` 完全看
 它**不下載資料包**：需要資料的測試由 `require_data!()` 判斷，缺資料就 skip；
 資料內容的正確性由 `linux`／`windows` 的完整測試負責。步驟：
 
-1. `cargo test --workspace --no-fail-fast --exclude jc-settings-ui`。`jc-settings-ui`
+1. `cargo test --workspace --no-fail-fast --exclude ht-settings-ui`。`ht-settings-ui`
    依賴 GPUI，與 Linux job 一樣排除；`--no-fail-fast` 讓一次 run 看到所有失敗的 crate。
-2. `cargo clippy -p jc-tsf -p jc-transport -p jc-tsf-register -p jc-tsf-smoke -p jc-cli --all-targets -- -D warnings`。
+2. `cargo clippy -p ht-tsf -p ht-transport -p ht-tsf-register -p ht-tsf-smoke -p ht-cli --all-targets -- -D warnings`。
    Linux 的 `--workspace` clippy 只編得到非 Windows 分支，這一步才檢查 Windows 專屬程式。
-3. `cargo check -p jc-tsf -p jc-tsf-register -p jc-tsf-smoke --all-targets --target i686-pc-windows-msvc`。
+3. `cargo check -p ht-tsf -p ht-tsf-register -p ht-tsf-smoke --all-targets --target i686-pc-windows-msvc`。
    32 位元 TSF DLL 的型別檢查；不連結，實際 DLL 由 `build-windows` 建置。
-4. `cargo test --manifest-path installer/jc-tip-register/Cargo.toml --all-targets`。
-   `installer/jc-tip-register` 有自己的 `[workspace]`，不在 `--workspace` 裡。
+4. `cargo test --manifest-path installer/ht-tip-register/Cargo.toml --all-targets`。
+   `installer/ht-tip-register` 有自己的 `[workspace]`，不在 `--workspace` 裡。
 
 快取用 `shared-key: test-windows`，與 `ci-windows`／`release-windows` 分開：
 這支 job 會建 i686 產物，混用會讓另外兩個 job 還原到不對的 target 目錄。
@@ -333,16 +332,16 @@ Windows 的程式有 66 處 `#[cfg(windows)]`，Linux 的 `cargo test` 完全看
 
 1. `setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=%TEMP%\install.log`，
    自己等 10 分鐘，超過就中止並印 log 最後 60 行；結束碼只接受 `0`。
-2. 斷言 `C:\Program Files\jc-ime\` 有 `jc-tsf.dll`、`jc-tsf-x86.dll`、`jc-engine.exe`，
-   並斷言 `%LOCALAPPDATA%\jc-ime\doctor\last.txt` 不存在：安裝後診斷是 `[Tasks]`
+2. 斷言 `C:\Program Files\hachitype\` 有 `ht-tsf.dll`、`ht-tsf-x86.dll`、`ht-engine.exe`，
+   並斷言 `%LOCALAPPDATA%\hachitype\doctor\last.txt` 不存在：安裝後診斷是 `[Tasks]`
    的 `smoke`，預設不勾，`/VERYSILENT` 不會執行，所以安裝期不該留下紀錄。
-3. 自己以原使用者身分執行 `C:\Program Files\jc-ime\post-install-doctor.ps1`，參數
+3. 自己以原使用者身分執行 `C:\Program Files\hachitype\post-install-doctor.ps1`，參數
    `-NoUi -ExitWithSmokeCode`，也就是安裝器用的同一支腳本；這一步不依賴安裝期
    `[Run]`。它會把 `<時間>.json`、`<時間>.log` 與
-   `last.txt` 寫到 `%LOCALAPPDATA%\jc-ime\doctor\`；CI 從 `last.txt` 最後一行
+   `last.txt` 寫到 `%LOCALAPPDATA%\hachitype\doctor\`；CI 從 `last.txt` 最後一行
    取得 log 路徑，複製成 `%TEMP%\smoke.err.log` 與 `%TEMP%\smoke.json`，並保留
-   `%TEMP%\doctor-last.txt`。`jc-tsf-smoke` 超過 120 秒會被腳本中止並記成 FAIL。
-   斷言 schema 是 `jc-ime-doctor/1`、`ok` 為真，而且 `install.files`、
+   `%TEMP%\doctor-last.txt`。`ht-tsf-smoke` 超過 120 秒會被腳本中止並記成 FAIL。
+   斷言 schema 是 `hachitype-doctor/1`、`ok` 為真，而且 `install.files`、
    `registry.tip`、`profile.machine`、`profile.user`、`profile.language_list`
    這五項的 status 必須是 `pass` 或 `warn`。13 項檢查的意義見
    `docs/port/tsf-smoke.md`。
@@ -353,31 +352,31 @@ Windows 的程式有 66 處 `#[cfg(windows)]`，Linux 的 `cargo test` 完全看
      兩個檢視應該看得到同一份；查不到代表 32 位元程式載入不到輸入法。
    - `Get-WinUserLanguageList` 的 `InputMethodTips` 含 `0404:` 加同一個 profile GUID。
      `user-install` 以 `runasoriginaluser` 執行，這一步是同一個使用者。
-5. 反安裝前先 `Stop-Process jc-engine -Force`、`Stop-Process explorer -Force`，等 3 秒，
+5. 反安裝前先 `Stop-Process ht-engine -Force`、`Stop-Process explorer -Force`，等 3 秒，
    讓 TSF DLL 不再被載入；runner 上重開 explorer 不影響後續步驟。
 6. `{app}\unins000.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=%TEMP%\uninstall.log`，
    同樣等 10 分鐘；結束碼只接受 `0`。
-7. 斷言 `C:\Program Files\jc-ime` 消失、解除安裝登錄沒有「jc 注音」、Run 值
-   `jc-ime-engine` 不存在，profile 機碼在 64 位元與 32 位元檢視都不存在。
+7. 斷言 `C:\Program Files\hachitype` 消失、解除安裝登錄沒有「HachiType 注音」、Run 值
+   `hachitype-engine` 不存在，profile 機碼在 64 位元與 32 位元檢視都不存在。
 
 ### 失敗時去哪裡看
 
 - 先看 job log：setup.exe／unins000.exe 非 0 結束碼會直接印出
   `install.log`／`uninstall.log` 最後 60 行。Inno 的 log 會列出
   `PrepareToInstall` 的讓路結果與 `machine-register` 的結束碼。
-- `if: failure()` 會先從 `%LOCALAPPDATA%\jc-ime\doctor\` 收集當次 `last.txt`
+- `if: failure()` 會先從 `%LOCALAPPDATA%\hachitype\doctor\` 收集當次 `last.txt`
   與 json，再上傳 artifact `install-smoke-logs-<version>`，內含
   `install.log`、`uninstall.log`、`doctor.json`、`smoke.json`、
   `smoke.err.log`、`doctor-last.txt` 與 `tsf.log`。即使「安裝後 doctor」失敗或
   還沒跑，也拿得到當次診斷結果。
 - `doctor.json`／`smoke.json` 的 `checks` 陣列會指出哪一項 status 是 `fail`，
   `fix` 欄位給修復指令；對照 `docs/port/tsf-smoke.md` 的 13 項檢查與可能原因。
-  `doctor-last.txt` 是 `%LOCALAPPDATA%\jc-ime\doctor\last.txt` 的副本，最後一行
+  `doctor-last.txt` 是 `%LOCALAPPDATA%\hachitype\doctor\last.txt` 的副本，最後一行
   指向原始 `.log`，但在 artifact 內要看的是複製出來的 `smoke.err.log`。
 - `test-windows` 的失敗都在 job log：cargo test 的 crate 與測試名、clippy 的
   `-D warnings` 位置、i686 check 的型別錯誤。
 
-`install-smoke` 在 `publish` 的 `needs` 裡：安裝、`jc-tsf-smoke`、profile 與語言
+`install-smoke` 在 `publish` 的 `needs` 裡：安裝、`ht-tsf-smoke`、profile 與語言
 清單斷言、反安裝只要有一項失敗，就不會建立 Release。代價是發版多等一次 Windows
 安裝與反安裝（約 5 到 10 分鐘）。
 
@@ -398,7 +397,7 @@ release 與 CI 都用 `Swatinem/rust-cache@v2`。
 CI 連 workspace crate 的產物一起快取：每個 commit 通常只改幾個 crate，還原後 cargo 只
 重編改到的。release 只快取依賴，release 產物一份太大，每個 tag 存一份會擠掉其他快取。
 
-`linux` 與兩個 `windows-msvc-*` 在測試前下載與 release 相同的資料包；`JC_IMEDATA` 由公開
+`linux` 與兩個 `windows-msvc-*` 在測試前下載與 release 相同的資料包；`HT_IMEDATA` 由公開
 variable 提供，fork PR 也讀得到。資料包本身不快取，每個 job 都重新下載並驗 SHA-256。
 `test-windows` 不下載資料包：它驗的是 Windows 上編得過、跑得動，需要資料的測試由
 `require_data!()` 判斷後 skip。
@@ -463,11 +462,11 @@ rc.7 windows job 的實際時間分佈：
 
 | 步驟 | 時間 |
 |---|---:|
-| 驗證資料包（x64 release 建 `jc-cli`，舊流程） | 5m55s |
-| 建置 MSI（x64 五個 crate + i686 `jc-tsf` + helper + 900 MB payload + WiX） | 19m19s |
+| 驗證資料包（x64 release 建 `ht-cli`，舊流程） | 5m55s |
+| 建置 MSI（x64 五個 crate + i686 `ht-tsf` + helper + 900 MB payload + WiX） | 19m19s |
 | 存快取 | 59s |
 
-現在驗證資料包改走 `scripts/verify-bundle.py`，不再單獨編 `jc-cli`，這一步從約 6 分鐘
+現在驗證資料包改走 `scripts/verify-bundle.py`，不再單獨編 `ht-cli`，這一步從約 6 分鐘
 降到幾秒；`verify` job 也不再跑 release 測試或寫入 `release-linux`。
 
 release 改由 `ci.yml` 在 `push main` 時呼叫後，ref 固定是 `refs/heads/main`，
@@ -505,15 +504,15 @@ bump 版本會改 `Cargo.lock`，精確 key 末段的 hash 跟著變。
 
 | 檔案 | 內容 |
 |---|---|
-| `jc-ime-<version>-x64-setup.exe` | per-machine Inno 安裝程式：七個程式、資料 manifest 與 13 個 shipped 資料檔、`LICENSE`／`NOTICE`／兩份第三方聲明與 17 份授權全文；AppId 固定，升級靠它 |
-| `jc-ime-<version>-x64-setup.exe.sha256` | setup.exe 的 SHA-256 |
+| `hachitype-<version>-x64-setup.exe` | per-machine Inno 安裝程式：七個程式、資料 manifest 與 13 個 shipped 資料檔、`LICENSE`／`NOTICE`／兩份第三方聲明與 17 份授權全文；AppId 固定，升級靠它 |
+| `hachitype-<version>-x64-setup.exe.sha256` | setup.exe 的 SHA-256 |
 | `data-manifest.json` | 安裝包內資料 manifest 的副本，publish 用它填 Release 的資料版本 |
 
 setup.exe 的完整建置、簽章與安裝／升級／反安裝只能在 Windows runner 做；本機
 Linux 沒有 ISCC，能做的只有 `.iss`、payload 與 manifest 的靜態一致性檢查：
 
 ```sh
-JC_DATA_ROOT=/mnt/work/jc/jc-ime-data bash installer/validate-linux.sh
+HT_DATA_ROOT=/mnt/work/jc/hachitype-data bash installer/validate-linux.sh
 ```
 
 這支腳本會比對 `[Files]` 的 Source、`build.ps1` 的 staging、manifest 的
@@ -523,17 +522,17 @@ SHA-256 檢查。它不編譯 setup.exe。
 ### Linux
 
 ```text
-jc-ime-<version>-linux-x86_64/
-  bin/jc-engine
-  bin/jc-cli
-  bin/jc-settings-ui
+hachitype-<version>-linux-x86_64/
+  bin/ht-engine
+  bin/ht-cli
+  bin/ht-settings-ui
   LICENSE
   NOTICE
   legal/
   docs/install.md
 ```
 
-tar.gz 旁附 `.sha256`。Linux 版沒有 Fcitx5／IBus 整合，`jc-settings-ui` 執行時
+tar.gz 旁附 `.sha256`。Linux 版沒有 Fcitx5／IBus 整合，`ht-settings-ui` 執行時
 需要 X11／Wayland、libxkbcommon 與 fontconfig；發佈前在乾淨的桌面環境跑一次
 `ldd` 或實際開窗確認。
 
@@ -562,7 +561,7 @@ scripts/release-notes.sh <版本> <iso版本> <true|false> <資料根目錄> <CH
 改說明內容或要確認資料檔齊全時，先跑檢查模式：
 
 ```sh
-scripts/release-notes.sh --check /mnt/work/jc/jc-ime-data
+scripts/release-notes.sh --check /mnt/work/jc/hachitype-data
 ```
 
 `--check` 驗證說明引用的資料檔都存在，至少包含 `build-zh-bigram/lm.bin`、
@@ -581,10 +580,10 @@ Release 已存在時會更新標題與說明，並用 `--clobber` 覆蓋 assets�
 3. 用即將發佈的 bundle 跑嚴格模式全量，push/tag 前必須全綠：
 
    ```sh
-   JC_REQUIRE_DATA=1 scripts/verify-data-bundle-tests.sh <bundle.tar.zst>
+   HT_REQUIRE_DATA=1 scripts/verify-data-bundle-tests.sh <bundle.tar.zst>
    ```
 
-   這一步會解開 bundle、把 `JC_TESTDATA` 指到解開後的目錄，再跑
+   這一步會解開 bundle、把 `HT_TESTDATA` 指到解開後的目錄，再跑
    `cargo nextest run --workspace --no-fail-fast`。缺資料或測試依賴未出貨的檔案
    會直接失敗，不會靜默 skip。
 4. 跑 `cargo check --workspace --all-targets`，commit 到 `main` 並 push。等 main 的
@@ -613,18 +612,18 @@ workflow，只產 artifact。
 
 release workflow 只能證明「建置與打包成功」，下面這些要在第一次 tag 前確認：
 
-- [ ] `JC_DATA_BUNDLE_URL` 已設定，且資料包的產品資料只含 `shipped: true` 的檔案
-      （另含不列 manifest 的測試資料 `0c-testdata/`、`build-zh-bigram/manifest.json`
+- [ ] `HT_DATA_BUNDLE_URL` 已設定，且資料包的產品資料只含 `shipped: true` 的檔案
+      （另含不列 manifest 的測試資料 `ht-testdata/`、`build-zh-bigram/manifest.json`
       與 `ja-src/`，CI 靠它們跑資料測試）。
-- [ ] `JC_DATA_BUNDLE_SHA256` 已設成公開 repo variable，值與 `scripts/build-data-bundle.sh`
+- [ ] `HT_DATA_BUNDLE_SHA256` 已設成公開 repo variable，值與 `scripts/build-data-bundle.sh`
       印出的 SHA-256 相同；手動觸發時 log 沒有「跳過資料包雜湊檢查」警告。
-- [ ] push/tag 前用即將發佈的 bundle 跑 `JC_REQUIRE_DATA=1
+- [ ] push/tag 前用即將發佈的 bundle 跑 `HT_REQUIRE_DATA=1
       scripts/verify-data-bundle-tests.sh <bundle>`，全量測試必須全綠。
 - [ ] `scripts/check-data-bundle.sh` 通過：bundle 不含 public-core，且 payload 的
       `data/` 只會是 manifest 的 13 個 `shipped: true` 檔案加 `data/manifest.json`。
 - [ ] 資料包 `manifest.json` 包含 Jinen tokenizer
       （`models/quant/jinen-v2-xsmall/tokenizer.json`）。依 `docs/models.md`，這筆
-      出貨前要補進 `jc-data` 的 catalog／manifest；沒列就不會進 setup.exe。
+      出貨前要補進 `ht-data` 的 catalog／manifest；沒列就不會進 setup.exe。
 - [ ] 資料包 `english/` 同時含 `words.bin`、`manifest.json`、`NOTICE.txt`。
       `Dictionary::load_pack` 三者都要過大小與 SHA 檢查；少任一個就會退回原型
       詞彙，英文輸入查不到正式詞表。可用 `tar -tf <bundle> | grep '^english/'`
@@ -646,7 +645,7 @@ release workflow 只能證明「建置與打包成功」，下面這些要在第
 - [ ] Windows 實機完成 `docs/install.md` 的「必須在 Windows 驗證」清單，至少
       確認安裝、`Win+Space`、打注音、升級與反安裝。
 - [ ] 32 位元應用程式與 UWP 的行為符合已知限制，沒有被寫成支援。
-- [ ] 在乾淨的 Linux 桌面環境開過 `jc-settings-ui`，必要共用函式庫都在。
+- [ ] 在乾淨的 Linux 桌面環境開過 `ht-settings-ui`，必要共用函式庫都在。
 
 ## 本機可做的驗證
 
@@ -654,11 +653,11 @@ release workflow 只能證明「建置與打包成功」，下面這些要在第
 python3 -c "import yaml;[yaml.safe_load(open(p)) for p in ['.github/workflows/ci.yml','.github/workflows/release.yml']]"
 bash -n scripts/build-data-bundle.sh
 bash -n installer/validate-linux.sh
-bash scripts/test-verify-bundle.sh              # Python 與 jc-cli 六情境比對
-python3 scripts/verify-bundle.py /mnt/work/jc/jc-ime-data
-cargo run -q -p jc-cli -- data verify /mnt/work/jc/jc-ime-data
-JC_DATA_ROOT=/mnt/work/jc/jc-ime-data bash installer/validate-linux.sh
-cargo build --release -p jc-engine -p jc-cli
+bash scripts/test-verify-bundle.sh              # Python 與 ht-cli 六情境比對
+python3 scripts/verify-bundle.py /mnt/work/jc/hachitype-data
+cargo run -q -p ht-cli -- data verify /mnt/work/jc/hachitype-data
+HT_DATA_ROOT=/mnt/work/jc/hachitype-data bash installer/validate-linux.sh
+cargo build --release -p ht-engine -p ht-cli
 
 # 版本推導乾跑：完整版本可含 pre-release，VersionInfoVersion 補上 rc 序號
 python3 - <<'PY'
@@ -674,7 +673,7 @@ PY
 
 PowerShell 的版本推導與 ISCC 編譯只能在 Windows 驗；本機 Linux 最多做到上面這些。
 `build.ps1` 的 `-IsoVersion` 若沒給，會自己從 `Cargo.toml` 推出四段版本；給三段時
-會補上 rc 序號。`-MsiVersion` 是相容別名。
+會補上 rc 序號。
 
 setup.exe 的完整建置、簽章與實機安裝只能在 Windows 做；`ci.yml` 的
 `build-windows` 與 `install-smoke` 是第一個實際產出與安裝 setup.exe 的地方。

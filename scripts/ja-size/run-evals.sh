@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # 重跑 ja-size 報告裡的所有日文評測。
 #
-# 需求：已建好的 Linux jc-cli（`cargo build --release -p jc-cli`）、
-# `uv`、題庫在 0c-testdata，pack 在資料根目錄。
+# 需求：已建好的 Linux ht-cli（`cargo build --release -p ht-cli`）、
+# `uv`、題庫在 ht-testdata，pack 在資料根目錄。
 #
 # 用法：
-#   scripts/ja-size/run-evals.sh <jc-cli> <data-root> <out-dir>
+#   scripts/ja-size/run-evals.sh <ht-cli> <data-root> <out-dir>
 #
 # 產出：<out-dir>/{base,trim300k,trim500k,conn-global-u8,conn-row-u8}-<corpus>.json
 # 另外把 Q4_K_M 的 Jinen 換模型評測寫成 jinen-q4-<corpus>.json；Q5 是 base 的
@@ -14,7 +14,7 @@
 #     https://huggingface.co/togatogah/jinen-v2-small.gguf/resolve/main/jinen-v2-small-Q4_K_M.gguf
 set -euo pipefail
 
-JC=${1:?用法：run-evals.sh <jc-cli> <data-root> <out-dir>}
+HT=${1:?用法：run-evals.sh <ht-cli> <data-root> <out-dir>}
 ROOT=${2:?缺少資料根目錄}
 OUT=${3:?缺少輸出目錄}
 CORPORA=${CORPORA:-"modern-500 anthy-corpus1 ajimee-200 hard-cases"}
@@ -48,7 +48,7 @@ PY
 
 run() {
     local name=$1 pack=$2 corpus=$3
-    "$JC" eval ja --corpus "$corpus" ${pack:+--pack "$pack"} --neural off \
+    "$HT" eval ja --corpus "$corpus" ${pack:+--pack "$pack"} --neural off \
         --json --items >"$OUT/$name-$corpus.json"
 }
 
@@ -65,7 +65,7 @@ echo "== Jinen（--neural quality）"
 Q4=${Q4_GGUF:-/tmp/opencode/jinen-q4/jinen-v2-small-Q4_K_M.gguf}
 if [[ -f $Q4 ]]; then
     for corpus in $CORPORA; do
-        JC_JINEN_GGUF=$Q4 "$JC" eval ja --corpus "$corpus" --neural quality \
+        HT_JINEN_GGUF=$Q4 "$HT" eval ja --corpus "$corpus" --neural quality \
             --json --items >"$OUT/jinen-q4-$corpus.json"
     done
 else

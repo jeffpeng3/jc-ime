@@ -6,7 +6,7 @@
 #
 # 只跑檔名含 `_data`／`real_` 的測試 binary（nextest 的 binary id），要求
 # 清單與執行數都大於 0；測試失敗同樣讓腳本失敗。CI 的 linux job 會在
-# `JC_REQUIRE_DATA=1` 與解開後的 `JC_TESTDATA` 下呼叫這支腳本，缺資料時
+# `HT_REQUIRE_DATA=1` 與解開後的 `HT_TESTDATA` 下呼叫這支腳本，缺資料時
 # 測試自己 panic，這裡再補上「0 條執行也算失敗」的檢查。
 #
 # 需要的工具：cargo、cargo-nextest、python3。

@@ -6,7 +6,7 @@ candle 端照同名讀取，所以這裡只做 dtype 正規化與 metadata 記�
 
     python3 scripts/convert-reranker-safetensors.py \
         --checkpoint /mnt/work/0c/runs/p2-23f-extra-finetune/best.pt \
-        --output /mnt/work/jc/jc-ime-data/models/reranker-extra/model.safetensors
+        --output /mnt/work/jc/hachitype-data/models/reranker-extra/model.safetensors
 
 輸出一律 fp32。模型檔不進 git，這個腳本只負責重現轉檔。
 """

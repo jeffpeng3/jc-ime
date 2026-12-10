@@ -6,8 +6,8 @@
 
 一次按鍵會經過三個決策層，責任邊界如下：
 
-1. **TSF 決定「這一鍵要不要先攔」**。`OnTestKeyDown` 只做預測，`OnKeyDown` 才送 IPC。實際方法在 `crates/jc-tsf/src/service.rs` 的 `wants_key`、`english_key_policy`、`handle_key`。
-2. **engine 決定「這個請求要落到哪個 session / 哪個 op」**。快捷鍵在 engine 先查 `settings_keymap`，一般按鍵才交給 `Session::press`。位置在 `crates/jc-engine/src/lib.rs` 的 `handle`。
+1. **TSF 決定「這一鍵要不要先攔」**。`OnTestKeyDown` 只做預測，`OnKeyDown` 才送 IPC。實際方法在 `crates/ht-tsf/src/service.rs` 的 `wants_key`、`english_key_policy`、`handle_key`。
+2. **engine 決定「這個請求要落到哪個 session / 哪個 op」**。快捷鍵在 engine 先查 `settings_keymap`，一般按鍵才交給 `Session::press`。位置在 `crates/ht-engine/src/lib.rs` 的 `handle`。
 3. **core 決定「按鍵語意、候選、游標、刪除、學習」**。入口是 `Session::press`，候選套用是 `CandidateAction`，顯示與提交共用 `display_text`／`commit_text`。
 
 TSF 目前沒有把中英模式送給 engine。`english` 是外殼狀態，core 只看到按鍵與片段；`Request::Mode` 已從協定刪除，TSF 也不再送它。
@@ -18,24 +18,24 @@ TSF 目前沒有把中英模式送給 engine。`english` 是外殼狀態，core 
 flowchart LR
     subgraph HostProc["宿主行程 例如 notepad.exe"]
         HostThread["宿主 UI thread"]
-        TSF["jc-tsf.dll<br/>ITfTextInputProcessor"]
+        TSF["ht-tsf.dll<br/>ITfTextInputProcessor"]
         TSession["TSF Session<br/>IPC client 與 replay log"]
         EditSession["EditSession<br/>ITfEditSession"]
         LocalWindow["LocalWindow<br/>Direct2D 候選窗"]
     end
 
-    subgraph EngineProc["jc-engine.exe 行程"]
+    subgraph EngineProc["ht-engine.exe 行程"]
         Supervisor["--supervise 監督者"]
         Accept["accept 迴圈<br/>建立 pipe instance"]
-        Conn["jc-engine-conn<br/>每連線一個 worker thread"]
-        SettingsWatch["jc-engine-settings<br/>每秒看 settings.json"]
+        Conn["ht-engine-conn<br/>每連線一個 worker thread"]
+        SettingsWatch["ht-engine-settings<br/>每秒看 settings.json"]
     end
 
-    subgraph SettingsProc["jc-settings-ui.exe 行程"]
+    subgraph SettingsProc["ht-settings-ui.exe 行程"]
         SettingsUI["GPUI 設定程式"]
     end
 
-    Pipe[("named pipe<br/>jc-ime-SID")]
+    Pipe[("named pipe<br/>hachitype-SID")]
     SettingsFile["settings.json"]
     PersonalFile["personal 學習檔"]
 
@@ -55,14 +55,14 @@ flowchart LR
 
 補充：
 
-- `jc-tsf.dll` 載入宿主行程，`TextService` 是 COM 物件，掛在宿主收到按鍵的 UI thread。候選窗 `LocalWindow` 也在同一個行程自繪，沒有獨立候選窗程序或 pipe。
-- `jc-engine.exe --supervise` 是常駐監督者，子行程才是 `--socket` 服務者。每條 pipe 連線一個 worker thread，session 屬於連線，不跨 thread 共用。
-- `jc-settings` 是純資料 crate，設定程式與 engine 共用。`jc-settings-ui` 只寫 `settings.json`，engine 的 watcher 熱重載。
+- `ht-tsf.dll` 載入宿主行程，`TextService` 是 COM 物件，掛在宿主收到按鍵的 UI thread。候選窗 `LocalWindow` 也在同一個行程自繪，沒有獨立候選窗程序或 pipe。
+- `ht-engine.exe --supervise` 是常駐監督者，子行程才是 `--socket` 服務者。每條 pipe 連線一個 worker thread，session 屬於連線，不跨 thread 共用。
+- `ht-settings` 是純資料 crate，設定程式與 engine 共用。`ht-settings-ui` 只寫 `settings.json`，engine 的 watcher 熱重載。
 - `EditSession` 是 TSF 的 `ITfEditSession` 回呼，跑在宿主提供的 edit cookie 裡。`edit::apply` 用它更新組字區、提交文字與游標。
 
 ## 2. wire 訊息一覽
 
-訊框格式：4-byte 小端長度 + JSON，上限 `jc_proto::frame::DEFAULT_MAX_FRAME`。`Request`／`Response` 的 serde tag 是 `op`，snake_case。以下以 `crates/jc-proto/src/lib.rs` 的 variant 為準。
+訊框格式：4-byte 小端長度 + JSON，上限 `ht_proto::frame::DEFAULT_MAX_FRAME`。`Request`／`Response` 的 serde tag 是 `op`，snake_case。以下以 `crates/ht-proto/src/lib.rs` 的 variant 為準。
 
 ### 2.1 `Request`
 
@@ -71,7 +71,7 @@ flowchart LR
 | `Hello { protocol, client }` | TSF `Session::ensure_open`，其他 client | engine `handle` | 開 session、重連後第一次請求。版本不符會回 `VersionMismatch` 並關線 |
 | `Key { key }` | TSF `handle_key`、`handle_chord`；英文 Enter 與 IMM32 word-end 也走這條 | engine `handle` | 一般按鍵、快捷鍵 chord、英文 Enter、IMM32 word-end |
 | `Literal { text, session }` | TSF `handle_literal` | engine `handle` | Shift＋字面、外殼已決定不進注音／かな狀態機的文字 |
-| `Snapshot` | TSF `to_jc_request` 的 `display`、重連對齊 | engine `handle` | 取得目前完整狀態，不改組字 |
+| `Snapshot` | TSF `to_ht_request` 的 `display`、重連對齊 | engine `handle` | 取得目前完整狀態，不改組字 |
 | `Commit` | TSF `finish`、`complete_via_cuas` | engine `handle` | 明確送出目前組字。Enter 的一般路徑由 engine 直接呼叫 `Session::commit` |
 | `Select { index }` | TSF 候選窗滑鼠點選 `select_in_edit` | engine `handle` | 直接套用第 `index` 個候選，和數字鍵共用 `choose_candidate` |
 | `Idle { session }` | TSF 停頓計時器 `ja_live_idle` | engine `handle` | 日文逐字変換的停頓觸發；沒有日文組字時是 no-op |
@@ -93,18 +93,18 @@ flowchart LR
 | `Ready { protocol, engine, session, bindings }` | engine | TSF `ensure_open` | `Hello` 成功。`bindings` 是 action 到正規化 chord 的表 |
 | `State { preedit, cursor, candidates, details, segments, highlighted, cursor_rune, suggestion, label, navigating, rows, columns, handled, menu }` | engine | TSF `parse` | 每一次按鍵、snapshot、idle、select 的完整狀態 |
 | `Committed { text }` | engine | TSF `parse` | Enter 或 `Commit` 真的送出文字。`text` 已套用簡體與標點 |
-| `Error { code, message }` | engine | TSF `parse`／`to_jc_request` 的錯誤路徑 | 版本不符、未知 op、frame 錯誤、內部錯誤 |
+| `Error { code, message }` | engine | TSF `parse`／`to_ht_request` 的錯誤路徑 | 版本不符、未知 op、frame 錯誤、內部錯誤 |
 | `Acknowledged { session }` | engine | TSF、外部 client | `Ping`、`Close`、`ResetPersonal` 的成功回報 |
 | `Health { info }` | engine | TSF `learn_*` | 能力、bindings、設定版次、慢請求、session 數 |
 | `Vocab { vocab }` | 目前沒有生產者 | 詞彙工具 | variant 已定義，但 `Request::Vocab` 在 engine 仍落到 `Unsupported` |
 
 `handled` 是 TSF 要不要吃鍵的權威值。`Some(false)` 用在候選 index 越界與混合英文沒有補全時的 Tab；引擎對組字中的 Backspace／Delete 即使把 preedit 刪空也會明確回 `Some(true)`。
 
-`jc-proto::Response::State` 只有 `suggestion: Option<String>`，沒有補全來源。英文補全在 core 已進候選清單：混合模式打 `hellp` 按 Tab 會開候選窗 `[0] hellp`、`[1] hello`，由一般 `CandidateAction` 套用。英文模式（外殼 `english=true`）的文字輸入零 IPC：printable、Tab、方向鍵、Enter、Backspace 都交還宿主，也不產生組字、補全或候選窗；已註冊的全域 chord 是唯一例外，仍送一個 `Request::Key` 讓 engine 執行 keymap command。
+`ht-proto::Response::State` 只有 `suggestion: Option<String>`，沒有補全來源。英文補全在 core 已進候選清單：混合模式打 `hellp` 按 Tab 會開候選窗 `[0] hellp`、`[1] hello`，由一般 `CandidateAction` 套用。英文模式（外殼 `english=true`）的文字輸入零 IPC：printable、Tab、方向鍵、Enter、Backspace 都交還宿主，也不產生組字、補全或候選窗；已註冊的全域 chord 是唯一例外，仍送一個 `Request::Key` 讓 engine 執行 keymap command。
 
 ## 3. 逐事件 sequence diagram
 
-participant 對照：`Host` 宿主程式，`TSF` jc-tsf 的 `TextService`，`TSession` TSF 的 `Session`，`Pipe` named pipe，`Engine` jc-engine，`Core` jc-core 的 `Session`，`Edit` TSF EditSession，`UI` 候選窗。
+participant 對照：`Host` 宿主程式，`TSF` ht-tsf 的 `TextService`，`TSession` TSF 的 `Session`，`Pipe` named pipe，`Engine` ht-engine，`Core` ht-core 的 `Session`，`Edit` TSF EditSession，`UI` 候選窗。
 
 ### 3.1 啟動、hello、Ready、bindings 與重連
 
@@ -745,7 +745,7 @@ sequenceDiagram
 
 設定檔的 `[keybinds]` 由 TSF 用 Win32 `RegisterHotKey` 攔截，不走一般 key sink。
 Alt 組合常被宿主當成選單，部分 AltGr 也會被拆成 Ctrl＋Alt，這條路是唯一可靠
-的入口。實作在 `crates/jc-tsf/src/hotkey.rs`：
+的入口。實作在 `crates/ht-tsf/src/hotkey.rs`：
 
 1. TSF 的 UI 執行緒不保證跑 `GetMessage` 迴圈；在那裡註冊會成功，但
    `WM_HOTKEY` 只進佇列不派送。因此訊息視窗、`RegisterHotKey`／
@@ -779,7 +779,7 @@ ALL RESTRICTED APPLICATION PACKAGES），讓 Windows Terminal／UWP 等沙箱宿
 | decision | TSF | engine | core | 目前程式位置 |
 |---|---|---|---|---|
 | 這一鍵要不要吃 | `OnTestKeyDown` 先問 `wants_key`，`key_tested` 只給緊接的 `OnKeyDown` 用 | `handled` 由 core 快照決定，候選越界明確回 `false` | `press` 的 `KeyOutcome` 與 lane 狀態 | `service.rs:1731` `wants_key`、`service.rs:2291` `OnTestKeyDown`、`service.rs:2433` `OnKeyDown`、`engine/lib.rs:604` `handle`、`session/mod.rs:801` `press` |
-| 送什麼 op | `to_jc_request` 把 0c 形狀轉成 `Request` | `handle` 分派到 `Key`、`Literal`、`Commit`、`Select`、`Idle` 等 | 不決定 op | `session.rs:646` `to_jc_request`、`engine/lib.rs:604` `handle` |
+| 送什麼 op | `to_ht_request` 把 0c 形狀轉成 `Request` | `handle` 分派到 `Key`、`Literal`、`Commit`、`Select`、`Idle` 等 | 不決定 op | `session.rs:646` `to_ht_request`、`engine/lib.rs:604` `handle` |
 | 候選範圍 | 只轉發 Down／Up／Page／左右鍵，不決定範圍 | 不決定範圍 | `down` 依 lane 開整段、片段或最後一格；`zh_window_last`、`edit`、`mixed_target` 決定範圍 | `core.rs:1490` `down`、`core.rs:1086` `open_ja_cursor_candidates`、`mixed.rs:2023` `open_zh_cursor_candidates` |
 | 游標單位 | `present_in_edit` 只用 `cursor_utf16` 定位 | 不決定單位 | 注音／日文／混打都以 `DisplayUnit` 為索引；對外才換算 `cursor_rune`／`cursor_utf16` | `core.rs:2055` `navigate`、`core.rs:1591` `move_cursor_to`、`core.rs:1656` `candidate_edge` |
 | 字面大小寫 | `keys::printable` 依鍵盤狀態轉字元；`handle_key` 帶 `caps` 與 `shift` | 不決定大小寫 | `press` 把 Caps Lock 字母改回基礎小寫，路由不變；`press_caps` 只改 Latin 字面 | `service.rs:1163` `handle_key`、`session/mod.rs:801` `press`、`core.rs:344` `press_char` |
@@ -789,7 +789,7 @@ ALL RESTRICTED APPLICATION PACKAGES），讓 Windows Terminal／UWP 等沙箱宿
 | 模式 | `english` 只在外殼；`toggle` 不送 IPC。Caps Lock 只改字面大小寫，不切換模式 | 沒有 toggle 或 mode op | 只依字元與片段選 lane，沒有中英模式旗標 | `session.rs` `toggle` |
 | 刪除單位 | 只送 Backspace／Delete | 只回 `handled` | `delete_visible` 一次刪一個可見 rune；字元涵蓋多個讀音單位時整個範圍一起刪 | `key_policy.rs:279` `delete_visible`、`key_policy.rs:331` `delete_zh_visible`、`key_policy.rs:427` `delete_ja_visible` |
 | 候選窗何時顯示 | `wants_candidate_window` 與 `show` 條件 | 只帶 `navigating`、`menu`、`candidates` | `down`／`up` 設定 `navigating`；`open_menu` 設定 `menu` | `session.rs:423` `wants_candidate_window`、`service.rs:752` `show`、`core.rs:1891` `open_menu` |
-| 候選編號 | 不產生 | `Response::state` 把 `selection_key` 放進 `CandidateDetail.key` | `selection_key` 只回傳頁內位置 `1` 到 `0` | `jc-proto/lib.rs:589`、`jc-core/src/candidate.rs:133` `selection_key` |
+| 候選編號 | 不產生 | `Response::state` 把 `selection_key` 放進 `CandidateDetail.key` | `selection_key` 只回傳頁內位置 `1` 到 `0` | `ht-proto/lib.rs:589`、`ht-core/src/candidate.rs:133` `selection_key` |
 | 學習 | 只帶 `private` | `replay_into` 重跑 log 時暫停學習，不寫 personal、不改統計 | `learn_candidate`／`learn_ja_choice` 檢查 `private`、`learning`、`menu`、`suppress_learn` | `core.rs` `learn_candidate`、`core.rs` `learn_composition`、`engine/lib.rs` `replay_into` |
 | 選單分頁 | 只轉發 Tab／Enter／方向鍵 | 查 `settings_keymap` 執行 `symbol_menu`／`emoji_palette` | `menu_key` 切分頁，`apply_menu_action` 插入 | `core.rs:1971` `menu_key`、`core.rs:902` `apply_menu_action`、`engine/config_watch.rs:116` |
 
@@ -799,20 +799,20 @@ ALL RESTRICTED APPLICATION PACKAGES），讓 Windows Terminal／UWP 等沙箱宿
 
 你可能以為：Caps Lock 開著時，字母會走英文或大字模式，注音鍵會失效。
 
-實際是：`Session::press` 在 `key.caps` 為真時只把 ASCII 字母改回基礎小寫，`key_policy` 仍照原本 lane 走。大小寫在最後的字面輸出才套用，注音字母仍然是注音鍵。`crates/jc-core/src/session/mod.rs:803` 到 `813`。
+實際是：`Session::press` 在 `key.caps` 為真時只把 ASCII 字母改回基礎小寫，`key_policy` 仍照原本 lane 走。大小寫在最後的字面輸出才套用，注音字母仍然是注音鍵。`crates/ht-core/src/session/mod.rs:803` 到 `813`。
 
 ### 5.2 刪除單位
 
 你可能以為：Backspace 刪一個注音按鍵，或刪一個音節。
 
-實際是：`delete_visible` 先關候選窗，再用 `cursor_runes` 定位，接著以 `unit_index_at_rune` 把 rune 換成 unit index，刪掉整個 `DisplayUnit`。`きょ`、`っか` 各一次消失；`わ`・`た` 與 `ワ`・`タ` 是兩個 unit，分兩次刪。未完成的注音符號與羅馬字本身就是 unit。`crates/jc-core/src/session/key_policy.rs:303`、`crates/jc-core/src/session/units.rs:125`。
+實際是：`delete_visible` 先關候選窗，再用 `cursor_runes` 定位，接著以 `unit_index_at_rune` 把 rune 換成 unit index，刪掉整個 `DisplayUnit`。`きょ`、`っか` 各一次消失；`わ`・`た` 與 `ワ`・`タ` 是兩個 unit，分兩次刪。未完成的注音符號與羅馬字本身就是 unit。`crates/ht-core/src/session/key_policy.rs:303`、`crates/ht-core/src/session/units.rs:125`。
 
 ### 5.3 候選 `[1]` 原始輸入是誰加的
 
 這裡有兩個不同的東西：
 
-- 候選窗上的編號 `1`、`2`、`0` 是 `jc_proto::Response::state` 呼叫 `selection_key` 放進 `CandidateDetail.key`，TSF 只負責畫。位置 `crates/jc-proto/src/lib.rs:589`。
-- 候選清單第 2 項的原始輸入是 core 加的。`zh_choice_candidates` 先放目前值，再放 `raw`，所以索引 `1` 是原始按鍵；選單與 TSF 都不會插入這一項。位置 `crates/jc-core/src/session/mixed.rs:1821`。
+- 候選窗上的編號 `1`、`2`、`0` 是 `ht_proto::Response::state` 呼叫 `selection_key` 放進 `CandidateDetail.key`，TSF 只負責畫。位置 `crates/ht-proto/src/lib.rs:589`。
+- 候選清單第 2 項的原始輸入是 core 加的。`zh_choice_candidates` 先放目前值，再放 `raw`，所以索引 `1` 是原始按鍵；選單與 TSF 都不會插入這一項。位置 `crates/ht-core/src/session/mixed.rs:1821`。
 
 ### 5.4 Enter 兩段式與選單一次送出
 
@@ -824,13 +824,13 @@ ALL RESTRICTED APPLICATION PACKAGES），讓 Windows Terminal／UWP 等沙箱宿
 - 選單候選的 `CandidateAction.kind` 是 `ApplyKind::Menu`，`apply()` 走 `apply_commit_action` 直接設 `pending_commit` 並 `clear_composition`；同一次 Enter 的 engine 就會走到 `Session::commit`，只插入一次。
 - `ActionLane::Insert` 的 `apply_insert_action` 也是一次送出。其他 lane 的套用動作若保留組字，就還是兩段式；engine 只依 `snapshot.composing()` 決定回 `State` 或 `Committed`。
 
-位置 `crates/jc-core/src/session/core.rs:1750`、`crates/jc-core/src/session/core.rs:902`、`crates/jc-core/src/session/core.rs:1005`、`crates/jc-engine/src/lib.rs:655`。
+位置 `crates/ht-core/src/session/core.rs:1750`、`crates/ht-core/src/session/core.rs:902`、`crates/ht-core/src/session/core.rs:1005`、`crates/ht-engine/src/lib.rs:655`。
 
 ### 5.5 日文 live 與文節 ownership
 
 你可能以為：TSF 選了候選就直接改字，core 下次重建會重猜。
 
-實際是：日文的文節切分、鎖定與 User 片段都在 core 的 `Composition` 與 `ja::live::Controller`。`rebuild_ja_live` 先保留共同讀音與 User 片段，再讓 `Controller::input` 回 `LivePlan`；`apply_live_plan` 才換畫面。TSF 只收到片段與候選，不持有文節所有權。位置 `crates/jc-core/src/session/core.rs:3198`、`crates/jc-core/src/ja/live.rs:778`。
+實際是：日文的文節切分、鎖定與 User 片段都在 core 的 `Composition` 與 `ja::live::Controller`。`rebuild_ja_live` 先保留共同讀音與 User 片段，再讓 `Controller::input` 回 `LivePlan`；`apply_live_plan` 才換畫面。TSF 只收到片段與候選，不持有文節所有權。位置 `crates/ht-core/src/session/core.rs:3198`、`crates/ht-core/src/ja/live.rs:778`。
 
 ### 5.6 候選窗何時顯示
 
@@ -842,7 +842,7 @@ ALL RESTRICTED APPLICATION PACKAGES），讓 Windows Terminal／UWP 等沙箱宿
 - 按 ↓／↑ 後 `navigating` 為真才顯示。
 - 選單開著時 `menu` 讓它一律顯示，不受 `navigating` 影響。
 
-位置 `crates/jc-tsf/src/session.rs:423`、`crates/jc-tsf/src/service.rs:752`。
+位置 `crates/ht-tsf/src/session.rs:423`、`crates/ht-tsf/src/service.rs:752`。
 
 ## 6. 待確認
 

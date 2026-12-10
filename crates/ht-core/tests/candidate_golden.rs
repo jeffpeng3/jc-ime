@@ -1,0 +1,587 @@
+//! zh 候選組裝的 golden 快照。
+//!
+//! Phase 4 要把注音候選組裝搬進引擎；搬完之後就沒有舊路徑可以對照，所以先把
+//! **現在**疊在同一份資料根上的行為凍結下來：
+//!
+//! * 每個案例的輸入按鍵序列；
+//! * 每一鍵之後的 preedit 與游標，以及這一鍵直接送出的文字（`Enter`、選單）；
+//! * 最後的完整候選清單（照順序，每筆 `surface` 與 `cost`）；
+//! * 每個候選索引選了之後的 preedit、立即送出的文字，以及再 `commit()` 之後
+//!   的送出文字、preedit 與累計左文。
+//!
+//! 這支測試只讀 `surface`／`cost`，不碰 `span`／`start`／`language`。
+//!
+//! 產生與比對：
+//!
+//! ```text
+//! HT_BLESS=1 cargo nextest run -p ht-core --test candidate_golden   # 重新產生
+//! cargo nextest run -p ht-core --test candidate_golden              # 比對
+//! ```
+//!
+//! 資料（`build-zh`、`build-zh-bigram`、`english`、日文 pack）不存在時整支測試
+//! 跳過，照既有 ht-core 測試的 pattern 走 `ht_testdata::report_missing`，不
+//! panic。bopomola 的 20 題另外從 `/mnt/work/jc/eval/bopomola` 讀；那個目錄
+//! 缺席時只跳過這 20 題並註記。
+//!
+//! 這個 fixture 凍結的是 ht-core 的統計路徑：沒有載入 zh-select 模型、沒有日文
+//! 神經重排，所以同一份資料根、同一份程式重跑會逐位元相同。`max_candidates`
+//! 設 10，剛好是一個直欄的選字量，每個記錄下來的索引都能重播選字。
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use ht_core::ja::decode::JaDecoder;
+use ht_core::key::Key;
+use ht_core::mixed::English;
+use ht_core::score::ScoreContext;
+use ht_core::session::{Session, SessionConfig};
+use ht_core::zh::keyboard::Keyboard;
+use ht_core::zh::syllable::parse_reading;
+use ht_core::{KeyCode, Mode};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+mod support;
+
+/// fixture 格式版號；欄位形狀改變時遞增。
+const GOLDEN_VERSION: u32 = 1;
+
+/// 候選數上限；等於一個直欄的選字量，讓每個索引都能重播比對。
+const MAX_CANDIDATES: usize = 10;
+
+/// bopomola 的讀音檔；前 20 題收進 fixture。
+const BOPOMOLA_READINGS: &str = "/mnt/work/jc/eval/bopomola/generated/daily.readings";
+
+/// 收進 fixture 的 bopomola 題數。
+const BOPOMOLA_LIMIT: usize = 20;
+
+// ---------------------------------------------------------------------------
+// fixture 結構
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Golden {
+    version: u32,
+    /// 產生這份 fixture 的 session 設定；設定一變，比對就會指出來。
+    config: FixtureConfig,
+    cases: Vec<Case>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct FixtureConfig {
+    mode: String,
+    max_candidates: usize,
+    zh_lexicon: String,
+    zh_bigram: String,
+    english: String,
+    ja_pack: String,
+    ja_particle_rewrite: bool,
+    ja_live: bool,
+    ja_neural: bool,
+    zh_select_model: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Case {
+    id: String,
+    /// 逐鍵輸入；特殊鍵寫成 `<space>`、`<left>`、`<enter>`。
+    keys: Vec<String>,
+    /// 每一鍵之後的狀態（已套用這一鍵直接送出的文字）。
+    steps: Vec<Step>,
+    /// 整串輸入後累計送出的左文。
+    left: String,
+    /// 最後的完整候選清單，照 session 給的順序。
+    candidates: Vec<CandidateRec>,
+    /// 每個候選索引選了之後的結果。
+    picks: Vec<Pick>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Step {
+    preedit: String,
+    cursor_utf16: usize,
+    cursor_rune: usize,
+    /// 這一鍵直接送出的文字；沒有直接送出時是空字串。
+    committed: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct CandidateRec {
+    surface: String,
+    cost: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Pick {
+    index: usize,
+    /// 選字後的 preedit。
+    selected: String,
+    /// 選字本身立即送出的文字（選單、整段英文）；沒有時是空字串。
+    immediate: String,
+    /// 立即送出之後的 preedit（沒有立即送出時與 `selected` 相同）。
+    after_select: String,
+    /// 再呼叫 `commit()` 送出的文字。
+    commit_text: String,
+    /// `commit()` 之後的 preedit。
+    after_commit: String,
+    /// `commit()` 之後的累計左文。
+    left: String,
+}
+
+// ---------------------------------------------------------------------------
+// 輸入按鍵
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tok {
+    Ch(char),
+    Space,
+    Left,
+    Enter,
+}
+
+impl Tok {
+    fn label(self) -> String {
+        match self {
+            Tok::Ch(ch) => ch.to_string(),
+            Tok::Space => "<space>".to_string(),
+            Tok::Left => "<left>".to_string(),
+            Tok::Enter => "<enter>".to_string(),
+        }
+    }
+
+    fn key(self) -> Key {
+        match self {
+            Tok::Ch(ch) => Key::char(ch, false),
+            Tok::Space => Key::new(KeyCode::Space, None, false),
+            Tok::Left => Key::new(KeyCode::ArrowLeft, None, false),
+            Tok::Enter => Key::new(KeyCode::Enter, None, false),
+        }
+    }
+}
+
+fn chars(text: &str) -> Vec<Tok> {
+    text.chars().map(Tok::Ch).collect()
+}
+
+/// 11 個固定語料案例。
+fn core_cases() -> Vec<(String, Vec<Tok>)> {
+    let mut semicolon = chars(";528");
+    semicolon.push(Tok::Space);
+    let mut left = chars("ji3su3");
+    left.push(Tok::Left);
+    let mut wo_hello = chars("ji3");
+    wo_hello.push(Tok::Enter);
+    wo_hello.extend(chars("hello"));
+    let mut watashi_enter = chars("watashi");
+    watashi_enter.push(Tok::Enter);
+    watashi_enter.extend(chars("su3"));
+    vec![
+        ("ji3su3".to_string(), chars("ji3su3")),
+        ("su3".to_string(), chars("su3")),
+        ("semicolon-528-space".to_string(), semicolon),
+        ("ji3su3-left".to_string(), left),
+        ("n-unfinished".to_string(), chars("n")),
+        ("hello".to_string(), chars("hello")),
+        ("hello-su3".to_string(), chars("hellosu3")),
+        ("wo-hello".to_string(), wo_hello),
+        ("watashi".to_string(), chars("watashi")),
+        ("washi".to_string(), chars("washi")),
+        ("watashi-enter-su3".to_string(), watashi_enter),
+    ]
+}
+
+/// 讀 bopomola 前 20 題的讀音，轉成鍵盤按鍵；檔案缺席時回空清單。
+fn bopomola_cases() -> Vec<(String, Vec<Tok>)> {
+    let Ok(raw) = std::fs::read_to_string(BOPOMOLA_READINGS) else {
+        ht_testdata::report_optional_missing(&format!(
+            "找不到 bopomola 讀音 {BOPOMOLA_READINGS}，跳過前 {BOPOMOLA_LIMIT} 題"
+        ));
+        return Vec::new();
+    };
+    let keyboard = Keyboard::standard();
+    let mut out = Vec::new();
+    for (index, line) in raw
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .take(BOPOMOLA_LIMIT)
+        .enumerate()
+    {
+        let mut fields = line.split('|');
+        let _empty = fields.next();
+        let surface = fields.next().unwrap_or("");
+        let reading = fields.next().unwrap_or("");
+        let mut tokens = Vec::new();
+        let mut mapped = true;
+        for syllable in parse_reading(reading) {
+            match keyboard.keys(&syllable) {
+                Ok(keys) => tokens.extend(keys.chars().map(Tok::Ch)),
+                Err(err) => {
+                    eprintln!("SKIP：bopomola 第 {index} 題（{surface}）音節 {syllable} 無法轉成按鍵：{err}");
+                    mapped = false;
+                    break;
+                }
+            }
+        }
+        if mapped {
+            out.push((format!("bopomola-{index:02}"), tokens));
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// session
+// ---------------------------------------------------------------------------
+
+struct Context {
+    zh: &'static support::ZhFixture,
+    ja: Arc<JaDecoder>,
+    english: Arc<English>,
+}
+
+fn context() -> Option<Context> {
+    let Some(zh) = support::zh_fixture() else {
+        ht_testdata::report_missing("缺少 build-zh 或 build-zh-bigram 注音資料包");
+        return None;
+    };
+    let Some(decoder) = support::ja_decoder_copy() else {
+        ht_testdata::report_missing(&format!("缺少測試資料：{}", support::JA_PACK));
+        return None;
+    };
+    let Some(english_dir) = ht_testdata::path(ht_core::mixed::ENGLISH_PACK_SUBDIR) else {
+        ht_testdata::report_missing("缺少 english/ 英文資料包");
+        return None;
+    };
+    Some(Context {
+        zh,
+        ja: Arc::new(decoder.with_particle_rewrite(true)),
+        english: english(&english_dir),
+    })
+}
+
+/// 共用英文詞表；整個 test binary 只載入一次。
+fn english(dir: &Path) -> Arc<English> {
+    static CACHE: OnceLock<Arc<English>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            English::load_from(dir)
+                .map(Arc::new)
+                .unwrap_or_else(|err| panic!("english/ 資料包載入失敗：{err}"))
+        })
+        .clone()
+}
+
+fn new_session(ctx: &Context) -> Session {
+    let mut config = SessionConfig::new(Mode::Mixed);
+    config.max_candidates = MAX_CANDIDATES;
+    config.zh_lexicon = Some(Arc::clone(&ctx.zh.lexicon));
+    config.zh_ctx = Some(ScoreContext {
+        unknown_cost: 30_000,
+        ..ScoreContext::default()
+    });
+    config.zh_lm = Some(Arc::clone(&ctx.zh.lm));
+    config.english = Some(Arc::clone(&ctx.english));
+    config.ja = Some(Arc::clone(&ctx.ja));
+    // 逐字変換開著、deferred sentence 預覽同步輸出；時間參數不影響 preedit。
+    config.ja_live.enabled = true;
+    Session::new(config)
+}
+
+fn fixture_config() -> FixtureConfig {
+    FixtureConfig {
+        mode: "mixed".to_string(),
+        max_candidates: MAX_CANDIDATES,
+        zh_lexicon: "build-zh".to_string(),
+        zh_bigram: "build-zh-bigram".to_string(),
+        english: "english".to_string(),
+        ja_pack: support::JA_PACK.to_string(),
+        ja_particle_rewrite: true,
+        ja_live: true,
+        ja_neural: false,
+        zh_select_model: false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 產生
+// ---------------------------------------------------------------------------
+
+/// 逐鍵重播；回傳每一鍵之後的狀態。
+///
+/// 直接送出的文字比照引擎的 `apply_key`：`Enter` 在沒有組字時送出，其他鍵在
+/// 待提交區且組合已結束（或只送出局部 range）時立刻送走。
+fn replay(session: &mut Session, tokens: &[Tok]) -> Vec<Step> {
+    let mut steps = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        let key = token.key();
+        let enters = key.code == KeyCode::Enter;
+        let snapshot = session.press(key);
+        let mut committed = String::new();
+        if enters {
+            if !snapshot.composing() {
+                committed = session.commit();
+            }
+        } else if session.has_pending_commit()
+            && (!snapshot.composing() || session.pending_commit_keeps_composition())
+        {
+            committed = session.commit();
+        }
+        let snapshot = session.snapshot();
+        steps.push(Step {
+            preedit: snapshot.preedit,
+            cursor_utf16: snapshot.cursor_utf16,
+            cursor_rune: snapshot.cursor_rune,
+            committed,
+        });
+    }
+    steps
+}
+
+fn generate_case(ctx: &Context, id: &str, tokens: &[Tok]) -> Case {
+    let keys = tokens.iter().map(|token| token.label()).collect::<Vec<_>>();
+    let mut session = new_session(ctx);
+    let steps = replay(&mut session, tokens);
+    let left = session.committed().to_string();
+    let candidates = session
+        .candidates()
+        .iter()
+        .map(|candidate| CandidateRec {
+            surface: candidate.surface.clone(),
+            cost: candidate.cost,
+        })
+        .collect::<Vec<_>>();
+
+    let picks = (0..candidates.len())
+        .map(|index| {
+            let mut session = new_session(ctx);
+            let _ = replay(&mut session, tokens);
+            let selected = session
+                .choose_candidate(index)
+                .unwrap_or_else(|| panic!("{id}：候選 {index} 應該能套用"))
+                .preedit;
+            let immediate = if session.has_pending_commit() {
+                session.commit()
+            } else {
+                String::new()
+            };
+            let after_select = session.preedit();
+            let commit_text = session.commit();
+            let after_commit = session.preedit();
+            let left = session.committed().to_string();
+            Pick {
+                index,
+                selected,
+                immediate,
+                after_select,
+                commit_text,
+                after_commit,
+                left,
+            }
+        })
+        .collect();
+
+    Case {
+        id: id.to_string(),
+        keys,
+        steps,
+        left,
+        candidates,
+        picks,
+    }
+}
+
+fn generate(ctx: &Context, cases: &[(String, Vec<Tok>)]) -> Golden {
+    Golden {
+        version: GOLDEN_VERSION,
+        config: fixture_config(),
+        cases: cases
+            .iter()
+            .map(|(id, tokens)| generate_case(ctx, id, tokens))
+            .collect(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// fixture 存取與比對
+// ---------------------------------------------------------------------------
+
+fn fixture_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("candidate_golden.json")
+}
+
+fn blessed() -> bool {
+    std::env::var_os("HT_BLESS").is_some()
+}
+
+fn write_fixture(golden: &Golden) {
+    let path = fixture_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("建立 fixtures 目錄");
+    }
+    let mut json = serde_json::to_string_pretty(golden).expect("序列化 candidate golden");
+    json.push('\n');
+    std::fs::write(&path, json).expect("寫入 candidate golden");
+    let keys: usize = golden.cases.iter().map(|case| case.keys.len()).sum();
+    let candidates: usize = golden.cases.iter().map(|case| case.candidates.len()).sum();
+    let picks: usize = golden.cases.iter().map(|case| case.picks.len()).sum();
+    eprintln!(
+        "已更新 candidate golden：{}（{} 個案例、{keys} 個按鍵、{candidates} 個候選、{picks} 次選字）",
+        path.display(),
+        golden.cases.len()
+    );
+}
+
+fn load_fixture() -> &'static Golden {
+    static CACHE: OnceLock<Golden> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        let path = fixture_path();
+        let raw = std::fs::read_to_string(&path).unwrap_or_else(|err| {
+            panic!(
+                "讀 candidate golden {} 失敗：{err}；用 HT_BLESS=1 重新產生",
+                path.display()
+            )
+        });
+        serde_json::from_str(&raw).expect("解析 candidate golden")
+    })
+}
+
+/// 找第一個不同的位置；回傳人類可讀的路徑與兩邊的值。
+fn first_difference(path: &str, want: &Value, got: &Value) -> Option<String> {
+    match (want, got) {
+        (Value::Object(want_map), Value::Object(got_map)) => {
+            for (key, want_value) in want_map {
+                let Some(got_value) = got_map.get(key) else {
+                    return Some(format!("{path}.{key}：fixture 有，實際沒有"));
+                };
+                if let Some(diff) =
+                    first_difference(&format!("{path}.{key}"), want_value, got_value)
+                {
+                    return Some(diff);
+                }
+            }
+            for key in got_map.keys() {
+                if !want_map.contains_key(key) {
+                    return Some(format!("{path}.{key}：實際有，fixture 沒有"));
+                }
+            }
+            None
+        }
+        (Value::Array(want_items), Value::Array(got_items)) => {
+            if want_items.len() != got_items.len() {
+                return Some(format!(
+                    "{path}：長度 fixture {} ≠ 實際 {}（順序或數量改變）",
+                    want_items.len(),
+                    got_items.len()
+                ));
+            }
+            for (index, (want_item, got_item)) in want_items.iter().zip(got_items).enumerate() {
+                if let Some(diff) =
+                    first_difference(&format!("{path}[{index}]"), want_item, got_item)
+                {
+                    return Some(diff);
+                }
+            }
+            None
+        }
+        _ => (want != got).then(|| format!("{path}：fixture {want} ≠ 實際 {got}")),
+    }
+}
+
+/// 比對單一案例，不一致時指出第一個不同的欄位。
+fn compare_case(want: &Case, got: &Case) {
+    let want_value = serde_json::to_value(want).expect("序列化 fixture 案例");
+    let got_value = serde_json::to_value(got).expect("序列化實際案例");
+    if let Some(diff) = first_difference(&format!("cases[{}]", got.id), &want_value, &got_value) {
+        panic!(
+            "候選 golden 不一致：\n{diff}\n\n若這是刻意的行為變更，用 HT_BLESS=1 重新產生 fixture。"
+        );
+    }
+}
+
+/// 依 fixture 的順序逐案產生、比對。
+///
+/// bopomola 讀音檔缺席時，fixture 裡那 20 題只跳過並註記，其他案例照常比對。
+/// 逐案比對讓不一致在第一個案例就 Fail，不必先跑完整份。
+fn run_compare() {
+    if blessed() {
+        return;
+    }
+    let Some(ctx) = context() else {
+        return;
+    };
+    let golden = load_fixture();
+    assert_eq!(
+        golden.version, GOLDEN_VERSION,
+        "candidate golden 版號不符，請用 HT_BLESS=1 重新產生"
+    );
+    assert_eq!(
+        golden.config,
+        fixture_config(),
+        "session 設定與 fixture 不同；確認刻意的話用 HT_BLESS=1 重新產生"
+    );
+
+    let mut cases = core_cases();
+    cases.extend(bopomola_cases());
+    let actual_ids: std::collections::HashSet<&str> =
+        cases.iter().map(|(id, _)| id.as_str()).collect();
+    let mut want_iter = golden.cases.iter();
+    for (id, tokens) in &cases {
+        let want = loop {
+            let Some(want) = want_iter.next() else {
+                panic!("fixture 缺少案例 {id}；用 HT_BLESS=1 重新產生");
+            };
+            if want.id == *id {
+                break want;
+            }
+            if want.id.starts_with("bopomola-") && !actual_ids.contains(want.id.as_str()) {
+                eprintln!("SKIP：fixture 的 {} 因 bopomola 讀音缺席略過比對", want.id);
+                continue;
+            }
+            panic!(
+                "fixture 案例順序不符：預期 {}，實際 {id}；用 HT_BLESS=1 重新產生",
+                want.id
+            );
+        };
+        compare_case(want, &generate_case(&ctx, id, tokens));
+    }
+    for want in want_iter {
+        if want.id.starts_with("bopomola-") && !actual_ids.contains(want.id.as_str()) {
+            eprintln!("SKIP：fixture 的 {} 因 bopomola 讀音缺席略過比對", want.id);
+            continue;
+        }
+        panic!("fixture 缺少案例 {}；用 HT_BLESS=1 重新產生", want.id);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 測試
+// ---------------------------------------------------------------------------
+
+/// `HT_BLESS=1` 時重新產生整份 fixture；平常跳過。
+#[test]
+fn test_bless_writes_fixture() {
+    if !blessed() {
+        return;
+    }
+    let Some(ctx) = context() else {
+        return;
+    };
+    let mut cases = core_cases();
+    cases.extend(bopomola_cases());
+    let golden = generate(&ctx, &cases);
+    write_fixture(&golden);
+}
+
+/// 固定語料與 bopomola 前 20 題的完整比對。
+///
+/// 所有案例放在同一個 test，讓 zh 詞典與日文 pack 在自己的行程只解碼一次；
+/// 逐案例拆成多個 test 會讓 nextest 每個測試各開一個行程、各自重載約 1 GB
+/// 的資料。
+#[test]
+fn test_candidate_golden_matches_fixture() {
+    run_compare();
+}

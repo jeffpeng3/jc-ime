@@ -57,7 +57,7 @@ Windows 上微軟注音會用 `RegisterHotKey` 佔用 `Ctrl+Alt+,` 與 `Ctrl+Alt
 
 ## 怎麼在設定程式改
 
-設定程式（`jc-settings-ui`）的「輸入」分頁 →「鍵位與模式」群組有兩個欄位：
+設定程式（`ht-settings-ui`）的「輸入」分頁 →「鍵位與模式」群組有兩個欄位：
 
 - **符號選單快捷鍵**：預設 `ctrl+alt+;`
 - **表情選單快捷鍵**：預設 `ctrl+alt+'`
@@ -125,12 +125,12 @@ Alt」的錯誤並繼續等，不會把焦點帶走。只按 Shift、Ctrl、平�
 
 ## 引擎解析
 
-`crates/jc-engine/src/lib.rs`：
+`crates/ht-engine/src/lib.rs`：
 
 1. `Request::Key` 進來且 `key.ctrl || key.alt || key.shift` 為真時，先用
    `config_watch::chord_of_key` 轉成正規化 chord，再查
    `Registry::settings_keymap`。
-2. 命中 → `Session::command(action)`（`crates/jc-core/src/session/command.rs`），
+2. 命中 → `Session::command(action)`（`crates/ht-core/src/session/command.rs`），
    回 `handled = Some(true)`。
 3. 未命中 → 照原本流程（Ctrl＋標點、Ctrl+Space、Shift 切換等），不搶按鍵。
 4. 只有 `alt` 的組合若沒命中，回 `handled = Some(false)`，讓外殼明確放行。
@@ -145,7 +145,7 @@ Alt」的錯誤並繼續等，不會把焦點帶走。只按 Shift、Ctrl、平�
 
 ## TSF 轉發
 
-`crates/jc-tsf/src/service.rs`、`session.rs`：
+`crates/ht-tsf/src/service.rs`、`session.rs`：
 
 - `Ready` 拿到 bindings；`OnSetFocus`／`OnSetThreadFocus` 各刷新一次。
   `OnTestKeyDown` 與 `OnKeyDown` 的按鍵路徑走同一條 5 秒節流，最多每 5 秒用
@@ -212,7 +212,7 @@ handle_chord snapshot menu=true navigating=false candidates=... title=""
 
 ## 熱重載
 
-`crates/jc-engine/src/config_watch.rs`：
+`crates/ht-engine/src/config_watch.rs`：
 
 - 背景執行緒每 1 秒 `stat` 設定檔（mtime + size），變了才重讀。
 - 重讀流程：`load` → `effective` → 更新共用 `Registry` 的 keymap、bindings、
@@ -230,27 +230,27 @@ handle_chord snapshot menu=true navigating=false candidates=... title=""
 
 ## 新增一個 action
 
-1. `crates/jc-core/src/session/command.rs`：在 `Session::command` 加 action 分支，
+1. `crates/ht-core/src/session/command.rs`：在 `Session::command` 加 action 分支，
    回傳是否有開啟。
-2. `crates/jc-settings/src/keybinds.rs`：`Keybinds` 加欄位、預設值與 `bindings()`
+2. `crates/ht-settings/src/keybinds.rs`：`Keybinds` 加欄位、預設值與 `bindings()`
    輸出；必要時調整 `set` 的 action 對照。
-3. `crates/jc-settings/src/settings.rs`：加 `keybind-*` spec、序列化與
+3. `crates/ht-settings/src/settings.rs`：加 `keybind-*` spec、序列化與
    `apply_set` 支援。
-4. `crates/jc-engine/src/config_watch.rs`：`chord_of_key` 不需改；確認新 chord
+4. `crates/ht-engine/src/config_watch.rs`：`chord_of_key` 不需改；確認新 chord
    能被一般按鍵表示。
-5. `crates/jc-tsf/src/keys.rs`：若新 chord 用到目前沒轉出的按鍵，補
+5. `crates/ht-tsf/src/keys.rs`：若新 chord 用到目前沒轉出的按鍵，補
    `chord_key_name`／`chord_key`。
 6. 文件與測試：本檔、`docs/port/settings.md`、引擎與 TSF 的單元測試。
 
 ## 測試與手動驗證
 
-- `crates/jc-settings/src/keybinds.rs`：chord 解析、缺修飾鍵、Shift-only、
+- `crates/ht-settings/src/keybinds.rs`：chord 解析、缺修飾鍵、Shift-only、
   未知鍵、重複綁定、round-trip。
-- `crates/jc-engine/src/lib.rs`：`ctrl+alt+;` 命中並真的開選單、未綁定回
+- `crates/ht-engine/src/lib.rs`：`ctrl+alt+;` 命中並真的開選單、未綁定回
   `handled=false`、組字中命中不提交、mtime 變更後 revision +1／keymap 換新／
   組字不清空、`ApplySettings` 立即生效、壞 JSON 與合法 JSON 壞 chord 都保留
   舊設定、啟動載入期間的變更會被 watcher 補上。
-- `crates/jc-tsf/src/session.rs`：`Ready` 的 bindings 帶動本地比對、英文模式下
+- `crates/ht-tsf/src/session.rs`：`Ready` 的 bindings 帶動本地比對、英文模式下
   仍命中、`Key` 帶 `alt`、本地查表不把按鍵送給引擎。
 - `scripts/verify-keybinds.sh`：起引擎 → 送 `ctrl+alt+;` → 確認 `handled=true`
   且 state 有符號候選 → 改設定檔 → 1.5 秒後送舊鍵與新鍵 → 確認 revision 變、

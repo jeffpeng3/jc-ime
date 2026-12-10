@@ -3,8 +3,8 @@
 
 範圍是「真的會進到安裝包」的 crate：
 
-- 根是實際散布的二進位所在 crate：`jc-tsf`（兩個架構的 DLL）、`jc-engine`、
-  `jc-cli`、`jc-settings-ui`、`jc-tsf-smoke`。
+- 根是實際散布的二進位所在 crate：`ht-tsf`（兩個架構的 DLL）、`ht-engine`、
+  `ht-cli`、`ht-settings-ui`、`ht-tsf-smoke`。
 - 只沿著**正常依賴**走（`dep_kinds` 的 `kind` 是 `null`）：dev-dependency 只在
   測試時用、build-dependency 只在建置時跑，兩者都不會出現在安裝包裡。
 - 排除 proc-macro crate：它們是編譯期程式，不會連進任何一支散布的執行檔。
@@ -44,8 +44,8 @@ TARGETS = (
     "x86_64-unknown-linux-gnu",
 )
 
-# 實際進安裝包的 crate（見 installer/jc.iss 的 [Files]）。
-SHIPPED = ("jc-tsf", "jc-engine", "jc-cli", "jc-settings-ui", "jc-tsf-smoke")
+# 實際進安裝包的 crate（見 installer/hachitype.iss 的 [Files]）。
+SHIPPED = ("ht-tsf", "ht-engine", "ht-cli", "ht-settings-ui", "ht-tsf-smoke")
 
 # 條文本身不含著作權人的授權：上架包沒附授權檔時，可以安全地引用同樣條款的
 # 其他 crate 的全文。MIT／BSD／ISC 的全文開頭就是著作權人，不能這樣借用。
@@ -281,8 +281,8 @@ def build() -> str:
     add("[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)，本專案自己的授權見")
     add("[`../LICENSE`](../LICENSE)（AGPL-3.0-only）。")
     add("")
-    add("範圍：從 `Cargo.lock` 解析 `jc-tsf`、`jc-engine`、`jc-cli`、`jc-settings-ui`、")
-    add("`jc-tsf-smoke` 的**正常依賴**，聯集")
+    add("範圍：從 `Cargo.lock` 解析 `ht-tsf`、`ht-engine`、`ht-cli`、`ht-settings-ui`、")
+    add("`ht-tsf-smoke` 的**正常依賴**，聯集")
     for target in TARGETS:
         add(f"`{target}`")
     add("三個目標平台。dev-dependency、build-dependency 與 proc-macro crate 不會進")

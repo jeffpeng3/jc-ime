@@ -3,7 +3,7 @@
 #
 # 只印建議指令，--run 才執行。內圈用 cargo nextest；doctest 因為 nextest
 # 不跑，另外接一行 cargo test --doc，但只補有 lib target 的 crate：
-# binary-only crate（例如 jc-tsf-smoke、jc-settings-ui）跑 --doc 會
+# binary-only crate（例如 ht-tsf-smoke、ht-settings-ui）跑 --doc 會
 # exit 101，用 cargo metadata 過濾。這不是 gate：checker 與 Linux CI 跑
 # `cargo nextest run --workspace` 加 `cargo test --workspace --doc`。
 set -euo pipefail
@@ -212,7 +212,7 @@ for raw in "${changed[@]}"; do
       ;;
     installer|installer/*)
       installer_changed=1
-      reasons+=("$path → 不影響 Rust 測試（installer 改動請跑 installer/validate-linux.sh 與 jc-tsf-smoke --json doctor）")
+      reasons+=("$path → 不影響 Rust 測試（installer 改動請跑 installer/validate-linux.sh 與 ht-tsf-smoke --json doctor）")
       ;;
     Cargo.toml|Cargo.lock|*/Cargo.toml|*/Cargo.lock)
       workspace=1

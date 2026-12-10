@@ -1,27 +1,27 @@
 #!/usr/bin/env bash
-# 驗證已解開的 jc-ime 資料包內容與根 manifest 一致。
+# 驗證已解開的 hachitype 資料包內容與根 manifest 一致。
 #
 # 用法：
 #   scripts/check-data-bundle.sh <解開後的資料根目錄> [<bundle.sha256>]
 #
 # 第二個參數可以是 `build-data-bundle.sh` 產生的 .sha256 檔，或 64 字元
 # SHA-256 字串。給定時會重算資料包本身的 SHA-256；資料包檔案預設取
-# .sha256 檔內記錄的檔名，找不到時讀 JC_DATA_BUNDLE_FILE。
+# .sha256 檔內記錄的檔名，找不到時讀 HT_DATA_BUNDLE_FILE。
 # 省略時只驗內容（CI 的快取命中路徑沒有重新下載 bundle）。
 #
 # 檢查項目：
 #   - build-zh/lexicon.bin、build-zh/manifest.json 存在
 #   - build-zh-bigram/lm.bin 存在（bigram 語言模型）
-#   - build-zh-bigram/manifest.json 存在（測試用 jc_data::zh::Manifest 驗 lexicon）
+#   - build-zh-bigram/manifest.json 存在（測試用 ht_data::zh::Manifest 驗 lexicon）
 #   - ja-src/lexicon/words.tsv、ja-src/connection.tsv 存在（日文策展詞典測試）
 #   - 不含 packs/ja-lexicon-public-core.pack（測試只用出貨的 mozc pack）
-#   - 根 manifest 的 shipped 清單正好 13 筆，且與 installer/jc.iss 的 data/ 條目一致
-#     （bundle 可含 0c-testdata/、ja-src/ 等 test-only 資料，安裝檔只取 shipped）
+#   - 根 manifest 的 shipped 清單正好 13 筆，且與 installer/hachitype.iss 的 data/ 條目一致
+#     （bundle 可含 ht-testdata/、ja-src/ 等 test-only 資料，安裝檔只取 shipped）
 #   - build-zh/lm.bin 不存在（unigram 已退役）
 #   - english/words.bin、english/manifest.json、english/NOTICE.txt 存在
 #   - 根 manifest.json 的每個 shipped: true 檔案都存在、size 相符
 #   - 必要檔案都有列進根 manifest 的 shipped 清單
-#   - 測試資料 0c-testdata/ 存在；golden/ 可以存在也可以不存在
+#   - 測試資料 ht-testdata/ 存在；golden/ 可以存在也可以不存在
 #     （golden 已進 repo 的 testdata/golden/，舊 bundle 仍可能帶著）
 #
 # 失敗時以 ::error:: 印出缺少的檔案、預期路徑與重建指令，最後 exit 1。
@@ -64,7 +64,7 @@ fail() {
 }
 
 rebuild_hint() {
-    echo "請在資料根目錄重跑 scripts/build-data-bundle.sh <資料根目錄> <輸出.tar.zst>，再更新 repo variable JC_DATA_BUNDLE_URL 與 JC_DATA_BUNDLE_SHA256。" >&2
+    echo "請在資料根目錄重跑 scripts/build-data-bundle.sh <資料根目錄> <輸出.tar.zst>，再更新 repo variable HT_DATA_BUNDLE_URL 與 HT_DATA_BUNDLE_SHA256。" >&2
 }
 
 # 資料包本身的 SHA-256。
@@ -87,8 +87,8 @@ if [[ -n ${sha_arg} ]]; then
         exit 2
     fi
 
-    if [[ -z ${bundle_file} && -n ${JC_DATA_BUNDLE_FILE:-} ]]; then
-        bundle_file=${JC_DATA_BUNDLE_FILE}
+    if [[ -z ${bundle_file} && -n ${HT_DATA_BUNDLE_FILE:-} ]]; then
+        bundle_file=${HT_DATA_BUNDLE_FILE}
     fi
     if [[ -z ${expected} || ! ${expected} =~ ^[0-9A-Fa-f]{64}$ ]]; then
         echo "::error::${sha_arg} 沒有可用的 SHA-256（預期 64 個十六進位字元）" >&2
@@ -97,7 +97,7 @@ if [[ -n ${sha_arg} ]]; then
     expected=${expected,,}
 
     if [[ -z ${bundle_file} || ! -f ${bundle_file} ]]; then
-        fail "找不到資料包檔案，無法重算 SHA-256；用 JC_DATA_BUNDLE_FILE=<bundle> 指定，或改成只驗內容（省略第二個參數）。"
+        fail "找不到資料包檔案，無法重算 SHA-256；用 HT_DATA_BUNDLE_FILE=<bundle> 指定，或改成只驗內容（省略第二個參數）。"
     else
         actual=$(sha256sum "${bundle_file}" | awk '{print $1}')
         if [[ ${actual} != "${expected}" ]]; then
@@ -147,7 +147,7 @@ if [[ ! -f ${manifest} ]]; then
     fail "資料包缺少根 manifest：manifest.json（預期路徑：${manifest}）"
 else
     set +e
-    manifest_errors=$(python3 - "${manifest}" "${root}" "${repo_root}/installer/jc.iss" <<'PY'
+    manifest_errors=$(python3 - "${manifest}" "${root}" "${repo_root}/installer/hachitype.iss" <<'PY'
 import json
 import re
 import sys
@@ -158,7 +158,7 @@ root = Path(sys.argv[2])
 iss_path = Path(sys.argv[3])
 expected_shipped_count = 13
 test_only = (
-    "0c-testdata/",
+    "ht-testdata/",
     "ja-src/",
     "build-zh-bigram/manifest.json",
     "opencc/",
@@ -254,7 +254,7 @@ for relative in sorted(shipped):
 # 安裝檔只複製 shipped 清單。bundle 可以帶 test-only 資料，但 payload 的
 # data/ 必須正好是 shipped 清單加 data/manifest.json。
 if not iss_path.is_file():
-    print(f"::error::找不到 installer/jc.iss：{iss_path}")
+    print(f"::error::找不到 installer/hachitype.iss：{iss_path}")
     errors += 1
 else:
     text = iss_path.read_text(encoding="utf-8-sig")
@@ -267,10 +267,10 @@ else:
     missing = sorted(expected - actual)
     extra = sorted(actual - expected - {"data/manifest.json"})
     for relative in missing:
-        print(f"::error::manifest 隨附但 jc.iss 沒引用：{relative}")
+        print(f"::error::manifest 隨附但 hachitype.iss 沒引用：{relative}")
         errors += 1
     for relative in extra:
-        print(f"::error::jc.iss 引用但 manifest 沒有隨附：{relative}")
+        print(f"::error::hachitype.iss 引用但 manifest 沒有隨附：{relative}")
         errors += 1
     if not missing and not extra:
         print(
@@ -294,11 +294,11 @@ PY
 fi
 
 # golden 已進 repo 的 testdata/golden/，測試不再讀 bundle 的 golden。舊 bundle
-# 仍可能帶著 0c-testdata/golden；這裡只提示，不算失敗，等下次發版重傳。
-if [[ ! -d "${root}/0c-testdata" ]]; then
-    fail "缺少測試資料目錄：0c-testdata/（fuzzy／ja／eval 測試會跳過）；請重新產生資料包。"
+# 仍可能帶著 ht-testdata/golden；這裡只提示，不算失敗，等下次發版重傳。
+if [[ ! -d "${root}/ht-testdata" ]]; then
+    fail "缺少測試資料目錄：ht-testdata/（fuzzy／ja／eval 測試會跳過）；請重新產生資料包。"
 fi
-if [[ -e "${root}/0c-testdata/golden" ]]; then
+if [[ -e "${root}/ht-testdata/golden" ]]; then
     echo "note：bundle 仍含 golden，測試已改用 repo 版本"
 fi
 

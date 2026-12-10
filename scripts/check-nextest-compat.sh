@@ -6,7 +6,7 @@
 # 的 `cargo test --workspace --doc` 負責。
 set -euo pipefail
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/jc-nextest-compat.XXXXXX")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/ht-nextest-compat.XXXXXX")
 trap 'rm -rf "${tmp}"' EXIT
 
 set +e

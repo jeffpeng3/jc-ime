@@ -4,9 +4,9 @@
 用法（唯讀分析）：
 
     uv run --with zstandard scripts/ja-size/analyze_pack.py \
-        /mnt/work/jc/jc-ime-data/packs/ja-lexicon-mozc-v2.pack
+        /mnt/work/jc/hachitype-data/packs/ja-lexicon-mozc-v2.pack
 
-產生變體 pack 給 `jc-cli eval ja --pack` 用：
+產生變體 pack 給 `ht-cli eval ja --pack` 用：
 
     # 只留成本最低的 30 萬筆
     uv run --with zstandard scripts/ja-size/analyze_pack.py <pack> \

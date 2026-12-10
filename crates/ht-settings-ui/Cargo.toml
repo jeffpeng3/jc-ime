@@ -1,0 +1,16 @@
+[package]
+name = "ht-settings-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gpui-kit = "0.10"
+ht-data = { path = "../ht-data" }
+ht-settings = { path = "../ht-settings" }
+serde_json.workspace = true
+env_logger.workspace = true
+
+[dev-dependencies]
+gpui-kit = { version = "0.10", features = ["test-support"] }

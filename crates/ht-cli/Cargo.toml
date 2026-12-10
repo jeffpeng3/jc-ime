@@ -1,0 +1,24 @@
+[package]
+name = "ht-cli"
+default-run = "ht-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ht-core = { path = "../ht-core" }
+ht-data = { path = "../ht-data" }
+ht-engine = { path = "../ht-engine" }
+ht-eval = { path = "../ht-eval" }
+ht-infer = { path = "../ht-infer" }
+# 建置期轉檔工具（candle-zh-check --convert）；推論 runtime 不依賴它。
+ht-modelgen = { path = "../ht-modelgen" }
+ht-platform = { path = "../ht-platform" }
+ht-zh = { path = "../ht-zh" }
+# tokenizer 對照用；tokenizer 本身不需要 ONNX Runtime。
+ht-ja = { path = "../ht-ja" }
+ht-testdata = { path = "../ht-testdata" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

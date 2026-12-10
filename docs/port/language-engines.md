@@ -1,7 +1,7 @@
 # language-engines：語言引擎介面與前導解析
 
 狀態：設計文件；P1 語言引擎介面與 P1.5 前導解析已實作。
-範圍：`crates/jc-core` 的按鍵分派、候選合併與前導解析；不改 `proto`、外殼與
+範圍：`crates/ht-core` 的按鍵分派、候選合併與前導解析；不改 `proto`、外殼與
 產品行為。
 
 ## 0. 一句話
@@ -42,7 +42,7 @@
 
 | 狀態 | 位置 | 意義 |
 |---|---|---|
-| `Session::zh_lane` | `crates/jc-core/src/session/mod.rs` | 這次組字走純注音狀態機。 |
+| `Session::zh_lane` | `crates/ht-core/src/session/mod.rs` | 這次組字走純注音狀態機。 |
 | `Session::zh_space_closed` | 同上 | 注音 lane 按過空白，等下一個字元才交回混打。 |
 | `Session::ja_run` | 同上 | 混打自動推斷出的日文片段。 |
 | `Session::config.ja_only` | `SessionConfig` | 「Mixed 但只走羅馬字」的手動入口。 |
@@ -167,7 +167,7 @@ if self.in_ja_lane() {
 
 ## 3. 介面草案
 
-新模組放在 `crates/jc-core/src/engine/`。P1 先以 `pub(crate) mod engine`
+新模組放在 `crates/ht-core/src/engine/`。P1 先以 `pub(crate) mod engine`
 存在，等 P2 把引擎狀態與 `CandidateAction` 接上後才對外公開；下列樹狀圖是
 P1＋P2 的目標結構，`merge.rs`／`pool.rs`／`prefix.rs` 不在 P1。
 
@@ -1113,13 +1113,13 @@ ASCII 結果。它**只插入一個字，不送出整段組字**：
 
 ### 7.7 Big5 對照表的來源與跨平台
 
-採用方案 1：`crates/jc-core/data/big5/big5.bin`，由
+採用方案 1：`crates/ht-core/data/big5/big5.bin`，由
 `scripts/gen-big5-table.py` 從 CPython 3.12 的 `big5` codec 產生，編譯時以
 `include_bytes!` 帶進二進位。
 
 - 查表：`crate::big5::big5_to_unicode(code: u16) -> Option<char>`，O(1)。
 - 合法區間：lead `0xA1..=0xF9`、trail `0x40..=0x7E` 與 `0xA1..=0xFE`。
-- 映射數 13,710；SHA-256 與表格內容由 `jc-core` 測試鎖住。
+- 映射數 13,710；SHA-256 與表格內容由 `ht-core` 測試鎖住。
 - 不在 Windows 呼叫 `MultiByteToWideChar(CP_950)`，也不依賴系統 locale；
   Windows／Linux／macOS 走同一份表，Linux 測試可完整驗證。
 - 授權與來源細節見 [`big5-table.md`](big5-table.md)。
@@ -1163,7 +1163,7 @@ test_literal_after_backtick_backspace_and_escape_edges
 
 | 階段 | 內容 | 工作量（估） | 風險 | 驗收 |
 |---|---|---:|---|---|
-| P1 | `engine/` 骨架、`LanguageId`／`Interest`／`InputContext`／`Hypothesis`；`ZhEngine`、`JaEngine`、`AsciiEngine`；**owned adapter**（先 own 路由快照，轉換狀態暫留 `Session`）；`interest()` 分派與單一 `Claim` 快速路徑；多參與者用 `Route::Fallback`；`CandidateSet` 不變；不新增依賴 | 8–12 人日 | lane 狀態搬家造成行為漂移；`release()` handoff 漏鍵；`interest()` 偷做轉換；`Session` 內大量欄位存取要改 | `cargo test -p jc-core` 全綠；既有 golden／snapshot 不變；`zh`／`ja`／`ascii` 三條快速路徑各有等價測試；`cargo fmt --all -- --check` |
+| P1 | `engine/` 骨架、`LanguageId`／`Interest`／`InputContext`／`Hypothesis`；`ZhEngine`、`JaEngine`、`AsciiEngine`；**owned adapter**（先 own 路由快照，轉換狀態暫留 `Session`）；`interest()` 分派與單一 `Claim` 快速路徑；多參與者用 `Route::Fallback`；`CandidateSet` 不變；不新增依賴 | 8–12 人日 | lane 狀態搬家造成行為漂移；`release()` handoff 漏鍵；`interest()` 偷做轉換；`Session` 內大量欄位存取要改 | `cargo test -p ht-core` 全綠；既有 golden／snapshot 不變；`zh`／`ja`／`ascii` 三條快速路徑各有等價測試；`cargo fmt --all -- --check` |
 | P1.5 | `PrefixEngine`；`u`／`b` 碼位查詢；反引號標點收斂；Big5 表 | 2–3 人日 | Big5 與 CP950 差異；前導與組字／候選窗互動；錯誤時吃掉輸入 | §7.7 測試全綠；既有標點前導測試不變；`prefix_u_*`／`prefix_b_*` 改成新語意；手動測 `` `u 4e00 ``、`` `b a440 ``、Esc、Backspace、非法碼 |
 | P2 | 固定大小執行緒池；多 `Claim`／`Maybe` 平行；`SpanGraph` 最短路徑 DP；deadline／epoch；候選在 winner span 展開 | 6–9 人日 | 延遲不穩、候選爆炸、late result 污染、thread 安全 | 離線 golden 比對顯示字、候選前 N、`CandidateAction` 索引；同一輸入重跑 100 次結果一致；逾時注入測試；延遲待量測 |
 | P3 | context scorer 介面化；引擎註冊 API；`Space`／刪除／游標的通用化；`KeyPolicy` 剩餘分支收斂 | 3–5 人日 | 排序改變、commit 單位不一致、`User` 片段被重寫 | golden 不變；`Composition` 的 `User` 在所有路徑不掉；新語言只實作 trait 的 smoke test |
@@ -1215,7 +1215,7 @@ P1 的具體工作順序：
       `in_ja_lane()`；`session/core.rs` 的 `rebuild()`、`rebuild_zh()`、
       `rebuild_ja()`；`session/mixed.rs` 的 `try_japanese_run()`、
       `leave_zh_lane_for_mixed()`、`leave_ja_run_for_mixed()`。
-- [ ] 建 `crates/jc-core/src/engine/` 的型別檔，先不加行為。
+- [ ] 建 `crates/ht-core/src/engine/` 的型別檔，先不加行為。
 - [ ] 把 `CandidateAction`、`ActionLane`、`ChoiceCursor`、`EditWindow` 改成
       `pub(crate)`，`CandidateAction` 加 `engine: Option<LanguageId>`。
 - [ ] `ZhEngine`／`JaEngine`／`AsciiEngine` 都是 owned adapter：把 lane 狀態
@@ -1223,7 +1223,7 @@ P1 的具體工作順序：
       adapter 存進 `EngineRegistry`。
 - [ ] `router.rs` 只實作 `Route::Fast`；`FanOut` 先回 `Literal` 或單一
       winner，P2 再開。
-- [ ] 跑 `cargo test -p jc-core`、既有 golden 與
+- [ ] 跑 `cargo test -p ht-core`、既有 golden 與
       `cargo fmt --all -- --check`；不要跑 workspace 全量測試當唯一證據。
 - [ ] P1.5 才動 `session/input_style.rs` 的前導表；P1 不要順手改 `u`／`b`
       行為。
@@ -1241,8 +1241,8 @@ cargo fmt --all -- --check
 P1 實作階段：
 
 ```sh
-cargo test -p jc-core
-cargo test -p jc-core --test key_policy
+cargo test -p ht-core
+cargo test -p ht-core --test key_policy
 cargo fmt --all -- --check
 ```
 
@@ -1250,7 +1250,7 @@ P2 平行階段再加：
 
 ```sh
 # 同一輸入重跑，確認顯示與候選順序一致（測試名待 P2 定）
-cargo test -p jc-core engine::merge
+cargo test -p ht-core engine::merge
 ```
 
 所有「待量測」項目在 P2 的報告補上數字；沒有數字前，文件不寫具體延遲承諾。
