@@ -2855,6 +2855,11 @@ impl Session {
         }
         self.ja_run = false;
         self.ascii.replay_caps(&keys, caps, &self.lexicon);
+        // 重播把按鍵流整段換成日文推斷期間的原始按鍵；`literal_spans` 的
+        // 位元組位移相對舊的按鍵流，新流不保留它們，留著會生出超出文字
+        // 長度的字面計畫（`render_latin_plans` 切片越界）。其他整段重播
+        // 路徑也一律先清字面範圍，這裡照同一個慣例。
+        self.literal_spans.clear();
         if !self.ascii.tone(ch, &self.lexicon) {
             self.ascii.press_caps(ch, caps);
         }

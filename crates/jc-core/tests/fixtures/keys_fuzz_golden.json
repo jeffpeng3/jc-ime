@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "以下案例記錄到 production panic（status: \"panic\"）：Mode::Mixed 下 render_latin_plans（crates/jc-core/src/session/mixed.rs）用過期的 literal_spans 位移切字串越界，base 018689a 即存在、與路由無關。修好後這些案例會變成「實際不 panic 但 fixture 說 panic」→ 測試紅，用 JC_BLESS=1 重產（重產後沒有 panic 案例，本註解會自動清空）。 panic 案例：seq-132。",
+  "note": "",
   "config": {
     "mode": "mixed",
     "seed": "0x5EED2026",
@@ -28017,13 +28017,240 @@
         "]",
         "M"
       ],
-      "status": "panic",
-      "panic_message": "start byte index 3 is out of bounds for string of length 2",
-      "panic_location": "crates/jc-core/src/session/mixed.rs:3329",
-      "steps": [],
+      "status": "ok",
+      "panic_message": "",
+      "panic_location": "",
+      "steps": [
+        {
+          "preedit": "/",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/M",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/Ms",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/X",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX",
+          "cursor_utf16": 8,
+          "cursor_rune": 8,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!",
+          "cursor_utf16": 9,
+          "cursor_rune": 9,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!う",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!うD",
+          "cursor_utf16": 11,
+          "cursor_rune": 11,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!うD",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!うD",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!うD",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!うD",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!うD",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!うD",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!うD",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!うD",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!うD",
+          "cursor_utf16": 10,
+          "cursor_rune": 10,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!うKDD",
+          "cursor_utf16": 11,
+          "cursor_rune": 11,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "/MsU@/XX!うKDD",
+          "cursor_utf16": 11,
+          "cursor_rune": 11,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "D",
+          "cursor_utf16": 1,
+          "cursor_rune": 1,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "Dr",
+          "cursor_utf16": 2,
+          "cursor_rune": 2,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "DrH",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "ㄐㄩDH",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "ㄐㄩDH",
+          "cursor_utf16": 3,
+          "cursor_rune": 3,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "ㄐㄩDWH",
+          "cursor_utf16": 4,
+          "cursor_rune": 4,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "ㄐㄩDWpH",
+          "cursor_utf16": 5,
+          "cursor_rune": 5,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "ㄐㄩDWp]H",
+          "cursor_utf16": 6,
+          "cursor_rune": 6,
+          "committed": "",
+          "handled": true
+        },
+        {
+          "preedit": "ㄐㄩDWp]MH",
+          "cursor_utf16": 7,
+          "cursor_rune": 7,
+          "committed": "",
+          "handled": true
+        }
+      ],
       "left": "",
-      "final_commit": "",
-      "candidates": []
+      "final_commit": "ㄐㄩDWp]MH",
+      "candidates": [
+        {
+          "surface": "rm",
+          "cost": 0
+        },
+        {
+          "surface": "ㄐㄩ",
+          "cost": 1
+        }
+      ]
     },
     {
       "id": "seq-133",
