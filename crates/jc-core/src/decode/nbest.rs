@@ -32,13 +32,43 @@ pub struct Hypothesis {
     pub weak_prefix: bool,
 }
 
-/// 每個前詞狀態最多保留幾條中間路徑。
+/// 每個前詞狀態最少保留幾條中間路徑。
 ///
-/// 最終只輸出 `max_candidates` 條不同顯示字串；中間層同一個前詞狀態的第二條
-/// 以後幾乎不可能贏過其他前詞的最佳路徑，卻會在每一層被複製、排序。固定留 2
-/// 條，讓「同一詞面、不同分詞」仍有機會用較低的成本勝出。最後一層例外，必須
-/// 留滿 `k` 條，因為那裡每一條都會成為一個完整候選。
+/// 最終只輸出 `k` 條不同顯示字串；中間層同一個前詞狀態的第二條以後幾乎不可能
+/// 贏過其他前詞的最佳路徑，卻會在每一層被複製、排序。至少留 2 條，讓「同一
+/// 詞面、不同分詞」仍有機會用較低的成本勝出。最後一層例外，必須留滿 `k` 條，
+/// 因為那裡每一條都會成為一個完整候選。
 const CONTEXT_PATHS: usize = 2;
+
+/// 中間層最多保留幾條路徑；有 bigram 的深層要求用這個值。
+///
+/// 固定留 [`CONTEXT_PATHS`] 條只保證第一名正確：同一個前詞狀態的第 3 條以後
+/// 分詞在中間層就被丟掉，後面接上任何字都不會再回到 n-best，`k` 再大也補不
+/// 回來（實測 `--top 200` 的 oracle 與 `--top 32` 完全相同）。有 bigram 的
+/// 深層要求改用 8 條；上限由延遲預算決定（`zh_long_latency` 的每鍵
+/// p95 < 30ms）。沒有 bigram 的解碼器不放大：那裡成本是可加的分詞成本，多留
+/// 路徑只是白花時間（`tone7` 的每鍵 50ms 預算）。
+const CONTEXT_PATHS_DEEP: usize = 8;
+
+/// 兩頁以內的候選視為淺層要求，維持原本的 [`CONTEXT_PATHS`] 條。
+///
+/// 淺層與深層用不同的保留數，是為了讓同一份深層候選在 `--top 32` 與
+/// `--top 200` 下排序一致；`k` 只要超過這個門檻、且解碼器有 bigram，就一律用
+/// [`CONTEXT_PATHS_DEEP`]。
+const CONTEXT_PATHS_SHALLOW_LIMIT: usize = 24;
+
+/// 要求 `k` 條候選時，中間層每個前詞狀態保留幾條路徑。
+///
+/// `deep` 是 [`Decoder::deep_nbest`]：只有接上 bigram 的解碼器才放大保留數，
+/// 沒有 LM 時維持原本的 `k.min(CONTEXT_PATHS)`（`k = 1` 只留 1 條）。
+fn context_paths(k: usize, deep: bool) -> usize {
+    let shallow = k.min(CONTEXT_PATHS);
+    if deep && k >= CONTEXT_PATHS_SHALLOW_LIMIT {
+        CONTEXT_PATHS_DEEP
+    } else {
+        shallow
+    }
+}
 
 /// 空路徑的虛擬根節點。
 const ROOT_NODE: u32 = 0;
@@ -207,7 +237,7 @@ impl Decoder<'_> {
             return (Vec::new(), stats);
         }
         let n = lat.len();
-        let keep = k.min(CONTEXT_PATHS);
+        let keep = context_paths(k, self.deep_nbest);
         let mut arena = Arena::new();
         let mut states: Vec<BTreeMap<(&str, u16), Vec<u32>>> = vec![BTreeMap::new(); n + 1];
         states[0].insert(("", BOS), vec![ROOT_NODE]);
@@ -729,5 +759,101 @@ mod tests {
         assert_eq!(stats.scored_extensions, 5, "只展開一個前詞狀態");
         // beam 只影響展開的狀態數，最佳路徑仍是成本最低的一條。
         assert_eq!(limited[0], full[0]);
+    }
+
+    #[test]
+    fn nbest_keeps_third_segmentation_of_same_context_when_depth_is_large() {
+        // 同一個前詞狀態（庚）前面有三條同音詞路徑。只留 2 條中間路徑時，第三
+        // 條「己庚」在中間層就被丟掉，最後一層再留滿 `k` 條也補不回來；深層要
+        // 求（k ≥ 24）改用 8 條，第三條才進得了 n-best。
+        let mut lex = InMemoryLexicon::new();
+        lex.push(entry("丁", "ㄚ", 1));
+        lex.push(entry("戊", "ㄚ", 2));
+        lex.push(entry("己", "ㄚ", 3));
+        lex.push(entry("庚", "ㄅ", 10));
+        lex.push(entry("辛", "ㄘ", 1));
+        let ctx = ctx();
+        let lat = Lattice::build(&["ㄚ", "ㄅ", "ㄘ"], &lex, &ctx).expect("建立詞格");
+        let mut deep = Decoder::new(&lex, &ctx);
+        deep.deep_nbest = true;
+        let (rows, _) = deep.nbest(&lat, &Locks::new(), false, 24);
+        let texts: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
+        assert!(
+            texts.contains(&"己庚辛"),
+            "同一個前詞的第三條分詞也要進 n-best：{texts:?}"
+        );
+        // 淺層要求（一頁以內）仍走原本的 2 條，第三條不會出現。
+        let mut shallow = Decoder::new(&lex, &ctx);
+        shallow.deep_nbest = true;
+        let (shallow, _) = shallow.nbest(&lat, &Locks::new(), false, 8);
+        let shallow: Vec<&str> = shallow.iter().map(|row| row.text.as_str()).collect();
+        assert!(
+            !shallow.contains(&"己庚辛"),
+            "淺層要求維持原本的中間層保留數：{shallow:?}"
+        );
+    }
+
+    #[test]
+    fn context_paths_keeps_single_output_and_no_lm_shallow() {
+        // k = 1（顯示字面）只能留 1 條，不然每鍵白做一倍的中間路徑。
+        assert_eq!(context_paths(1, true), 1, "k = 1 只留 1 條");
+        assert_eq!(context_paths(1, false), 1, "k = 1 只留 1 條");
+        assert_eq!(context_paths(2, true), 2);
+        assert_eq!(context_paths(23, true), 2);
+        assert_eq!(context_paths(24, true), CONTEXT_PATHS_DEEP);
+        assert_eq!(context_paths(200, true), CONTEXT_PATHS_DEEP);
+        // 沒有 LM 時成本是可加的分詞成本，多留路徑只是白花時間。
+        assert_eq!(context_paths(200, false), 2, "沒有 LM 時維持 2 條");
+    }
+
+    #[test]
+    fn with_scorer_enables_deep_nbest_and_plain_decoder_stays_shallow() {
+        // 接線測試：`with_scorer` 要打開 `deep_nbest`，否則深層候選的行為會
+        // 悄悄退回 base（oracle@200 1086），而一般單元測試看不出來。
+        //
+        // 同一個前詞狀態（庚）前面有三條同音詞路徑，第 3 條「己庚辛」只有在
+        // 中間層留 3 條以上時才回得到 n-best。bigram 給三個起詞不同的機率，
+        // 讓「己」確定是第 3 條，不靠穩定鍵的巧合。
+        let mut lex = InMemoryLexicon::new();
+        for (w, r, cost) in [
+            ("丁", "ㄚ", 1),
+            ("戊", "ㄚ", 2),
+            ("己", "ㄚ", 3),
+            ("庚", "ㄅ", 10),
+            ("辛", "ㄘ", 1),
+        ] {
+            lex.push(entry(w, r, cost));
+        }
+        let ctx = ctx();
+        let lat = Lattice::build(&["ㄚ", "ㄅ", "ㄘ"], &lex, &ctx).expect("建立詞格");
+
+        // 沒有 scorer：與 base 相同，中間層留 2 條，第 3 條分詞不出現。
+        let plain = Decoder::new(&lex, &ctx);
+        assert!(!plain.deep_nbest, "Decoder::new 預設不放大中間層");
+        let (plain_rows, _) = plain.nbest(&lat, &Locks::new(), false, 200);
+        let plain_texts: Vec<&str> = plain_rows.iter().map(|row| row.text.as_str()).collect();
+        assert!(
+            !plain_texts.contains(&"己庚辛"),
+            "沒有 scorer 時維持 2 條路徑：{plain_texts:?}"
+        );
+
+        // 接上 bigram 評分器：k=200 要打開 deep_nbest，第 3 條分詞要出現。
+        let lm = FakeLm {
+            pairs: vec![
+                (("<s>", "丁"), 0.9),
+                (("<s>", "戊"), 0.8),
+                (("<s>", "己"), 0.7),
+                (("庚", "辛"), 0.9),
+            ],
+        };
+        let scorer = crate::score::LmScorer::new(&ctx, &lm);
+        let with_lm = Decoder::new(&lex, &ctx).with_scorer(&scorer);
+        let (rows, _) = with_lm.nbest(&lat, &Locks::new(), false, 200);
+        let texts: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
+        assert!(
+            texts.contains(&"己庚辛"),
+            "有 bigram 的深層要求要留到第 3 條分詞：{texts:?}"
+        );
+        assert!(with_lm.deep_nbest, "with_scorer 要打開 deep_nbest");
     }
 }
