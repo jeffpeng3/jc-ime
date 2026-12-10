@@ -447,15 +447,22 @@ jobs:
           JC_REQUIRE_DATA: "1"
         run: bash scripts/check-nextest-compat.sh
 
-  windows:
-    name: windows (msvc)
+  # Windows 的 nextest 測試拆成兩個平行 job（0.3.4 一個 job 24:08、上限 50
+  # 分鐘；每加一包測試就往上限推）。同一個 commit、同一批測試由兩邊各跑
+  # nextest slice partition 的一半：slice 把所有 binary 的測試一起 round-robin 切片，
+  # 兩邊數量最接近（0.3.4 的 2783 條按規則分成 1392／1391），而且每個 binary
+  # 都有測試落在兩邊，建置與失敗面跟原本一致。
+  # 兩邊都建置整個 workspace（--partition 只在執行時過濾），所以建置與固定
+  # 開銷不會變少，總時間不會剛好砍半；估算與覆蓋驗證見 docs/release.md。
+  # 1/2 另外負責 Doctest 與上面的覆蓋驗證，2/2 只跑測試，避免 doctest 跑兩次。
+  windows-msvc-1:
+    name: windows (msvc) 1/2
     runs-on: windows-2022
     # 每週排程只跑 Linux 的 nextest 相容性守門；Windows 仍由 push／PR／手動
     # dispatch 驗。
     if: github.event_name != 'schedule'
-    # 0.3.2 實測 30 分 03 秒撞舊的 30 分鐘上限：2773/2773 測試已全過，timeout
-    # 落在最後收尾，job 被標 cancelled，publish 因此 skipped。30:03×1.5≈45，
-    # 取 50 留餘裕；不拉更大，避免真卡死的 job 拖太久。
+    # 沿用拆分前的 50 分鐘上限，這包只拆 job、不調 timeout；拆半後單邊約 15
+    # 分鐘，餘裕留給測試變慢。
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
@@ -625,23 +632,244 @@ jobs:
           }
           Write-Host "JC_TESTDATA=$env:JC_TESTDATA"
       # 只跑 test（debug）。release 建置由下面的 build-windows job 並行處理，
-      # 不必等測試結束才起步。
-      #
-      # 與 linux gate 相同：nextest 跑單元與整合測試，doctest 另外補。
-      # 測試集合不變，只換 runner；nextest 版本跟 mise.toml／NEXTEST_VERSION
-      # 一致，不從原始碼編。這裡沒有 shard；0.3.2 實測整個 job 已用 30 分 03 秒
-      # （被舊的 30 分鐘 timeout 砍掉），若再逼近 50 分鐘，再照回報的 partition
-      # 方案切 job，不刪測試、不加 ignore。
+      # 不必等測試結束才起步。測試集合不變，只換 runner；nextest 版本跟
+      # mise.toml／NEXTEST_VERSION 一致，不從原始碼編。
       - name: 安裝 cargo-nextest
         uses: taiki-e/install-action@v2
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
-      - name: Test（nextest）
-        run: cargo nextest run --workspace --no-fail-fast
+      - name: Test（nextest，slice 1/2）
+        run: cargo nextest run --workspace --no-fail-fast --partition slice:1/2
       # nextest 不跑 doctest，另一行補齊。兩步都失敗即紅。
       # 回退：把 nextest 與 doctest 兩步換回單一 `cargo test --workspace`，其餘不動。
       - name: Doctest
         run: cargo test --workspace --doc
+      # 拆分後最容易出的錯是「漏掉一批」或「兩邊都跑同一批」。cargo nextest list
+      # 不受 --partition 影響仍列出全部測試，用 filter-match 標記這條屬於哪一邊，
+      # 這裡用 sort + comm 實際比對三份清單：兩邊相加 == 完整清單、交集為空、
+      # 沒有測試不屬於任何一邊。每次 Windows run 都驗，不只靠一次人工檢查。
+      - name: 驗證 partition 覆蓋（相加、交集、漏掉）
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="partition-check"
+          rm -rf "${work}"
+          mkdir -p "${work}"
+          list() {
+            local name="$1"
+            shift
+            cargo nextest list --workspace --message-format json "$@" > "${work}/${name}.json"
+            jq -r '.["rust-suites"][] | . as $s | .testcases | to_entries[]
+                   | select(.value["filter-match"].status == "matches")
+                   | "\($s["binary-id"])::\(.key)"' "${work}/${name}.json" \
+              | sort -u > "${work}/${name}.txt"
+          }
+          list all
+          list p1 --partition slice:1/2
+          list p2 --partition slice:2/2
+          all_count=$(wc -l < "${work}/all.txt" | tr -d '[:space:]')
+          p1_count=$(wc -l < "${work}/p1.txt" | tr -d '[:space:]')
+          p2_count=$(wc -l < "${work}/p2.txt" | tr -d '[:space:]')
+          cat "${work}/p1.txt" "${work}/p2.txt" | sort -u > "${work}/union.txt"
+          comm -12 "${work}/p1.txt" "${work}/p2.txt" > "${work}/both.txt" || true
+          comm -23 "${work}/all.txt" "${work}/union.txt" > "${work}/missing.txt" || true
+          echo "完整清單 ${all_count} 條；slice:1/2 ${p1_count} 條；slice:2/2 ${p2_count} 條"
+          if [[ -s "${work}/both.txt" ]]; then
+            echo "::error::有測試同時屬於兩個 partition："
+            sed -n '1,20p' "${work}/both.txt"
+            exit 1
+          fi
+          if [[ -s "${work}/missing.txt" ]]; then
+            echo "::error::有測試不屬於任何 partition："
+            sed -n '1,20p' "${work}/missing.txt"
+            exit 1
+          fi
+          if [[ $((p1_count + p2_count)) -ne ${all_count} ]]; then
+            echo "::error::兩邊相加 ${p1_count} + ${p2_count} 不等於完整清單 ${all_count}"
+            exit 1
+          fi
+          echo "覆蓋通過：${p1_count} + ${p2_count} = ${all_count}，交集 0 條、漏掉 0 條"
+
+  # 與 1/2 同一批測試的另一半：只差 partition，不跑 Doctest、不存快取。
+  windows-msvc-2:
+    name: windows (msvc) 2/2
+    runs-on: windows-2022
+    if: github.event_name != 'schedule'
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+      # 與 rust-toolchain.toml 同一版（action 不讀該檔案）。
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy
+      # 與 ci-linux 分開的 key，避免 Linux／Windows 互相覆蓋快取。
+      # 快取量大，總量接近 10 GB 時優先關掉這個 job 的 cache-all-crates。
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-windows
+          cache-targets: "true"
+          cache-all-crates: "true"
+          cache-on-failure: "true"
+          # 與 1/2 共用同一個 key：兩邊建置的產物完全相同，只讓 1/2 存檔，
+          # 避免兩個 job 同時上傳同一份近 10GB 的快取。
+          save-if: false
+      # 與 linux job 相同：用公開 repo variable 下載正式資料包；空值直接失敗。
+      # 用 pwsh 是為了照 release.yml 的寫法，在 Windows tar 不支援 zstd 時退回 7-Zip。
+      # 資料包解開後接近 1GB，每次重下重解要一分多鐘。key 直接綁 SHA-256：
+      # 資料沒換就沿用同一份，換了 key 自然失效，不必手動清。
+      - name: 還原資料包快取
+        id: data-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/jc-ime-data
+          key: jc-ime-data-${{ runner.os }}-${{ vars.JC_DATA_BUNDLE_SHA256 }}
+
+      - name: 下載並展開資料包
+        if: steps.data-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          DATA_BUNDLE_URL: ${{ vars.JC_DATA_BUNDLE_URL }}
+          DATA_BUNDLE_SHA256: ${{ vars.JC_DATA_BUNDLE_SHA256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $url = $env:DATA_BUNDLE_URL
+          if ([string]::IsNullOrWhiteSpace($url)) {
+            throw 'repo variable JC_DATA_BUNDLE_URL 為空；CI 不能在沒有資料的環境跑測試，請檢查 repo variables。'
+          }
+          $expected = $env:DATA_BUNDLE_SHA256
+          if ([string]::IsNullOrWhiteSpace($expected)) {
+            throw 'repo variable JC_DATA_BUNDLE_SHA256 為空；不允許跳過資料包雜湊檢查，請檢查 repo variables。'
+          }
+
+          $bundle = Join-Path $env:RUNNER_TEMP 'jc-ime-data-bundle'
+          Invoke-WebRequest -Uri $url -OutFile $bundle
+
+          $actual = (Get-FileHash -Algorithm SHA256 $bundle).Hash.ToLowerInvariant()
+          $expected = $expected.Trim().ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "資料包 SHA-256 不符：預期 $expected，實際 $actual"
+          }
+          Write-Host "資料包 SHA-256 通過：$actual"
+
+          $root = Join-Path $env:RUNNER_TEMP 'jc-ime-data'
+          if (Test-Path $root) { Remove-Item $root -Recurse -Force }
+          New-Item -ItemType Directory -Path $root | Out-Null
+
+          if ($url -match '\.zip(\?|$)') {
+            Expand-Archive -Path $bundle -DestinationPath $root -Force
+          } else {
+            & tar -xf $bundle -C $root
+            if ($LASTEXITCODE -ne 0) {
+              # Windows 內建 tar 不一定支援 zstd；照 release.yml 退回 7-Zip。
+              if ($url -match '\.(zst|tzst)(\?|$)') {
+                Write-Warning 'Windows tar 無法解 zstd；改用 7-Zip。'
+                Remove-Item $root -Recurse -Force
+                New-Item -ItemType Directory -Path $root | Out-Null
+
+                $sevenZip = @(
+                  (Join-Path ${env:ProgramFiles} '7-Zip\7z.exe'),
+                  (Join-Path ${env:ProgramFiles(x86)} '7-Zip\7z.exe')
+                ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+                if (-not $sevenZip) {
+                  throw '找不到 7-Zip，且 Windows tar 不支援 .tar.zst；請把資料包改成 .tar.gz。'
+                }
+                $sevenWork = Join-Path $env:RUNNER_TEMP 'jc-ime-data-7z'
+                if (Test-Path $sevenWork) { Remove-Item $sevenWork -Recurse -Force }
+                New-Item -ItemType Directory -Path $sevenWork | Out-Null
+
+                & $sevenZip x $bundle "-o$sevenWork" -y
+                if ($LASTEXITCODE -ne 0) {
+                  throw "7-Zip 解開 zstd 失敗（exit $LASTEXITCODE）"
+                }
+                $tarFile = Get-ChildItem -Path $sevenWork -Filter '*.tar' -File -Recurse |
+                  Select-Object -First 1
+                if (-not $tarFile) {
+                  throw '7-Zip 沒有產出 .tar；請把資料包改成 .tar.gz。'
+                }
+                & $sevenZip x $tarFile.FullName "-o$root" -y
+                if ($LASTEXITCODE -ne 0) {
+                  throw "7-Zip 解開 tar 失敗（exit $LASTEXITCODE）"
+                }
+              } else {
+                throw "解開資料包失敗（tar exit $LASTEXITCODE）"
+              }
+            }
+          }
+
+          # 只找根目錄或其下一層，避免誤選模型目錄底下的 manifest.json。
+          $dataRoot = $root
+          if (-not (Test-Path (Join-Path $dataRoot 'manifest.json'))) {
+            $candidates = @(Get-ChildItem -Path $root -Directory |
+              Where-Object { Test-Path (Join-Path $_.FullName 'manifest.json') })
+            if ($candidates.Count -eq 1) {
+              $dataRoot = $candidates[0].FullName
+            }
+          }
+          if (-not (Test-Path (Join-Path $dataRoot 'manifest.json'))) {
+            throw "資料包裡找不到 manifest.json（解開位置：$root）"
+          }
+
+          $manifest = Get-Content (Join-Path $dataRoot 'manifest.json') -Raw | ConvertFrom-Json
+          $dataVersion = $manifest.version
+          if ([string]::IsNullOrWhiteSpace($dataVersion)) { $dataVersion = 'unknown' }
+          "JC_IMEDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # 測試資料 0c-testdata/ 跟資料包一起解開；測試讀 JC_TESTDATA。
+          # golden 已進 repo 的 testdata/golden/，不靠這裡提供。
+          "JC_TESTDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "資料根目錄：$dataRoot"
+          Write-Host "資料版本：$dataVersion"
+      # 快取命中時上面的下載步驟整個跳過，環境變數改由這裡設定。
+      - name: 設定資料根目錄
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'jc-ime-data'
+          $dataRoot = $root
+          if (-not (Test-Path (Join-Path $dataRoot 'manifest.json'))) {
+            $candidates = @(Get-ChildItem -Path $root -Directory |
+              Where-Object { Test-Path (Join-Path $_.FullName 'manifest.json') })
+            if ($candidates.Count -eq 1) {
+              $dataRoot = $candidates[0].FullName
+            }
+          }
+          if (-not (Test-Path (Join-Path $dataRoot 'manifest.json'))) {
+            throw "資料包裡找不到 manifest.json（位置：$root）"
+          }
+          "JC_IMEDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # 快取命中時也要設；測試只讀 JC_TESTDATA。
+          "JC_TESTDATA=$dataRoot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "資料根目錄：$dataRoot"
+      # 與 linux 相同：建置／測試前先確認資料包內容。SHA-256 已在上面的下載
+      # 步驟比對過，這裡只驗檔案清單與 manifest 一致性。
+      - name: 檢查資料包內容
+        shell: bash
+        run: bash scripts/check-data-bundle.sh "$(cygpath -u "${JC_IMEDATA}")"
+      # Windows 沿用同一份解開後的資料根目錄；測試只讀 JC_TESTDATA，
+      # 空白或指到錯的位置就會整批 skip，所以在跑測試前先確認。
+      - name: 確認測試資料根目錄
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:JC_TESTDATA)) {
+            throw 'JC_TESTDATA 為空；Windows 測試不能在沒有資料的環境跑。'
+          }
+          foreach ($rel in @('manifest.json', 'build-zh-bigram\manifest.json', 'ja-src\lexicon\words.tsv')) {
+            $path = Join-Path $env:JC_TESTDATA $rel
+            if (-not (Test-Path $path)) {
+              throw "JC_TESTDATA 缺少 $rel：$path"
+            }
+          }
+          Write-Host "JC_TESTDATA=$env:JC_TESTDATA"
+      # 只跑 test（debug）；與 1/2 合起來就是原本的 --workspace。
+      - name: 安裝 cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@${{ env.NEXTEST_VERSION }}
+      - name: Test（nextest，slice 2/2）
+        run: cargo nextest run --workspace --no-fail-fast --partition slice:2/2
 
   # Windows 專屬的測試。上面的 windows job 只跑 x64 的 nextest；這支 job
   # 補上三個缺口：
@@ -1701,15 +1929,17 @@ jobs:
         run: bash scripts/cache-prune.sh --skip-recent-hours 6
 
 
-  # 等 check-tag、三個測試、兩個 build 與安裝 smoke 都完成才發版；
-  # 任一測試或安裝驗證失敗就不發版。
+  # 等 check-tag、四個測試（linux、windows 兩半、test-windows）、兩個 build 與
+  # 安裝 smoke 都完成才發版；任一測試或安裝驗證失敗就不發版。
   publish:
     name: publish（GitHub Release）
-    # 只有帶 annotated tag 的 push main 會執行。needs 包含三個測試、兩個
+    # 只有帶 annotated tag 的 push main 會執行。needs 包含四個測試、兩個
     # build job 與 install-smoke；任一失敗就不發版，不必再查 CI run。
+    # windows 測試拆成 windows-msvc-1／windows-msvc-2 兩半，少列一個就永遠
+    # 等不到、少驗一半。
     # 安裝 smoke 會實際安裝與反安裝 setup.exe，壞掉的安裝包不該發出去。
     if: github.event_name == 'push' && needs.check-tag.outputs.has_tag == 'true'
-    needs: [check-tag, linux, windows, test-windows, build-windows, build-linux, install-smoke]
+    needs: [check-tag, linux, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
