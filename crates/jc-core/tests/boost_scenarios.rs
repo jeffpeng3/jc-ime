@@ -13,7 +13,7 @@
 //! cost 0 的字，避免 boost 折到 0 時產生同分平手。store 的寫入一律走
 //! `learn::writer`（與 session 同一個寫入 API）。
 //!
-//! ja pack（`JC_TESTDATA`）缺席時 S4 只跑單元層並在量測檔標明。
+//! ja pack（`JC_TESTDATA`）缺席時 S4 的兩趟（有紀錄／空基準）都標明未跑。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -217,10 +217,12 @@ fn scenario_s3() -> [Row; 2] {
 
 /// S4：ja 的 clause boost。
 ///
-/// session 層：ja 引擎不讀 hint（ja 的學習排序走 `UnifiedLearning` 另一層），
-/// 所以這層接線不應該改變 ja 順序；量出來放進報告，接線前後必須相同。
-/// ja pack 缺席時回傳有註記的列（不跑 session）。
-fn scenario_s4() -> Row {
+/// ja 引擎不讀 hint（ja 的學習排序走 `UnifiedLearning` 另一層），所以 boost
+/// 接線不應該改變 ja 順序。量測跑兩趟：有 ja 學習紀錄的 store 與空 store
+/// 基準，同一串按鍵；兩份順序必須相同（這筆紀錄的 `UnifiedLearning` 加成也
+/// 翻不掉清單——若哪天不同，代表 ja 路徑開始吃學習資料，要重新檢查）。
+/// ja pack 缺席時回兩列「未跑」註記。回傳 [有紀錄, 空基準]。
+fn scenario_s4() -> [Row; 2] {
     let mut store = PersonalStore::new();
     // 與 ja 提交路徑相同：文節轉命名空間操作（左文正規化在 ja 模組）。
     let clauses = [jc_core::ja::decode::JaClause {
@@ -238,30 +240,38 @@ fn scenario_s4() -> Row {
             0,
         ),
     );
-    let Some(decoder) = support::ja_decoder_copy().map(Arc::new) else {
-        return Row {
+
+    let run = |personal: PersonalStore| -> Order {
+        let Some(decoder) = support::ja_decoder_copy().map(Arc::new) else {
+            return vec![("<ja pack 缺席>".to_string(), 0)];
+        };
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.max_candidates = 10;
+        config.ja_only = true;
+        config.ja = Some(decoder);
+        config.ja_live.enabled = false;
+        config.personal = personal;
+        let mut session = Session::new(config);
+        type_keys(&mut session, "kyou");
+        order(&session)
+    };
+
+    [
+        Row {
             id: "S4-ja-clause",
             question: "ja 的 clause boost 是否生效",
             store_desc: "ja 京 x2（き ょ う、左文空、手選權重）".to_string(),
-            keys_desc: "kyou（ja pack 缺席，未跑）".to_string(),
-            order: vec![("<ja pack 缺席>".to_string(), 0)],
-        };
-    };
-    let mut config = SessionConfig::new(Mode::Mixed);
-    config.max_candidates = 10;
-    config.ja_only = true;
-    config.ja = Some(decoder);
-    config.ja_live.enabled = false;
-    config.personal = store;
-    let mut session = Session::new(config);
-    type_keys(&mut session, "kyou");
-    Row {
-        id: "S4-ja-clause",
-        question: "ja 的 clause boost 是否生效",
-        store_desc: "ja 京 x2（き ょ う、左文空、手選權重）".to_string(),
-        keys_desc: "kyou".to_string(),
-        order: order(&session),
-    }
+            keys_desc: "kyou".to_string(),
+            order: run(store),
+        },
+        Row {
+            id: "S4-ja-clause-baseline",
+            question: "ja 的 clause boost 是否生效（空 store 基準）",
+            store_desc: "空 store".to_string(),
+            keys_desc: "kyou".to_string(),
+            order: run(PersonalStore::new()),
+        },
+    ]
 }
 
 /// S5：boost 上限不能蓋過 rank.group。
@@ -309,7 +319,8 @@ fn boost_scenarios_measure_and_hold() {
         s2.clone(),
         s3[0].clone(),
         s3[1].clone(),
-        s4.clone(),
+        s4[0].clone(),
+        s4[1].clone(),
         s5.clone(),
     ]);
 
@@ -340,8 +351,15 @@ fn boost_scenarios_measure_and_hold() {
         s5.order
     );
 
-    // S4：ja pack 在時，候選清單必須非空（量測有東西）。
-    if s4.keys_desc == "kyou" {
-        assert!(!s4.order.is_empty(), "S4：ja 候選清單不得為空");
+    // S4：ja 順序與空 store 基準相同——ja 路徑不吃 hint／boost；
+    // 這筆紀錄的 UnifiedLearning 加成也翻不掉清單。ja pack 缺席時兩列都是
+    // 「未跑」註記，比對照樣成立。
+    assert_eq!(
+        s4[0].order, s4[1].order,
+        "S4：ja 順序不得因學習紀錄偏離空 store 基準，實際 {:?} vs {:?}",
+        s4[0].order, s4[1].order
+    );
+    if s4[0].keys_desc == "kyou" {
+        assert!(!s4[0].order.is_empty(), "S4：ja 候選清單不得為空");
     }
 }

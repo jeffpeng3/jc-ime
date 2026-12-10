@@ -315,6 +315,12 @@ fn populate_rank(hint: &mut LearningHint, personal: &PersonalStore) {
 /// 跟 revision 有關，這裡不碰；[`prepare`](self::prepare) 與
 /// [`LearningEngine::refresh_boost`](super::LearningEngine::refresh_boost)
 /// 共用這一段，同一組輸入折出來的 boost 逐筆相同。
+///
+/// **先清後折**：開頭把舊 boost 全部清掉再重折。`prepare` 的起點是空 hint
+/// （clear 是 no-op）；`refresh_boost` 重用舊 hint 的外殼，而 Session 每鍵都
+/// 呼叫它——不清的話，上一鍵的 Surface／Reading 鍵會跨按鍵累積，直到學習
+/// 寫入 bump revision 才沒掉。清掉重折後，兩條路徑對同一組輸入等價，與起始
+/// hint 有沒有 boost 無關。
 pub(super) fn populate_boost(
     hint: &mut LearningHint,
     store: &PersonalStore,
@@ -323,6 +329,7 @@ pub(super) fn populate_boost(
     keys: &str,
     left: &[Unit],
 ) {
+    hint.clear_boosts();
     let tail = left_tail(language, left);
     hint.tail = tail.clone();
     for record in pending {

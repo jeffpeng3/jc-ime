@@ -3191,7 +3191,7 @@ impl Session {
     /// 走完整 `prepare`：rank 表從整份 store 折出來（大店鋪約 9ms），只在
     /// 學習資料變動時做。只有 keys／left 變了走
     /// [`LearningEngine::refresh_boost`]：rank／blocked／lane_bias 都還有效，
-    /// 只重折依賴 keys／left 的 boost，不重建 rank 表。
+    /// 先清掉上一鍵的 boost 再按新的 keys／left 重折，不重建 rank 表。
     ///
     /// boost 從這包起影響排序：引擎排序鍵是
     /// `(rank.group, cost - rank.lift - boost_lift)`。左文仍是組字 units

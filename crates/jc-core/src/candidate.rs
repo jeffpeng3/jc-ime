@@ -474,6 +474,12 @@ impl LearningHint {
         self.boosts.insert(key, weight);
     }
 
+    /// 清掉全部 boost；`populate_boost` 先清後折用（見
+    /// [`crate::learn::hint::populate_boost`] 的文件）。
+    pub(crate) fn clear_boosts(&mut self) {
+        self.boosts.clear();
+    }
+
     /// 封鎖一筆鍵；builder 給測試與學習引擎用。
     ///
     /// `language` 是這個封鎖所屬的 namespace；[`LanguageId::Und`] 表示不分
