@@ -805,4 +805,55 @@ mod tests {
         // 沒有 LM 時成本是可加的分詞成本，多留路徑只是白花時間。
         assert_eq!(context_paths(200, false), 2, "沒有 LM 時維持 2 條");
     }
+
+    #[test]
+    fn with_scorer_enables_deep_nbest_and_plain_decoder_stays_shallow() {
+        // 接線測試：`with_scorer` 要打開 `deep_nbest`，否則深層候選的行為會
+        // 悄悄退回 base（oracle@200 1086），而一般單元測試看不出來。
+        //
+        // 同一個前詞狀態（庚）前面有三條同音詞路徑，第 3 條「己庚辛」只有在
+        // 中間層留 3 條以上時才回得到 n-best。bigram 給三個起詞不同的機率，
+        // 讓「己」確定是第 3 條，不靠穩定鍵的巧合。
+        let mut lex = InMemoryLexicon::new();
+        for (w, r, cost) in [
+            ("丁", "ㄚ", 1),
+            ("戊", "ㄚ", 2),
+            ("己", "ㄚ", 3),
+            ("庚", "ㄅ", 10),
+            ("辛", "ㄘ", 1),
+        ] {
+            lex.push(entry(w, r, cost));
+        }
+        let ctx = ctx();
+        let lat = Lattice::build(&["ㄚ", "ㄅ", "ㄘ"], &lex, &ctx).expect("建立詞格");
+
+        // 沒有 scorer：與 base 相同，中間層留 2 條，第 3 條分詞不出現。
+        let plain = Decoder::new(&lex, &ctx);
+        assert!(!plain.deep_nbest, "Decoder::new 預設不放大中間層");
+        let (plain_rows, _) = plain.nbest(&lat, &Locks::new(), false, 200);
+        let plain_texts: Vec<&str> = plain_rows.iter().map(|row| row.text.as_str()).collect();
+        assert!(
+            !plain_texts.contains(&"己庚辛"),
+            "沒有 scorer 時維持 2 條路徑：{plain_texts:?}"
+        );
+
+        // 接上 bigram 評分器：k=200 要打開 deep_nbest，第 3 條分詞要出現。
+        let lm = FakeLm {
+            pairs: vec![
+                (("<s>", "丁"), 0.9),
+                (("<s>", "戊"), 0.8),
+                (("<s>", "己"), 0.7),
+                (("庚", "辛"), 0.9),
+            ],
+        };
+        let scorer = crate::score::LmScorer::new(&ctx, &lm);
+        let with_lm = Decoder::new(&lex, &ctx).with_scorer(&scorer);
+        let (rows, _) = with_lm.nbest(&lat, &Locks::new(), false, 200);
+        let texts: Vec<&str> = rows.iter().map(|row| row.text.as_str()).collect();
+        assert!(
+            texts.contains(&"己庚辛"),
+            "有 bigram 的深層要求要留到第 3 條分詞：{texts:?}"
+        );
+        assert!(with_lm.deep_nbest, "with_scorer 要打開 deep_nbest");
+    }
 }
