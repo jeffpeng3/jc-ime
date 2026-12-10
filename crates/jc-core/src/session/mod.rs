@@ -715,6 +715,13 @@ pub struct Session {
     pub(super) zh_window: Option<ZhWindowState>,
     /// 排序資料（個人學習、忘記、反悔）的世代。
     pub(super) zh_rank_epoch: u64,
+    /// 這次注音組字已經在片段選字時寫過手選學習。
+    ///
+    /// 手選是強訊號：選字當下就寫詞級紀錄（surface／reading／context）。
+    /// 之後按 Enter 送出同一段組字時不能再走一次被動學習，否則會用重整後
+    /// 的候選首選（decode 猜的字）蓋掉使用者真正選的字。組字被清掉或
+    /// 音節結構改變時歸零。
+    pub(super) zh_manual_learned: bool,
     /// §5 版本號：`press()` 入口與非鍵組字入口各 +1（[`Session::bump_epoch`]）。
     ///
     /// 引擎從 `InputContext::epoch` 蓋 `StateToken` 的章，不自己遞增；
@@ -975,6 +982,7 @@ impl Session {
             fuzzy_cache: RefCell::new(None),
             zh_window: None,
             zh_rank_epoch: 0,
+            zh_manual_learned: false,
             epoch: 0,
             #[cfg(test)]
             zh_window_hits: 0,

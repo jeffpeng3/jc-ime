@@ -845,49 +845,55 @@ impl Session {
     /// Mixed 的純注音片段記錄語言證據。
     ///
     /// 混打管線的 `learn_mixed_languages` 讀 `ascii.pieces()`；純注音組字走
-    /// 注音狀態機，沒有那條按鍵流，改由已完成的音節解碼出詞面。
+    /// 注音狀態機，沒有那條按鍵流，改由這次實際送出的候選記錄詞級證據。
+    /// **不用 `decode_syllable` 重新猜字**：那是候選，不是使用者選的結果。
     ///
-    /// 左文鍵與 `learn_mixed_languages` 相同：[`text_tail`](crate::learn::hint::text_tail)
-    /// 正規化（中文取 committed 最後 2 個字元），查詢端用同一個函式。
-    pub(super) fn learn_zh_lane_languages(&mut self) {
+    /// 一筆紀錄就是一段選取：surface 是選定的詞面、reading 是整段讀音（多
+    /// 音節不拆開）、左文鍵用 [`text_tail`](crate::learn::hint::text_tail)
+    /// 正規化，查詢端用同一個函式。手選是強訊號，不受
+    /// [`SessionConfig::min_trigger_len`] 限制；被動接受才走 short 路徑。
+    pub(super) fn learn_zh_lane_languages(&mut self, index: usize) {
         if !self.config.learning || self.private {
+            return;
+        }
+        let Some(candidate) = self.candidates.get(index).cloned() else {
+            return;
+        };
+        if candidate.surface.is_empty() || crate::learn_guard::is_sensitive(&candidate.surface) {
             return;
         }
         let at = super::core::now_seconds();
         let left = crate::learn::hint::text_tail(crate::personal::LanguageId::Zh, &self.committed);
-        let syllables = self.syllables.clone();
-        let mut ops: Vec<LearnOp> = Vec::new();
-        for syllable in syllables {
-            let surface = self.decode_syllable(&syllable);
-            if surface.is_empty() || crate::learn_guard::is_sensitive(&surface) {
-                continue;
+        let manual = self.candidate_window;
+        let short = crate::personal::reading_len(&candidate.reading) < self.config.min_trigger_len;
+        let weight = if manual {
+            crate::ja::personal::UNIFIED_MANUAL_WEIGHT
+        } else {
+            crate::learn::COMMIT_WEIGHT
+        };
+        // 手選不受門檻限制；只有被動接受的短讀音才只留詞面證據。
+        let op = if short && !manual {
+            LearnOp::Namespace {
+                language: crate::personal::LanguageId::Zh,
+                surface: candidate.surface.clone(),
+                reading: String::new(),
+                left: String::new(),
+                weight,
+                at,
+                short: true,
             }
-            let reading = syllable.as_str();
-            if crate::personal::reading_len(reading) < self.config.min_trigger_len {
-                ops.push(LearnOp::Namespace {
-                    language: crate::personal::LanguageId::Zh,
-                    surface: surface.clone(),
-                    reading: String::new(),
-                    left: String::new(),
-                    weight: 1,
-                    at,
-                    short: true,
-                });
-            } else {
-                ops.push(LearnOp::Namespace {
-                    language: crate::personal::LanguageId::Zh,
-                    surface: surface.clone(),
-                    reading: reading.to_string(),
-                    left: left.clone(),
-                    weight: 1,
-                    at,
-                    short: false,
-                });
+        } else {
+            LearnOp::Namespace {
+                language: crate::personal::LanguageId::Zh,
+                surface: candidate.surface.clone(),
+                reading: candidate.reading.clone(),
+                left,
+                weight,
+                at,
+                short: false,
             }
-        }
-        if !ops.is_empty() {
-            writer::commit(&mut self.personal, &ops);
-        }
+        };
+        writer::commit(&mut self.personal, &[op]);
     }
 
     /// 尾巴是否已經是顯示中的英文字面 run。
