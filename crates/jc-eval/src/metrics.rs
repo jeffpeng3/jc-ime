@@ -1,11 +1,26 @@
-//! 評測指標：top-1、top-5、詞邊界與延遲。
+//! 評測指標：top-1、top-k、詞邊界與延遲。
 //!
 //! 轉換器由外部提供，本模組只負責把候選結果換算成和 `0c-ime` 相同的指標。
 //! 所有指標都是純函式計算，不讀取真實引擎。
+//!
+//! TSF 候選窗預設 10 列 × 1 欄（`jc-tsf` 的 `DEFAULT_ROWS = 10`），使用者
+//! 開窗第一眼看得到前 10 名；因此評測固定輸出 top-10，gate 也以 top-10 為準。
+//! top-5 是 `jc-eval` 第一版的歷史慣例，保留為相容欄位。
+//!
+//! [`RunOptions::default`] 的 top-k **刻意維持 5**，與 `ja/rules.json` 的
+//! `top_n` 一致；要量 top-10 請顯式用 `RunOptions::new(10, timeout)`。日文的
+//! `NBest(n)` 在 n 變大時 pruning 會改變前 5 名，不能拿 top-10 的 depth 冒充
+//! 原 top-5。
 
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+
+/// 固定輸出的 top-5 深度（相容欄位）。
+pub const TOP5: usize = 5;
+
+/// 固定輸出的 top-10 深度；對齊 TSF 候選窗一頁 10 格。
+pub const TOP10: usize = 10;
 
 /// 一個轉換結果與它的詞邊界。
 ///
@@ -106,16 +121,21 @@ impl EvalCase {
 /// 一次評測的參數。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunOptions {
-    /// 每次轉換取幾個候選。
+    /// 每次轉換取幾個候選；也是 top-k 指標的 k。
+    ///
+    /// **不要對日文題庫用 [`RunOptions::default`] 再期待 top-10**：日文的
+    /// `NBest(n)` 在 n 從 5 變 10 時 pruning 會改變前 5 名的內容與順序。
+    /// 要 top-10 請顯式傳 10，並另外確認 top-5 是否仍可比。
     pub top_n: usize,
     /// 超過這個毫秒數就記為 timeout；只記錄，不取消轉換。
     pub timeout_ms: u64,
 }
 
 impl Default for RunOptions {
+    /// 與 `ja/rules.json` 的 `top_n=5` 一致，保持既有 top-5 行為。
     fn default() -> Self {
         Self {
-            top_n: 5,
+            top_n: TOP5,
             timeout_ms: 100,
         }
     }
@@ -143,12 +163,15 @@ pub struct CaseResult {
     pub reference: String,
     /// 排名第一的輸出。
     pub output: String,
-    /// 前 `top_n` 個候選。
+    /// 前 5 個候選。
+    ///
+    /// 相容欄位：序列化名稱維持 `top5`，既有 golden 與舊報告逐位元不變。
+    /// top-k 的命中率是聚合指標 [`CorpusMetrics::topk_rate`]。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub top5: Vec<String>,
     /// 排名第一是否命中。
     pub top1: bool,
-    /// 前五名是否命中。
+    /// 前五名是否命中（相容欄位；top-k 命中率見聚合指標）。
     pub top5_hit: bool,
     /// 這一題是否計入邊界指標。
     pub boundary_scored: bool,
@@ -167,14 +190,23 @@ pub struct CaseResult {
 }
 
 /// 一個題庫的聚合指標；欄位形狀與 `ja/baseline.json` 相同。
+///
+/// `topk_rate` 的 k 由 [`RunOptions::top_n`] 決定（預設 5，與 rules 一致）。讀取沒有
+/// `topk_rate` 的舊報告或 baseline 時，會以 `top5_rate` 補上，避免過渡期
+/// 壞掉；`top10_rate` 同理。`top5_rate` 保留為相容欄位。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "CorpusMetricsWire", into = "CorpusMetricsWire")]
 pub struct CorpusMetrics {
     /// 題數。
     pub n: usize,
     /// top-1 命中率。
     pub top1_rate: f64,
-    /// top-5 命中率。
+    /// top-k 命中率；k 由 `RunOptions::top_n` 指定，預設 5。
+    pub topk_rate: f64,
+    /// top-5 命中率（相容欄位）。
     pub top5_rate: f64,
+    /// top-10 命中率；對齊候選窗第一頁。
+    pub top10_rate: f64,
     /// 計入邊界指標的題數。
     pub boundary_n: usize,
     /// 邊界集合完全相同的比例。
@@ -190,6 +222,66 @@ pub struct CorpusMetrics {
     /// timeout 比例，僅供參考。
     #[serde(rename = "timeout_rate_informational")]
     pub timeout_rate: f64,
+}
+
+/// [`CorpusMetrics`] 的序列化形狀；新欄位用 `Option` 區分「沒有記錄」。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CorpusMetricsWire {
+    n: usize,
+    top1_rate: f64,
+    #[serde(default)]
+    topk_rate: Option<f64>,
+    #[serde(default)]
+    top5_rate: f64,
+    #[serde(default)]
+    top10_rate: Option<f64>,
+    boundary_n: usize,
+    boundary_exact_rate: f64,
+    boundary_f1: f64,
+    #[serde(rename = "latency_p50_ms_informational")]
+    latency_p50_ms: f64,
+    #[serde(rename = "latency_p95_ms_informational")]
+    latency_p95_ms: f64,
+    #[serde(rename = "timeout_rate_informational")]
+    timeout_rate: f64,
+}
+
+impl From<CorpusMetricsWire> for CorpusMetrics {
+    fn from(wire: CorpusMetricsWire) -> Self {
+        // 舊報告只有 top5_rate；top-k 與 top-10 都退回同一個值。
+        let topk_rate = wire.topk_rate.unwrap_or(wire.top5_rate);
+        Self {
+            n: wire.n,
+            top1_rate: wire.top1_rate,
+            topk_rate,
+            top5_rate: wire.top5_rate,
+            top10_rate: wire.top10_rate.unwrap_or(topk_rate),
+            boundary_n: wire.boundary_n,
+            boundary_exact_rate: wire.boundary_exact_rate,
+            boundary_f1: wire.boundary_f1,
+            latency_p50_ms: wire.latency_p50_ms,
+            latency_p95_ms: wire.latency_p95_ms,
+            timeout_rate: wire.timeout_rate,
+        }
+    }
+}
+
+impl From<CorpusMetrics> for CorpusMetricsWire {
+    fn from(m: CorpusMetrics) -> Self {
+        Self {
+            n: m.n,
+            top1_rate: m.top1_rate,
+            topk_rate: Some(m.topk_rate),
+            top5_rate: m.top5_rate,
+            top10_rate: Some(m.top10_rate),
+            boundary_n: m.boundary_n,
+            boundary_exact_rate: m.boundary_exact_rate,
+            boundary_f1: m.boundary_f1,
+            latency_p50_ms: m.latency_p50_ms,
+            latency_p95_ms: m.latency_p95_ms,
+            timeout_rate: m.timeout_rate,
+        }
+    }
 }
 
 /// 一個題庫的逐題結果與聚合指標。
@@ -214,6 +306,8 @@ pub fn evaluate(
 
     let mut top1 = 0usize;
     let mut top5 = 0usize;
+    let mut top10 = 0usize;
+    let mut topk = 0usize;
     let mut boundary_n = 0usize;
     let mut boundary_exact = 0usize;
     let mut tp = 0usize;
@@ -254,7 +348,7 @@ pub fn evaluate(
             result.top1 = case.matches(&first.surface);
             result.top5 = conversions
                 .iter()
-                .take(5)
+                .take(TOP5)
                 .map(|c| c.surface.clone())
                 .collect();
             result.top5_hit = result.top5.iter().any(|c| case.matches(c));
@@ -277,6 +371,18 @@ pub fn evaluate(
         if result.top5_hit {
             top5 += 1;
         }
+        let hit_within = |limit: usize| {
+            conversions
+                .iter()
+                .take(limit)
+                .any(|c| case.matches(&c.surface))
+        };
+        if hit_within(TOP10) {
+            top10 += 1;
+        }
+        if hit_within(top_n) {
+            topk += 1;
+        }
         if result.boundary_scored {
             boundary_n += 1;
             if result.boundary_exact {
@@ -295,7 +401,9 @@ pub fn evaluate(
     let metrics = CorpusMetrics {
         n,
         top1_rate: ratio(top1, n),
+        topk_rate: ratio(topk, n),
         top5_rate: ratio(top5, n),
+        top10_rate: ratio(top10, n),
         boundary_n,
         boundary_exact_rate: ratio(boundary_exact, boundary_n),
         boundary_f1: harmonic(precision, recall),
@@ -495,6 +603,79 @@ mod tests {
         assert!(!ev.items[1].top1);
         assert!(ev.items[1].top5_hit);
         assert_eq!(ev.items[1].top5, vec!["A".to_string(), "B".to_string()]);
+    }
+
+    #[test]
+    fn topk_uses_caller_rank_window() {
+        // 正解在第 9 名：top5 不中，顯式 k=10 的 top-k 與 top10 都中。
+        let mut candidates: Vec<&'static str> = (0..8).map(|_| "x").collect();
+        candidates.push("target");
+        let case = EvalCase::new("a", "r", "target");
+        let ev = evaluate(
+            &Fixed(candidates.clone()),
+            std::slice::from_ref(&case),
+            &RunOptions::new(10, 100),
+        );
+        assert!(!ev.items[0].top5_hit);
+        assert_eq!(ev.metrics.top5_rate, 0.0);
+        assert_eq!(ev.metrics.top10_rate, 1.0);
+        assert_eq!(ev.metrics.topk_rate, 1.0);
+        assert_eq!(ev.metrics.topk_rate, ev.metrics.top10_rate);
+
+        // k=5 只向轉換器要 5 個候選，top-10 也看不到第 9 名。
+        let ev = evaluate(&Fixed(candidates), &[case], &RunOptions::new(5, 100));
+        assert_eq!(ev.metrics.topk_rate, 0.0);
+        assert_eq!(ev.metrics.top5_rate, 0.0);
+        assert_eq!(ev.metrics.top10_rate, 0.0);
+    }
+
+    #[test]
+    fn default_run_options_keep_top5_window() {
+        // 歷史行為：default 只取 5 個候選；即使 top-10 欄位存在也看不到第 9 名。
+        assert_eq!(RunOptions::default().top_n, TOP5);
+        let mut candidates: Vec<&'static str> = (0..8).map(|_| "x").collect();
+        candidates.push("target");
+        let case = EvalCase::new("a", "r", "target");
+        let ev = evaluate(
+            &Fixed(candidates),
+            std::slice::from_ref(&case),
+            &RunOptions::default(),
+        );
+        assert_eq!(ev.metrics.topk_rate, 0.0);
+        assert_eq!(ev.metrics.top5_rate, 0.0);
+        assert_eq!(ev.metrics.top10_rate, 0.0);
+    }
+
+    #[test]
+    fn topk_is_monotone_in_k() {
+        let mut candidates: Vec<&'static str> = (0..14).map(|_| "x").collect();
+        candidates[9] = "target";
+        let case = EvalCase::new("a", "r", "target");
+        let mut previous = 0.0;
+        for k in [1, 5, 10, 15] {
+            let ev = evaluate(
+                &Fixed(candidates.clone()),
+                std::slice::from_ref(&case),
+                &RunOptions::new(k, 100),
+            );
+            assert!(ev.metrics.topk_rate >= previous, "k={k}");
+            if k >= TOP10 {
+                assert_eq!(ev.metrics.topk_rate, ev.metrics.top10_rate);
+            }
+            previous = ev.metrics.topk_rate;
+        }
+    }
+
+    #[test]
+    fn old_metrics_json_falls_back_to_top5() {
+        let old = r#"{"n":10,"top1_rate":0.5,"top5_rate":0.6,
+            "boundary_n":0,"boundary_exact_rate":0,"boundary_f1":0,
+            "latency_p50_ms_informational":0,"latency_p95_ms_informational":0,
+            "timeout_rate_informational":0}"#;
+        let m: CorpusMetrics = serde_json::from_str(old).unwrap();
+        assert_eq!(m.top5_rate, 0.6);
+        assert_eq!(m.topk_rate, 0.6);
+        assert_eq!(m.top10_rate, 0.6);
     }
 
     #[test]

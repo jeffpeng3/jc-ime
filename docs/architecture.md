@@ -59,7 +59,7 @@ workspace 目前 20 個成員：`jc-core`、`jc-testdata`、`jc-data`、`jc-infe
 | `jc-proto` | v7 訊框、請求／回應列舉、版本握手、錯誤碼、候選明細 | 組字狀態 |
 | `jc-platform` | `InputHost`、`HostEvent`、`Clock`、`Scheduler` 的語意契約 | 任何視窗或 OS handle |
 | `jc-engine` | 每條連線的請求迴圈、握手、資料與模型載入、把按鍵交給 `Session`、個人學習檔載入與 flush | 轉換邏輯 |
-| `jc-eval` | 題庫 loader、top-1／top-5／邊界／延遲指標、`Report`、gate | 引擎與資料載入 |
+| `jc-eval` | 題庫 loader、top-1／top-10／邊界／延遲指標、`Report`、gate | 引擎與資料載入 |
 | `jc-testdata` | 測試資料路徑解析；缺資料本機跳過、CI 嚴格模式失敗 | 正式執行期資料 |
 | `jc-cli` | 評測、轉換、bench 的開發入口 | 產品執行期 |
 | `jc-englishpack` | 英文詞表建置與打包 | 執行期轉換 |
