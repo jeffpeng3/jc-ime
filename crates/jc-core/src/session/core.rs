@@ -3002,6 +3002,7 @@ impl Session {
         self.ascii.reset();
         self.literal_spans.clear();
         self.fixed_zh.clear();
+        self.picked_zh.clear();
         self.literal.clear();
         self.literal_anchor = 0;
         self.literal_offset = 0;

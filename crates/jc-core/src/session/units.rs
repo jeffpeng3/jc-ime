@@ -174,6 +174,93 @@ impl Session {
         }
     }
 
+    /// 把混打 lane 內手選的注音字面疊回 provenance。
+    ///
+    /// 手選的字面留在按鍵流裡（`typed` 是「泥」不是 `su3`），一般重建只會
+    /// 把它當字面，`keys` 等於字面、`reading` 是空。`picked_zh` 記了同一段
+    /// 位元組的原始注音鍵與讀音；這裡只在 unit 範圍仍完整對上字面時換回
+    /// Zh／Han，對不上就讓一般字面路徑處理，不猜。
+    fn apply_picked_zh(&self, units: &mut Vec<DisplayUnit>, spans: &mut Vec<(usize, usize)>) {
+        if self.picked_zh.is_empty() || self.in_zh_lane() || self.in_ja_lane() {
+            return;
+        }
+        let typed = self.ascii.typed();
+        for picked in &self.picked_zh {
+            if !picked.matches(typed) {
+                continue;
+            }
+            let Some(first) = spans
+                .iter()
+                .position(|&(start, end)| start < end && start < picked.end && picked.start < end)
+            else {
+                continue;
+            };
+            let mut last = first;
+            while let Some(&(start, end)) = spans.get(last + 1) {
+                if start < picked.end && picked.start < end {
+                    last += 1;
+                } else {
+                    break;
+                }
+            }
+            if spans[first].0 < picked.start || spans[last].1 > picked.end {
+                continue;
+            }
+            let covered: String = units[first..=last]
+                .iter()
+                .map(|unit| unit.surface.as_str())
+                .collect();
+            if covered != picked.surface {
+                continue;
+            }
+            let chars: Vec<char> = picked.surface.chars().collect();
+            let readings: Vec<&str> = picked.reading.split_whitespace().collect();
+            let parts = if chars.len() == readings.len() {
+                split_zh_keys(&picked.keys, &picked.keys, chars.len())
+            } else {
+                Vec::new()
+            };
+            let mut replacement = Vec::with_capacity(chars.len());
+            let mut replacement_spans = Vec::with_capacity(chars.len());
+            let mut byte = picked.start;
+            if parts.len() == chars.len() {
+                for (index, ch) in chars.iter().enumerate() {
+                    let next = byte + ch.len_utf8();
+                    replacement.push(DisplayUnit::new(
+                        ch.to_string(),
+                        parts[index].clone(),
+                        Some(readings[index].to_string()),
+                        Lang::Zh,
+                        Owner::User,
+                        if crate::zh::han::is_han(*ch) {
+                            DisplayUnitMeta::Han
+                        } else {
+                            DisplayUnitMeta::Zh
+                        },
+                    ));
+                    replacement_spans.push((byte, next));
+                    byte = next;
+                }
+            } else {
+                replacement.push(DisplayUnit::new(
+                    picked.surface.clone(),
+                    picked.keys.clone(),
+                    (!picked.reading.is_empty()).then(|| picked.reading.clone()),
+                    Lang::Zh,
+                    Owner::User,
+                    if chars.iter().all(|ch| crate::zh::han::is_han(*ch)) {
+                        DisplayUnitMeta::Han
+                    } else {
+                        DisplayUnitMeta::Zh
+                    },
+                ));
+                replacement_spans.push((picked.start, picked.end));
+            }
+            units.splice(first..=last, replacement);
+            spans.splice(first..=last, replacement_spans);
+        }
+    }
+
     /// 已完成音節的 unit 不變時，只把未完成注音接回尾端。
     pub(super) fn append_pending_units(&mut self, completed: usize) {
         self.units.truncate(completed);
@@ -324,6 +411,7 @@ impl Session {
         if !ok || at != expected.len() {
             return fallback_units(&expected);
         }
+        self.apply_picked_zh(&mut units, &mut spans);
         (units, spans)
     }
 
