@@ -33,8 +33,12 @@ team:
       gh run watch <id> --exit-status，9 個 job 全 success（check-tag、linux、
       windows-msvc-1、windows-msvc-2、test-windows、build-windows、install-smoke、
       build-linux、publish）
-    - 回報 release assets 的 SHA-256：hachitype-<v>-x64-setup.exe 與
-      hachitype-<v>-linux-x86_64.tar.gz（publish 已同步發布對應的 .sha256）
+    - 回報兩者的 SHA-256：
+      - release assets：hachitype-<v>-x64-setup.exe 與
+        hachitype-<v>-linux-x86_64.tar.gz（publish 已同步發布對應的 .sha256）
+      - 解開 setup 後的 ht-tsf.dll、ht-engine.exe：使用者實機 smoke 是對
+        安裝目錄裡的檔案，不是只看安裝包；用 innoextract 解開後計算，
+        解不開就用 install-smoke job 的 doctor 輸出並註明來源
 ```
 
 - `team:` 的相對路徑以這份 `AGENTS.md` 的上一層目錄（orchestrator 的工作目錄）為基準；checker 段以 repo 為基準。
