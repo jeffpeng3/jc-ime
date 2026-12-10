@@ -365,6 +365,12 @@ pub(super) fn populate_boost(
             }
         }
     }
+    // 忘記過的詞不得再靠命名空間的詞面／讀音證據被拉前：tombstone 是使用者
+    // 的明確訊號，要蓋過舊的 surface／reading 紀錄（rank 層的資料已在 forget
+    // 移除，這裡補上 boost 層）。context 是左文尾端的聚合，不屬於單一詞面，
+    // 不在這裡過濾。
+    surfaces
+        .retain(|surface| !hint.is_blocked(language, &BoostKey::new(BoostKind::Surface, *surface)));
 
     let mut readings: BTreeMap<&str, u32> = BTreeMap::new();
     for (key, entry) in &ns.readings {
@@ -729,5 +735,34 @@ mod tests {
         assert_eq!(other.tail, "ょ", "日文尾端只取最後 1 個字元");
         assert_eq!(other.clause("は"), 0, "不同尾端不得命中");
         assert_eq!(other.clause("ょ"), 0, "尾端沒有紀錄");
+    }
+
+    /// 忘記過的詞不能再靠命名空間的詞面／讀音證據拿 boost。
+    ///
+    /// `forget` 只清 rank 層；命名空間的 surface／reading 還在時，若不看
+    /// tombstone 就會把忘記的詞又拉回第一群。context 鍵是左文尾端的聚合，
+    /// 不屬於單一詞面，這裡不動它（同一個尾端對所有候選一視同仁）。
+    #[test]
+    fn forgotten_surface_gets_no_namespace_surface_or_reading_boost() {
+        let mut store = PersonalStore::new();
+        store.note_language_weighted(LanguageId::Zh, "ㄋㄧˇ", "泥", "去", 2, 0);
+        let before = prepare(&store, &[], LanguageId::Zh, "su3", "去", 0);
+        assert_eq!(before.surface("泥"), BOOST_LIFT_CAP);
+        assert_eq!(before.boost_lift("泥", "ㄋㄧˇ"), BOOST_TOTAL_CAP);
+
+        assert!(store.forget_in(LanguageId::Zh, "泥"));
+        let after = prepare(&store, &[], LanguageId::Zh, "su3", "去", 0);
+        assert_eq!(after.surface("泥"), 0, "忘記後詞面 boost 必須歸零");
+        assert_eq!(after.reading("ㄋㄧˇ"), 0, "忘記後讀音 boost 必須歸零");
+        assert_eq!(
+            after.context("去"),
+            BOOST_LIFT_CAP,
+            "context 是尾端聚合，不變"
+        );
+        assert_eq!(
+            after.boost_lift("泥", "ㄋㄧˇ"),
+            BOOST_LIFT_CAP,
+            "只剩所有候選共用的 context"
+        );
     }
 }

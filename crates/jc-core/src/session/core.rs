@@ -279,6 +279,9 @@ impl Session {
         self.syllables.insert(at, syllable);
         let key_at = at.min(self.zh_syllable_keys.len());
         self.zh_syllable_keys.insert(key_at, keys);
+        // 音節結構變了：先前的片選手選紀錄不再涵蓋整段組字，送出時要重新
+        // 依目前的候選學習。
+        self.zh_manual_learned = false;
         self.shift_locks(at, 1);
         self.cursor_rune = start.saturating_add(advance);
         self.zh_insert_cell = Some(self.syllables.len().min(at + 1));
@@ -303,6 +306,8 @@ impl Session {
         if at < self.zh_syllable_keys.len() {
             self.zh_syllable_keys.remove(at);
         }
+        // 刪掉音節後手選紀錄已不是整段組字，送出時重算。
+        self.zh_manual_learned = false;
         self.shift_locks(at, -1);
         if before >= cells {
             self.cursor_rune = Self::MIXED_CURSOR_END;
@@ -1731,6 +1736,11 @@ impl Session {
     }
 
     /// 片段候選成功套用後的學習；與「套用」分開，呼叫端只在成功後執行一次。
+    ///
+    /// 手選是強訊號：這裡一次寫「手選」的 rank 層紀錄與詞級命名空間紀錄。
+    /// 命名空間的 surface／reading 都用使用者實際選的候選與整段選取讀音，
+    /// 不是 decode 的首選字；左文鍵與查詢端共用
+    /// [`text_tail`](crate::learn::hint::text_tail)。
     pub(super) fn learn_window_candidate(&mut self, edit: EditWindow, candidate: &Candidate) {
         if self.suppress_learn {
             log::debug!("重播：跳過片段候選學習");
@@ -1747,14 +1757,38 @@ impl Session {
                 .next()
                 .is_some_and(crate::zh::han::is_han)
         {
+            if !self.zh_manual_learned {
+                // 一次組字只算一個學習事件（與送出時走 `learn_candidate`
+                // 的計數相同）；後續片段選字不再重複累加。
+                self.note_learning_event();
+            }
             self.personal.begin_rollback(now_millis());
-            let op = LearnOp::Hierarchy {
-                surface: candidate.surface.clone(),
-                reading,
-                syllables: edit.len,
-                kind: HierarchyKind::Manual,
-            };
-            writer::commit(&mut self.personal, &[op]);
+            let left =
+                crate::learn::hint::text_tail(crate::personal::LanguageId::Zh, &self.committed);
+            let at = now_seconds();
+            let ops = [
+                LearnOp::Hierarchy {
+                    surface: candidate.surface.clone(),
+                    reading: reading.clone(),
+                    syllables: edit.len,
+                    kind: HierarchyKind::Manual,
+                },
+                // 手選不受 min_trigger_len 限制：單音節讀音很短，但這是強訊號，
+                // 要留下完整的讀音與左文證據。
+                LearnOp::Namespace {
+                    language: crate::personal::LanguageId::Zh,
+                    surface: candidate.surface.clone(),
+                    reading,
+                    left,
+                    weight: crate::ja::personal::UNIFIED_MANUAL_WEIGHT,
+                    at,
+                    short: false,
+                },
+            ];
+            writer::commit(&mut self.personal, &ops);
+            // 之後按 Enter 送出同一段組字時不再重複學習（見
+            // [`Session::zh_manual_learned`]）。
+            self.zh_manual_learned = true;
         } else if self.config.learning && crate::learn_guard::is_sensitive(&candidate.surface) {
             log::debug!("學習守門：片段候選像敏感資料，跳過寫入");
         }
@@ -2059,7 +2093,15 @@ impl Session {
             self.trim_mixed_candidate_space();
         }
         self.remember_selection();
-        self.learn_composition();
+        // 注音片段選字時已經寫過手選紀錄；Enter 只是把同一段組字送出，
+        // 不能再拿重整後的首選候選走一次被動學習（會寫進 decode 猜的字）。
+        // 仍然要 bump 排序世代：選字後的 zh 視窗快取不能沿用到下一段
+        // 組字（舊的被動學習路徑也會間接做到這件事）。
+        if self.in_zh_lane() && self.zh_manual_learned {
+            self.zh_rank_epoch = self.zh_rank_epoch.wrapping_add(1);
+        } else {
+            self.learn_composition();
+        }
         self.finalize(self.commit_text())
     }
 
@@ -2524,7 +2566,7 @@ impl Session {
         if self.in_zh_lane() {
             self.note_learning_event();
             self.learn_zh_candidate(index);
-            self.learn_zh_lane_languages();
+            self.learn_zh_lane_languages(index);
             return;
         }
         if self.in_ja_lane() {
@@ -2823,6 +2865,9 @@ impl Session {
             // 排序資料已變，不能沿用視窗快取的顯示與名次，但保留 state
             // 讓重建仍能釘住前後片段。
             self.zh_rank_epoch = self.zh_rank_epoch.wrapping_add(1);
+            // 快取可能還是選字前/忘記前那一次解碼；直接丟掉，下一次重建
+            // 一定用新的排序資料重算畫面與清單。
+            self.zh_window = None;
             // `rebuild()` 在候選窗開著且 `mixed_target` 還在時會直接 return；
             // 清掉逐字元 target，畫面與清單才會立刻反映忘記後的排序。
             self.mixed_target = None;
@@ -2940,6 +2985,7 @@ impl Session {
         self.live_plan = None;
         self.pending_choice_cursor = None;
         self.ja_manual_display = false;
+        self.zh_manual_learned = false;
     }
 
     /// 目前畫面上的完整組字文字。
@@ -5366,6 +5412,268 @@ mod tests {
         );
     }
 
+    // -----------------------------------------------------------------------
+    // zh-learn-write：詞級學習寫入實際選字（surface／reading／context）。
+    // -----------------------------------------------------------------------
+
+    /// 候選索引換成預設選字鍵（直排一欄、每頁十列）。
+    fn digit_for_candidate(index: usize) -> char {
+        match index {
+            0..=8 => char::from_digit(index as u32 + 1, 10).expect("1–9"),
+            9 => '0',
+            _ => panic!("這個測試只選同一頁前十項，收到 {index}"),
+        }
+    }
+
+    /// 在已開好的候選窗用數字鍵選一個字面（真實 `press()` 路徑）。
+    fn press_candidate_digit(session: &mut Session, surface: &str) {
+        let index = session
+            .candidates()
+            .iter()
+            .position(|candidate| candidate.surface == surface)
+            .unwrap_or_else(|| {
+                panic!(
+                    "候選清單沒有 {surface}：{:?}",
+                    session
+                        .candidates()
+                        .iter()
+                        .map(|candidate| candidate.surface.as_str())
+                        .collect::<Vec<_>>()
+                )
+            });
+        session.press(Key::char(digit_for_candidate(index), false));
+    }
+
+    /// 甲：手選泥之後，詞級紀錄寫的是使用者選的「泥」，不是 decode 的「妮」；
+    /// 左文是送出前的 committed 尾端「去」。
+    #[test]
+    fn zh_manual_selection_records_actual_surface_and_context() {
+        let mut s = context_session_with(PersonalStore::new(), false);
+        commit_prefix(&mut s, "ㄑㄩˋ", "去");
+        type_syllable(&mut s, "ㄋㄧˇ");
+        s.press(Key::new(KeyCode::Down, None, false));
+        press_candidate_digit(&mut s, "泥");
+        assert_eq!(s.snapshot().preedit, "泥", "手選後組字要是泥");
+        s.press(Key::new(KeyCode::Enter, None, false));
+        assert_eq!(s.commit(), "泥", "送出的文字是使用者選的泥");
+
+        let ns = s.personal().languages.get("zh").expect("應有 zh 命名空間");
+        assert!(
+            ns.surfaces.contains_key("泥"),
+            "詞面表要記實際選的泥：{:?}",
+            ns.surfaces.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            !ns.surfaces.contains_key("妮"),
+            "不得再寫入 decode 猜的妮：{:?}",
+            ns.surfaces.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            ns.contexts.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["去\t泥"],
+            "左文鍵要是送出前的 committed 尾端＋實際選字"
+        );
+        assert!(
+            ns.readings.contains_key("ㄋㄧˇ\t泥"),
+            "讀音表要是實際選字的整段讀音：{:?}",
+            ns.readings.keys().collect::<Vec<_>>()
+        );
+    }
+
+    /// 甲場景的 store：走真實按鍵，手選泥後送出。
+    fn zh_manual_selection_store() -> PersonalStore {
+        let mut s = context_session_with(PersonalStore::new(), false);
+        commit_prefix(&mut s, "ㄑㄩˋ", "去");
+        type_syllable(&mut s, "ㄋㄧˇ");
+        s.press(Key::new(KeyCode::Down, None, false));
+        press_candidate_digit(&mut s, "泥");
+        s.press(Key::new(KeyCode::Enter, None, false));
+        assert_eq!(s.commit(), "泥");
+        s.personal().clone()
+    }
+
+    /// 乙：再打同前文「去」＋ㄋㄧˇ，泥被拉前；boost（surface／reading／context）
+    /// 與 rank（picked）分開列出。兩層都有貢獻，且 boost 總量不超過上限。
+    #[test]
+    fn zh_learning_boost_and_rank_pull_manual_pick_forward() {
+        let mut s = context_session_with(zh_manual_selection_store(), false);
+        commit_prefix(&mut s, "ㄑㄩˋ", "去");
+        type_syllable(&mut s, "ㄋㄧˇ");
+
+        let rank = s.hint.rank("泥", "ㄋㄧˇ");
+        assert_eq!(rank.group, 0, "手選泥在 rank 層是釘住群組");
+        assert_eq!(rank.lift, 750, "note_manual 的 0.75×1000 毫成本");
+        assert_eq!(s.hint.surface("泥"), 1500, "詞面 boost");
+        assert_eq!(s.hint.reading("ㄋㄧˇ"), 1500, "讀音 boost");
+        assert_eq!(s.hint.context("去"), 1500, "context boost");
+        assert_eq!(
+            s.hint.boost_lift("泥", "ㄋㄧˇ"),
+            3000,
+            "surface＋reading＋context 疊到 BOOST_TOTAL_CAP"
+        );
+        let order: Vec<&str> = s
+            .candidates()
+            .iter()
+            .map(|candidate| candidate.surface.as_str())
+            .collect();
+        assert_eq!(order.first(), Some(&"泥"), "泥要被拉前：{order:?}");
+    }
+
+    /// 依 hint 重算候選順序；`with_context=false` 時把 context 項人為歸零。
+    ///
+    /// 這是丙-1 的對照：context 貢獻若真的是 0，歸零前後順序必須逐項相同。
+    fn zh_hint_order(session: &Session, with_context: bool) -> Vec<String> {
+        let mut scored: Vec<(u8, i32, String)> = session
+            .candidates()
+            .iter()
+            .map(|candidate| {
+                let rank = session.hint.rank(&candidate.surface, &candidate.reading);
+                let context = if with_context {
+                    session.hint.context(&session.hint.tail)
+                } else {
+                    0
+                };
+                let boost = (session.hint.surface(&candidate.surface)
+                    + session.hint.reading(&candidate.reading)
+                    + context)
+                    .min(crate::learn::hint::BOOST_TOTAL_CAP);
+                (
+                    rank.group,
+                    candidate
+                        .cost
+                        .saturating_sub(rank.lift)
+                        .saturating_sub(boost),
+                    candidate.surface.clone(),
+                )
+            })
+            .collect();
+        scored.sort();
+        scored.into_iter().map(|(_, _, surface)| surface).collect()
+    }
+
+    /// 丙-1：不同前文「來」時 context 層貢獻為 0；把 context 項歸零重算，
+    /// 順序逐項相同（拉前不是 context 造成的）。
+    #[test]
+    fn zh_learning_without_matching_context_has_zero_context_contribution() {
+        let mut s = context_session_with(zh_manual_selection_store(), false);
+        commit_prefix(&mut s, "ㄌㄞˊ", "來");
+        type_syllable(&mut s, "ㄋㄧˇ");
+        assert_eq!(s.hint.tail, "來");
+        assert_eq!(s.hint.context("來"), 0, "不同前文不得命中 context");
+        assert_eq!(s.hint.context("去"), 0, "查詢只看目前左文尾端");
+        assert_eq!(
+            zh_hint_order(&s, true),
+            zh_hint_order(&s, false),
+            "context 貢獻已經是 0，歸零前後順序必須相同"
+        );
+    }
+
+    /// 丙-2：同前文與不同前文的四項貢獻分開列出。兩邊的差只出現在 context；
+    /// rank(picked)／surface／reading 其餘三項逐項相同。
+    #[test]
+    fn zh_learning_contributions_differ_only_in_context() {
+        let readings = ["ㄑㄩˋ", "ㄌㄞˊ"];
+        let mut contributions = Vec::new();
+        for (reading, surface) in readings.iter().zip(["去", "來"]) {
+            let mut s = context_session_with(zh_manual_selection_store(), false);
+            commit_prefix(&mut s, reading, surface);
+            type_syllable(&mut s, "ㄋㄧˇ");
+            let rank = s.hint.rank("泥", "ㄋㄧˇ");
+            contributions.push((
+                rank.group,
+                rank.lift,
+                s.hint.surface("泥"),
+                s.hint.reading("ㄋㄧˇ"),
+                s.hint.context(&s.hint.tail),
+                s.hint.tail.clone(),
+            ));
+            assert_eq!(
+                s.candidates().first().map(|c| c.surface.as_str()),
+                Some("泥"),
+                "手選是全域偏好；不同前文仍可由 rank／讀音層拉前"
+            );
+        }
+        let same = &contributions[0];
+        let other = &contributions[1];
+        assert_eq!(same.0, other.0, "rank group 兩邊相同");
+        assert_eq!(same.1, other.1, "rank lift 兩邊相同");
+        assert_eq!(same.2, other.2, "surface 貢獻兩邊相同");
+        assert_eq!(same.3, other.3, "reading 貢獻兩邊相同");
+        assert_eq!(same.4, 1500, "同前文 context 全額");
+        assert_eq!(other.4, 0, "不同前文 context 為 0");
+        println!(
+            "丙-2 同前文 {}: rank=({}, {}) surface={} reading={} context={}",
+            same.5, same.0, same.1, same.2, same.3, same.4
+        );
+        println!(
+            "丙-2 不同前文 {}: rank=({}, {}) surface={} reading={} context={}",
+            other.5, other.0, other.1, other.2, other.3, other.4
+        );
+    }
+
+    /// 丁：多音節手選「我們」時，reading 是整段讀音，不是逐音節。
+    #[test]
+    fn zh_learning_multi_syllable_reading_is_whole_selection() {
+        let mut lex = context_lexicon();
+        lex.push(LexEntry::new("我", "ㄨㄛˇ", 30, 0));
+        lex.push(LexEntry::new("們", "ㄇㄣ˙", 30, 0));
+        lex.push(LexEntry::new("我們", "ㄨㄛˇ ㄇㄣ˙", 5, 0));
+        let mut config = SessionConfig::new(Mode::Mixed);
+        config.zh_lexicon = Some(std::sync::Arc::new(lex));
+        config.max_candidates = 10;
+        let mut s = Session::new(config);
+        type_syllable(&mut s, "ㄨㄛˇ ㄇㄣ˙");
+        // 游標移到片段起點，再把詞長調成兩個音節，↓ 開整段候選。
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        s.press(Key::new(KeyCode::ArrowLeft, None, false));
+        s.press(Key::new(KeyCode::ArrowRight, None, true));
+        s.press(Key::new(KeyCode::Down, None, false));
+        press_candidate_digit(&mut s, "我們");
+        s.press(Key::new(KeyCode::Enter, None, false));
+        assert_eq!(s.commit(), "我們");
+
+        let ns = s.personal().languages.get("zh").expect("應有 zh 命名空間");
+        assert!(
+            ns.surfaces.contains_key("我們"),
+            "詞面表要是整段選取：{:?}",
+            ns.surfaces.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            !ns.surfaces.contains_key("我") && !ns.surfaces.contains_key("們"),
+            "不得拆成逐音節詞面：{:?}",
+            ns.surfaces.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            ns.readings.contains_key("ㄨㄛˇ ㄇㄣ˙\t我們"),
+            "讀音要是整段：{:?}",
+            ns.readings.keys().collect::<Vec<_>>()
+        );
+    }
+
+    /// 戊：只打字不選字時，被動學習記的是實際送出的文字（短讀音只留詞面）。
+    #[test]
+    fn zh_passive_learning_records_the_sent_text() {
+        let mut s = context_session_with(PersonalStore::new(), false);
+        type_syllable(&mut s, "ㄋㄧˇ");
+        s.press(Key::new(KeyCode::Enter, None, false));
+        let sent = s.commit();
+        assert_eq!(sent, "妮", "沒有手選時送出的是首選妮");
+
+        let ns = s.personal().languages.get("zh").expect("應有 zh 命名空間");
+        assert!(
+            ns.surfaces.contains_key("妮"),
+            "被動學習要記實際送出的妮：{:?}",
+            ns.surfaces.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            !ns.surfaces.contains_key("泥"),
+            "沒選泥不得記泥：{:?}",
+            ns.surfaces.keys().collect::<Vec<_>>()
+        );
+        assert!(ns.readings.is_empty(), "被動短讀音仍走 short，不寫讀音");
+        assert!(ns.contexts.is_empty(), "被動短讀音仍走 short，不寫左文");
+    }
+
     /// 寫入端（注音）：左文鍵是 `text_tail(Zh, committed)`，不是整段 committed。
     ///
     /// production 的單音節讀音短於 `min_trigger_len` 走 short 路徑（只記詞面）；
@@ -5379,7 +5687,7 @@ mod tests {
         let mut s = Session::new(config);
         s.remember_committed("我今天");
         type_syllable(&mut s, "ㄋㄧˇ");
-        s.learn_zh_lane_languages();
+        s.learn_zh_lane_languages(0);
         let ns = s.personal().languages.get("zh").expect("應有 zh 命名空間");
         let keys: Vec<&str> = ns.contexts.keys().map(|key| key.as_str()).collect();
         assert_eq!(
