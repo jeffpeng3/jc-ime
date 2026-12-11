@@ -33,13 +33,82 @@
 //! * `dev/existing.txt` 的句子集合與 `trap`＋`daily` 完全相同（109＝109），但
 //!   讀音標記不同；兩邊都評，重疊列為已知限制。
 //! * 異體字表（`variants.tsv`，CC BY-ND）只在本機、不進版控。
+//!
+//! ## 調參與驗收切分
+//!
+//! `--split tune|holdout|all` 用固定的切分清單過濾題目（預設 `all`，不讀清單、
+//! 輸出與加旗標前逐位元組相同）。切分按集合分層：每個集合用固定種子
+//! [`HOLDOUT_SEED`] 對 case id 做 FNV-1a hash 排序，取前 20%（四捨五入）為
+//! holdout。清單放在評測根的 `split/`：
+//!
+//! * `split/holdout.txt`：CC0 集合的 id，repo 內有一份
+//!   (`testdata/eval/bopomola/split/holdout.txt`)，`prepare-root.sh` 會複製到根。
+//! * `split/holdout-nd.txt`：`moedict`／`sw` 這些 CC BY-ND 集合的 id，只在本機、
+//!   不進版控（與 `variants.tsv` 同原則）。
+//!
+//! 用 `ht-cli bopomola --write-split <dir>` 產生清單；流程見
+//! `scripts/eval/README.md` 與 `scripts/eval/holdout.sh`。
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::cli::CliError;
 use crate::{converter::ZhConverter, data};
+
+/// 保留集（holdout）切分。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Split {
+    /// 全部題目；預設值，輸出與沒有 `--split` 之前完全相同。
+    #[default]
+    All,
+    /// 調參用的 80%。
+    Tune,
+    /// 只在驗收時跑的 20%；調參時不看。
+    Holdout,
+}
+
+impl Split {
+    /// 解析 `--split` 的值；大小寫敏感。
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "all" => Some(Self::All),
+            "tune" => Some(Self::Tune),
+            "holdout" => Some(Self::Holdout),
+            _ => None,
+        }
+    }
+
+    /// 命令列字串。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Tune => "tune",
+            Self::Holdout => "holdout",
+        }
+    }
+
+    /// 是否需要切分清單。
+    fn filters(self) -> bool {
+        self != Self::All
+    }
+}
+
+/// 切分用的固定種子；改種子等於換一份 holdout，不可與舊結果直接比較。
+pub const HOLDOUT_SEED: u64 = 20261212;
+
+/// holdout 比例（百分比）。
+const HOLDOUT_PERCENT: usize = 20;
+
+/// 清單目錄（相對於評測根）。
+const SPLIT_DIR: &str = "split";
+
+/// CC0 集合的切分清單檔名（進版控）。
+const SPLIT_PUBLIC_FILE: &str = "holdout.txt";
+
+/// CC BY-ND 集合的切分清單檔名（只留本機）。
+const SPLIT_ND_FILE: &str = "holdout-nd.txt";
 
 /// baseline 量測選項。
 pub struct BopomolaOptions {
@@ -58,6 +127,10 @@ pub struct BopomolaOptions {
     pub rowstats: Option<PathBuf>,
     /// 用精確比對（改動前的行為）；不加時預設寬鬆對照。
     pub exact: bool,
+    /// 切分：`all`（預設）／`tune`／`holdout`。
+    pub split: Split,
+    /// 產生切分清單到這個目錄，而不是評測；只需要 `--root`。
+    pub write_split: Option<PathBuf>,
 }
 
 /// 一個評測集的載入方式。
@@ -79,6 +152,9 @@ pub(crate) struct SetSpec {
     pub(crate) loader: Loader,
     /// `true`＝已收進 repo 的 CC0 檔，缺少時報錯；`false`＝本機快取，缺少時跳過。
     pub(crate) required: bool,
+    /// `true`＝題目本身 CC0，case id 清單可以進版控；`false`＝CC BY-ND 或授權未明，
+    /// id 清單只留本機。
+    pub(crate) public_ids: bool,
 }
 
 /// 要評的集合。`dev`／`probe/s2r-probe`／`learn` 是已收進 repo 的 CC0 檔（缺少報錯）；
@@ -89,66 +165,77 @@ pub(crate) const SETS: &[SetSpec] = &[
         rel: "dev/user-typing.txt",
         loader: Loader::Pipe,
         required: true,
+        public_ids: true,
     },
     SetSpec {
         name: "dev/user-reported",
         rel: "dev/user-reported.txt",
         loader: Loader::Pipe,
         required: true,
+        public_ids: true,
     },
     SetSpec {
         name: "dev/existing",
         rel: "dev/existing.txt",
         loader: Loader::Pipe,
         required: true,
+        public_ids: true,
     },
     SetSpec {
         name: "dev/homophones",
         rel: "dev/homophones.txt",
         loader: Loader::Pipe,
         required: true,
+        public_ids: true,
     },
     SetSpec {
         name: "dev/oov",
         rel: "dev/oov.txt",
         loader: Loader::Pipe,
         required: true,
+        public_ids: true,
     },
     SetSpec {
         name: "sw/sensitive-reading",
         rel: "sw/sensitive-reading.txt",
         loader: Loader::Pipe,
         required: false,
+        public_ids: false,
     },
     SetSpec {
         name: "probe/s2r-probe",
         rel: "probe/s2r-probe.txt",
         loader: Loader::Pipe,
         required: true,
+        public_ids: true,
     },
     SetSpec {
         name: "learn/cases",
         rel: "learn/cases.tsv",
         loader: Loader::Learn,
         required: true,
+        public_ids: true,
     },
     SetSpec {
         name: "trap",
         rel: "generated/trap.readings",
         loader: Loader::Pipe,
         required: false,
+        public_ids: true,
     },
     SetSpec {
         name: "daily",
         rel: "generated/daily.readings",
         loader: Loader::Pipe,
         required: false,
+        public_ids: true,
     },
     SetSpec {
         name: "moedict",
         rel: "generated/moedict.readings",
         loader: Loader::Pipe,
         required: false,
+        public_ids: false,
     },
 ];
 
@@ -293,6 +380,259 @@ fn ratio(numerator: usize, denominator: usize) -> f64 {
     }
 }
 
+/// FNV-1a 64：先混入種子（小端序），再混入 case id。與 `jinen-gate` 的
+/// 題號 hash 同一個演算法，不引入 rand／hash 的實作差異。
+fn holdout_hash(seed: u64, id: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in seed
+        .to_le_bytes()
+        .into_iter()
+        .chain(id.as_bytes().iter().copied())
+    {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    hash
+}
+
+/// 一個集合要放進 holdout 的題數：`n × 20%`，四捨五入（`n=1151` 時約 231）。
+fn holdout_count(n: usize) -> usize {
+    (n * HOLDOUT_PERCENT + 50) / 100
+}
+
+/// 依 [`HOLDOUT_SEED`] 的 hash 排序取前 [`holdout_count`] 個 id。
+///
+/// 用 `(hash, id)` 排序讓碰撞也有穩定順序；不依賴檔案順序或時間。
+fn select_holdout(ids: &[String]) -> Vec<String> {
+    let want = holdout_count(ids.len());
+    let mut ranked: Vec<(u64, &str)> = ids
+        .iter()
+        .map(|id| (holdout_hash(HOLDOUT_SEED, id), id.as_str()))
+        .collect();
+    ranked.sort_unstable();
+    ranked
+        .into_iter()
+        .take(want)
+        .map(|(_, id)| id.to_string())
+        .collect()
+}
+
+/// 解析切分清單文字：略過空行與 `#` 註解；重複 id 是錯誤。
+fn parse_split_ids(text: &str) -> Result<Vec<String>, CliError> {
+    let mut ids = Vec::new();
+    let mut seen = HashSet::new();
+    for line in text.lines() {
+        let id = line.trim();
+        if id.is_empty() || id.starts_with('#') {
+            continue;
+        }
+        if !seen.insert(id.to_string()) {
+            return Err(CliError::eval(format!("切分清單有重複的 id：{id}")));
+        }
+        ids.push(id.to_string());
+    }
+    Ok(ids)
+}
+
+/// 產生清單檔內容；排序後一行一個 id，檔頭記錄種子與比例。
+fn render_split_file(ids: &[String]) -> String {
+    let mut sorted = ids.to_vec();
+    sorted.sort();
+    let mut text = format!(
+        "# BopoMola holdout 切分；seed={HOLDOUT_SEED}，每集合取 {HOLDOUT_PERCENT}%（四捨五入）。\n\
+         # 由 `ht-cli bopomola --write-split` 產生，勿手改；用法見 scripts/eval/README.md。\n"
+    );
+    for id in sorted {
+        text.push_str(&id);
+        text.push('\n');
+    }
+    text
+}
+
+/// id 屬於哪個集合、該集合的 id 清單能不能進版控；不認得的 id 回傳 `None`。
+fn set_public(id: &str) -> Option<bool> {
+    SETS.iter()
+        .find(|spec| {
+            id.strip_prefix(spec.name)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .map(|spec| spec.public_ids)
+}
+
+/// 讀一份切分清單；內容是 UTF-8，重複或空 id 由 [`parse_split_ids`] 處理。
+fn read_split_file(path: &Path) -> Result<HashSet<String>, CliError> {
+    let raw = std::fs::read(path)
+        .map_err(|err| CliError::data(format!("讀取切分清單 {} 失敗：{err}", path.display())))?;
+    let text = std::str::from_utf8(&raw)
+        .map_err(|err| CliError::data(format!("{} 不是 UTF-8：{err}", path.display())))?;
+    Ok(parse_split_ids(text)?.into_iter().collect())
+}
+
+/// 兩份切分清單：CC0 的 `holdout.txt`（進版控）與 BY-ND 的 `holdout-nd.txt`（只留本機）。
+struct SplitLists {
+    /// 進版控清單裡的 id；每個 id 的集合必須是 `public_ids = true`。
+    public: HashSet<String>,
+    /// 只留本機清單；檔案不存在時是 `None`。
+    nd: Option<HashSet<String>>,
+}
+
+impl SplitLists {
+    /// 兩份清單合起來的 holdout 集合。
+    fn all(&self) -> HashSet<String> {
+        let mut ids = self.public.clone();
+        if let Some(nd) = &self.nd {
+            ids.extend(nd.iter().cloned());
+        }
+        ids
+    }
+}
+
+/// 讀評測根下的切分清單。CC0 清單是必要的；BY-ND 清單缺檔時由呼叫端依
+/// 「實際載入了哪些 BY-ND 集合」決定是否報錯。
+fn load_split_lists(root: &Path) -> Result<SplitLists, CliError> {
+    let public_path = root.join(SPLIT_DIR).join(SPLIT_PUBLIC_FILE);
+    if !public_path.is_file() {
+        return Err(CliError::data(format!(
+            "找不到切分清單 {}；先跑 `ht-cli bopomola --root <root> --write-split <root>/split`",
+            public_path.display()
+        )));
+    }
+    let public = read_split_file(&public_path)?;
+    for id in &public {
+        match set_public(id) {
+            Some(true) => {}
+            Some(false) => {
+                return Err(CliError::data(format!(
+                    "CC BY-ND 的 id {id} 不應出現在 {}；請放 {}",
+                    public_path.display(),
+                    SPLIT_ND_FILE
+                )));
+            }
+            None => {
+                return Err(CliError::data(format!(
+                    "{} 有無法歸類的 id：{id}",
+                    public_path.display()
+                )));
+            }
+        }
+    }
+    let nd_path = root.join(SPLIT_DIR).join(SPLIT_ND_FILE);
+    let nd = if nd_path.is_file() {
+        let nd = read_split_file(&nd_path)?;
+        for id in &nd {
+            if set_public(id) != Some(false) {
+                return Err(CliError::data(format!(
+                    "{} 只放 CC BY-ND 集合的 id；{id} 不屬於其中",
+                    nd_path.display()
+                )));
+            }
+        }
+        Some(nd)
+    } else {
+        None
+    };
+    Ok(SplitLists { public, nd })
+}
+
+/// 依切分保留題目：`tune` 留不在 holdout 清單的列，`holdout` 只留清單上的列。
+fn retain_for_split(rows: &mut Vec<ht_eval::BopomolaRow>, holdout: &HashSet<String>, split: Split) {
+    rows.retain(|row| holdout.contains(&row.id) == (split == Split::Holdout));
+}
+
+/// id 的集合名稱；由 [`SETS`] 的最長前綴決定。
+fn set_name(id: &str) -> Option<&'static str> {
+    SETS.iter()
+        .filter(|spec| {
+            id.strip_prefix(spec.name)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .max_by_key(|spec| spec.name.len())
+        .map(|spec| spec.name)
+}
+
+/// 把切分清單寫進 `dir`，並印出每集的分配與兩個檔案的 SHA-256。
+fn write_split_lists(dir: &Path, root: &Path, out: &mut dyn Write) -> Result<(), CliError> {
+    let mut public = Vec::new();
+    let mut nd = Vec::new();
+    let mut table = Vec::new();
+    for spec in SETS {
+        let Some(rows) = load_rows(root, spec)? else {
+            continue;
+        };
+        let ids: Vec<String> = rows.into_iter().map(|row| row.id).collect();
+        let holdout = select_holdout(&ids);
+        table.push((spec.name, ids.len(), holdout.len(), spec.public_ids));
+        if spec.public_ids {
+            public.extend(holdout);
+        } else {
+            nd.extend(holdout);
+        }
+    }
+    let total: usize = table.iter().map(|(_, n, _, _)| n).sum();
+    if total == 0 {
+        return Err(CliError::data(
+            "沒有可切分的題目；--root 指錯或資料不完整".to_string(),
+        ));
+    }
+    std::fs::create_dir_all(dir)
+        .map_err(|err| CliError::data(format!("建立 {} 失敗：{err}", dir.display())))?;
+    let public_path = dir.join(SPLIT_PUBLIC_FILE);
+    let nd_path = dir.join(SPLIT_ND_FILE);
+    let public_sha = write_split_file(&public_path, &public)?;
+    let nd_sha = write_split_file(&nd_path, &nd)?;
+
+    writeln!(
+        out,
+        "切分：seed={HOLDOUT_SEED}，每集合取 {HOLDOUT_PERCENT}%（四捨五入）為 holdout"
+    )?;
+    writeln!(
+        out,
+        "{:<22} {:>4} {:>8} {:>6} 授權",
+        "集合", "n", "holdout", "tune"
+    )?;
+    for (name, n, holdout, public_ids) in &table {
+        writeln!(
+            out,
+            "{name:<22} {n:>4} {holdout:>8} {:>6} {}",
+            n - holdout,
+            if *public_ids {
+                "CC0"
+            } else {
+                "BY-ND（本機）"
+            }
+        )?;
+    }
+    writeln!(
+        out,
+        "{:<22} {:>4} {:>8} {:>6}",
+        "總計",
+        total,
+        public.len() + nd.len(),
+        total - public.len() - nd.len()
+    )?;
+    writeln!(
+        out,
+        "寫入 {}（{} 題，CC0，進版控）sha256 {public_sha}",
+        public_path.display(),
+        public.len()
+    )?;
+    writeln!(
+        out,
+        "寫入 {}（{} 題，CC BY-ND／本機，不進版控）sha256 {nd_sha}",
+        nd_path.display(),
+        nd.len()
+    )?;
+    Ok(())
+}
+
+/// 寫一份清單並回傳內容的 SHA-256。
+fn write_split_file(path: &Path, ids: &[String]) -> Result<String, CliError> {
+    let text = render_split_file(ids);
+    std::fs::write(path, &text)
+        .map_err(|err| CliError::data(format!("寫入 {} 失敗：{err}", path.display())))?;
+    Ok(ht_eval::sha256_hex(text.as_bytes()))
+}
+
 /// 解析評測集根目錄；未指定時用 repo 的 `testdata/eval/bopomola`。
 pub(crate) fn resolve_root(root: &Option<PathBuf>) -> Result<PathBuf, CliError> {
     match root {
@@ -352,6 +692,21 @@ pub(crate) fn load_rows(
 /// 跑完所有集合，輸出每集分數與總表。
 pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliError> {
     let root = resolve_root(&options.root)?;
+
+    // 產生切分清單時只需要題庫，不載入引擎資料。
+    if let Some(dir) = &options.write_split {
+        return write_split_lists(dir, &root, out);
+    }
+
+    // 切分清單：只有 tune／holdout 才讀；all 完全不碰檔案。
+    let splits = if options.split.filters() {
+        Some(load_split_lists(&root)?)
+    } else {
+        None
+    };
+    let holdout = splits.as_ref().map(SplitLists::all);
+    let mut unseen: HashSet<String> = holdout.clone().unwrap_or_default();
+    let mut loaded_sets: HashSet<&'static str> = HashSet::new();
 
     // 引擎資料：優先用資料根目錄的 build-zh（完整詞庫＋bigram LM），退回 golden 固定詞庫。
     let testdata = data::testdata_dir(None)?;
@@ -421,14 +776,38 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
             rowstats: &mut rowstats,
         };
         for spec in SETS {
-            let Some(rows) = load_rows(&root, spec)? else {
+            let Some(mut rows) = load_rows(&root, spec)? else {
                 continue;
             };
+            loaded_sets.insert(spec.name);
+            if let Some(holdout) = &holdout {
+                if !spec.public_ids && splits.as_ref().is_some_and(|lists| lists.nd.is_none()) {
+                    return Err(CliError::data(format!(
+                        "{} 是 CC BY-ND 集合，但缺少 {}；跑 `ht-cli bopomola --root <root> --write-split <root>/split`",
+                        spec.name,
+                        root.join(SPLIT_DIR).join(SPLIT_ND_FILE).display()
+                    )));
+                }
+                for row in &rows {
+                    unseen.remove(&row.id);
+                }
+                retain_for_split(&mut rows, holdout, options.split);
+            }
             scorer.set = spec.name;
             let mut result = measure(&converter, &rows, options.top, &mut scorer);
             result.name = spec.name.to_string();
             results.push(result);
         }
+    }
+    // 清單裡的 id 若屬於這次實際載入的集合，就必須真的有這一題；漏掉代表
+    // 清單與題庫不同步，及早報錯而不是悄悄少幾題。
+    if let Some(id) = unseen
+        .iter()
+        .find(|id| set_name(id).is_some_and(|name| loaded_sets.contains(name)))
+    {
+        return Err(CliError::data(format!(
+            "切分清單含不存在的題目：{id}；題庫換版後請重新產生切分"
+        )));
     }
 
     if let Some(path) = &options.rowstats {
@@ -446,10 +825,18 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
             &source,
             &judge_label,
             options.exact,
+            options.split,
             out,
         )?;
     } else {
-        write_table(&results, options.top, &source, &judge_label, out)?;
+        write_table(
+            &results,
+            options.top,
+            &source,
+            &judge_label,
+            options.split,
+            out,
+        )?;
     }
     Ok(())
 }
@@ -598,10 +985,15 @@ fn write_table(
     top: usize,
     source: &str,
     judge: &str,
+    split: Split,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     writeln!(out, "BopoMola 評測集 baseline（引擎資料：{source}）")?;
     writeln!(out, "判準：{judge}")?;
+    if split.filters() {
+        let n: usize = results.iter().map(|result| result.n).sum();
+        writeln!(out, "split: {} (n={n})", split.as_str())?;
+    }
     writeln!(out, "指標：正確率＝top-1；oracle@{top}＝正解在前 {top} 名；OOV＝正解不在前 {top} 名；平均排名只對有找到的案例計算；CER＝Σ錯字數÷Σ正解字數")?;
     writeln!(out)?;
     writeln!(
@@ -668,6 +1060,7 @@ fn write_json(
     source: &str,
     judge: &str,
     exact: bool,
+    split: Split,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     let mut total = SetResult::default();
@@ -704,7 +1097,7 @@ fn write_json(
         total.errors += result.errors;
         total.gold_len += result.gold_len;
     }
-    let json = serde_json::json!({
+    let mut json = serde_json::json!({
         "source": source,
         "top": top,
         "judge": judge,
@@ -723,6 +1116,12 @@ fn write_json(
             "cer": total.cer_rate(),
         },
     });
+    if split.filters() {
+        json["split"] = serde_json::json!({
+            "name": split.as_str(),
+            "n": total.n,
+        });
+    }
     writeln!(
         out,
         "{}",
@@ -1014,6 +1413,7 @@ mod tests {
             32,
             "src",
             "判準甲",
+            Split::All,
             &mut table,
         )
         .unwrap();
@@ -1023,7 +1423,7 @@ mod tests {
         assert!(table.contains("50.00%"), "CER 2÷4：{table}");
 
         let mut json = Vec::new();
-        write_json(&[result], 32, "src", "判準甲", false, &mut json).unwrap();
+        write_json(&[result], 32, "src", "判準甲", false, Split::All, &mut json).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
         assert_eq!(value["judge"], "判準甲");
         assert_eq!(value["exact"], false);
@@ -1031,6 +1431,196 @@ mod tests {
         assert_eq!(value["sets"][0]["gold_len"], 4);
         assert!((value["sets"][0]["cer"].as_f64().unwrap() - 0.5).abs() < 1e-12);
         assert!((value["total"]["cer"].as_f64().unwrap() - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn split_parse_accepts_three_values() {
+        assert_eq!(Split::parse("all"), Some(Split::All));
+        assert_eq!(Split::parse("tune"), Some(Split::Tune));
+        assert_eq!(Split::parse("holdout"), Some(Split::Holdout));
+        assert_eq!(Split::parse("dev"), None);
+        assert_eq!(Split::parse(""), None);
+        // 大小寫敏感，避免手誤悄悄跑錯切分。
+        assert_eq!(Split::parse("Holdout"), None);
+        assert_eq!(Split::All.as_str(), "all");
+        assert_eq!(Split::Tune.as_str(), "tune");
+        assert_eq!(Split::Holdout.as_str(), "holdout");
+    }
+
+    #[test]
+    fn holdout_count_rounds_to_nearest_percent() {
+        assert_eq!(holdout_count(0), 0);
+        assert_eq!(holdout_count(1), 0);
+        assert_eq!(holdout_count(11), 2);
+        assert_eq!(holdout_count(25), 5);
+        assert_eq!(holdout_count(76), 15);
+        assert_eq!(holdout_count(203), 41);
+        assert_eq!(holdout_count(300), 60);
+        // 1151 題的目標是約 231。
+        assert_eq!(holdout_count(1151), 230);
+    }
+
+    fn ids(prefix: &str, n: usize) -> Vec<String> {
+        (1..=n).map(|index| format!("{prefix}/{index}")).collect()
+    }
+
+    #[test]
+    fn holdout_selection_is_deterministic() {
+        let cases = ids("dev/existing", 109);
+        let first = select_holdout(&cases);
+        let second = select_holdout(&cases);
+        assert_eq!(first, second, "同種子、同輸入應得到同一份清單");
+        assert_eq!(first.len(), 22, "109 題取 20% 四捨五入是 22");
+        // 清單是輸入的子集，沒有重複。
+        let unique: std::collections::HashSet<&String> = first.iter().collect();
+        assert_eq!(unique.len(), first.len());
+        for id in &first {
+            assert!(cases.contains(id), "{id} 不在輸入裡");
+        }
+    }
+
+    #[test]
+    fn holdout_selection_does_not_depend_on_input_order() {
+        let mut cases = ids("daily", 45);
+        let forward = select_holdout(&cases);
+        cases.reverse();
+        let reversed = select_holdout(&cases);
+        let mut a = forward;
+        let mut b = reversed;
+        a.sort();
+        b.sort();
+        assert_eq!(a, b, "hash 排序不應受檔案順序影響");
+    }
+
+    #[test]
+    fn tune_and_holdout_partition_all_rows() {
+        let cases = ids("moedict", 300);
+        let holdout = select_holdout(&cases);
+        let flags: Vec<bool> = cases.iter().map(|id| holdout.contains(id)).collect();
+        let holdout_n = flags.iter().filter(|flag| **flag).count();
+        let tune_n = flags.iter().filter(|flag| !**flag).count();
+        assert_eq!(holdout_n, 60);
+        assert_eq!(tune_n, 240);
+        assert_eq!(tune_n + holdout_n, cases.len(), "每題恰好落在一邊");
+    }
+
+    #[test]
+    fn split_ids_skip_comments_blank_and_reject_duplicates() {
+        let parsed = parse_split_ids("# 註解\n\ndev/oov/1\r\ntrap/3\n").unwrap();
+        assert_eq!(parsed, vec!["dev/oov/1", "trap/3"]);
+        let err = parse_split_ids("dev/oov/1\ndev/oov/1\n").unwrap_err();
+        assert!(format!("{err}").contains("重複"), "{err}");
+    }
+
+    #[test]
+    fn split_file_round_trips_through_render_and_parse() {
+        let list = vec!["daily/1".to_string(), "probe/s2r-probe/9".to_string()];
+        let text = render_split_file(&list);
+        assert!(text.contains(&format!("seed={HOLDOUT_SEED}")), "{text}");
+        assert_eq!(parse_split_ids(&text).unwrap(), list);
+    }
+
+    #[test]
+    fn retain_for_split_keeps_complement() {
+        let rows: Vec<ht_eval::BopomolaRow> = ids("probe/s2r-probe", 10)
+            .into_iter()
+            .map(|id| ht_eval::BopomolaRow {
+                id,
+                context: String::new(),
+                sentence: "句子".to_string(),
+                reading: Some("ㄨㄛˇ".to_string()),
+            })
+            .collect();
+        let holdout: std::collections::HashSet<String> = ["probe/s2r-probe/2", "probe/s2r-probe/7"]
+            .iter()
+            .map(|id| (*id).to_string())
+            .collect();
+        let mut tune_rows = rows.clone();
+        retain_for_split(&mut tune_rows, &holdout, Split::Tune);
+        let mut holdout_rows = rows.clone();
+        retain_for_split(&mut holdout_rows, &holdout, Split::Holdout);
+        assert_eq!(tune_rows.len(), 8);
+        assert_eq!(holdout_rows.len(), 2);
+        assert_eq!(tune_rows.len() + holdout_rows.len(), rows.len());
+        let mut merged: Vec<&str> = tune_rows
+            .iter()
+            .chain(holdout_rows.iter())
+            .map(|row| row.id.as_str())
+            .collect();
+        merged.sort();
+        let mut original: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        original.sort();
+        assert_eq!(merged, original, "tune 與 holdout 合起來就是全部");
+    }
+
+    #[test]
+    fn split_banner_only_appears_for_filtered_runs() {
+        let result = SetResult {
+            name: "t".to_string(),
+            n: 10,
+            top1: 5,
+            ..SetResult::default()
+        };
+        let mut all_table = Vec::new();
+        write_table(
+            std::slice::from_ref(&result),
+            32,
+            "src",
+            "判準甲",
+            Split::All,
+            &mut all_table,
+        )
+        .unwrap();
+        let all_table = String::from_utf8(all_table).unwrap();
+        assert!(
+            !all_table.contains("split:"),
+            "拆分 all 的輸出必須與舊版相同：{all_table}"
+        );
+
+        let mut holdout_table = Vec::new();
+        write_table(
+            std::slice::from_ref(&result),
+            32,
+            "src",
+            "判準甲",
+            Split::Holdout,
+            &mut holdout_table,
+        )
+        .unwrap();
+        let holdout_table = String::from_utf8(holdout_table).unwrap();
+        assert!(
+            holdout_table.contains("split: holdout (n=10)"),
+            "{holdout_table}"
+        );
+
+        let mut all_json = Vec::new();
+        write_json(
+            std::slice::from_ref(&result),
+            32,
+            "src",
+            "判準甲",
+            false,
+            Split::All,
+            &mut all_json,
+        )
+        .unwrap();
+        let all_value: serde_json::Value = serde_json::from_slice(&all_json).unwrap();
+        assert!(all_value.get("split").is_none(), "all 不應多出 split 欄位");
+
+        let mut tune_json = Vec::new();
+        write_json(
+            std::slice::from_ref(&result),
+            32,
+            "src",
+            "判準甲",
+            false,
+            Split::Tune,
+            &mut tune_json,
+        )
+        .unwrap();
+        let tune_value: serde_json::Value = serde_json::from_slice(&tune_json).unwrap();
+        assert_eq!(tune_value["split"]["name"], "tune");
+        assert_eq!(tune_value["split"]["n"], 10);
     }
 
     #[test]
