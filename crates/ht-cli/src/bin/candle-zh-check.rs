@@ -27,12 +27,26 @@ use ht_zh::QuantZhSelect;
 use ht_zh::{weights_path, ZhInput};
 use serde::Deserialize;
 
-/// 預設模型目錄。
-const DEFAULT_MODEL_DIR: &str = "/mnt/work/jc/hachitype-data/models/zh-select";
-/// 預設 dev 題庫（fuzzy 注音題）。
-const DEFAULT_DEV: &str = "/mnt/work/jc/hachitype-data/ht-testdata/fuzzy/fuzzy-input.json";
-/// 預設注音詞庫。
-const DEFAULT_DATA: &str = "/mnt/work/jc/hachitype-data/build-zh-bigram";
+/// 外部資料根目錄（repo 的兄弟目錄，由 git 共同目錄推出）。
+fn default_data_root() -> PathBuf {
+    ht_testdata::repo_data_root().map_or_else(PathBuf::new, Path::to_path_buf)
+}
+
+/// 預設模型目錄：外部資料根目錄下的 `models/zh-select`。
+fn default_model_dir() -> PathBuf {
+    default_data_root().join("models/zh-select")
+}
+
+/// 預設 dev 題庫（fuzzy 注音題）：外部資料根目錄下的 `ht-testdata/fuzzy`。
+fn default_dev() -> PathBuf {
+    default_data_root().join("ht-testdata/fuzzy/fuzzy-input.json")
+}
+
+/// 預設注音詞庫：外部資料根目錄下的 `build-zh-bigram`。
+fn default_data() -> PathBuf {
+    default_data_root().join("build-zh-bigram")
+}
+
 /// 單次推論 p50 上限，毫秒。
 const MAX_P50_MS: f64 = 30.0;
 /// 每組最多幾個候選，與模型上限相同。
@@ -55,9 +69,9 @@ struct Args {
 impl Default for Args {
     fn default() -> Self {
         Self {
-            model_dir: PathBuf::from(DEFAULT_MODEL_DIR),
-            dev: PathBuf::from(DEFAULT_DEV),
-            data: PathBuf::from(DEFAULT_DATA),
+            model_dir: default_model_dir(),
+            dev: default_dev(),
+            data: default_data(),
             groups: 200,
             k: DEFAULT_K,
             convert: false,

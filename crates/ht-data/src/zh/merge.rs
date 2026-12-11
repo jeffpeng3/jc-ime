@@ -1,6 +1,7 @@
 //! 把 BopoMola 可散布詞庫併進 ht 的注音詞庫。
 //!
-//! 資料來源：`/mnt/work/jc/ref/bopomola`（HEAD `b310201`）。納入範圍與
+//! 資料來源：BopoMola 的本機參考克隆 `/mnt/work/jc/ref/bopomola`（repo 外，
+//! 不進版控；HEAD `b310201`）。納入範圍與
 //! 排除規則見 task brief；這裡只做純邏輯：解析 TSV、比對既有詞庫、
 //! softmax 算 `P(r|w)`、產生衝突報告。讀檔與寫檔在 `ht-cli` 的開發用
 //! bin（`zh-lexmerge`），不進 release pack。

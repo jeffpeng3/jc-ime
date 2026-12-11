@@ -18,10 +18,21 @@ use ht_ja::candle::jinen::{self, Jinen};
 use serde::Deserialize;
 use serde_json::json;
 
-/// 題庫目錄。
-const DEFAULT_TESTDATA: &str = "/mnt/work/jc/hachitype-data/ht-testdata/ja";
-/// 外部模型目錄。
-const DEFAULT_MODEL_DATA: &str = "/mnt/work/jc/hachitype-data/models/external";
+/// 題庫目錄：外部資料根目錄（repo 的兄弟目錄，由 git 共同目錄推出）下的
+/// `ht-testdata/ja`。
+fn default_testdata() -> PathBuf {
+    ht_testdata::repo_data_root()
+        .map(|root| root.join("ht-testdata/ja"))
+        .unwrap_or_default()
+}
+
+/// 外部模型目錄：外部資料根目錄下的 `models/external`。
+fn default_model_data() -> PathBuf {
+    ht_testdata::repo_data_root()
+        .map(|root| root.join("models/external"))
+        .unwrap_or_default()
+}
+
 /// 覆寫 tokenizer 路徑的環境變數。
 const TOKENIZER_ENV: &str = "HT_JINEN_TOKENIZER";
 
@@ -45,7 +56,7 @@ impl Default for Args {
         Self {
             model: "xsmall".to_string(),
             corpus: "ajimee-200".to_string(),
-            testdata: PathBuf::from(DEFAULT_TESTDATA),
+            testdata: default_testdata(),
             gguf: None,
             tokenizer: None,
             limit: None,
@@ -445,7 +456,7 @@ fn default_gguf(model: &str) -> Result<PathBuf, String> {
         "small" => ("jinen-v2-small", "Q4_K_M"),
         other => return Err(format!("--model 只接受 xsmall 或 small，實際為 {other}")),
     };
-    Ok(PathBuf::from(DEFAULT_MODEL_DATA)
+    Ok(default_model_data()
         .join(slug)
         .join(format!("{slug}-{quant}.gguf")))
 }

@@ -2,7 +2,7 @@
 # 量 nbest 候選上限（max_candidates）對單鍵延遲的影響。
 #
 # 用法：
-#   scripts/bench-nbest-k.sh                 # 資料預設 /mnt/work/jc/hachitype-data
+#   scripts/bench-nbest-k.sh                 # 資料預設是 repo 兄弟目錄 hachitype-data
 #   HT_TESTDATA=/path/to/data scripts/bench-nbest-k.sh
 #
 # 腳本把 scripts/nbest_k_cap.rs 暫時放進 ht-engine 的 tests/，跑 release 量測，

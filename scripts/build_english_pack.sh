@@ -6,8 +6,21 @@
 # 用法：scripts/build_english_pack.sh [來源目錄] [輸出目錄]
 set -eu
 
-SOURCE=${1:-/mnt/work/jc/ref/0c-ime/data/english}
-OUT=${2:-/mnt/work/jc/hachitype-data/english}
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+git_dir=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+shared=
+data_root=
+if [ -n "$git_dir" ]; then
+    shared=$(dirname "$(dirname "$git_dir")")
+    data_root=$shared/hachitype-data
+fi
+if [ -z "$data_root" ]; then
+    echo "找不到資料根目錄；請把來源與輸出目錄當參數給" >&2
+    exit 2
+fi
+
+SOURCE=${1:-$shared/ref/0c-ime/data/english}
+OUT=${2:-$data_root/english}
 
 if [ ! -d "$SOURCE" ]; then
     echo "找不到來源目錄：$SOURCE" >&2

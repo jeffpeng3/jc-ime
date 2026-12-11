@@ -4,7 +4,7 @@
 //! 只用 `--neural off` 對照，重現不了停頓重繪很慢／失敗的情況。這裡兩組
 //! 都跑，neural off 的行為也要維持。
 //!
-//! 需要 `HT_TESTDATA`（預設 `/mnt/work/jc/hachitype-data`）；資料不存在時跳過。
+//! 需要 `HT_TESTDATA`（預設由 git 推出的 repo 兄弟目錄 `hachitype-data`）；資料不存在時跳過。
 //!
 //! Table-driven：原本 11 個測試函式合併成一個；子行程由共用 harness 常駐，
 //! `--neural on` 與 `--neural off` 各啟動一次。案例依 `neural` 分組（on 在前、

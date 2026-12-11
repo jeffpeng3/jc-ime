@@ -157,12 +157,14 @@ impl Args {
     }
 }
 
-/// 題庫目錄的預設值：`HT_TESTDATA` 或 `/mnt/work/jc/hachitype-data` 下的
-/// `ht-testdata/ja`。
+/// 題庫目錄的預設值：`HT_TESTDATA` 或外部資料根目錄（repo 的兄弟目錄，
+/// 由 git 共同目錄推出）下的 `ht-testdata/ja`。
 fn default_corpus_dir() -> PathBuf {
     match ht_testdata::root() {
         Some(root) => root.join(CORPUS_REL),
-        None => PathBuf::from(ht_testdata::DEFAULT_ROOT).join(CORPUS_REL),
+        None => {
+            ht_testdata::repo_data_root().map_or_else(PathBuf::new, |root| root.join(CORPUS_REL))
+        }
     }
 }
 
@@ -286,7 +288,8 @@ fn is_ambiguous_format(value: &serde_json::Value) -> bool {
 fn default_eval_dir() -> PathBuf {
     match ht_testdata::root() {
         Some(root) => root.join(EVAL_CORPUS_REL),
-        None => PathBuf::from(ht_testdata::DEFAULT_ROOT).join(EVAL_CORPUS_REL),
+        None => ht_testdata::repo_data_root()
+            .map_or_else(PathBuf::new, |root| root.join(EVAL_CORPUS_REL)),
     }
 }
 

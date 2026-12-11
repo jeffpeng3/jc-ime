@@ -109,8 +109,9 @@ cargo run -p ht-cli --release -- convert "ㄨㄛˇ ㄞˋ" --data /mnt/work/jc/ha
 ```
 
 golden 題庫（注音 45 例與 mixed）已進版控，放在 `testdata/golden/`，`eval zh-golden`
-預設讀這一份。其餘題庫與詞典不在 git 內，預設讀 `/mnt/work/jc/hachitype-data`；
-可用 `HT_TESTDATA` 或 `--testdata` 改路徑。日文 pack 的解析順序是 `--pack` →
+預設讀這一份。其餘題庫與詞典不在 git 內，預設讀 repo 的兄弟目錄 `hachitype-data`
+（由 git 的共同目錄推出，worktree 也指到主 repo 的兄弟目錄）；可用 `HT_TESTDATA` 或
+`--testdata` 改路徑。日文 pack 的解析順序是 `--pack` →
 `HT_JA_PACK` → `packs/ja-lexicon-mozc-v2.pack` → v1 pack。Jinen 模型路徑可用
 `HT_JINEN_GGUF`、`HT_JINEN_TOKENIZER` 覆寫，`HT_JINEN=off` 關閉。
 
@@ -185,8 +186,9 @@ Hugging Face 下載後記下 revision 與 SHA-256。每個檔案都要能對回�
 - **[0c-ime](https://github.com/0c-biggo/0c-ime)**（AGPL-3.0，同一著作權人）：本專案的
   前身。核心行為、注音與日文題庫、資料流程由它帶入；`ht-tsf` 的 service、候選窗、
   edit、uielement、keys、session、IPC、privacy、langbar、DLL 註冊等模組**起始自**它的
-  `platforms/windows/tsf` 移植，之後大幅改寫、現況可能與上游不同，原始檔註解逐檔標出
-  起始來源。repo 的 `testdata/golden/` 也由它帶入。
+  `platforms/windows/tsf` 移植，之後大幅改寫、現況可能與上游不同；逐檔清單見
+  [`legal/THIRD-PARTY-NOTICES.md`](legal/THIRD-PARTY-NOTICES.md) 第 17 節。repo 的
+  `testdata/golden/` 也由它帶入。
 - **Mozc OSS `dictionary_oss` 3.35.6354**（BSD-3-Clause AND NAIST-IPAdic AND
   ICOT；沖繩辭書 Public Domain）：日文詞典。用了 `dictionary00`～`dictionary09`
   共 1,289,076 列、`id.def` 與連接成本表，去重後是 1,220,427 詞條、983,412 詞面、

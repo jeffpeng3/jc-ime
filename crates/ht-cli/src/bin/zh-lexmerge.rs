@@ -8,9 +8,9 @@
 //!
 //! ```sh
 //! cargo run -p ht-cli --bin zh-lexmerge -- \
-//!   --bopomola /mnt/work/jc/ref/bopomola \
-//!   --data /mnt/work/jc/hachitype-data \
-//!   --out /mnt/work/jc/hachitype-data/build-zh-merged
+//!   --bopomola <bopomola 參考 repo> \
+//!   --data <資料根目錄> \
+//!   --out <資料根目錄>/build-zh-merged
 //! ```
 //!
 //! B+ 模式：`--score-from-lm`（預設輸出 `build-zh-merged-b`）。新詞 `prw`
@@ -888,8 +888,11 @@ struct Options {
 
 impl Options {
     fn parse(args: Vec<String>) -> Result<Self, CliError> {
-        let mut bopomola = PathBuf::from("/mnt/work/jc/ref/bopomola");
-        let mut data = PathBuf::from("/mnt/work/jc/hachitype-data");
+        // 外部參考 repo 與資料根目錄都是 repo 的兄弟目錄（由 git 共同目錄
+        // 推出）；不在 git 工作區時留下空路徑，由讀檔端報錯。
+        let mut bopomola =
+            ht_testdata::shared_root().map_or_else(PathBuf::new, |root| root.join("ref/bopomola"));
+        let mut data = ht_testdata::repo_data_root().map_or_else(PathBuf::new, Path::to_path_buf);
         let mut out: Option<PathBuf> = None;
         let mut score_from_lm = false;
         let mut iter = args.into_iter();
