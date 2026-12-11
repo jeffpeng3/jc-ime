@@ -14,6 +14,10 @@
   build-zh/manifest.json              # 詞典的 size／SHA-256 驗證中繼檔
   build-zh-bigram/lm.bin              # bigram 語言模型；出貨的必要資料
   build-zh-bigram/manifest.json       # bigram 索引；測試用，不列根 manifest
+  lexicon/chars.tsv                   # 注音字來源（origin 見來源帳本）
+  lexicon/words.tsv                   # 注音詞來源（origin 見來源帳本）
+  lexicon/base/                       # 合并前的基底 pack（lexicon.bin、lm.bin、manifest.json）
+  lexicon/sources/ledger.tsv          # 來源帳本：origin、pin、授權、預設 tier
   english/words.bin
   english/manifest.json
   english/NOTICE.txt
@@ -29,6 +33,9 @@
 
 `settings.json`、`personal.json` 是使用者資料，不列入 manifest。模型來源、雜湊與
 授權見 [`docs/models.md`](../models.md)。
+
+注音詞條在 `lexicon.bin` 的 `flags` bit 2–3 帶來源層級（tier）；建置時的來源
+帳本檢查、tier 規則與 manifest 欄位見 [`data-ledger.md`](../data-ledger.md)。
 
 ## manifest 格式
 

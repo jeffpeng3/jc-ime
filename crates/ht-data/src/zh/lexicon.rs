@@ -24,6 +24,14 @@ use super::format::{
 pub const FLAG_CORRECTION: u8 = 1;
 /// `flags` 的 bit 1：罕用字。
 pub const FLAG_RARE: u8 = 2;
+/// `flags` 的 bit 2–3：來源層級（tier）的位移。
+///
+/// bit 0＝correction、bit 1＝rare；tier 用空著的 bit 2–3。
+/// 0＝未分層、1＝T1（有可比較頻率／權重）、2＝T2（有詞有讀音但沒有頻率）、
+/// 3＝T3（只有字集來源）。
+pub const FLAG_TIER_SHIFT: u32 = 2;
+/// `flags` 的 bit 2–3：tier 的遮罩。
+pub const FLAG_TIER_MASK: u8 = 0b11 << FLAG_TIER_SHIFT as u8;
 
 /// 一筆詞條的檢視。
 ///
@@ -41,6 +49,10 @@ pub struct EntryView<'a> {
     pub correction: bool,
     /// 是否為罕用字。
     pub rare: bool,
+    /// 來源層級（`flags` 的 bit 2–3）：0＝未分層、1＝T1、2＝T2、3＝T3。
+    ///
+    /// 只有位元運算，沒有額外查詢或配置；成本模型（tier-cost 包）會用它。
+    pub tier: u8,
 }
 
 /// 已開啟的注音詞庫。
@@ -306,6 +318,7 @@ impl Lexicon {
             prw: self.prw(index),
             correction: flags & FLAG_CORRECTION != 0,
             rare: flags & FLAG_RARE != 0,
+            tier: (flags & FLAG_TIER_MASK) >> FLAG_TIER_SHIFT,
         }
     }
 
@@ -560,6 +573,47 @@ mod tests {
         let entry = lexicon.exact("ㄐㄧˊ")[0];
         assert!(entry.rare);
         assert!(!entry.correction);
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn tier_bits_round_trip_and_keep_existing_flags() {
+        let samples = vec![
+            // tier 與旗標交叉：確認 bit 0–1 不被 tier 蓋掉、bit 2–3 不影響旗標。
+            Sample::tiered("臺", &["ㄊㄞˊ"], 1.0, FLAG_CORRECTION, 1),
+            Sample::tiered("齉", &["ㄋㄤˋ"], 0.5, FLAG_RARE, 3),
+            Sample::tiered(
+                "臺北",
+                &["ㄊㄞˊ", "ㄅㄟˇ"],
+                0.5,
+                FLAG_CORRECTION | FLAG_RARE,
+                2,
+            ),
+            // 未分層：沿用既有建構子，tier 讀回 0。
+            Sample::flags("我", &["ㄨㄛˇ"], 1.0, 0),
+        ];
+        let bytes = encode_lexicon(&samples);
+        let path = write_temp("tier", &bytes);
+        let lexicon = Lexicon::open(&path).unwrap();
+
+        let tai = lexicon.exact("ㄊㄞˊ")[0];
+        assert_eq!(tai.tier, 1, "T1 要讀回 1");
+        assert!(tai.correction && !tai.rare, "bit 0–1 不受 tier 影響");
+
+        let nang = lexicon.exact("ㄋㄤˋ")[0];
+        assert_eq!(nang.tier, 3, "T3 要讀回 3");
+        assert!(nang.rare && !nang.correction, "bit 0–1 不受 tier 影響");
+
+        let taipei = lexicon.exact("ㄊㄞˊ ㄅㄟˇ")[0];
+        assert_eq!(taipei.tier, 2, "T2 要讀回 2");
+        assert!(taipei.correction && taipei.rare, "bit 0–1 不受 tier 影響");
+
+        let wo = lexicon.exact("ㄨㄛˇ")[0];
+        assert_eq!(wo.tier, 0, "未分層詞條讀回 0");
+        assert!(!wo.correction && !wo.rare);
+
+        // 只有 tiers 0..=3 能寫入；越界是程式錯誤。
+        assert_eq!(FLAG_TIER_MASK, 0b1100);
         std::fs::remove_file(path).ok();
     }
 

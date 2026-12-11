@@ -28,12 +28,15 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ht_cli::cli::CliError;
-use ht_cli::data;
+use ht_cli::zh_manifest::counts_json;
 use ht_core::lm::Compact;
 use ht_data::zh::encode::{encode_lexicon, Sample};
+use ht_data::zh::ledger::{
+    chars_origin_map, check_origins, collect_origins, parse_ledger, words_origin_map,
+};
 use ht_data::zh::merge::{
-    build_s2t, merge, parse_bopo_tsv, parse_mcbpmf, HtEntry, MergeParams, MergedEntry, ScoreMode,
-    DEFAULT_DISPLACE_EPSILON, DEFAULT_PSEUDO_UNI,
+    base_tier, build_s2t, merge, parse_bopo_tsv, parse_mcbpmf, tier, HtEntry, MergeParams,
+    MergedEntry, ScoreMode, DEFAULT_DISPLACE_EPSILON, DEFAULT_PSEUDO_UNI,
 };
 use ht_data::zh::{Lexicon, Lm};
 
@@ -46,6 +49,18 @@ const PSEUDO_COUNT: f64 = DEFAULT_PSEUDO_UNI;
 
 /// overlay-add 要排除的標籤（CC BY-ND 3.0 TW，不可改作）。
 const OVERLAY_EXCLUDE: &[&str] = &["萌典補詞"];
+
+/// manifest `TierSource`：tier 規則的字串描述（可重現、可對照帳本）。
+///
+/// 與 [`ht_data::zh::merge::base_tier`]／[`ht_data::zh::merge::bopo_entry_tier`]
+/// 同一套規則；這裡是給人的文件。
+const TIER_SOURCE: &str = "基底詞條（chars.tsv／words.tsv）：origin 含 curated→T1；\
+origin 是 CDC／政府名錄（cc-cedict、gov-agencies、moe-schools、nhi-hospitals、\
+moi-places、moi-villages）→T2；origin 只有 cns11643 或含 mcbopomofo-rare→T3；\
+在基底 LM 有真實頻率（uni>平滑地板）→T1；其餘→T2。規則產生（不在 TSV）的讀音\
+繼承同詞面主讀音（prw 最大）的 tier。BopoMola 詞條：分數封頂\
+（-7.17149945／-7.04116568／-6.60980192）→T2，否則→T1。T2／T3 新詞不進 LM\
+（引擎用 UNSEEN=1e-8），不塞 PseudoUnigram。";
 
 fn main() -> ExitCode {
     match run() {
@@ -60,32 +75,153 @@ fn main() -> ExitCode {
 fn run() -> Result<(), CliError> {
     let options = Options::parse(std::env::args().skip(1).collect())?;
 
-    // 1. 讀既有詞庫。
-    let lexicon_path = options.data.join("build-zh").join("lexicon.bin");
+    // 0. 來源帳本＋chars/words origin：build 的硬性檢查。
+    //    chars/words 的每個 origin 都必須在帳本裡、pin 非空；缺一個就失敗。
+    let sources_dir = options.data.join("lexicon");
+    let ledger_path = sources_dir.join("sources").join("ledger.tsv");
+    let ledger_text = read_file(&ledger_path)
+        .map_err(|err| CliError::data(format!("來源帳本 {ledger_path:?}：{err}")))?;
+    let ledger = parse_ledger(&ledger_text)
+        .map_err(|err| CliError::data(format!("解析 {}：{err}", ledger_path.display())))?;
+    let chars_map = chars_origin_map(
+        &read_file(&sources_dir.join("chars.tsv"))
+            .map_err(|err| CliError::data(format!("chars.tsv：{err}")))?,
+    )
+    .map_err(|err| CliError::data(format!("解析 chars.tsv：{err}")))?;
+    let words_map = words_origin_map(
+        &read_file(&sources_dir.join("words.tsv"))
+            .map_err(|err| CliError::data(format!("words.tsv：{err}")))?,
+    )
+    .map_err(|err| CliError::data(format!("解析 words.tsv：{err}")))?;
+    let tsv_origins = collect_origins(&chars_map, &words_map);
+    check_origins(&tsv_origins, &ledger).map_err(|errors| {
+        let detail: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        CliError::data(format!(
+            "chars/words 的 {} 個 origin 不在帳本（或 pin 空白）：{}",
+            errors.len(),
+            detail.join("；")
+        ))
+    })?;
+    let ledger_sha = ht_data::zh::format::sha256_hex(ledger_text.as_bytes());
+    eprintln!(
+        "來源帳本 {} 個 origin；chars/words 的 {} 個 origin 全部在帳本且已 pin。ledger SHA-256 {}…。",
+        ledger.len(),
+        tsv_origins.len(),
+        &ledger_sha[..16]
+    );
+
+    // 1. 讀基底詞庫（`lexicon/base/`，合并前的 0c-compile 產物）＋算每個詞條的
+    //    tier。基底 LM 的「沒有頻率」平滑地板＝最小 unigram；`uni > floor` 即有
+    //    真實頻率。規則產生（不在 TSV）的讀音繼承同詞面主讀音的 tier。
+    let base_dir = options.data.join("lexicon").join("base");
+    let lexicon_path = base_dir.join("lexicon.bin");
     let lexicon = Lexicon::open(&lexicon_path)
         .map_err(|err| CliError::data(format!("{lexicon_path:?}：{err}")))?;
-    let existing: Vec<HtEntry> = lexicon
-        .entries()
-        .map(|entry| {
-            let flags = u8::from(entry.correction) | (u8::from(entry.rare) << 1);
-            HtEntry {
-                surface: entry.surface.to_string(),
-                reading: lexicon
-                    .reading_units(entry.index)
-                    .into_iter()
-                    .map(String::from)
-                    .collect(),
-                prw: entry.prw,
-                flags,
+    let lm_path = base_dir.join("lm.bin");
+    let lm = Lm::open(&lm_path).map_err(|err| CliError::data(format!("{lm_path:?}：{err}")))?;
+    let freq_floor = lm
+        .unigrams()
+        .map(|(_, prob)| prob)
+        .fold(f64::INFINITY, f64::min);
+    eprintln!("基底 LM 平滑地板（沒有頻率的詞共享此值）{freq_floor:e}。");
+
+    // origin 映射：(詞面, 讀音) → origins（chars＋words 聯集）。
+    let mut origin_map: HashMap<(String, String), BTreeSet<String>> = HashMap::new();
+    for (key, origins) in chars_map.iter().chain(words_map.iter()) {
+        origin_map
+            .entry(key.clone())
+            .or_default()
+            .extend(origins.iter().cloned());
+    }
+
+    // 第一遍：收集所有基底詞條（詞面、讀音、prw、flags、TSV origin）。
+    struct BaseRow {
+        surface: String,
+        reading: Vec<String>,
+        prw: f32,
+        flags: u8,
+        origins: Option<BTreeSet<String>>,
+    }
+    let mut rows: Vec<BaseRow> = Vec::with_capacity(lexicon.len());
+    for entry in lexicon.entries() {
+        let reading = lexicon.reading_units(entry.index);
+        let reading_owned: Vec<String> = reading.iter().map(|u| u.to_string()).collect();
+        let origins = origin_map
+            .get(&(entry.surface.to_string(), reading.join(" ")))
+            .cloned();
+        rows.push(BaseRow {
+            surface: entry.surface.to_string(),
+            reading: reading_owned,
+            prw: entry.prw,
+            flags: u8::from(entry.correction) | (u8::from(entry.rare) << 1),
+            origins,
+        });
+    }
+
+    // 每個詞面的主讀音（prw 最大；同 prw 取讀音字串最小）的 tier，供規則產生
+    // 的讀音繼承。主讀音一定在 TSV（有 origin）。
+    struct SurfaceBest {
+        prw: f32,
+        reading: String,
+        tier: u8,
+    }
+    let mut surface_best: HashMap<&str, SurfaceBest> = HashMap::new();
+    for row in &rows {
+        let Some(origins) = &row.origins else {
+            continue;
+        };
+        let has_freq = lm.uni(&row.surface) > freq_floor;
+        let t = base_tier(
+            &origins.iter().map(String::as_str).collect::<Vec<_>>(),
+            has_freq,
+        );
+        let reading_str = row.reading.join(" ");
+        let better = match surface_best.get(row.surface.as_str()) {
+            None => true,
+            Some(best) => row.prw > best.prw || (row.prw == best.prw && reading_str < best.reading),
+        };
+        if better {
+            surface_best.insert(
+                row.surface.as_str(),
+                SurfaceBest {
+                    prw: row.prw,
+                    reading: reading_str,
+                    tier: t,
+                },
+            );
+        }
+    }
+
+    // 第二遍：算出每個詞條的 tier（TSV 用規則；規則產生繼承詞面主讀音）。
+    let mut existing: Vec<HtEntry> = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let tier = match &row.origins {
+            Some(origins) => {
+                let has_freq = lm.uni(&row.surface) > freq_floor;
+                base_tier(
+                    &origins.iter().map(String::as_str).collect::<Vec<_>>(),
+                    has_freq,
+                )
             }
-        })
-        .collect();
-    let char_table: BTreeSet<String> = lexicon
-        .entries()
+            None => surface_best
+                .get(row.surface.as_str())
+                .map(|best| best.tier)
+                .unwrap_or(tier::UNSET),
+        };
+        existing.push(HtEntry {
+            surface: row.surface.clone(),
+            reading: row.reading.clone(),
+            prw: row.prw,
+            flags: row.flags,
+            tier,
+        });
+    }
+    let char_table: BTreeSet<String> = existing
+        .iter()
         .filter(|entry| entry.surface.chars().count() == 1)
-        .map(|entry| entry.surface.to_string())
+        .map(|entry| entry.surface.clone())
         .collect();
-    eprintln!("既有詞條 {}，單字 {}。", existing.len(), char_table.len());
+    eprintln!("基底詞條 {}，單字 {}。", existing.len(), char_table.len());
 
     // 2. 簡轉繁映射（OpenCC TSCharacters 反向，只收唯一且簡≠繁）。
     let s2t_path = options.data.join("opencc").join("TSCharacters.txt");
@@ -98,10 +234,8 @@ fn run() -> Result<(), CliError> {
     let bopo = read_bopo(&options.bopomola)?;
     eprintln!("BopoMola 詞條 {} 筆。", bopo.len());
 
-    // 4. 合併。
+    // 4. 合併。基底 LM（`lexicon/base/lm.bin`，無偽計數）已在步驟 1 載入。
     //    uni_lookup：既有詞查 Lm，新詞回傳偽計數（由呼叫端決定）。
-    let lm_path = options.data.join("build-zh-bigram").join("lm.bin");
-    let lm = Lm::open(&lm_path).map_err(|err| CliError::data(format!("{lm_path:?}：{err}")))?;
     let existing_surfaces: BTreeSet<&str> = existing
         .iter()
         .map(|entry| entry.surface.as_str())
@@ -139,19 +273,13 @@ fn run() -> Result<(), CliError> {
     //     路徑。對 lm 沒登錄的新詞，用舊詞庫跑一次與引擎同式的 Viterbi，
     //     取得同讀音既有候選第一名的成本上界，再把新詞墊到它之後。
     let path_clamps = if options.score_from_lm {
-        path_clamp_entries(
-            &options.data,
-            &existing,
-            &mut result.entries,
-            &lm_surfaces,
-            &lm,
-        )?
+        path_clamp_entries(&existing, &mut result.entries, &lm_surfaces, &lm)?
     } else {
         Vec::new()
     };
     eprintln!("路徑級墊高 {} 筆。", path_clamps.len());
 
-    // 5. 寫 shadow lexicon.bin。
+    // 5. 寫 shadow lexicon.bin：tier 寫進 flags 的 bit 2–3。
     std::fs::create_dir_all(&options.out)
         .map_err(|err| CliError::data(format!("建立 {:?}：{err}", options.out)))?;
     let samples: Vec<Sample> = result
@@ -159,7 +287,7 @@ fn run() -> Result<(), CliError> {
         .iter()
         .map(|entry| {
             let refs: Vec<&str> = entry.reading.iter().map(String::as_str).collect();
-            Sample::flags(&entry.surface, &refs, entry.prw, entry.flags)
+            Sample::tiered(&entry.surface, &refs, entry.prw, entry.flags, entry.tier)
         })
         .collect();
     let lexicon_bytes = encode_lexicon(&samples);
@@ -168,25 +296,37 @@ fn run() -> Result<(), CliError> {
         .map_err(|err| CliError::data(format!("寫入 {lexicon_out:?}：{err}")))?;
     eprintln!("shadow lexicon.bin：{} 位元組。", lexicon_bytes.len());
 
-    // 6. 重建 shadow lm.bin：抽出既有 unigram／bigram，加新詞偽計數。
-    let (lm_bytes, bigram_count) = rebuild_lm(&lm_path, &result.entries, &existing_surfaces)?;
+    // 6. 重建 shadow lm.bin：抽出基底 unigram／bigram，只給 T1 新詞偽計數。
+    let (lm_bytes, bigram_count, lm_words, pseudo_added, no_uni) =
+        rebuild_lm(&lm_path, &result.entries, &existing_surfaces)?;
     let lm_out = options.out.join("lm.bin");
     std::fs::write(&lm_out, &lm_bytes)
         .map_err(|err| CliError::data(format!("寫入 {lm_out:?}：{err}")))?;
     eprintln!("shadow lm.bin：{} 位元組。", lm_bytes.len());
 
-    // 7. manifest.json。
+    // 7. 各 tier 筆數（flags bit 2–3 的實際分佈）。
+    let mut tier_counts = [0usize; 4]; // [未分層, T1, T2, T3]
+    for entry in &result.entries {
+        tier_counts[entry.tier as usize] += 1;
+    }
+
+    // 8. manifest.json。
     write_manifest(
         &options,
         &lexicon_bytes,
         &lm_bytes,
         &result,
         bigram_count,
+        lm_words,
         path_clamps.len(),
+        &ledger_sha,
+        &tier_counts,
+        pseudo_added,
+        no_uni,
     )?;
 
-    // 8. 衝突報告。
-    write_report(&options, &result, &path_clamps)?;
+    // 9. 衝突報告。
+    write_report(&options, &result, &path_clamps, &ledger, &tier_counts)?;
 
     Ok(())
 }
@@ -216,15 +356,17 @@ struct PathClamp {
 /// 這種情形，所以這裡用既有詞庫跑一次與引擎同式的 Viterbi，取得同讀音既有
 /// 候選第一名的成本，再把 lm 沒登錄的新詞墊到它之後。
 fn path_clamp_entries(
-    data_root: &Path,
     existing: &[HtEntry],
     entries: &mut [MergedEntry],
     lm_surfaces: &std::collections::HashSet<&str>,
     lm: &Lm,
 ) -> Result<Vec<PathClamp>, CliError> {
-    let resources = data::load_zh_bin_from_root(data_root)?
-        .ok_or_else(|| CliError::data(format!("找不到 {:?}/build-zh", data_root)))?;
-    let ctx = resources.ctx;
+    // 與引擎載入路徑同式的 ScoreContext（unknown_cost 30,000，其餘預設）。
+    // 不再讀 shipped 資料包，讓 build 只依賴 `lexicon/base/`＋帳本＋TSV。
+    let ctx = ht_core::score::ScoreContext {
+        unknown_cost: 30_000,
+        ..ht_core::score::ScoreContext::default()
+    };
     let index = PathIndex::build(existing, lm);
     let mut cache: std::collections::HashMap<String, Option<i64>> =
         std::collections::HashMap::new();
@@ -434,16 +576,17 @@ fn read_file(path: &Path) -> Result<String, CliError> {
     std::fs::read_to_string(path).map_err(|err| CliError::data(format!("{path:?}：{err}")))
 }
 
-/// 重建 shadow lm.bin。回傳（編碼後位元組, bigram 數）。
+/// 重建 shadow lm.bin。回傳（編碼後位元組, bigram 數, unigram 詞面數, 拿到偽
+/// 計數的 T1 新詞面數, 沒有 unigram 的 T2/T3 新詞面數）。
 ///
-/// 抽出既有 unigram（`Lm::unigrams`）與 bigram（`Compact::each_bigram`），
-/// 加新詞偽計數，`Compact::build` → `encode`。`ht_core::lm` 的
-/// round-trip 測試驗證既有資料位元組不變。
+/// 抽出基底 LM 的 unigram（`Lm::unigrams`）與 bigram（`Compact::each_bigram`），
+/// **只給 T1 新詞**偽計數；T2/T3 新詞不進 LM（引擎用 `UNSEEN`），在 manifest
+/// 記錄「哪些詞沒有 unigram、為什麼」。`Compact::build` → `encode`。
 fn rebuild_lm(
     lm_path: &Path,
     entries: &[ht_data::zh::merge::MergedEntry],
     existing_surfaces: &BTreeSet<&str>,
-) -> Result<(Vec<u8>, usize), CliError> {
+) -> Result<(Vec<u8>, usize, usize, usize, usize), CliError> {
     let bytes =
         std::fs::read(lm_path).map_err(|err| CliError::data(format!("{lm_path:?}：{err}")))?;
     let compact = Compact::decode(&bytes)
@@ -458,53 +601,84 @@ fn rebuild_lm(
     compact.each_bigram(|left, right, prob| {
         bi.insert((left.to_string(), right.to_string()), prob);
     });
-    eprintln!("既有 LM：{} 詞、{} bigram。", uni.len(), bi.len());
+    eprintln!("基底 LM：{} 詞、{} bigram。", uni.len(), bi.len());
 
-    // 加新詞偽計數：新詞面（不在既有詞面集合）才加。
-    let mut added = 0usize;
+    // 新詞面（不在既有詞面集合、非 ht）：任一看法是 T1（有真實頻率）→ 給偽計數；
+    // 全部封頂（T2/T3）→ 不進 LM。
+    let mut new_surfaces: BTreeSet<&str> = BTreeSet::new();
+    let mut tier1_surfaces: BTreeSet<&str> = BTreeSet::new();
     for entry in entries {
         if entry.origin == "ht" {
             continue;
         }
         if existing_surfaces.contains(entry.surface.as_str()) {
-            continue; // 既有詞面已有 unigram。
+            continue;
         }
-        if uni.contains_key(&entry.surface) {
-            continue; // 同詞面多讀音：只加一次。
+        new_surfaces.insert(entry.surface.as_str());
+        if entry.tier == tier::T1 {
+            tier1_surfaces.insert(entry.surface.as_str());
         }
-        uni.insert(entry.surface.clone(), PSEUDO_COUNT);
+    }
+    let mut added = 0usize;
+    for surface in &new_surfaces {
+        if !tier1_surfaces.contains(surface) {
+            continue; // T2/T3：不進 LM。
+        }
+        if uni.contains_key(*surface) {
+            continue;
+        }
+        uni.insert((*surface).to_string(), PSEUDO_COUNT);
         added += 1;
     }
-    eprintln!("新詞偽計數 {} 詞。", added);
+    let no_uni = new_surfaces.len() - added;
+    eprintln!(
+        "新詞偽計數 {} 詞（T1）；不進 LM {} 詞（T2/T3，引擎用 UNSEEN）。",
+        added, no_uni
+    );
 
     let rebuilt =
         Compact::build(&uni, &bi).map_err(|err| CliError::data(format!("重建 LM：{err}")))?;
     let bigrams = rebuilt.bigrams();
-    Ok((rebuilt.encode(), bigrams))
+    let lm_words = uni.len();
+    Ok((rebuilt.encode(), bigrams, lm_words, added, no_uni))
 }
 
-/// 寫 manifest.json。
+/// 寫 manifest.json：除了 size／SHA-256／counts，還記錄 tier 規則（TierSource）、
+/// 各層筆數（TierCounts）、PseudoUnigram 的用途、以及帳本 SHA-256。
+#[allow(clippy::too_many_arguments)]
 fn write_manifest(
     options: &Options,
     lexicon_bytes: &[u8],
     lm_bytes: &[u8],
     result: &ht_data::zh::merge::MergeResult,
     bigram_count: usize,
+    lm_words: usize,
     path_clamped: usize,
+    ledger_sha: &str,
+    tier_counts: &[usize; 4],
+    pseudo_added: usize,
+    no_uni: usize,
 ) -> Result<(), CliError> {
-    // 既有 manifest 的 options 沿用，加 merge 註記。
-    let existing_manifest_path = options.data.join("build-zh-bigram").join("manifest.json");
-    let existing_text = read_file(&existing_manifest_path)?;
-    let existing_manifest: serde_json::Value = serde_json::from_str(&existing_text)
-        .map_err(|err| CliError::data(format!("解析既有 manifest：{err}")))?;
-    let mut options_value = existing_manifest
-        .get("options")
-        .cloned()
-        .unwrap_or_else(|| serde_json::json!({}));
+    // 沿用基底 pack（`lexicon/base/manifest.json`）的 0c-compile options，
+    // 再加 merge／tier 註記。不讀 shipped `build-zh-bigram/`，讓 build 自足。
+    let base_manifest_path = options
+        .data
+        .join("lexicon")
+        .join("base")
+        .join("manifest.json");
+    let mut options_value = serde_json::json!({});
+    if base_manifest_path.is_file() {
+        let base_text = read_file(&base_manifest_path)?;
+        let base_manifest: serde_json::Value = serde_json::from_str(&base_text)
+            .map_err(|err| CliError::data(format!("解析基底 manifest：{err}")))?;
+        if let Some(obj) = base_manifest.get("options").and_then(|v| v.as_object()) {
+            options_value = serde_json::json!(obj);
+        }
+    }
     if let Some(obj) = options_value.as_object_mut() {
         obj.insert(
             "MergedFrom".to_string(),
-            serde_json::json!("bopomola@b310201（shadow，開發階段）"),
+            serde_json::json!("bopomola@b310201（tiered shadow）"),
         );
         obj.insert(
             "ScoreMode".to_string(),
@@ -516,10 +690,29 @@ fn write_manifest(
         );
         obj.insert("PseudoUnigram".to_string(), serde_json::json!(PSEUDO_COUNT));
         obj.insert(
+            "PseudoUnigramPolicy".to_string(),
+            serde_json::json!(format!(
+                "只給 T1 新詞（有真實頻率）偽計數 {PSEUDO_COUNT}；T2／T3 新詞不進 LM，\
+                 引擎用 UNSEEN=1e-8。本次 T1 新詞 {pseudo_added}、T2／T3 不進 LM {no_uni}。"
+            )),
+        );
+        obj.insert(
             "DisplaceEpsilon".to_string(),
             serde_json::json!(DEFAULT_DISPLACE_EPSILON),
         );
         obj.insert("PathClamped".to_string(), serde_json::json!(path_clamped));
+        obj.insert("TierSource".to_string(), serde_json::json!(TIER_SOURCE));
+        obj.insert(
+            "TierCounts".to_string(),
+            serde_json::json!({
+                "unset": tier_counts[0],
+                "T1": tier_counts[1],
+                "T2": tier_counts[2],
+                "T3": tier_counts[3],
+            }),
+        );
+        obj.insert("NoUnigramWords".to_string(), serde_json::json!(no_uni));
+        obj.insert("LedgerSha256".to_string(), serde_json::json!(ledger_sha));
     }
 
     let words: BTreeSet<&str> = result
@@ -539,11 +732,7 @@ fn write_manifest(
                 "size": lm_bytes.len(),
             },
         },
-        "counts": {
-            "entries": result.entries.len(),
-            "words": words.len(),
-            "bigrams": bigram_count,
-        },
+        "counts": counts_json(result.entries.len(), words.len(), lm_words, bigram_count),
         "options": options_value,
     });
     let manifest_path = options.out.join("manifest.json");
@@ -555,14 +744,33 @@ fn write_manifest(
     Ok(())
 }
 
-/// 寫衝突報告（每類前 50 筆）。
+/// 寫衝突報告（每類前 50 筆）＋來源 pin 清單＋各 tier 筆數＋丟棄理由。
+#[allow(clippy::too_many_arguments)]
 fn write_report(
     options: &Options,
     result: &ht_data::zh::merge::MergeResult,
     path_clamps: &[PathClamp],
+    ledger: &[ht_data::zh::ledger::LedgerRow],
+    tier_counts: &[usize; 4],
 ) -> Result<(), CliError> {
     let mut text = String::new();
     let counts = &result.report.counts;
+
+    // 來源 pin 清單（帳本）。
+    text.push_str("== 來源 pin 清單（sources/ledger.tsv）==\n");
+    for row in ledger {
+        text.push_str(&format!(
+            "  {}｜{}｜pin {}｜{}｜tier {}｜{}\n",
+            row.origin, row.upstream, row.pin, row.license, row.tier, row.note
+        ));
+    }
+
+    // 各 tier 筆數。
+    text.push_str(&format!(
+        "\n== 各 tier 筆數（flags bit 2–3）==\n  未分層：{}\n  T1：{}\n  T2：{}\n  T3：{}\n",
+        tier_counts[0], tier_counts[1], tier_counts[2], tier_counts[3]
+    ));
+
     text.push_str(&format!(
         "BopoMola 合併報告（評分模式：{}）\n\
          \n\
@@ -713,13 +921,7 @@ impl Options {
                 }
             }
         }
-        let out = out.unwrap_or_else(|| {
-            data.join(if score_from_lm {
-                "build-zh-merged-b"
-            } else {
-                "build-zh-merged"
-            })
-        });
+        let out = out.unwrap_or_else(|| data.join("build-zh-tier"));
         Ok(Options {
             bopomola,
             data,
