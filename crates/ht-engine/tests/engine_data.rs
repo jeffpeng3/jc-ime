@@ -1,6 +1,6 @@
 //! 引擎行程的端到端資料測試：真的起 `ht-engine`、送按鍵、收轉換結果。
 //!
-//! 需要 `HT_TESTDATA`（預設 `/mnt/work/jc/hachitype-data`）；資料不存在時跳過。
+//! 需要 `HT_TESTDATA`（預設由 git 推出的 repo 兄弟目錄 `hachitype-data`）；資料不存在時跳過。
 //!
 //! Table-driven：原本 8 個資料案例合併成一個測試函式，依設定分組（預設設定
 //! 在前、`primary_language: ja` 在後）；子行程由共用 harness 常駐，兩組設定

@@ -36,8 +36,8 @@ TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式
 | `ht-core` | 鍵序列、注音音節與鍵盤、候選詞格與解碼、注音解碼、日文輸入與解碼、Mixed 路由、session、神經 runtime、輸出 |
 | `ht-data` | 日文 `0CJADIC` pack v1／v2 與注音 `lexicon.bin`／`lm.bin` 的零拷貝讀取、manifest 驗證 |
 | `ht-infer` | 共用推論 primitive：錯誤型別、量化矩陣乘法、GGUF 載入與張量 helper |
-| `ht-ja` | 日文模型：reranker、Jinen、SentencePiece tokenizer 與模型 manifest |
-| `ht-modelgen` | 建置期轉檔：ONNX → fp32 safetensors → GGUF 量化；不進推論 runtime；`candle-quant` 是 dev 工具（`--features dev` 才建） |
+| `ht-ja` | 日文模型：Jinen、SentencePiece tokenizer 與模型 manifest |
+| `ht-modelgen` | 建置期轉檔：ONNX → fp32 safetensors → GGUF 量化；不進推論 runtime |
 | `ht-zh` | 中文注音選字模型（Q8_0）的 forward 與權重載入 |
 | `ht-proto` | 引擎與 wrapper 的 v3 訊框、請求／回應、版本握手、候選明細 |
 | `ht-platform` | 平台抽象：`InputHost`、`HostEvent`、`Clock`、`Scheduler` |
@@ -72,7 +72,7 @@ Windows 安裝包（`ht_tsf.dll`、`ht-tsf-x86.dll` 與 5 支出貨 exe）由
 的 cdylib（`--bin` 挑 exe、`--lib` 挑 DLL），i686 的 DLL 另一次。
 
 模型推論使用 candle，只讀模型目錄的量化權重（`model.gguf`／`model.q8_0.gguf`），
-不需要外部動態庫；fp32 轉檔只在建置期（`ht-modelgen`）使用。需要驗證 reranker 時加 `--rerank on`。
+不需要外部動態庫；fp32 轉檔只在建置期（`ht-modelgen`）使用。
 
 ## 快速開始
 
@@ -114,8 +114,9 @@ cargo run -p ht-cli --release -- convert "ㄨㄛˇ ㄞˋ" --data /mnt/work/jc/ha
 ```
 
 golden 題庫（注音 45 例與 mixed）已進版控，放在 `testdata/golden/`，`eval zh-golden`
-預設讀這一份。其餘題庫與詞典不在 git 內，預設讀 `/mnt/work/jc/hachitype-data`；
-可用 `HT_TESTDATA` 或 `--testdata` 改路徑。日文 pack 的解析順序是 `--pack` →
+預設讀這一份。其餘題庫與詞典不在 git 內，預設讀 repo 的兄弟目錄 `hachitype-data`
+（由 git 的共同目錄推出，worktree 也指到主 repo 的兄弟目錄）；可用 `HT_TESTDATA` 或
+`--testdata` 改路徑。日文 pack 的解析順序是 `--pack` →
 `HT_JA_PACK` → `packs/ja-lexicon-mozc-v2.pack` → v1 pack。Jinen 模型路徑可用
 `HT_JINEN_GGUF`、`HT_JINEN_TOKENIZER` 覆寫，`HT_JINEN=off` 關閉。
 
@@ -158,7 +159,7 @@ cargo test --workspace --doc      # nextest 不跑 doctest
   packs/            日文 pack v2 與 manifest
   mozc-3.35.6354/   Mozc OSS dictionary_oss
   opencc/           OpenCC 1.4.2 的 tw2s 字典
-  models/           zh-select（Q8_0 35.5 MB）、reranker、Jinen small、tokenizer
+  models/           zh-select（Q8_0 35.5 MB）、Jinen small、tokenizer
   english/、ja-src/ 英文詞表與日文 curated 來源
 ```
 
@@ -190,8 +191,9 @@ Hugging Face 下載後記下 revision 與 SHA-256。每個檔案都要能對回�
 - **[0c-ime](https://github.com/0c-biggo/0c-ime)**（AGPL-3.0，同一著作權人）：本專案的
   前身。核心行為、注音與日文題庫、資料流程由它帶入；`ht-tsf` 的 service、候選窗、
   edit、uielement、keys、session、IPC、privacy、langbar、DLL 註冊等模組**起始自**它的
-  `platforms/windows/tsf` 移植，之後大幅改寫、現況可能與上游不同，原始檔註解逐檔標出
-  起始來源。repo 的 `testdata/golden/` 也由它帶入。
+  `platforms/windows/tsf` 移植，之後大幅改寫、現況可能與上游不同；逐檔清單見
+  [`legal/THIRD-PARTY-NOTICES.md`](legal/THIRD-PARTY-NOTICES.md) 第 17 節。repo 的
+  `testdata/golden/` 也由它帶入。
 - **Mozc OSS `dictionary_oss` 3.35.6354**（BSD-3-Clause AND NAIST-IPAdic AND
   ICOT；沖繩辭書 Public Domain）：日文詞典。用了 `dictionary00`～`dictionary09`
   共 1,289,076 列、`id.def` 與連接成本表，去重後是 1,220,427 詞條、983,412 詞面、

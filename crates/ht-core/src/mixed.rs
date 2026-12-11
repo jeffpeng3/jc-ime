@@ -92,8 +92,29 @@ const MAX_MANIFEST_BYTES: u64 = 64 << 10;
 /// `NOTICE.txt` 大小上限。
 const MAX_NOTICE_BYTES: u64 = 64 << 10;
 
-/// 沒有環境變數時使用的資料根目錄。
-pub const DEFAULT_DATA_ROOT: &str = "/mnt/work/jc/hachitype-data";
+/// 沒有環境變數時使用的資料根目錄（repo 的兄弟目錄 `hachitype-data`）。
+///
+/// 用 `git rev-parse --path-format=absolute --git-common-dir` 從主 repo 推出：
+/// worktree 的 `.git` 是檔案，只有主 repo 有 `.git` 目錄。命令在 crate 目錄
+/// （編譯期固定）執行，不依賴執行時的目前目錄；不在 git 工作區時回 `None`。
+/// 不寫死開發機絕對路徑。
+fn default_data_root() -> Option<&'static Path> {
+    static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        let out = std::process::Command::new("git")
+            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let git_dir = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
+        let repo = git_dir.parent()?;
+        repo.parent().map(|dir| dir.join("hachitype-data"))
+    })
+    .as_deref()
+}
 
 /// 資料根目錄下的英文資料包子目錄。
 pub const ENGLISH_PACK_SUBDIR: &str = "english";
@@ -207,14 +228,17 @@ pub fn sha256_hex(data: &[u8]) -> String {
     out
 }
 
-/// 解析資料根目錄：`HT_IMEDATA`、`HT_TESTDATA`、[`DEFAULT_DATA_ROOT`]。
+/// 解析資料根目錄：`HT_IMEDATA`、`HT_TESTDATA`、[`default_data_root`]。
 ///
 /// 環境變數指向 `ht-testdata` 時退回它的上層目錄，與 `ht-cli` 的慣例一致。
 pub fn data_root() -> Option<PathBuf> {
-    let candidate = std::env::var_os("HT_IMEDATA")
+    let candidate = match std::env::var_os("HT_IMEDATA")
         .filter(|v| !v.is_empty())
         .or_else(|| std::env::var_os("HT_TESTDATA").filter(|v| !v.is_empty()))
-        .map_or_else(|| PathBuf::from(DEFAULT_DATA_ROOT), PathBuf::from);
+    {
+        Some(value) => PathBuf::from(value),
+        None => default_data_root()?.to_path_buf(),
+    };
     data_root_from(&candidate)
 }
 
@@ -1765,7 +1789,7 @@ pub fn default_english() -> &'static English {
 
 /// 測試專用的預設英文詞表：只用內建原型詞。
 ///
-/// 單元測試不能讀 [`DEFAULT_DATA_ROOT`]；那台機器有沒有 `english/` 會讓
+/// 單元測試不能讀 [`default_data_root`]；那台機器有沒有 `english/` 會讓
 /// 同一支測試在 CI 與本機得到不同結果（`test_mixed_backspace_deletes_one_
 /// english_rune` 就因此只在 Windows CI 紅）。要測完整詞表的行為，請在
 /// `SessionConfig::english` 明確指定。
@@ -3501,6 +3525,27 @@ mod tests {
 
     fn english() -> English {
         English::new(Some(prototype().clone()))
+    }
+
+    /// 測試自己用 `git rev-parse` 重算外部資料根目錄；不呼叫被測函式。
+    #[test]
+    fn default_data_root_is_the_sibling_of_the_main_repo() {
+        let out = std::process::Command::new("git")
+            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("測試必須在 git 工作區執行");
+        assert!(out.status.success(), "git rev-parse 失敗");
+        let git_dir = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+        let expected = git_dir
+            .parent()
+            .and_then(Path::parent)
+            .map(|dir| dir.join("hachitype-data"));
+        assert_eq!(
+            default_data_root().map(Path::to_path_buf),
+            expected,
+            "外部資料根目錄要由 git 共同目錄推出（主 repo 的兄弟目錄），不能寫死開發機路徑"
+        );
     }
 
     fn mode_of(name: &str) -> Lang {

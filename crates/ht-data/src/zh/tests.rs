@@ -31,16 +31,41 @@ fn real_bigram_pack_matches_manifest() {
         .manifest
         .count("words")
         .expect("manifest counts 要有 words");
+    // 兩種 manifest 世代都要有硬斷言：
+    // - 新世代（tier 之後）多記 `lm_words`：`words` 是詞庫詞面數，T2／T3 不
+    //   進 LM，所以 LM 的詞面數可以少於詞庫；兩者各自驗。
+    // - 舊資料包（tier 之前建，含 pinned CI 資料包）：沒有 `lm_words`，當時
+    //   每個新詞面都有 PseudoUnigram，`words` 就是 LM 詞面數。
+    match bundle.manifest.count("lm_words") {
+        Some(lm_words) => {
+            assert_eq!(
+                bundle.lm.words() as u64,
+                lm_words,
+                "manifest lm_words 要等於 lm.bin 實際詞面數"
+            );
+            assert!(
+                words >= lm_words,
+                "詞庫詞面數（{words}）不該少於 LM 詞面數（{lm_words}）"
+            );
+        }
+        None => {
+            assert_eq!(
+                bundle.lm.words() as u64,
+                words,
+                "舊資料包的 words 就是 lm.bin 實際詞面數"
+            );
+        }
+    }
     let bigrams = bundle
         .manifest
         .count("bigrams")
         .expect("manifest counts 要有 bigrams");
     assert!(
         entries > 0 && words > 0 && bigrams > 0,
-        "manifest counts 必須是非零實值：entries={entries} words={words} bigrams={bigrams}"
+        "manifest counts 必須是非零實值：entries={entries} words={words} \
+         bigrams={bigrams}"
     );
     assert_eq!(bundle.lexicon.len() as u64, entries);
-    assert_eq!(bundle.lm.words() as u64, words);
     assert_eq!(bundle.lm.bigrams() as u64, bigrams);
     // longest_word 不在 manifest counts 裡，是這份資料版本的快照斷言
     // （來源：build-zh-bigram/manifest.json 的 options.MergedFrom
@@ -84,11 +109,13 @@ fn real_lexicon_reencodes_byte_identical() {
         .entries()
         .map(|entry| {
             let flags = u8::from(entry.correction) | (u8::from(entry.rare) << 1);
-            Sample::flags(
+            // tier 也在 flags 的 bit 2–3，重編碼要原樣帶回。
+            Sample::tiered(
                 entry.surface,
                 &lexicon.reading_units(entry.index),
                 entry.prw,
                 flags,
+                entry.tier,
             )
         })
         .collect();
@@ -117,13 +144,33 @@ fn real_bigram_pack_exposes_bigrams() {
     ht_testdata::require_data!("build-zh-bigram");
     let bundle = shipped_pack().expect("shipped 注音資料包要能載入");
     // 計數對 manifest counts 驗證，不寫死；資料版本更新時自動跟著新值走。
-    assert_eq!(
-        bundle.lm.words() as u64,
-        bundle
-            .manifest
-            .count("words")
-            .expect("manifest counts 要有 words")
-    );
+    // 新世代多記 `lm_words`（T2／T3 不進 LM，LM 詞面數另記，會小於 `words`）；
+    // 舊資料包（tier 之前建，含 pinned CI 資料包）沒有這個欄位，當時每個新詞面
+    // 都有 PseudoUnigram，`words` 就是 LM 詞面數。兩邊都是硬斷言。
+    let words = bundle
+        .manifest
+        .count("words")
+        .expect("manifest counts 要有 words");
+    match bundle.manifest.count("lm_words") {
+        Some(lm_words) => {
+            assert_eq!(
+                bundle.lm.words() as u64,
+                lm_words,
+                "manifest lm_words 要等於 lm.bin 實際詞面數"
+            );
+            assert!(
+                words >= lm_words,
+                "詞庫詞面數（{words}）不該少於 LM 詞面數（{lm_words}）"
+            );
+        }
+        None => {
+            assert_eq!(
+                bundle.lm.words() as u64,
+                words,
+                "舊資料包的 words 就是 lm.bin 實際詞面數"
+            );
+        }
+    }
     assert_eq!(
         bundle.lm.bigrams() as u64,
         bundle

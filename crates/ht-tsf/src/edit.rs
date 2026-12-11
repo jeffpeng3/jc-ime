@@ -1,7 +1,5 @@
 //! Edit session：在 TSF 的寫入權限內，依快照更新組字區、提交文字、放置游標。
 //!
-//! 起始自 0c `platforms/windows/tsf/src/edit.rs`（main `8f443af`）生產碼的移植，
-//! 之後大幅改寫；本檔現況與上游不同，僅保留行為契約的來源說明。
 //! 提交語意是「所見即所得」：提交時送出的就是畫面上的組字（0c CLAUDE.md）。
 //!
 //! 與 ht-tsf 舊 `composition.rs` 的關鍵差異（Enter double-commit 根因）：

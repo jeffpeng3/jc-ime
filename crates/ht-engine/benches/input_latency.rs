@@ -7,7 +7,7 @@
 //! 執行（`bench` profile 預設繼承 release）：
 //!
 //! ```sh
-//! HT_TESTDATA=/mnt/work/jc/hachitype-data \
+//! HT_TESTDATA=<外部資料根目錄> \
 //!   cargo bench -p ht-engine --bench input_latency
 //! ```
 

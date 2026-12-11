@@ -8,7 +8,7 @@
 # worktree 都能用同一份資料跑 `ht-cli bopomola --root <root>`。
 #
 # 用法：
-#   scripts/eval/prepare-root.sh [--out /mnt/work/jc/eval/bopomola]
+#   scripts/eval/prepare-root.sh [--out <repo 上一層>/eval/bopomola]
 #
 # 行為（重跑會覆寫成同樣內容）：
 #   1 把 repo 內 tracked 的 testdata/eval/bopomola/ 複製到 out（rsync）
@@ -19,12 +19,18 @@
 #   5 寫 MANIFEST（題數、產生時間、來源 commit）
 #
 # 參考 repo／小麥詞庫不存在時直接報錯，不靜默跳過（跳過正是分母漂移的來源）。
-# 路徑可用 HT_BOPOMOLA_REF 覆寫參考 repo（預設 /mnt/work/jc/ref/bopomola）。
+# 路徑可用 HT_BOPOMOLA_REF 覆寫參考 repo（預設是 repo 上一層的 ref/bopomola，
+# 由 git 共同目錄推出）。
 set -eu
 
 REPO=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
-DEFAULT_OUT=/mnt/work/jc/eval/bopomola
-REF=${HT_BOPOMOLA_REF:-/mnt/work/jc/ref/bopomola}
+GIT_DIR=$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+SHARED=
+if [ -n "$GIT_DIR" ]; then
+    SHARED=$(dirname "$(dirname "$GIT_DIR")")
+fi
+DEFAULT_OUT=$SHARED/eval/bopomola
+REF=${HT_BOPOMOLA_REF:-$SHARED/ref/bopomola}
 EXPECTED_TOTAL=1151
 
 usage() {

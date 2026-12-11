@@ -1,9 +1,10 @@
 //! 測試資料定位工具。
 //!
 //! golden 題庫（注音 45 例與 mixed）已進版控，放在 repo 的 `testdata/golden/`；
-//! [`golden_path`] 優先讀這一份。其餘題庫與詞典放在 repo 之外（預設
-//! `/mnt/work/jc/hachitype-data`），可以用 `HT_TESTDATA` 覆寫。資料不存在時
-//! 測試預設跳過而不是失敗，因此提供 [`path`]、[`have`] 與 [`require_data!`]。
+//! [`golden_path`] 優先讀這一份。其餘題庫與詞典放在 repo 之外（repo 的兄弟目錄
+//! `hachitype-data`，由 git 共同目錄推出，見 [`repo_data_root`]），可以用
+//! `HT_TESTDATA` 覆寫。資料不存在時測試預設跳過而不是失敗，因此提供 [`path`]、
+//! [`have`] 與 [`require_data!`]。
 //!
 //! CI 會設 `HT_REQUIRE_DATA=1`；走 [`report_missing`] 的測試缺資料時改成
 //! 立刻 panic，避免在沒有資料的環境靜默通過。本機未設定時維持跳過，但
@@ -12,12 +13,45 @@
 
 use std::env;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub mod cpu;
 pub mod token;
 
-/// 測試資料的預設根目錄。
-pub const DEFAULT_ROOT: &str = "/mnt/work/jc/hachitype-data";
+/// repo 上一層的共用目錄（外部資料根目錄與評測快取都放在這裡）。
+///
+/// 用 `git rev-parse --path-format=absolute --git-common-dir` 從主 repo 推出：
+/// worktree 的 `.git` 是檔案，只有主 repo 有 `.git` 目錄，所以同一個 worktree
+/// 與主 repo 會得到同一個答案。命令在 crate 目錄（編譯期固定）執行，不依賴
+/// 執行時的目前目錄；不在 git 工作區（例如安裝後的執行檔）時回 `None`。
+/// 不寫死開發機絕對路徑。
+pub fn shared_root() -> Option<&'static Path> {
+    static SHARED: OnceLock<Option<PathBuf>> = OnceLock::new();
+    SHARED
+        .get_or_init(|| {
+            let out = std::process::Command::new("git")
+                .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+                .current_dir(env!("CARGO_MANIFEST_DIR"))
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            let git_dir = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
+            let repo = git_dir.parent()?;
+            repo.parent().map(Path::to_path_buf)
+        })
+        .as_deref()
+}
+
+/// 外部資料根目錄（repo 的兄弟目錄 `hachitype-data`）。
+///
+/// 由 [`shared_root`] 推出；找不到 git 工作區時回 `None`。
+pub fn repo_data_root() -> Option<&'static Path> {
+    static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    ROOT.get_or_init(|| shared_root().map(|dir| dir.join("hachitype-data")))
+        .as_deref()
+}
 
 /// repo 內的測試資料根目錄（`<repo>/testdata`）。
 ///
@@ -79,12 +113,12 @@ pub fn report_optional_missing(message: &str) {
 
 /// 回傳測試資料根目錄。
 ///
-/// 依序採用 `HT_TESTDATA` 環境變數與 [`DEFAULT_ROOT`]；兩者都不存在時
+/// 依序採用 `HT_TESTDATA` 環境變數與 [`repo_data_root`]；兩者都不存在時
 /// 回傳 `None`。空字串視同未設定。
 pub fn root() -> Option<PathBuf> {
     let candidate = match env::var_os("HT_TESTDATA") {
         Some(v) if !v.is_empty() => PathBuf::from(v),
-        _ => PathBuf::from(DEFAULT_ROOT),
+        _ => repo_data_root()?.to_path_buf(),
     };
     candidate.is_dir().then_some(candidate)
 }
@@ -217,11 +251,34 @@ mod tests {
     #[test]
     fn root_ignores_empty_env_and_falls_back_to_default() {
         let got = with_env(Some(""), root);
-        if Path::new(DEFAULT_ROOT).is_dir() {
-            assert_eq!(got.as_deref(), Some(Path::new(DEFAULT_ROOT)));
-        } else {
-            assert_eq!(got, None);
-        }
+        let expected = repo_data_root().map(Path::to_path_buf);
+        assert_eq!(
+            got,
+            expected.filter(|root| root.is_dir()),
+            "空字串要退回由 git 推出的外部資料根目錄（存在才算）"
+        );
+    }
+
+    /// 測試自己用 `git rev-parse` 重算主 repo 的上一層；不呼叫被測函式。
+    fn git_shared_root() -> Option<PathBuf> {
+        let out = std::process::Command::new("git")
+            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .ok()?;
+        assert!(out.status.success(), "測試必須在 git 工作區執行");
+        let git_dir = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
+        git_dir.parent()?.parent().map(Path::to_path_buf)
+    }
+
+    #[test]
+    fn repo_data_root_is_the_sibling_of_the_main_repo() {
+        let expected = git_shared_root().map(|dir| dir.join("hachitype-data"));
+        assert_eq!(
+            repo_data_root().map(Path::to_path_buf),
+            expected,
+            "外部資料根目錄要由 git 共同目錄推出（主 repo 的兄弟目錄），不能寫死開發機路徑"
+        );
     }
 
     fn fixture_root(tag: &str) -> PathBuf {

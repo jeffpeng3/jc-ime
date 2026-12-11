@@ -1,9 +1,8 @@
 //! 候選窗的回呼視窗與點選edit session（T12b）。
 //!
-//! 起始自 0c `candidate.rs`（main `8f443af`）生產碼的移植，之後大幅改寫；本檔現況與
-//! 上游不同，註解只標示起始來源，比較以上游 commit 為準。候選窗只回送畫面版本與候選 ID，
-//! 由原 TSF 執行緒核對焦點後再送核心；`WM_TIMER` 是焦點移到 NULL 後「等訊息佇列空下來再確認」的
-//! 三態決策需要的（T6 的 service 保留了 `settle_focus`，但沒有回呼視窗就無法延後）。
+//! 候選窗只回送畫面版本與候選 ID，由原 TSF 執行緒核對焦點後再送核心；`WM_TIMER` 是
+//! 焦點移到 NULL 後「等訊息佇列空下來再確認」的三態決策需要的（T6 的 service 保留了
+//! `settle_focus`，但沒有回呼視窗就無法延後）。
 //!
 //! 與 0c 的差異：新 crate 沒有 `dll_instance()`，視窗類別用目前執行檔的 HINSTANCE 註冊
 //! （類別是行程內的，不帶資源）；`foreground_belongs_to` 自己用 `GetGUIThreadInfo` 判斷 WebView2

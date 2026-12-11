@@ -22,17 +22,31 @@ BopoMola 的 `eval/sets/trap.txt`、`eval/sets/daily.txt`、`eval/sets/moedict.t
 
 依賴：
 - BopoMola 参考 repo（本機參考，不進 ht repo）：
-  `git clone <bopomola> /mnt/work/jc/ref/bopomola`，Checkout 到 commit b310201。
+  `git clone <bopomola> <repo 上一層>/ref/bopomola`，Checkout 到 commit b310201。
   需要其中的 `reference/proto/ime.py` 與 `data/lexicon/mcbpmf-data.txt`（MIT）。
 - 路徑可用環境變數覆寫：`HT_BOPOMOLA_REF`（参考 repo 根目錄）。
 """
 
 import argparse
 import os
+import subprocess
 import sys
+from pathlib import Path
 
-# 参考 repo 根目錄（預設路徑；可用 HT_BOPOMOLA_REF 覆寫）。
-DEFAULT_REF = "/mnt/work/jc/ref/bopomola"
+# repo 上一層的共用目錄：由 git 共同目錄推出（worktree 也指到主 repo）。
+def _shared_root():
+    out = subprocess.run(
+        ["git", "-C", str(Path(__file__).resolve().parents[2]), "rev-parse",
+         "--path-format=absolute", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return Path(out).parent.parent
+
+
+# 参考 repo 根目錄（repo 外，不進版控；可用 HT_BOPOMOLA_REF 覆寫）。
+DEFAULT_REF = str(_shared_root() / "ref/bopomola")
 # ht repo 根目錄（本腳本所在 repo）。
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

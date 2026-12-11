@@ -1,6 +1,7 @@
 //! 把 BopoMola 可散布詞庫併進 ht 的注音詞庫。
 //!
-//! 資料來源：`/mnt/work/jc/ref/bopomola`（HEAD `b310201`）。納入範圍與
+//! 資料來源：BopoMola 的本機參考克隆 `/mnt/work/jc/ref/bopomola`（repo 外，
+//! 不進版控；HEAD `b310201`）。納入範圍與
 //! 排除規則見 task brief；這裡只做純邏輯：解析 TSV、比對既有詞庫、
 //! softmax 算 `P(r|w)`、產生衝突報告。讀檔與寫檔在 `ht-cli` 的開發用
 //! bin（`zh-lexmerge`），不進 release pack。
@@ -35,6 +36,9 @@ pub struct HtEntry {
     pub prw: f32,
     /// flags（bit 0 correction、bit 1 rare）。
     pub flags: u8,
+    /// 來源層級（0–3）；由 `base_tier` 從 origin 與頻率狀態算出，寫入 flags
+    /// 的 bit 2–3。0＝未分層。
+    pub tier: u8,
 }
 
 /// 一筆合併後的詞條。
@@ -46,10 +50,13 @@ pub struct MergedEntry {
     pub reading: Vec<String>,
     /// `P(r|w)`。
     pub prw: f32,
-    /// flags。
+    /// flags（bit 0 correction、bit 1 rare）。
     pub flags: u8,
     /// 來源：`ht` 或 `bopomola-<tag>`。
     pub origin: String,
+    /// 來源層級（0–3）；寫入 flags 的 bit 2–3。既有詞條沿用 `HtEntry.tier`，
+    /// BopoMola 新詞由分數是否封頂決定（[`bopo_entry_tier`]）。
+    pub tier: u8,
 }
 
 /// 解析 BopoMola 的 4 欄 TSV（`讀音\t詞面\t分數\t標籤`）。
@@ -194,6 +201,88 @@ pub const DEFAULT_DISPLACE_EPSILON: i64 = 100;
 
 /// 引擎對 lm 沒有的詞使用的 unigram；與 `ht_core::score::UNSEEN_UNIGRAM` 同值。
 const UNSEEN_UNI: f64 = 1e-8;
+
+/// 來源層級（tier）；寫入 `lexicon.bin` 的 `flags` bit 2–3（見
+/// [`super::lexicon::FLAG_TIER_SHIFT`]）。成本模型（tier-cost 包）會讀它，
+/// 這一包只寫入、不套罰則。
+pub mod tier {
+    /// 未分層（保留 0）。
+    pub const UNSET: u8 = 0;
+    /// T1：有可比較的頻率／權重。
+    pub const T1: u8 = 1;
+    /// T2：有詞有讀音但沒有頻率。
+    pub const T2: u8 = 2;
+    /// T3：只有字集來源（CNS-only 罕讀、CNS 鏡像）。
+    pub const T3: u8 = 3;
+}
+
+/// CDC／政府名錄的 origin：有詞有讀音、沒有頻率 → T2。
+///
+/// `cc-cedict`（CC-CEDICT，無頻率）＋政府開放資料名錄（內政部路名／村里、
+/// 機關、教育部學校、健保醫院）。
+pub const GOV_ROSTER_ORIGINS: &[&str] = &[
+    "cc-cedict",
+    "gov-agencies",
+    "moe-schools",
+    "nhi-hospitals",
+    "moi-places",
+    "moi-villages",
+];
+
+/// BopoMola 的封頂分數：這些值是「沒有真實頻率」時填入的佔位，不是觀測頻率。
+///
+/// 來源見 BopoMola `overlay-add.tsv`／`acg-add.tsv` 等；值固定（pin `b310201`）。
+pub const BOPOMOLA_CAPPED_SCORES: &[f64] = &[-7.17149945, -7.04116568, -6.60980192];
+
+/// 封頂分數的比較容差：來源字串固定，解析後的 f64 與常數逐位元相等；
+/// 容差只是防上游格式微調，定值之間相差 ≥0.1，不會誤判。
+const CAPPED_EPSILON: f64 = 1e-6;
+
+/// 單一 BopoMola 讀音的層級：封頂分數 → T2，否則 → T1。
+///
+/// BopoMola 的詞都有詞面與讀音；差別只在有沒有真實頻率（分數是否為佔位）。
+pub fn bopo_entry_tier(score: f64) -> u8 {
+    if BOPOMOLA_CAPPED_SCORES
+        .iter()
+        .any(|capped| (score - capped).abs() < CAPPED_EPSILON)
+    {
+        tier::T2
+    } else {
+        tier::T1
+    }
+}
+
+/// 基底詞條（`chars.tsv`／`words.tsv`）的層級；依序取第一個成立的規則。
+///
+/// 1. origin 含 `curated` → T1（人工維護，可比較）。
+/// 2. origin 是 CDC／政府名錄 → T2（有詞有讀音、沒有頻率）。
+/// 3. origin 只有 `cns11643`，或含 `mcbopomofo-rare` → T3（字集來源）。
+/// 4. 在 LM 有真實頻率（`has_frequency`）→ T1。
+/// 5. 其餘 → T2（有詞有讀音但沒有頻率）。
+///
+/// `has_frequency` 由呼叫端用基底 `lm.bin` 判斷：`uni(surface)` 大於平滑地板
+/// （沒有頻率的詞共享同一地板值）即為真。
+pub fn base_tier(origins: &[&str], has_frequency: bool) -> u8 {
+    if origins.contains(&"curated") {
+        return tier::T1;
+    }
+    if origins
+        .iter()
+        .any(|origin| GOV_ROSTER_ORIGINS.contains(origin))
+    {
+        return tier::T2;
+    }
+    if origins.iter().all(|origin| *origin == "cns11643") && !origins.is_empty() {
+        return tier::T3;
+    }
+    if origins.contains(&"mcbopomofo-rare") {
+        return tier::T3;
+    }
+    if has_frequency {
+        return tier::T1;
+    }
+    tier::T2
+}
 
 /// 合併參數。
 #[derive(Debug, Clone)]
@@ -402,7 +491,8 @@ pub fn merge(
     report.counts.existing = existing.len();
     report.counts.bopo_total = bopo.len();
 
-    // 既有詞條全留（ht 為準）。
+    // 既有詞條全留（ht 為準）。tier 沿用 `HtEntry.tier`（由呼叫端用
+    // [`base_tier`] 從 origin 與 LM 頻率算出）。
     for entry in existing {
         entries.push(MergedEntry {
             surface: entry.surface.clone(),
@@ -410,6 +500,7 @@ pub fn merge(
             prw: entry.prw,
             flags: entry.flags,
             origin: "ht".to_string(),
+            tier: entry.tier,
         });
     }
 
@@ -448,7 +539,7 @@ pub fn merge(
         let scores: Vec<f64> = grouped.iter().map(|(_, score)| *score).collect();
         let prws = softmax_prw(&scores);
 
-        for ((entry, _), prw) in grouped.iter().zip(prws.iter()) {
+        for ((entry, score), prw) in grouped.iter().zip(prws.iter()) {
             let reading_str = entry.reading.join(" ");
             if existing_readings.contains(&(surface_ref, reading_str.clone())) {
                 // ht 已有這個 (詞面, 讀音)：ht 為準，跳過。
@@ -506,6 +597,8 @@ pub fn merge(
                 prw: final_prw,
                 flags: 0,
                 origin: entry.origin.clone(),
+                // BopoMola 詞：分數封頂 → T2，否則 → T1（有真實頻率）。
+                tier: bopo_entry_tier(*score),
             });
             if !is_new_surface {
                 report.counts.added_readings += 1;
@@ -660,6 +753,7 @@ pub fn build_s2t(text: &str) -> BTreeMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::zh::lexicon::FLAG_RARE;
 
     #[test]
     fn parse_bopo_tsv_basic() {
@@ -749,6 +843,7 @@ mod tests {
             reading: vec!["ㄅㄚ".to_string()],
             prw: 1.0,
             flags: 0,
+            tier: 0,
         }];
         let bopo = vec![BopoEntry {
             surface: "八".to_string(),
@@ -773,6 +868,7 @@ mod tests {
             reading: vec!["ㄅㄚ".to_string(), "ㄗˋ".to_string()],
             prw: 1.0,
             flags: 0,
+            tier: 0,
         }];
         // BopoMola 補一個 ht 缺的變調讀音。
         let bopo = vec![BopoEntry {
@@ -860,6 +956,7 @@ mod tests {
             reading: vec!["ㄅㄚ".to_string()],
             prw: 1.0,
             flags: 0,
+            tier: 0,
         }];
         let bopo = vec![BopoEntry {
             surface: "八".to_string(),
@@ -887,6 +984,7 @@ mod tests {
             reading: vec!["ㄅㄚ".to_string()],
             prw: 0.1,
             flags: 0,
+            tier: 0,
         }];
         let bopo = vec![BopoEntry {
             surface: "乙".to_string(),
@@ -923,6 +1021,7 @@ mod tests {
             reading: vec!["ㄅㄚ".to_string()],
             prw: 1.0,
             flags: 0,
+            tier: 0,
         }];
         let bopo = vec![BopoEntry {
             surface: "乙".to_string(),
@@ -1031,6 +1130,7 @@ mod tests {
             reading: vec!["ㄅㄚ".to_string()],
             prw: 0.1,
             flags: 0,
+            tier: 0,
         }];
         let bopo = vec![BopoEntry {
             surface: "乙".to_string(),
@@ -1063,6 +1163,7 @@ mod tests {
             reading: vec!["ㄅㄚ".to_string()],
             prw: 0.1,
             flags: 0,
+            tier: 0,
         }];
         let bopo = vec![BopoEntry {
             surface: "乙".to_string(),
@@ -1098,6 +1199,7 @@ mod tests {
             reading: vec!["ㄅㄚ".to_string()],
             prw: 1e-6,
             flags: 0,
+            tier: 0,
         }];
         let bopo = vec![BopoEntry {
             surface: "乙".to_string(),
@@ -1144,5 +1246,91 @@ mod tests {
         assert_eq!(result.entries.len(), 1);
         assert_eq!(result.entries[0].prw, 1.0); // 上游 softmax，沒有東西可擠
         assert_eq!(result.report.counts.clamped, 0);
+    }
+
+    #[test]
+    fn base_tier_follows_origin_and_frequency() {
+        // 1. curated：人工維護，有可比較權重 → T1（不管頻率）。
+        assert_eq!(base_tier(&["curated"], false), tier::T1);
+        // 2. CDC／政府名錄：有詞有讀音、沒有頻率 → T2。
+        for origin in [
+            "cc-cedict",
+            "gov-agencies",
+            "moe-schools",
+            "nhi-hospitals",
+            "moi-places",
+            "moi-villages",
+        ] {
+            assert_eq!(base_tier(&[origin], false), tier::T2, "{origin} 應是 T2");
+            assert_eq!(base_tier(&[origin], true), tier::T2, "{origin} 應是 T2");
+        }
+        // 3. cns11643-only → T3（字集來源，CNS-only 罕讀）。
+        assert_eq!(base_tier(&["cns11643"], true), tier::T3);
+        // 4. mcbopomofo-rare → T3，即使有 mcbopomofo 佐證。
+        assert_eq!(
+            base_tier(&["mcbopomofo", "mcbopomofo-rare"], true),
+            tier::T3
+        );
+        // 5. 有真頻率 → T1。
+        assert_eq!(base_tier(&["mcbopomofo"], true), tier::T1);
+        // 6. 有詞有讀音但沒有頻率 → T2。
+        assert_eq!(base_tier(&["mcbopomofo"], false), tier::T2);
+        // 空 origin 不誤判成 T3。
+        assert_eq!(base_tier(&[], false), tier::T2);
+    }
+
+    #[test]
+    fn bopo_entry_tier_uses_capped_scores() {
+        for capped in BOPOMOLA_CAPPED_SCORES {
+            assert_eq!(bopo_entry_tier(*capped), tier::T2, "{capped} 是封頂分數");
+        }
+        // 未封頂＝有真實頻率 → T1；容差外不誤判。
+        assert_eq!(bopo_entry_tier(-3.0), tier::T1);
+        assert_eq!(bopo_entry_tier(-7.0), tier::T1);
+        assert_eq!(bopo_entry_tier(-7.17149945 + 1e-3), tier::T1);
+    }
+
+    #[test]
+    fn merge_writes_tier_into_entries() {
+        let existing = vec![HtEntry {
+            surface: "八".to_string(),
+            reading: vec!["ㄅㄚ".to_string()],
+            prw: 1.0,
+            flags: FLAG_RARE,
+            tier: tier::T3,
+        }];
+        let bopo = vec![
+            BopoEntry {
+                surface: "風之谷".to_string(),
+                reading: vec!["ㄈㄥ".to_string(), "ㄓ".to_string(), "ㄍㄨˇ".to_string()],
+                score: -7.17149945, // 封頂 → T2
+                origin: "bopomola-wikt".to_string(),
+            },
+            BopoEntry {
+                surface: "龍貓".to_string(),
+                reading: vec!["ㄌㄨㄥˊ".to_string(), "ㄇㄠ".to_string()],
+                score: -2.5, // 有真實頻率 → T1
+                origin: "bopomola-wikt".to_string(),
+            },
+        ];
+        let char_table: BTreeSet<String> = ["八", "風", "之", "谷", "龍", "貓"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let s2t: BTreeMap<String, String> = BTreeMap::new();
+        let params = MergeParams::legacy(&char_table, &s2t);
+        let result = merge(&existing, &bopo, &params, &|_| None).unwrap();
+
+        let ht = result.entries.iter().find(|e| e.origin == "ht").unwrap();
+        assert_eq!(ht.tier, tier::T3, "既有詞條沿用呼叫端算出的 tier");
+        assert_eq!(ht.flags, FLAG_RARE);
+        let capped = result
+            .entries
+            .iter()
+            .find(|e| e.surface == "風之谷")
+            .unwrap();
+        assert_eq!(capped.tier, tier::T2, "封頂分數的 BopoMola 詞是 T2");
+        let scored = result.entries.iter().find(|e| e.surface == "龍貓").unwrap();
+        assert_eq!(scored.tier, tier::T1, "未封頂分數的 BopoMola 詞是 T1");
     }
 }

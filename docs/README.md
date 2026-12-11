@@ -17,6 +17,7 @@
 | 文件 | 內容 |
 |---|---|
 | [`architecture.md`](architecture.md) | 核心、引擎與 wrapper 的邊界 |
+| [`data-ledger.md`](data-ledger.md) | 注音來源帳本、tier 規則與可重現性 |
 | [`core-invariants.md`](core-invariants.md) | core 不變式、固定 pipeline 與從現況遷移的階段 |
 | [`port/README.md`](port/README.md) | 行為、資料、設定、平台與工具參考 |
 | [`history.md`](history.md) | 為什麼重寫、已做的決策與被否決的路線 |

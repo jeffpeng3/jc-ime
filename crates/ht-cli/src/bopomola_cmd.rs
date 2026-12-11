@@ -1,6 +1,7 @@
 //! BopoMola 評測集 baseline 量測。
 //!
-//! 把 BopoMola（`/mnt/work/jc/ref/bopomola/eval`，HEAD `b310201`）的評測集
+//! 把 BopoMola（本機參考克隆 `/mnt/work/jc/ref/bopomola/eval`，repo 外、
+//! 不進版控；HEAD `b310201`）的評測集
 //! 餵進 `ht-eval` 的 `Converter` 介面，用目前 main 的引擎（`build-zh` 完整
 //! 詞庫＋`build-zh-bigram/lm.bin`）量每集的正確率、oracle@N、平均候選排名與
 //! OOV 比例。

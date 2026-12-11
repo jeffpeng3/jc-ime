@@ -58,7 +58,8 @@ git checkout b310201   # 本任務固定的 commit
 - `eval/sw/sensitive-reading.txt`：降權回歸（上游未標示授權，需向上游確認；只評測）。
 - `eval/probe/colloq-probe-words.tsv`：口語詞表（CC BY-ND 3.0 TW，教育部；只評測）。
 
-路徑可用環境變數 `HT_BOPOMOLA_REF` 覆寫（預設 `/mnt/work/jc/ref/bopomola`）。
+路徑可用環境變數 `HT_BOPOMOLA_REF` 覆寫（預設是 repo 上一層的 `ref/bopomola`，
+由 git 共同目錄推出）。
 
 ### 本機取得不進版控的評測檔
 
@@ -66,7 +67,7 @@ git checkout b310201   # 本任務固定的 commit
 要在本機評分／參考時，從參考 repo 拷貝到 ht 的對應路徑（已被 gitignore，不會誤加）：
 
 ```sh
-REF=${HT_BOPOMOLA_REF:-/mnt/work/jc/ref/bopomola}
+REF=${HT_BOPOMOLA_REF:-$(dirname "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")")/ref/bopomola}
 cp "$REF/eval/sw/sensitive-reading.txt"     testdata/eval/bopomola/sw/
 cp "$REF/eval/probe/colloq-probe-words.tsv" testdata/eval/bopomola/probe/
 ```
@@ -110,7 +111,7 @@ probe/colloq-probe-words.tsv    # 口語詞表（CC BY-ND）
 建立（冪等，重跑會覆寫成同樣內容）：
 
 ```sh
-scripts/eval/prepare-root.sh                          # 預設 --out /mnt/work/jc/eval/bopomola
+scripts/eval/prepare-root.sh                          # 預設 --out <repo 上一層>/eval/bopomola
 scripts/eval/prepare-root.sh --out /tmp/eval-root-test  # 或指定目錄
 ```
 

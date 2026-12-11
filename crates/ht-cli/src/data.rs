@@ -19,7 +19,12 @@ use crate::cli::CliError;
 pub use ht_engine::loader::{TsvWordSource, ZhResources, DEFAULT_JA_PACK};
 
 /// 沒有指定 `--testdata` 時使用的 `ht-testdata` 目錄。
-pub const DEFAULT_TESTDATA: &str = "/mnt/work/jc/hachitype-data/ht-testdata";
+///
+/// 外部資料根目錄（repo 的兄弟目錄 `hachitype-data`，由 git 共同目錄推出）
+/// 下的 `ht-testdata`；不在 git 工作區時回 `None`。
+pub fn default_testdata() -> Option<PathBuf> {
+    ht_testdata::repo_data_root().map(|root| root.join("ht-testdata"))
+}
 
 /// 個人化學習資料檔名。
 pub const PERSONAL_FILE: &str = "personal.json";
@@ -31,7 +36,7 @@ fn to_cli(err: LoadError) -> CliError {
 
 /// 解析 `ht-testdata` 目錄。
 ///
-/// 順序：`--testdata`、`HT_TESTDATA` 環境變數、[`DEFAULT_TESTDATA`]。
+/// 順序：`--testdata`、`HT_TESTDATA` 環境變數、[`default_testdata`]。
 /// 目錄必須存在。
 pub fn testdata_dir(explicit: Option<PathBuf>) -> Result<PathBuf, CliError> {
     if let Some(dir) = explicit {
@@ -48,13 +53,18 @@ pub fn testdata_dir(explicit: Option<PathBuf>) -> Result<PathBuf, CliError> {
             };
         }
     }
-    check_dir(PathBuf::from(DEFAULT_TESTDATA))
+    match default_testdata() {
+        Some(dir) => check_dir(dir),
+        None => Err(CliError::data(
+            "找不到題庫目錄：請用 --testdata 或 HT_TESTDATA 指定",
+        )),
+    }
 }
 
 /// 解析 golden 題庫根目錄（`<testdata>/golden`）。
 ///
 /// 指定 `--testdata` 且目錄內有 `golden/` 時照指定路徑；否則優先讀 repo 的
-/// `testdata/golden`，再退回 `HT_TESTDATA`／[`DEFAULT_TESTDATA`]。
+/// `testdata/golden`，再退回 `HT_TESTDATA`／[`default_testdata`]。
 pub fn golden_dir(explicit: Option<&Path>) -> Result<PathBuf, CliError> {
     if let Some(dir) = explicit {
         let candidate = dir.join("golden");
@@ -75,7 +85,7 @@ pub fn golden_dir(explicit: Option<&Path>) -> Result<PathBuf, CliError> {
 /// 解析 `eval zh-golden` 的題庫根目錄。
 ///
 /// 未指定 `--testdata` 時優先讀 repo 的 `testdata/`，沒有才退回
-/// `HT_TESTDATA`／[`DEFAULT_TESTDATA`]。
+/// `HT_TESTDATA`／[`default_testdata`]。
 pub fn golden_testdata_dir(explicit: Option<PathBuf>) -> Result<PathBuf, CliError> {
     if let Some(dir) = explicit {
         return check_dir(dir);
@@ -218,13 +228,6 @@ pub fn ja_models_dir(root: &Path) -> PathBuf {
     loader::ja_models_dir(root)
 }
 
-/// 載入日文 reranker。
-pub fn load_ja_reranker(
-    root: &Path,
-) -> Result<std::sync::Arc<ht_core::ja::rerank::NeuralReranker>, CliError> {
-    loader::load_ja_reranker(root).map_err(to_cli)
-}
-
 /// 載入日文解碼器，`pack` 覆寫預設 pack。
 pub fn load_ja_decoder_with_pack(
     root: &Path,
@@ -245,7 +248,9 @@ pub fn load_zhconv(root: &Path) -> Result<std::sync::Arc<ht_core::zhconv::Conver
 pub fn models_root(testdata: Option<&Path>) -> PathBuf {
     match testdata {
         Some(dir) => loader::models_dir(&data_root(dir)),
-        None => loader::models_dir(&data_root(Path::new(DEFAULT_TESTDATA))),
+        None => default_testdata()
+            .map(|dir| loader::models_dir(&data_root(&dir)))
+            .unwrap_or_else(|| loader::models_dir(Path::new(""))),
     }
 }
 

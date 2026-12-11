@@ -11,9 +11,26 @@ import os
 import subprocess
 from pathlib import Path
 
-ROOT = Path("/mnt/work/jc/wt/quant-study")
-TESTDATA = Path("/mnt/work/jc/hachitype-data/ht-testdata")
-OVERLAY = Path("/mnt/work/jc/hachitype-data/models/quant/overlay")
+def _data_root() -> Path:
+    """外部資料根目錄：repo 的兄弟目錄，由 git 共同目錄推出。"""
+    for name in ("HT_TESTDATA", "HT_DATA_ROOT"):
+        value = os.environ.get(name)
+        if value:
+            return Path(value)
+    repo = Path(__file__).resolve().parents[2]
+    out = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return Path(out).parent.parent / "hachitype-data"
+
+
+# 目前 checkout 的 repo 根目錄（跑 target/release/ht-cli）。
+ROOT = Path(__file__).resolve().parents[2]
+TESTDATA = _data_root() / "ht-testdata"
+OVERLAY = _data_root() / "models/quant/overlay"
 OUT = Path("/tmp/opencode/punct-e2e.json")
 
 

@@ -18,6 +18,11 @@
 
 ## 範圍與依據
 
+2026-12-11 更新：日文 reranker 已整條移除（`ht-ja` 的 `rerank`／`layout`／
+`candle::quant`、`ht-core` 的 `JaReranker`／`NeuralReranker`、
+`ht-modelgen` 的 ja 轉檔、`Role::JaRerank` 與 `settings` 的 `ja_rerank`）；
+下面提到 reranker 的段落保留為當時的設計紀錄。
+
 這份文件只盤點 workspace 的 crate 職責、相依方向與名稱，提出重組順序。程式與
 建置設定不在這份變更內。
 

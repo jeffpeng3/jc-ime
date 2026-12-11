@@ -4,7 +4,8 @@
 # 用法：
 #   scripts/prepare-zh-select.sh [資料根目錄]
 #
-# 資料根目錄省略時讀 HT_DATA_ROOT，預設 /mnt/work/jc/hachitype-data。
+# 資料根目錄省略時讀 HT_DATA_ROOT，預設是 repo 的兄弟目錄 hachitype-data
+# （由 git 共同目錄推出，worktree 也指到主 repo 的兄弟目錄）。
 # 這支腳本由 orchestrator 在打包 HF 資料包前執行；CI 只下載打包好的資料包。
 #
 # 處理順序：
@@ -12,7 +13,7 @@
 #   2. 用 candle-zh-check --convert --quant q8_0 轉出 model.q8_0.gguf。
 #   3. 刪掉 ONNX 與中間的 model.safetensors，只留 GGUF。
 #   4. 把 models/manifest.json 的 zh-select model 指向 GGUF，並移除已廢棄的
-#      zh-punct、ja-punct 角色（drop-punct 的殘留）。
+#      zh-punct、ja-punct、ja-rerank 角色。
 #   5. 重新產生資料根目錄的 manifest.json，讓 GGUF 與 vocab.json 成為 shipped 檔。
 #
 # 環境：
@@ -24,7 +25,18 @@ set -euo pipefail
 
 export LC_ALL=C
 
-root=${1:-${HT_DATA_ROOT:-/mnt/work/jc/hachitype-data}}
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+git_dir=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+default_data_root=
+if [[ -n $git_dir ]]; then
+    default_data_root=$(dirname "$(dirname "$git_dir")")/hachitype-data
+fi
+
+root=${1:-${HT_DATA_ROOT:-$default_data_root}}
+if [[ -z $root ]]; then
+    echo "找不到資料根目錄；請給參數或設 HT_DATA_ROOT" >&2
+    exit 2
+fi
 model_dir="$root/models/zh-select"
 onnx="$model_dir/model.onnx"
 gguf="$model_dir/model.q8_0.gguf"
@@ -81,8 +93,8 @@ spec = models.get("zh-select")
 if spec is not None:
     spec["model"] = "model.q8_0.gguf"
     spec["vocab"] = "vocab.json"
-# drop-punct 已移除這兩個角色；順手清掉舊資料目錄的殘留鍵。
-removed = [name for name in ("zh-punct", "ja-punct") if name in models]
+# 已移除這三個角色；順手清掉舊資料目錄的殘留鍵。
+removed = [name for name in ("zh-punct", "ja-punct", "ja-rerank") if name in models]
 for name in removed:
     del models[name]
 path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

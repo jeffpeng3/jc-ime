@@ -6,10 +6,22 @@
 # 再驗證後改名。
 #
 # 用法：scripts/fetch_zh_models.sh [模型根目錄]
-# 預設模型根目錄：$HT_IME_DATA/models 或 /mnt/work/jc/hachitype-data/models
+# 預設模型根目錄：$HT_IME_DATA/models 或 repo 兄弟目錄 hachitype-data 下的 models
+# （資料根目錄由 git 共同目錄推出）。
 set -eu
 
-DATA_ROOT=${HT_IME_DATA:-/mnt/work/jc/hachitype-data}
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+git_dir=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+default_data_root=
+if [ -n "$git_dir" ]; then
+    default_data_root=$(dirname "$(dirname "$git_dir")")/hachitype-data
+fi
+
+DATA_ROOT=${HT_IME_DATA:-$default_data_root}
+if [ -z "$DATA_ROOT" ]; then
+    echo "找不到資料根目錄；請設 HT_IME_DATA" >&2
+    exit 2
+fi
 OUT_DIR=${1:-$DATA_ROOT/models}
 CACHE_DIR=${ZH_MODELS_CACHE:-/tmp/opencode/zh-models}
 

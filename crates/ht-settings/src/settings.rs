@@ -120,9 +120,10 @@ pub const START_ENGLISH: &str = "english";
 ///
 /// 這一輪退休的是沒有 runtime 讀者的候選排列、模型常駐、日英同形、輸入習慣
 /// 舊規則與 `space_selects`；中英切換、輸出變體等有讀者的欄位不在這裡。
-/// `preview_0_2` 是 hidden spec 的相容 no-op：讀檔丟棄、`keys()` 不列、存檔
-/// 不寫回，但 `set preview-0-2 on` 仍照舊成功。
-const RETIRED_KEYS: [&str; 24] = [
+/// `ja_rerank` 是已移除的日文重排模型開關。`preview_0_2` 是 hidden spec 的
+/// 相容 no-op：讀檔丟棄、`keys()` 不列、存檔不寫回，但 `set preview-0-2 on`
+/// 仍照舊成功。
+const RETIRED_KEYS: [&str; 25] = [
     "preview_0_2",
     "language_memory",
     "language_hotkey",
@@ -147,6 +148,7 @@ const RETIRED_KEYS: [&str; 24] = [
     "model_mode",
     "model_residency_mb",
     "allow_placeholders",
+    "ja_rerank",
 ];
 
 /// 讀取結果的檔案狀態。
@@ -336,8 +338,6 @@ pub struct Settings {
     pub ja_model: bool,
     /// 日文神經轉換模式：`auto`（預設）／`quality`／`off`。
     pub ja_neural_mode: String,
-    /// 日文 reranker 重排；catalog 已標棄用，欄位保留給舊檔相容。
-    pub ja_rerank: bool,
     /// 模型常駐模式。
     pub model_mode: String,
     /// 主要語言：`zh`（預設）或 `ja`。
@@ -371,7 +371,7 @@ impl Default for Settings {
 type BoolSetter = fn(&mut Settings, bool);
 type StringSetter = fn(&mut Settings, &str);
 
-const BOOL_FIELDS: [(&str, BoolSetter); 15] = [
+const BOOL_FIELDS: [(&str, BoolSetter); 14] = [
     ("punctuation", |s, v| s.punctuation = v),
     ("document_context", |s, v| s.document_context = v),
     ("left_shift", |s, v| s.left_shift = v),
@@ -398,7 +398,6 @@ const BOOL_FIELDS: [(&str, BoolSetter); 15] = [
         .to_string();
     }),
     ("ja_learning", |s, v| s.ja_learning = v),
-    ("ja_rerank", |s, v| s.ja_rerank = v),
 ];
 
 const STRING_FIELDS: [(&str, StringSetter, &[&str]); 8] = [
@@ -495,7 +494,6 @@ impl Settings {
             ja_learning: true,
             ja_model: true,
             ja_neural_mode: JA_NEURAL_AUTO.to_string(),
-            ja_rerank: false,
             model_mode: MODEL_MODE_AUTO.to_string(),
             primary_language: LANGUAGE_ZH.to_string(),
             model_residency_mb: MODEL_RESIDENCY_AUTO_MB,
@@ -870,7 +868,7 @@ impl Settings {
 }
 
 /// 存檔時的固定欄位順序。
-const SAVE_ORDER: [&str; 24] = [
+const SAVE_ORDER: [&str; 23] = [
     "selection",
     "punctuation",
     "document_context",
@@ -892,7 +890,6 @@ const SAVE_ORDER: [&str; 24] = [
     "ja_live_conversion",
     "ja_learning",
     "ja_neural_mode",
-    "ja_rerank",
     "primary_language",
     "keybinds",
 ];
@@ -1029,12 +1026,6 @@ impl Serialize for Settings {
             &mut kept,
             "ja_neural_mode",
             text(self.effective_ja_neural_mode()),
-        )?;
-        put_known(
-            &mut map,
-            &mut kept,
-            "ja_rerank",
-            Value::Bool(self.ja_rerank),
         )?;
         put_known(
             &mut map,
@@ -1446,7 +1437,6 @@ pub(crate) fn language_specs() -> Vec<Spec> {
             &[JA_NEURAL_AUTO, JA_NEURAL_QUALITY, JA_NEURAL_OFF],
             |s| s.effective_ja_neural_mode().to_string(),
         ),
-        spec("ja-rerank", &["on", "off"], |s| on_off(s.ja_rerank)),
     ]
 }
 
@@ -1691,10 +1681,6 @@ impl Settings {
                 self.forget("ja_neural_mode");
                 self.forget("selection");
                 self.selection_conflict = false;
-            }
-            "ja-rerank" => {
-                self.ja_rerank = value == "on";
-                self.forget("ja_rerank");
             }
             "emoji-shortcut" => {
                 self.emoji_shortcut = value.to_string();

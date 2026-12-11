@@ -6,14 +6,14 @@
 //! {
 //!   "schema": "ht.model-set/1",
 //!   "models": {
-//!     "ja-rerank": { "dir": "reranker-extra" }
+//!     "zh-select": { "dir": "zh-select", "model": "model.q8_0.gguf", "vocab": "vocab.json" }
 //!   }
 //! }
 //! ```
 //!
 //! 每個角色目錄內預設放 `model.gguf` 與 `vocab.json`，可用 `model`、
-//! `vocab` 欄位覆寫。推論只讀量化權重；fp32 safetensors 已退役。manifest 或模型檔缺席都不算錯誤，只是該角色
-//! `Availability::Unavailable`。
+//! `vocab` 欄位覆寫。推論只讀量化權重；manifest 或模型檔缺席都不算錯誤，
+//! 只是該角色 `Availability::Unavailable`。
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -34,8 +34,6 @@ pub const SET_SCHEMA: &str = "ht.model-set/1";
 pub enum Role {
     /// 注音選字模型。
     ZhSelect,
-    /// 日文候選重排模型。
-    JaRerank,
 }
 
 impl Role {
@@ -43,21 +41,20 @@ impl Role {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ZhSelect => "zh-select",
-            Self::JaRerank => "ja-rerank",
         }
     }
 
     /// 所有角色，固定順序。
-    pub const fn all() -> [Role; 2] {
-        [Self::ZhSelect, Self::JaRerank]
+    pub const fn all() -> [Role; 1] {
+        [Self::ZhSelect]
     }
 
-    /// `drop-punct` 移除、但舊資料目錄的 manifest 仍可能列出的角色。
+    /// 已移除、但舊資料目錄的 manifest 仍可能列出的角色。
     ///
     /// 解析集合 manifest 時遇到這些名稱要直接跳過，不印警告；它們不會回到
     /// [`Role`] 列舉，也不該讓每次啟動都洗版。
     pub fn is_legacy_role(name: &str) -> bool {
-        matches!(name, "zh-punct" | "ja-punct")
+        matches!(name, "zh-punct" | "ja-punct" | "ja-rerank")
     }
 }
 
@@ -73,7 +70,6 @@ impl FromStr for Role {
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
         match s {
             "zh-select" => Ok(Self::ZhSelect),
-            "ja-rerank" => Ok(Self::JaRerank),
             other => Err(format!("未知的模型角色：{other}")),
         }
     }
@@ -145,8 +141,8 @@ impl ModelSet {
     /// 目錄或 `manifest.json` 缺席時回傳全部 `Unavailable` 的集合，
     /// 不視為錯誤；manifest 損壞才回傳 [`ModelError::Format`]。
     ///
-    /// manifest 可能由較新或較舊的版本寫入，含有不支援的角色。`drop-punct`
-    /// 移除的 [`Role::is_legacy_role`] 條目直接跳過且不印警告；其他不認得的
+    /// manifest 可能由較新或較舊的版本寫入，含有不支援的角色。已移除的
+    /// [`Role::is_legacy_role`] 條目直接跳過且不印警告；其他不認得的
     /// 角色只記警告並跳過，不讓整個集合載入失敗。
     pub fn load(root: impl AsRef<Path>) -> Result<Self> {
         let root = root.as_ref().to_path_buf();
@@ -343,12 +339,12 @@ mod tests {
         let dir = tempdir("missing");
         fs::write(
             dir.join("manifest.json"),
-            r#"{"schema":"ht.model-set/1","models":{"ja-rerank":{"dir":"rerank"}}}"#,
+            r#"{"schema":"ht.model-set/1","models":{"zh-select":{"dir":"select"}}}"#,
         )
         .unwrap();
-        fs::create_dir_all(dir.join("rerank")).unwrap();
+        fs::create_dir_all(dir.join("select")).unwrap();
         let set = ModelSet::load(&dir).unwrap();
-        match set.availability(Role::JaRerank) {
+        match set.availability(Role::ZhSelect) {
             Availability::Unavailable { reason, .. } => {
                 assert!(reason.starts_with("模型檔不存在："), "{reason}");
                 assert!(reason.ends_with("model.gguf"), "{reason}");
@@ -361,16 +357,16 @@ mod tests {
     #[test]
     fn manifest_resolves_files_and_reports_size() {
         let dir = tempdir("loaded");
-        fs::create_dir_all(dir.join("rerank")).unwrap();
-        fs::write(dir.join("rerank/model.gguf"), vec![0u8; 1234]).unwrap();
-        fs::write(dir.join("rerank/vocab.json"), b"{}").unwrap();
+        fs::create_dir_all(dir.join("select")).unwrap();
+        fs::write(dir.join("select/model.gguf"), vec![0u8; 1234]).unwrap();
+        fs::write(dir.join("select/vocab.json"), b"{}").unwrap();
         fs::write(
             dir.join("manifest.json"),
             r#"{
               "schema": "ht.model-set/1",
               "models": {
-                "ja-rerank": {"dir": "rerank", "seq_len": 96,
-                  "candidate_slot": 48, "timeout_ms": 50}
+                "zh-select": {"dir": "select", "model": "model.gguf",
+                  "vocab": "vocab.json"}
               }
             }"#,
         )
@@ -379,24 +375,20 @@ mod tests {
         let set = ModelSet::load(&dir).unwrap();
         // 檔案解析與執行期能否推論無關，路徑一律要解析出來。
         assert_eq!(
-            set.model_path(Role::JaRerank).unwrap(),
-            dir.join("rerank/model.gguf")
+            set.model_path(Role::ZhSelect).unwrap(),
+            dir.join("select/model.gguf")
         );
         assert_eq!(
-            set.vocab_path(Role::JaRerank).unwrap(),
-            dir.join("rerank/vocab.json")
+            set.vocab_path(Role::ZhSelect).unwrap(),
+            dir.join("select/vocab.json")
         );
-        match set.availability(Role::JaRerank) {
+        match set.availability(Role::ZhSelect) {
             Availability::Loaded { role, bytes } => {
-                assert_eq!(*role, Role::JaRerank);
+                assert_eq!(*role, Role::ZhSelect);
                 assert_eq!(*bytes, 1234);
             }
             other => panic!("未預期的狀態：{other:?}"),
         }
-        let spec = set.spec(Role::JaRerank).unwrap();
-        assert_eq!(spec.seq_len(), 96);
-        assert_eq!(spec.candidate_slot(), 48);
-        assert_eq!(spec.timeout(), std::time::Duration::from_millis(50));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -411,61 +403,65 @@ mod tests {
     #[test]
     fn unknown_role_is_ignored() {
         let dir = tempdir("role");
-        fs::create_dir_all(dir.join("rerank")).unwrap();
-        fs::write(dir.join("rerank/model.gguf"), vec![0u8; 5]).unwrap();
-        fs::write(dir.join("rerank/vocab.json"), b"{}").unwrap();
+        fs::create_dir_all(dir.join("select")).unwrap();
+        fs::write(dir.join("select/model.gguf"), vec![0u8; 5]).unwrap();
+        fs::write(dir.join("select/vocab.json"), b"{}").unwrap();
         fs::write(
             dir.join("manifest.json"),
             r#"{"schema":"ht.model-set/1","models":{
               "klingon":{"dir":"x"},
-              "ja-rerank":{"dir":"rerank"}
+              "zh-select":{"dir":"select"}
             }}"#,
         )
         .unwrap();
         // 不認得的角色只跳過，同一份 manifest 的已知角色仍要載入。
         let set = ModelSet::load(&dir).unwrap();
-        assert!(set.spec(Role::JaRerank).is_some());
+        assert!(set.spec(Role::ZhSelect).is_some());
         assert_eq!(
-            set.model_path(Role::JaRerank).unwrap(),
-            dir.join("rerank/model.gguf")
+            set.model_path(Role::ZhSelect).unwrap(),
+            dir.join("select/model.gguf")
         );
         fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn legacy_punct_roles_are_filtered_without_warning() {
+    fn legacy_roles_are_filtered_without_warning() {
         install_logger();
         assert!(Role::is_legacy_role("zh-punct"));
         assert!(Role::is_legacy_role("ja-punct"));
+        assert!(Role::is_legacy_role("ja-rerank"));
         assert!(!Role::is_legacy_role("zh-select"));
         assert!(!Role::is_legacy_role("klingon"));
 
         let dir = tempdir("legacy");
-        fs::create_dir_all(dir.join("rerank")).unwrap();
-        fs::write(dir.join("rerank/model.gguf"), vec![0u8; 5]).unwrap();
-        fs::write(dir.join("rerank/vocab.json"), b"{}").unwrap();
+        fs::create_dir_all(dir.join("select")).unwrap();
+        fs::write(dir.join("select/model.gguf"), vec![0u8; 5]).unwrap();
+        fs::write(dir.join("select/vocab.json"), b"{}").unwrap();
         fs::write(
             dir.join("manifest.json"),
             r#"{"schema":"ht.model-set/1","models":{
               "zh-punct":{"dir":"zh-punct"},
               "ja-punct":{"dir":"punctuation-public-core"},
-              "ja-rerank":{"dir":"rerank"}
+              "ja-rerank":{"dir":"reranker-extra"},
+              "zh-select":{"dir":"select"}
             }}"#,
         )
         .unwrap();
 
-        // 兩個已移除角色直接跳過，同一份 manifest 的已知角色仍要載入。
+        // 已移除角色直接跳過，同一份 manifest 的已知角色仍要載入。
         let set = ModelSet::load(&dir).unwrap();
-        assert!(set.spec(Role::JaRerank).is_some());
+        assert!(set.spec(Role::ZhSelect).is_some());
         assert_eq!(
-            set.model_path(Role::JaRerank).unwrap(),
-            dir.join("rerank/model.gguf")
+            set.model_path(Role::ZhSelect).unwrap(),
+            dir.join("select/model.gguf")
         );
         {
             let warnings = WARNINGS.lock().unwrap();
             assert!(
-                warnings.iter().all(|line| !line.contains("punct")),
-                "已移除的標點角色不該印警告：{warnings:?}"
+                warnings
+                    .iter()
+                    .all(|line| !line.contains("punct") && !line.contains("rerank")),
+                "已移除的角色不該印警告：{warnings:?}"
             );
         }
         fs::remove_dir_all(&dir).unwrap();
@@ -479,11 +475,11 @@ mod role_tests {
     #[test]
     fn unavailable_is_not_an_error() {
         let a = Availability::Unavailable {
-            role: Role::JaRerank,
+            role: Role::ZhSelect,
             reason: "no model".into(),
         };
         assert!(!a.is_loaded());
-        assert_eq!(a.role(), Role::JaRerank);
+        assert_eq!(a.role(), Role::ZhSelect);
     }
 
     #[test]

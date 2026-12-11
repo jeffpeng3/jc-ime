@@ -6,7 +6,6 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use ht_core::ja::decode::{WordGate, DEFAULT_WORD_RERANK_GATE};
 use ht_core::Mode;
 
 /// 日文評測的左文來源。
@@ -137,10 +136,6 @@ pub enum Command {
         corpus: String,
         /// 日文 pack；未指定時由 `HT_JA_PACK` 與資料根目錄決定。
         pack: Option<PathBuf>,
-        /// 是否接上神經重排；預設關閉，讓統計基準可重現。
-        rerank: bool,
-        /// 詞群門檻：`off`、成本差上限 `N`，或 `cand:N`（候選數下限）。
-        gate: WordGate,
         /// 左文來源：`off` 不給左文，`rolling` 用前一題的輸出當左文。
         left: LeftMode,
         /// 是否啟用 Jinen 神經轉換：`auto`（預設）、`quality` 或 `off`。
@@ -388,8 +383,6 @@ fn parse_eval(args: &[String]) -> Result<Command, CliError> {
     let mut lm = None;
     let mut mu = None;
     let mut stats = false;
-    let mut rerank = None;
-    let mut gate = None;
     let mut backend = false;
     let mut left = LeftMode::Off;
     let mut neural = None;
@@ -445,22 +438,6 @@ fn parse_eval(args: &[String]) -> Result<Command, CliError> {
                 mu = Some(parse_mu(value(rest, index, "--mu")?)?);
             }
             "--stats" => stats = true,
-            "--rerank" => {
-                index += 1;
-                rerank = Some(match value(rest, index, "--rerank")? {
-                    "on" => true,
-                    "off" => false,
-                    other => {
-                        return Err(CliError::Usage(format!(
-                            "--rerank 只接受 on 或 off，實際為 {other}"
-                        )));
-                    }
-                });
-            }
-            "--gate" => {
-                index += 1;
-                gate = Some(parse_gate(value(rest, index, "--gate")?)?);
-            }
             "--backend" => {
                 index += 1;
                 parse_backend(value(rest, index, "--backend")?)?;
@@ -566,15 +543,7 @@ fn parse_eval(args: &[String]) -> Result<Command, CliError> {
     }
     match kind {
         "zh-golden" => {
-            reject_ja_flags(
-                rerank,
-                gate,
-                left,
-                neural,
-                live,
-                live_extra,
-                "eval zh-golden",
-            )?;
+            reject_ja_flags(left, neural, live, live_extra, "eval zh-golden")?;
             reject_items(items, "eval zh-golden")?;
             Ok(Command::EvalZhGolden {
                 testdata,
@@ -592,8 +561,6 @@ fn parse_eval(args: &[String]) -> Result<Command, CliError> {
                 testdata,
                 corpus,
                 pack,
-                rerank: rerank.unwrap_or(false),
-                gate: gate.unwrap_or(DEFAULT_WORD_RERANK_GATE),
                 left,
                 neural: neural.unwrap_or(NeuralMode::Auto),
                 live: !no_live,
@@ -615,13 +582,13 @@ fn parse_eval(args: &[String]) -> Result<Command, CliError> {
         }
         "fuzzy" => {
             reject_zh_flags(data, lm, mu, stats, "eval fuzzy")?;
-            reject_ja_flags(rerank, gate, left, neural, live, live_extra, "eval fuzzy")?;
+            reject_ja_flags(left, neural, live, live_extra, "eval fuzzy")?;
             reject_backend(backend, "eval fuzzy")?;
             reject_items(items, "eval fuzzy")?;
             Ok(Command::EvalFuzzy { testdata, json })
         }
         "mixed" => {
-            reject_ja_flags(rerank, gate, left, neural, live, live_extra, "eval mixed")?;
+            reject_ja_flags(left, neural, live, live_extra, "eval mixed")?;
             reject_backend(backend, "eval mixed")?;
             reject_items(items, "eval mixed")?;
             Ok(Command::EvalMixed {
@@ -670,22 +637,14 @@ fn parse_backend(value: &str) -> Result<(), CliError> {
     )))
 }
 
-/// 只有日文題庫接受 `--rerank`、`--gate`、`--left`、`--neural` 與 `--live`。
+/// 只有日文題庫接受 `--left`、`--neural` 與 `--live`。
 fn reject_ja_flags(
-    rerank: Option<bool>,
-    gate: Option<WordGate>,
     left: LeftMode,
     neural: Option<NeuralMode>,
     live: bool,
     live_extra: bool,
     command: &str,
 ) -> Result<(), CliError> {
-    if rerank.is_some() {
-        return Err(CliError::Usage(format!("{command} 不接受 --rerank")));
-    }
-    if gate.is_some() {
-        return Err(CliError::Usage(format!("{command} 不接受 --gate")));
-    }
     if left != LeftMode::Off {
         return Err(CliError::Usage(format!("{command} 不接受 --left")));
     }
@@ -704,29 +663,6 @@ fn reject_items(items: bool, command: &str) -> Result<(), CliError> {
         return Err(CliError::Usage(format!("{command} 不接受 --items")));
     }
     Ok(())
-}
-
-/// 解析詞群門檻：`off`、成本差上限，或 `cand:N` 的候選數下限。
-fn parse_gate(value: &str) -> Result<WordGate, CliError> {
-    if value == "off" {
-        return Ok(WordGate::Off);
-    }
-    if let Some(count) = value.strip_prefix("cand:") {
-        let count: usize = count
-            .parse()
-            .map_err(|_| CliError::Usage("--gate cand:N 需要正整數".to_string()))?;
-        if count < 2 {
-            return Err(CliError::Usage("--gate cand:N 的 N 至少 2".to_string()));
-        }
-        return Ok(WordGate::Candidates(count));
-    }
-    let gap: i32 = value
-        .parse()
-        .map_err(|_| CliError::Usage("--gate 需要 off、成本差或 cand:N".to_string()))?;
-    if gap < 0 {
-        return Err(CliError::Usage("--gate 的成本差不能是負數".to_string()));
-    }
-    Ok(WordGate::Gap(gap))
 }
 
 /// 解析 bigram 內插權重，範圍與前身 `Params.Mu` 相同。
@@ -1435,8 +1371,6 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
             testdata,
             corpus,
             pack,
-            rerank,
-            gate,
             left,
             neural,
             live,
@@ -1459,8 +1393,6 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
                 testdata: testdata.clone(),
                 corpus: corpus.clone(),
                 pack: pack.clone(),
-                rerank: *rerank,
-                gate: rerank.then_some(*gate),
                 left: *left,
                 neural: *neural,
                 live: *live,
@@ -1569,7 +1501,7 @@ pub fn usage() -> String {
          用法：\n  \
          ht-cli eval zh-golden --testdata <dir> [--data <dir>] [--lm <lm.bin>] [--mu <0..1>] [--stats] [--select-model on|off] [--backend candle] [--json]\n  \
          ht-cli eval ja --testdata <dir> --corpus modern-500 [--pack <pack>] \
-         [--rerank on|off] [--gate off|<成本差>|cand:<N>] [--backend candle] \
+         [--backend candle] \
          [--left off|rolling] [--neural auto|quality|off] [--no-live] [--live] [--live-trigger <spec>] \
          [--live-scope whole|clause] [--live-deferred] [--live-budget-ms <ms>] \
          [--live-correction-ratio <0..1>] [--live-keep-tail <n>] [--live-report] [--json] [--items]\n  \
@@ -1587,7 +1519,7 @@ pub fn usage() -> String {
          ht-cli data verify <root> [--manifest <manifest.json>] [--json]\n  \
          ht-cli data status <root> [--manifest <manifest.json>] [--json]\n\n\
          --backend 只接受 candle；ORT 已移除，其他值會直接報錯。\n\
-         --testdata 預設讀 HT_TESTDATA，再退回 /mnt/work/jc/hachitype-data/ht-testdata。\n\
+         --testdata 預設讀 HT_TESTDATA，再退回外部資料根目錄（repo 的兄弟目錄，由 git 推出）下的 ht-testdata。\n\
          --corpus 是 ja/ 目錄裡的題庫名稱；目錄下每份題庫 json 都會被掃到。\n\
          --data 指向注音二進位資料包（lexicon.bin、lm.bin、manifest.json）；\n\
          指定時注音走真實詞庫並自動載入同目錄的 lm.bin。\n\
@@ -1649,8 +1581,6 @@ mod tests {
                 testdata: None,
                 corpus: "modern-500".to_string(),
                 pack: None,
-                rerank: false,
-                gate: DEFAULT_WORD_RERANK_GATE,
                 left: LeftMode::Off,
                 neural: NeuralMode::Auto,
                 live: true,
@@ -1736,8 +1666,6 @@ mod tests {
                 testdata: None,
                 corpus: "/tmp/subset.json".to_string(),
                 pack: Some(PathBuf::from("/tmp/ja.pack")),
-                rerank: false,
-                gate: DEFAULT_WORD_RERANK_GATE,
                 left: LeftMode::Off,
                 neural: NeuralMode::Auto,
                 live: true,
@@ -1757,60 +1685,17 @@ mod tests {
                 items: false,
             }
         );
-    }
-
-    #[test]
-    fn parses_ja_rerank_switch() {
-        assert_eq!(
-            parse(&args(&["eval", "ja", "--rerank", "on"])).unwrap(),
-            Command::EvalJa {
-                testdata: None,
-                corpus: "modern-500".to_string(),
-                pack: None,
-                rerank: true,
-                gate: DEFAULT_WORD_RERANK_GATE,
-                left: LeftMode::Off,
-                neural: NeuralMode::Auto,
-                live: true,
-                live_trigger: None,
-                live_scope: None,
-                live_deferred: false,
-                live_inline: false,
-                live_sentence: false,
-                live_idle_ms: 300,
-                live_prefix_cache: false,
-                live_cache_keep: 1,
-                live_budget_ms: 35,
-                live_correction_ratio: 0.5,
-                live_keep_tail: 1,
-                live_report: false,
-                json: false,
-                items: false,
-            }
-        );
-        assert!(parse(&args(&["eval", "ja", "--rerank", "maybe"])).is_err());
-        assert!(parse(&args(&["eval", "fuzzy", "--rerank", "on"])).is_err());
     }
 
     #[test]
     fn parses_ja_backend_switch() {
         // `--backend candle` 是唯一合法的值；ORT 已移除。
         assert_eq!(
-            parse(&args(&[
-                "eval",
-                "ja",
-                "--rerank",
-                "on",
-                "--backend",
-                "candle"
-            ]))
-            .unwrap(),
+            parse(&args(&["eval", "ja", "--backend", "candle"])).unwrap(),
             Command::EvalJa {
                 testdata: None,
                 corpus: "modern-500".to_string(),
                 pack: None,
-                rerank: true,
-                gate: DEFAULT_WORD_RERANK_GATE,
                 left: LeftMode::Off,
                 neural: NeuralMode::Auto,
                 live: true,
@@ -1848,8 +1733,6 @@ mod tests {
                 testdata: None,
                 corpus: "modern-500".to_string(),
                 pack: None,
-                rerank: false,
-                gate: DEFAULT_WORD_RERANK_GATE,
                 left: LeftMode::Off,
                 neural: NeuralMode::Auto,
                 live: true,
@@ -1871,94 +1754,6 @@ mod tests {
         );
         assert!(parse(&args(&["eval", "zh-golden", "--items"])).is_err());
         assert!(parse(&args(&["eval", "mixed", "--items"])).is_err());
-    }
-
-    #[test]
-    fn parses_ja_gate_thresholds() {
-        assert_eq!(
-            parse(&args(&["eval", "ja", "--rerank", "on", "--gate", "200"])).unwrap(),
-            Command::EvalJa {
-                testdata: None,
-                corpus: "modern-500".to_string(),
-                pack: None,
-                rerank: true,
-                gate: WordGate::Gap(200),
-                left: LeftMode::Off,
-                neural: NeuralMode::Auto,
-                live: true,
-                live_trigger: None,
-                live_scope: None,
-                live_deferred: false,
-                live_inline: false,
-                live_sentence: false,
-                live_idle_ms: 300,
-                live_prefix_cache: false,
-                live_cache_keep: 1,
-                live_budget_ms: 35,
-                live_correction_ratio: 0.5,
-                live_keep_tail: 1,
-                live_report: false,
-                json: false,
-                items: false,
-            }
-        );
-        assert_eq!(
-            parse(&args(&["eval", "ja", "--gate", "cand:3"])).unwrap(),
-            Command::EvalJa {
-                testdata: None,
-                corpus: "modern-500".to_string(),
-                pack: None,
-                rerank: false,
-                gate: WordGate::Candidates(3),
-                left: LeftMode::Off,
-                neural: NeuralMode::Auto,
-                live: true,
-                live_trigger: None,
-                live_scope: None,
-                live_deferred: false,
-                live_inline: false,
-                live_sentence: false,
-                live_idle_ms: 300,
-                live_prefix_cache: false,
-                live_cache_keep: 1,
-                live_budget_ms: 35,
-                live_correction_ratio: 0.5,
-                live_keep_tail: 1,
-                live_report: false,
-                json: false,
-                items: false,
-            }
-        );
-        assert_eq!(
-            parse(&args(&["eval", "ja", "--gate", "off"])).unwrap(),
-            Command::EvalJa {
-                testdata: None,
-                corpus: "modern-500".to_string(),
-                pack: None,
-                rerank: false,
-                gate: WordGate::Off,
-                left: LeftMode::Off,
-                neural: NeuralMode::Auto,
-                live: true,
-                live_trigger: None,
-                live_scope: None,
-                live_deferred: false,
-                live_inline: false,
-                live_sentence: false,
-                live_idle_ms: 300,
-                live_prefix_cache: false,
-                live_cache_keep: 1,
-                live_budget_ms: 35,
-                live_correction_ratio: 0.5,
-                live_keep_tail: 1,
-                live_report: false,
-                json: false,
-                items: false,
-            }
-        );
-        assert!(parse(&args(&["eval", "ja", "--gate", "-1"])).is_err());
-        assert!(parse(&args(&["eval", "ja", "--gate", "cand:1"])).is_err());
-        assert!(parse(&args(&["eval", "zh-golden", "--gate", "100"])).is_err());
     }
 
     #[test]

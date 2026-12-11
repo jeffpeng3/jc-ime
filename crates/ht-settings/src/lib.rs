@@ -1,17 +1,15 @@
-//! 設定與模型集：資料模型、驗證與檔案格式。
+//! 設定：資料模型、驗證與檔案格式。
 //!
 //! 這個 crate 是 TSF 外殼與設定程式共用的純資料層，不含 UI，也不呼叫任何
 //! 作業系統 API。平台差異（預設切換鍵、開始模式等）一律由呼叫端傳入
 //! `goos` 字串；檔案位置由呼叫端傳入資料根目錄。
 //!
-//! 對照前身：`internal/settings` 與 `internal/modelsets`。逐檔對照見
-//! `docs/port/settings.md`。
+//! 對照前身：`internal/settings`。逐檔對照見 `docs/port/settings.md`。
 
 pub mod atomic_file;
 pub mod both_shift;
 pub mod change;
 pub mod keybinds;
-pub mod modelset;
 pub mod paths;
 pub mod profile_rules;
 pub mod profiles;

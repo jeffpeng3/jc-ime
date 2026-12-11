@@ -1,6 +1,6 @@
 //! 冷啟動預熱：量一次預熱本身與預熱後的第一鍵。
 //!
-//! 需要 `HT_TESTDATA`（預設 `/mnt/work/jc/hachitype-data`）；資料不存在時跳過。
+//! 需要 `HT_TESTDATA`（預設由 git 推出的 repo 兄弟目錄 `hachitype-data`）；資料不存在時跳過。
 //! 門檻用寬鬆值，讓 debug 測試在慢機器上也能跑；正式驗收請用
 //! `cargo test --release -p ht-engine --test prewarm -- --nocapture`。
 //!

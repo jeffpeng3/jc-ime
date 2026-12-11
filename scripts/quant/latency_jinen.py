@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import os
 import statistics
 import subprocess
 import sys
@@ -15,8 +16,25 @@ import time
 import unicodedata
 from pathlib import Path
 
-ROOT = Path("/mnt/work/jc/hachitype-data/models/quant/jinen-v2-xsmall")
-CORPUS = Path("/mnt/work/jc/hachitype-data/ht-testdata/ja/ajimee_200.json")
+def _data_root() -> Path:
+    """外部資料根目錄：repo 的兄弟目錄，由 git 共同目錄推出。"""
+    for name in ("HT_TESTDATA", "HT_DATA_ROOT"):
+        value = os.environ.get(name)
+        if value:
+            return Path(value)
+    repo = Path(__file__).resolve().parents[2]
+    out = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return Path(out).parent.parent / "hachitype-data"
+
+
+DATA_ROOT = _data_root()
+ROOT = DATA_ROOT / "models/quant/jinen-v2-xsmall"
+CORPUS = DATA_ROOT / "ht-testdata/ja/ajimee_200.json"
 OUT = Path("/tmp/opencode/jinen-latency.json")
 QUANTS = ("f16", "q8_0", "q5_k_m", "q4_k_m")
 ITEMS = 100

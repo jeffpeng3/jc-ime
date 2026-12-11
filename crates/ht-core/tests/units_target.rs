@@ -190,7 +190,7 @@ fn cross_syllable_cursor_targets_adjacent_zhuyin() {
 
 /// 固定英文詞表的 session；權重決定補完與拼字建議的順序。
 ///
-/// 不可以走 `English::load_default()`：那會讀 `DEFAULT_DATA_ROOT`／
+/// 不可以走 `English::load_default()`：那會讀由 git 推出的資料根目錄／
 /// `HT_TESTDATA`，有沒有 `english/` 詞表會讓同一條測試在 CI 與本機得到
 /// 不同清單。
 fn english_session() -> Session {
@@ -222,12 +222,12 @@ fn english_tab_stays_whole_run_but_down_targets_letter() {
     assert_eq!(s.candidates()[0].surface, "p", "↓ 只對最後一個字母");
 }
 
-/// `HT_TESTDATA` 指到不存在目錄時（等同 `DEFAULT_DATA_ROOT` 也不可用），
+/// `HT_TESTDATA` 指到不存在目錄時（等同 git 推出的資料根目錄也不可用），
 /// 英文補全測試仍要通過。
 ///
 /// 在子行程把 `HT_TESTDATA` 指到不存在的目錄並拿掉 `HT_IMEDATA`；
-/// `data_root()` 因此在看 `DEFAULT_DATA_ROOT` 之前就回 `None`，等同那個
-/// 常數指向不存在的目錄。只跑上面那條測試，不會遞迴。
+/// `data_root()` 因此直接回 `None`，不會退回預設資料根目錄。只跑上面那條
+/// 測試，不會遞迴。
 #[test]
 fn english_completion_is_hermetic_without_testdata() {
     let missing =

@@ -1,18 +1,30 @@
 #!/usr/bin/env bash
-# 清掉 models/manifest.json 裡 drop-punct 已移除的角色（zh-punct、ja-punct）。
+# 清掉 models/manifest.json 裡已移除的角色（zh-punct、ja-punct、ja-rerank）。
 #
 # 用法：
 #   scripts/clean-model-set-manifest.sh [資料根目錄]
 #
-# 資料根目錄省略時讀 HT_DATA_ROOT，預設 /mnt/work/jc/hachitype-data。
+# 資料根目錄省略時讀 HT_DATA_ROOT，預設是 repo 的兄弟目錄 hachitype-data
+# （由 git 共同目錄推出，worktree 也指到主 repo 的兄弟目錄）。
 # 只改 <root>/models/manifest.json 的 models 物件，其餘欄位照舊；重複執行
-# 不會再動檔案。解析器已明確忽略這兩個舊角色，不清也能啟動，但清除後
+# 不會再動檔案。解析器已明確忽略這三個舊角色，不清也能啟動，但清除後
 # supervisor.log 與資料 manifest 才會一致。
 set -euo pipefail
 
 export LC_ALL=C
 
-root=${1:-${HT_DATA_ROOT:-/mnt/work/jc/hachitype-data}}
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+git_dir=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+default_data_root=
+if [[ -n $git_dir ]]; then
+    default_data_root=$(dirname "$(dirname "$git_dir")")/hachitype-data
+fi
+
+root=${1:-${HT_DATA_ROOT:-$default_data_root}}
+if [[ -z $root ]]; then
+    echo "找不到資料根目錄；請給參數或設 HT_DATA_ROOT" >&2
+    exit 2
+fi
 manifest=$root/models/manifest.json
 
 if [[ ! -f $manifest ]]; then
@@ -39,7 +51,7 @@ models = data.get("models")
 if not isinstance(models, dict):
     raise SystemExit(f"{path} 沒有 models 物件")
 
-removed = [name for name in ("zh-punct", "ja-punct") if name in models]
+removed = [name for name in ("zh-punct", "ja-punct", "ja-rerank") if name in models]
 if not removed:
     print(f"沒有殘留角色：{path}")
     raise SystemExit(0)

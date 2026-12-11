@@ -140,8 +140,6 @@ pub struct EffectiveSettings {
     pub neural: bool,
     /// 日文神經轉換模式：`auto`、`quality` 或 `off`。
     pub ja_neural_mode: String,
-    /// 日文候選是否使用 reranker 重排。
-    pub ja_rerank: bool,
     /// 中英混打；開關已移除、欄位也從 JSON 契約刪除，引擎一律開啟。
     pub mixed_input: bool,
     /// 中英切換鍵；本版由外殼處理。
@@ -205,7 +203,6 @@ pub fn effective(settings: &Settings, overrides: &Overrides, goos: &str) -> Effe
         max_candidates: DEFAULT_MAX_CANDIDATES,
         neural,
         ja_neural_mode,
-        ja_rerank: settings.ja_rerank,
         // mixed_input 已從 JSON 契約移除；引擎一律對中文使用者用混打。
         mixed_input: true,
         toggle_key: settings.toggle_key.clone(),
@@ -266,7 +263,6 @@ pub fn session_config(mut base: SessionConfig, effective: &EffectiveSettings) ->
     ja_neural.max_context_chars = base.ja_neural.max_context_chars;
     ja_neural.runtime = runtime;
     base.ja_neural = ja_neural;
-    base.ja_rerank = effective.ja_rerank;
     base.ja_live.enabled = effective.ja_live;
     base.style.mixed_input = effective.mixed_input;
     base.style.space_inserts_space = true;
@@ -384,8 +380,6 @@ mod tests {
         assert!(config.style.space_inserts_space);
         assert!(config.style.shift_symbol_halfwidth);
         assert_eq!(effective.ja_neural_mode, "off", "statistical 遷移成 off");
-        assert!(!effective.ja_rerank, "rerank 預設關閉");
-        assert!(!config.ja_rerank);
     }
 
     /// 舊檔的 `space_selects` 不再投影到引擎設定；空白一律只插空格。
@@ -418,26 +412,22 @@ mod tests {
         assert!(!effective.output_simplified);
     }
 
-    /// 三個日文神經模式各自對應到門檻；rerank 獨立映射。
+    /// 三個日文神經模式各自對應到門檻。
     #[test]
-    fn ja_neural_modes_map_to_thresholds_and_rerank() {
+    fn ja_neural_modes_map_to_thresholds() {
         for (mode, enabled, gap, min_mean) in [
             ("auto", true, 472.5, 5.98),
             ("quality", true, 460.0, 0.0),
             ("off", false, 472.5, 5.98),
         ] {
-            let settings = parsed(&format!(
-                r#"{{"ja_neural_mode": "{mode}", "ja_rerank": true}}"#
-            ));
+            let settings = parsed(&format!(r#"{{"ja_neural_mode": "{mode}"}}"#));
             let effective = effective(&settings, &Overrides::default(), "linux");
             assert_eq!(effective.ja_neural_mode, mode);
             assert_eq!(effective.neural, enabled, "{mode}");
-            assert!(effective.ja_rerank, "{mode}");
             let config = session_config(SessionConfig::default(), &effective);
             assert_eq!(config.ja_neural.enabled, enabled, "{mode}");
             assert_eq!(config.ja_neural.gap_threshold, gap, "{mode}");
             assert_eq!(config.ja_neural.min_mean_candidates, min_mean, "{mode}");
-            assert!(config.ja_rerank, "{mode}");
         }
     }
 

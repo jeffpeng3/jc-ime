@@ -48,11 +48,13 @@
     只傳 x.y.z。檔名與顯示版本仍是完整版本。
 
 .EXAMPLE
-    .\installer\build.ps1 -DataRoot Z:\mnt\work\jc\hachitype-data
+    # DataRoot 是 repo 外部的資料根目錄（外部參照；例如 WSL 的資料根目錄
+    # 在 Windows 端是獨立磁碟機路徑）。
+    .\installer\build.ps1 -DataRoot Z:\path\to\hachitype-data
 
 .EXAMPLE
     # Cargo.toml 是 0.1.0-rc.1：VersionInfoVersion 0.1.0.1，檔名含 -rc.1。
-    .\installer\build.ps1 -DataRoot Z:\mnt\work\jc\hachitype-data -IsoVersion 0.1.0.1
+    .\installer\build.ps1 -DataRoot Z:\path\to\hachitype-data -IsoVersion 0.1.0.1
 #>
 
 # 說明區塊必須是檔案的第一個元素，Get-Help 才讀得到，所以 #Requires 放在它
@@ -107,8 +109,8 @@ if ($Configuration -eq 'release') {
 # 實際執行的 cargo 參數只定義一次，建置與錯誤訊息共用，避免兩者不一致。
 #
 # 只建出貨的 bin：dev 工具（candle-zh-check、ja-cost、ja-eval、jinen-eval、
-# jinen-gate、zh-calibrate、zh-lexmerge、candle-quant、ht-jadic、
-# ht-englishpack）已由各自的 Cargo.toml 標 `required-features = ["dev"]`，
+# jinen-gate、zh-calibrate、zh-lexmerge、ht-jadic、ht-englishpack）已由各自
+# 的 Cargo.toml 標 `required-features = ["dev"]`，
 # 不帶 `--features dev` 的建置根本不會建它們，這裡不需要維護排除清單。
 #
 # x64 的 5 支 exe 與 ht_tsf.dll 一次建完（--bin 挑 exe、--lib 挑 DLL）：

@@ -27,12 +27,21 @@ use ht_ja::candle::jinen::{self, Jinen};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-/// 題庫目錄。
-const DEFAULT_TESTDATA: &str = "/mnt/work/jc/hachitype-data/ht-testdata/ja";
-/// 資料根目錄（`packs/` 所在處）。
-const DEFAULT_DATA_ROOT: &str = "/mnt/work/jc/hachitype-data";
-/// 外部模型目錄。
-const DEFAULT_MODEL_DATA: &str = "/mnt/work/jc/hachitype-data/models/external";
+/// 外部資料根目錄（repo 的兄弟目錄，由 git 共同目錄推出）。
+fn default_data_root() -> PathBuf {
+    ht_testdata::repo_data_root().map_or_else(PathBuf::new, Path::to_path_buf)
+}
+
+/// 題庫目錄：外部資料根目錄下的 `ht-testdata/ja`。
+fn default_testdata() -> PathBuf {
+    default_data_root().join("ht-testdata/ja")
+}
+
+/// 外部模型目錄：外部資料根目錄下的 `models/external`。
+fn default_model_data() -> PathBuf {
+    default_data_root().join("models/external")
+}
+
 /// 預設輸出目錄。
 const DEFAULT_OUT_DIR: &str = "target/jinen-gate";
 /// 題庫目錄內的門檻 manifest；沒有這個檔案時使用內建預設值。
@@ -67,8 +76,8 @@ impl Default for Args {
         Self {
             mode: Mode::Collect,
             corpus: "ajimee-200".to_string(),
-            data_root: PathBuf::from(DEFAULT_DATA_ROOT),
-            testdata: PathBuf::from(DEFAULT_TESTDATA),
+            data_root: default_data_root(),
+            testdata: default_testdata(),
             gguf: None,
             tokenizer: None,
             gguf2: None,
@@ -366,7 +375,7 @@ fn collect(args: &Args) -> Result<(), String> {
                 "gguf2": args.gguf2.as_ref().map(|p| p.display().to_string()),
                 "jinen2_hits": rows.iter().filter(|row| row.jinen2_hit).count(),
                 "pack": "ja-lexicon-mozc-v2.pack",
-                "decoder": "Viterbi + context 矩陣，無 reranker、無 LM、無 particle rewrite",
+                "decoder": "Viterbi + context 矩陣，無 LM、無 particle rewrite",
                 "context": "",
                 "threads": args.threads,
                 "max_new_tokens": args.max_new_tokens,
@@ -601,7 +610,7 @@ fn corpus_file(corpus: &str) -> Result<&'static str, String> {
 }
 
 fn default_gguf() -> Result<PathBuf, String> {
-    let path = PathBuf::from(DEFAULT_MODEL_DATA)
+    let path = default_model_data()
         .join("jinen-v2-xsmall")
         .join("jinen-v2-xsmall-Q5_K_M.gguf");
     if path.is_file() {
@@ -618,8 +627,7 @@ fn resolve_tokenizer(args: &Args, gguf: &Path) -> Result<PathBuf, String> {
     if let Ok(path) = std::env::var("HT_JINEN_TOKENIZER") {
         return Ok(PathBuf::from(path));
     }
-    let quant =
-        PathBuf::from(DEFAULT_DATA_ROOT).join("models/quant/jinen-v2-xsmall/tokenizer.json");
+    let quant = default_data_root().join("models/quant/jinen-v2-xsmall/tokenizer.json");
     if quant.is_file() {
         return Ok(quant);
     }
@@ -642,8 +650,7 @@ fn resolve_tokenizer_second(args: &Args, gguf: &Path) -> Result<PathBuf, String>
     if let Ok(path) = std::env::var("HT_JINEN_TOKENIZER2") {
         return Ok(PathBuf::from(path));
     }
-    let quant =
-        PathBuf::from(DEFAULT_DATA_ROOT).join("models/quant/jinen-v2-xsmall/tokenizer.json");
+    let quant = default_data_root().join("models/quant/jinen-v2-xsmall/tokenizer.json");
     if quant.is_file() {
         return Ok(quant);
     }

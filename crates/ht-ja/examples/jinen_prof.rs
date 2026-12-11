@@ -22,12 +22,28 @@ use candle_core::{DType, Device, Tensor};
 use candle_transformers::models::quantized_qwen3::ModelWeights;
 use tokenizers::Tokenizer;
 
+/// 外部資料根目錄（repo 的兄弟目錄，由 git 共同目錄推出）；不在 git 工作區時
+/// 是空路徑，之後的 join 會變成相對於目前目錄。
+fn data_root() -> std::path::PathBuf {
+    ht_testdata::repo_data_root().map_or_else(std::path::PathBuf::new, std::path::Path::to_path_buf)
+}
+
 /// jinen-v2-small Q4_K_M。
-const DEFAULT_GGUF: &str =
-    "/mnt/work/jc/hachitype-data/models/external/jinen-v2-small/jinen-v2-small-Q4_K_M.gguf";
+fn default_gguf() -> String {
+    data_root()
+        .join("models/external/jinen-v2-small/jinen-v2-small-Q4_K_M.gguf")
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// small／xsmall 詞表逐項相同；量化目錄的 xsmall tokenizer 可直接用。
-const DEFAULT_TOKENIZER: &str =
-    "/mnt/work/jc/hachitype-data/models/quant/jinen-v2-xsmall/tokenizer.json";
+fn default_tokenizer() -> String {
+    data_root()
+        .join("models/quant/jinen-v2-xsmall/tokenizer.json")
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// BOS id（Qwen3，與 GGUF metadata 相同）。
 const BOS_ID: u32 = 2;
 
@@ -54,8 +70,8 @@ impl Default for Args {
             threads: 8,
             reps: 9,
             tokens: 256,
-            gguf: DEFAULT_GGUF.to_string(),
-            tokenizer: DEFAULT_TOKENIZER.to_string(),
+            gguf: default_gguf(),
+            tokenizer: default_tokenizer(),
         }
     }
 }

@@ -20,8 +20,8 @@
 //!
 //! 資料（`build-zh`、`build-zh-bigram`、`english`、日文 pack）不存在時整支測試
 //! 跳過，照既有 ht-core 測試的 pattern 走 `ht_testdata::report_missing`，不
-//! panic。bopomola 的 20 題另外從 `/mnt/work/jc/eval/bopomola` 讀；那個目錄
-//! 缺席時只跳過這 20 題並註記。
+//! panic。bopomola 的 20 題另外從 repo 的兄弟目錄 `eval/bopomola`（由 git
+//! 共同目錄推出）讀；那個目錄缺席時只跳過這 20 題並註記。
 //!
 //! 這個 fixture 凍結的是 ht-core 的統計路徑：沒有載入 zh-select 模型、沒有日文
 //! 神經重排，所以同一份資料根、同一份程式重跑會逐位元相同。`max_candidates`
@@ -49,8 +49,11 @@ const GOLDEN_VERSION: u32 = 1;
 /// 候選數上限；等於一個直欄的選字量，讓每個索引都能重播比對。
 const MAX_CANDIDATES: usize = 10;
 
-/// bopomola 的讀音檔；前 20 題收進 fixture。
-const BOPOMOLA_READINGS: &str = "/mnt/work/jc/eval/bopomola/generated/daily.readings";
+/// bopomola 的讀音檔（repo 的兄弟目錄 `eval/bopomola` 下的本機快取）；前 20
+/// 題收進 fixture。找不到 git 工作區時回 `None`。
+fn bopomola_readings() -> Option<PathBuf> {
+    ht_testdata::shared_root().map(|dir| dir.join("eval/bopomola/generated/daily.readings"))
+}
 
 /// 收進 fixture 的 bopomola 題數。
 const BOPOMOLA_LIMIT: usize = 20;
@@ -193,9 +196,16 @@ fn core_cases() -> Vec<(String, Vec<Tok>)> {
 
 /// 讀 bopomola 前 20 題的讀音，轉成鍵盤按鍵；檔案缺席時回空清單。
 fn bopomola_cases() -> Vec<(String, Vec<Tok>)> {
-    let Ok(raw) = std::fs::read_to_string(BOPOMOLA_READINGS) else {
+    let Some(readings) = bopomola_readings() else {
         ht_testdata::report_optional_missing(&format!(
-            "找不到 bopomola 讀音 {BOPOMOLA_READINGS}，跳過前 {BOPOMOLA_LIMIT} 題"
+            "找不到 git 工作區，無法定位 bopomola 讀音，跳過前 {BOPOMOLA_LIMIT} 題"
+        ));
+        return Vec::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(&readings) else {
+        ht_testdata::report_optional_missing(&format!(
+            "找不到 bopomola 讀音 {}，跳過前 {BOPOMOLA_LIMIT} 題",
+            readings.display()
         ));
         return Vec::new();
     };

@@ -17,5 +17,6 @@ pub mod manifest_cmd;
 pub mod segment_diff;
 pub mod split_cmd;
 pub mod tokenize;
+pub mod zh_manifest;
 
 pub use cli::{run, CliError, Command};

@@ -4,7 +4,7 @@
 //! 放在 `scripts/` 是為了讓量測程式本身可以跟報告一起留下來，而不是多一個
 //! 產品測試。每一列輸出都是 `RESULT <json>`，方便腳本或人工彙整。
 //!
-//! 需要 `HT_TESTDATA`（預設 `/mnt/work/jc/hachitype-data`），缺少時直接失敗，
+//! 需要 `HT_TESTDATA`（預設由 git 推出的 repo 兄弟目錄 `hachitype-data`），缺少時直接失敗，
 //! 不產生空表格。
 
 use std::time::{Duration, Instant};

@@ -9,6 +9,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::format::{LEXICON_MAGIC, LEXICON_VERSION, LM_MAGIC, LM_VERSION};
+use super::lexicon::FLAG_TIER_SHIFT;
 
 /// 依序寫入區段的建構器。
 pub struct Builder {
@@ -78,6 +79,8 @@ pub struct Sample {
     reading: Vec<String>,
     prw: f32,
     flags: u8,
+    /// 來源層級（0–3）；寫入 `flags` 的 bit 2–3。
+    tier: u8,
 }
 
 impl Sample {
@@ -91,6 +94,20 @@ impl Sample {
             reading: reading.iter().map(|unit| unit.to_string()).collect(),
             prw,
             flags,
+            tier: 0,
+        }
+    }
+
+    /// 帶層級的詞條：`flags` 只放 bit 0–1（correction／rare），`tier`（0–3）
+    /// 由本函數寫進 bit 2–3。`tier` 超出 0–3 是程式錯誤，直接 panic。
+    pub fn tiered(surface: &str, reading: &[&str], prw: f32, flags: u8, tier: u8) -> Sample {
+        assert!(tier <= 3, "tier 必須在 0..=3，實際 {tier}");
+        Sample {
+            surface: surface.to_string(),
+            reading: reading.iter().map(|unit| unit.to_string()).collect(),
+            prw,
+            flags,
+            tier,
         }
     }
 }
@@ -165,7 +182,8 @@ pub fn encode_lexicon(samples: &[Sample]) -> Vec<u8> {
         rd.extend_from_slice(ids);
         sf_off.push(offset);
         sf_len.push(chosen.surface.len() as u16);
-        flags.push(chosen.flags);
+        // tier 寫進 flags 的 bit 2–3；bit 0–1 維持 correction／rare。
+        flags.push(chosen.flags | (chosen.tier & 0b11) << FLAG_TIER_SHIFT);
         prw.push(chosen.prw);
     }
 
