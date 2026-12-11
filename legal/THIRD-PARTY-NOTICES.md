@@ -274,7 +274,7 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
 
 | 來源（帳本 ID） | 使用方式 | 具體部分（檔案／行為／演算法） | 授權 | 位置（repo／資料根） |
 |---|---|---|---|---|
-| 前身 0c-ime（L-00，同一著作權人） | 程式碼移植＋資料 | `crates/ht-tsf/` 的 `service.rs`、`candidate.rs`、`edit.rs`、`uielement.rs`、`keys.rs`、`session.rs`、`ipc.rs`、`privacy.rs`、`cuas.rs`、`langbar.rs`、`dll.rs` 等**起始自** 0c `platforms/windows/tsf` 的移植，之後大幅改寫，現況可能與上游不同；`ht-core` 多個模組標「對照前身」；`testdata/golden/` 由 0c 帶入 | AGPL-3.0-only（與本專案相同） | 本表列出的 `crates/ht-tsf/` 模組（只標示起始來源，不代表現況與上游相同）；repo `testdata/golden/` |
+| 前身 0c-ime（L-00，同一著作權人） | 程式碼移植＋資料 | `crates/ht-tsf/` 的 `service.rs`、`candidate.rs`、`edit.rs`、`uielement.rs`、`keys.rs`、`session.rs`、`ipc.rs`、`privacy.rs`、`cuas.rs`、`langbar.rs`、`dll.rs`（已移到 `crates/ht-tsf-dll/src/lib.rs`）等**起始自** 0c `platforms/windows/tsf` 的移植，之後大幅改寫，現況可能與上游不同；`ht-core` 多個模組標「對照前身」；`testdata/golden/` 由 0c 帶入 | AGPL-3.0-only（與本專案相同） | 本表列出的 `crates/ht-tsf/` 模組（只標示起始來源，不代表現況與上游相同）；repo `testdata/golden/` |
 | Mozc OSS `dictionary_oss`（L-01） | 資料＋行為 | `dictionary00.txt`～`dictionary09.txt` 共 1,289,076 列、`id.def`（81 POS、46 活用型、30 活用形）、`connection_single_column.txt`；去重後 1,220,427 詞條、983,412 詞面、2,672 context。行為：詞成本／連接成本尺度、context ID 矩陣語意、Viterbi 與文節合併 | BSD-3-Clause AND NAIST-IPAdic AND ICOT-Free-Software；沖繩辭書 Public Domain | 資料根 `packs/ja-lexicon-mozc-v2.pack`；`crates/ht-jadic/`；`crates/ht-core/src/ja/decode.rs`、`ja/lexicon.rs` |
 | 現代書き言葉UniDic 2025.12（L-02） | 資料 | public-core pack 的詞條與活用（備援，不在 manifest） | BSD-3-Clause（本專案選用） | 資料根 `packs/ja-lexicon-public-core.pack` |
 | MeCab IPADic 2.7.0（L-03） | 資料 | public-core pack 的 fallback 詞條 | NAIST-IPAdic ＋ ICOT Free Software | 同上 |
