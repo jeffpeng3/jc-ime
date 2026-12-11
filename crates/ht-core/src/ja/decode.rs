@@ -15,9 +15,8 @@
 //!
 //! 這個 module 不碰檔案系統與 session；詞典由呼叫端開啟後注入。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use unicode_script::{Script as UnicodeScript, UnicodeScript as _};
 
@@ -45,67 +44,6 @@ const COST_SCALE: f64 = 1_000.0;
 
 /// 片假名詞面的容忍度（詞成本差距 500），對齊前身 `katakanaMargin = 0.5`。
 pub const KATAKANA_MARGIN: i32 = 500;
-
-/// 詞層級重排一次送進模型的候選上限，對齊模型的批次上限。
-pub const WORD_RERANK_MAX_CANDIDATES: usize = 8;
-
-/// 參與重排的詞面字數上限，對齊訓練資料的 `max_candidate_chars`。
-pub const WORD_RERANK_MAX_CHARS: usize = 4;
-
-/// 參與重排的最短讀音單位數；單かな的助詞不是訓練分佈。
-pub const WORD_RERANK_MIN_READING_UNITS: usize = 2;
-
-/// 候選成本的容忍視窗，對齊訓練資料的 `homophone_cost_window`。
-///
-/// 只把與最便宜候選相差不超過這個值的詞面送進模型；再貴的詞面統計已經
-/// 排除，硬送進去只會讓模型把雜訊放大。
-pub const WORD_RERANK_COST_WINDOW: i32 = 2_500;
-
-/// 神經分數的融合權重，對齊前身 `Weights.Neural`。
-pub const WORD_NEURAL_WEIGHT: f64 = 1.0;
-
-/// 統計分數的融合權重，對齊前身 `Weights.Stats`。
-pub const WORD_STATS_WEIGHT: f64 = 0.2;
-
-/// 統計第一名的固定加分，對齊前身 `Weights.Draft`。
-pub const WORD_DRAFT_BONUS: f64 = 0.1;
-
-/// 一次轉換最多重排幾個詞群，控制延遲。
-pub const WORD_RERANK_MAX_GROUPS: usize = 3;
-
-/// 詞群要不要送模型的門檻。
-///
-/// 統計已經很確定的詞群不送模型：全量重排會把統計正確的簡單題改壞。
-/// 門檻只看統計成本與候選結構，不看答案。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WordGate {
-    /// 不設門檻，所有合格詞群都送。
-    Off,
-    /// 前兩名成本差小於 `gap`（詞成本＋連接成本，Mozc 原始整數）才送。
-    Gap(i32),
-    /// 候選數至少 `candidates` 個才送。
-    Candidates(usize),
-}
-
-impl WordGate {
-    /// 這個詞群是否通過門檻。
-    pub fn allows(&self, gap: i32, candidates: usize) -> bool {
-        match *self {
-            Self::Off => true,
-            Self::Gap(limit) => gap < limit,
-            Self::Candidates(min) => candidates >= min,
-        }
-    }
-}
-
-/// `--gate` 未指定時的建議門檻，由 `modern-500` 的掃描結果決定。
-pub const DEFAULT_WORD_RERANK_GATE: WordGate = WordGate::Gap(100);
-
-/// 融合分數差距換成詞成本的倍率。
-///
-/// 1.0 表示「神經分數差 1 分」等於「詞成本差 1.0」（DP 尺度，即詞典的
-/// 1000 單位）。統計成本保留在原處，重排只加上這個增量。
-pub const WORD_SCORE_SCALE: f64 = 1.0;
 
 /// 詞性 `other` 的片假名容忍度（2000），對齊前身 `katakanaUnknownPOSMargin = 2.0`。
 pub const KATAKANA_UNKNOWN_POS_MARGIN: i32 = 2_000;
@@ -710,37 +648,6 @@ impl<'a> Lattice<'a> {
     }
 }
 
-/// 詞層級重排鉤子。
-///
-/// 一組候選是同一段讀音的多個詞面，`candidates` 依統計成本由低到高排序，
-/// 第一筆是統計第一名。回傳與 `candidates` 等長的分數，越高越好；回
-/// `None` 代表這一組放棄，解碼器保留統計成本。
-pub trait JaReranker: Send + Sync {
-    /// 為同一讀音的多個詞面打分。
-    ///
-    /// `left`／`right` 是候選詞前後的已解碼文字；`candidates` 依統計成本
-    /// 由低到高排序。
-    fn score_words(&self, left: &str, right: &str, candidates: &[&str]) -> Option<Vec<f32>>;
-
-    /// 一次轉換開始；預設不做事，實作可累計呼叫次數。
-    fn begin(&self) {}
-
-    /// 一次轉換結束；`timed_out` 代表預算用盡、整批放棄。
-    fn end(&self, _timed_out: bool) {}
-
-    /// 某一組候選的排序被改寫；預設不做事。
-    fn note_changed(&self) {}
-
-    /// 一次轉換的詞群統計：`total` 是門檻前的合格詞群數，`sent` 是實際
-    /// 送進模型的群組數。預設不做事。
-    fn note_gated(&self, _total: usize, _sent: usize) {}
-
-    /// 單次轉換的推論預算。
-    fn timeout(&self) -> Duration {
-        Duration::from_millis(100)
-    }
-}
-
 /// 依讀音建立かな lattice。
 ///
 /// 每個起點都走訪詞典的所有讀音前綴，另外固定加入一個單字かな的未知詞
@@ -1016,9 +923,6 @@ pub struct JaDecoder {
     max_word_units: usize,
     unknown_word_cost: i32,
     max_candidates: usize,
-    reranker: Option<Arc<dyn JaReranker>>,
-    rerank_enabled: bool,
-    rerank_gate: WordGate,
     prefer_hiragana: bool,
     particle_rewrite: bool,
 }
@@ -1048,9 +952,6 @@ impl JaDecoder {
             max_word_units: 0,
             unknown_word_cost: 0,
             max_candidates: 0,
-            reranker: None,
-            rerank_enabled: true,
-            rerank_gate: DEFAULT_WORD_RERANK_GATE,
             prefer_hiragana: false,
             particle_rewrite: false,
         }
@@ -1083,34 +984,6 @@ impl JaDecoder {
     pub fn with_context_cost(mut self, context: Arc<dyn JaContextCost>) -> Self {
         self.context = Some(context);
         self
-    }
-
-    /// 設定重排鉤子。
-    pub fn with_reranker(mut self, reranker: Arc<dyn JaReranker>) -> Self {
-        self.reranker = Some(reranker);
-        self
-    }
-
-    /// 執行期開關；關閉時保留重排器但不呼叫，排序與統計結果相同。
-    pub fn with_rerank_enabled(mut self, enabled: bool) -> Self {
-        self.rerank_enabled = enabled;
-        self
-    }
-
-    /// 設定詞群門檻；只有統計不確定的詞群會送模型。
-    pub fn with_rerank_gate(mut self, gate: WordGate) -> Self {
-        self.rerank_gate = gate;
-        self
-    }
-
-    /// 目前的詞群門檻。
-    pub fn rerank_gate(&self) -> WordGate {
-        self.rerank_gate
-    }
-
-    /// 重排器目前是否會實際執行。
-    pub fn rerank_enabled(&self) -> bool {
-        self.rerank_enabled && self.reranker.is_some()
     }
 
     /// 設定平假名讀音的詞面偏好。
@@ -1154,9 +1027,6 @@ impl JaDecoder {
     }
 
     /// 回傳整段讀音的最佳轉換；空讀音回傳 `None`。
-    ///
-    /// 有驗證器時保留數條統計候選再重排；詞層級重排直接在 lattice 內作用，
-    /// 不需要額外的 N-best。
     pub fn convert(&self, reading: &str, ctx: &JaContext) -> Option<Conversion> {
         let units: Vec<char> = reading.chars().collect();
         if units.is_empty() {
@@ -1181,11 +1051,14 @@ impl JaDecoder {
     }
 
     /// 回傳前 `n` 條完整結果（含文節）；空讀音回傳空清單。
-    pub fn results(&self, reading: &[char], ctx: &JaContext, n: usize) -> Vec<JaResult> {
+    ///
+    /// `_ctx` 是呼叫端的轉換上下文；統計解碼不使用它，保留參數讓呼叫端
+    /// （引擎、逐字変換）不必改呼叫形狀。
+    pub fn results(&self, reading: &[char], _ctx: &JaContext, n: usize) -> Vec<JaResult> {
         if n == 0 || reading.is_empty() {
             return Vec::new();
         }
-        let (hyps, finals, lat) = self.search(reading, ctx, n);
+        let (hyps, finals, lat) = self.search(reading, n);
         self.results_from(&hyps, &finals, &lat)
     }
 
@@ -1197,13 +1070,13 @@ impl JaDecoder {
     pub fn results_with_gap(
         &self,
         reading: &[char],
-        ctx: &JaContext,
+        _ctx: &JaContext,
         n: usize,
     ) -> (Vec<JaResult>, Option<i32>) {
         if n == 0 || reading.is_empty() {
             return (Vec::new(), None);
         }
-        let (hyps, finals, lat) = self.search(reading, ctx, n.max(2));
+        let (hyps, finals, lat) = self.search(reading, n.max(2));
         let gap = match (finals.first(), finals.get(1)) {
             (Some(first), Some(second)) => {
                 let first_surface = self.result(&hyps, first, &lat).surface();
@@ -1370,45 +1243,16 @@ impl JaDecoder {
     fn search(
         &self,
         reading: &[char],
-        ctx: &JaContext,
         k: usize,
     ) -> (Vec<Hypothesis>, Vec<SearchResult>, Lattice<'_>) {
         let k = k.max(1);
         let lat = self.builder().build(reading);
-        let (base_hyps, base_finals) = self.viterbi(&lat, k, None);
-        let Some(reranker) = self.reranker.as_deref().filter(|_| self.rerank_enabled()) else {
-            return (base_hyps, base_finals, lat);
-        };
-        let started = Instant::now();
-        reranker.begin();
-        let deltas = match base_finals.first() {
-            Some(best) => {
-                let prefixes = path_prefixes(&base_hyps, &lat, best.hyp, reading.len());
-                let suffixes = path_suffixes(&base_hyps, &lat, best.hyp, reading.len());
-                let states = self.path_states(&base_hyps, &lat, best.hyp, reading.len());
-                self.word_deltas(ctx, &lat, &prefixes, &suffixes, &states, reranker, started)
-            }
-            None => {
-                reranker.end(false);
-                None
-            }
-        };
-        match deltas {
-            Some(deltas) if !deltas.is_empty() => {
-                let (hyps, finals) = self.viterbi(&lat, k, Some(&deltas));
-                (hyps, finals, lat)
-            }
-            _ => (base_hyps, base_finals, lat),
-        }
+        let (hyps, finals) = self.viterbi(&lat, k);
+        (hyps, finals, lat)
     }
 
-    /// 純統計 Viterbi；`deltas` 是詞層級重排加上的成本增量。
-    fn viterbi(
-        &self,
-        lat: &Lattice<'_>,
-        k: usize,
-        deltas: Option<&HashMap<(usize, usize), f64>>,
-    ) -> (Vec<Hypothesis>, Vec<SearchResult>) {
+    /// 純統計 Viterbi。
+    fn viterbi(&self, lat: &Lattice<'_>, k: usize) -> (Vec<Hypothesis>, Vec<SearchResult>) {
         let len = lat.len();
         let mut states: Vec<StateSet> = (0..=len).map(|_| StateSet::default()).collect();
         let mut hyps: Vec<Hypothesis> = Vec::new();
@@ -1431,11 +1275,7 @@ impl JaDecoder {
                     right_id: node.right_id,
                 };
                 let entry_key = entry_key(&node.entry);
-                let total = go_cost(node.entry.cost)
-                    + deltas
-                        .and_then(|map| map.get(&(start, node_index)))
-                        .copied()
-                        .unwrap_or(0.0);
+                let total = go_cost(node.entry.cost);
                 for key in &current.order {
                     let conn = go_cost(self.connection_cost(key, node));
                     let hyps_for_key = current.map.get(key).map(Vec::as_slice).unwrap_or(&[]);
@@ -1473,199 +1313,6 @@ impl JaDecoder {
         });
         finals.truncate(k);
         (hyps, finals)
-    }
-
-    /// 每個位置在統計第一名路徑上的左側狀態，供詞群的連接成本使用。
-    ///
-    /// 最佳路徑的節點邊界一定有值；節點內部（沒有詞弧起點）沿用進入該節點
-    /// 的狀態，只是估計不確定度用的近似值。
-    fn path_states(
-        &self,
-        hyps: &[Hypothesis],
-        lat: &Lattice<'_>,
-        best: usize,
-        len: usize,
-    ) -> Vec<StateKey> {
-        let mut out: Vec<Option<StateKey>> = vec![None; len + 1];
-        let mut nodes: Vec<&JaNode<'_>> = Vec::new();
-        let mut cursor = Some(best);
-        while let Some(id) = cursor {
-            if let Some((pos, index)) = hyps[id].node {
-                nodes.push(&lat.nodes(pos)[index]);
-            }
-            cursor = hyps[id].prev;
-        }
-        nodes.reverse();
-        let mut prev = self.initial_key();
-        for node in nodes {
-            for slot in out.iter_mut().take(node.end.min(len)).skip(node.start) {
-                if slot.is_none() {
-                    *slot = Some(prev.clone());
-                }
-            }
-            prev = StateKey {
-                pos: node.entry.pos_class(),
-                right_id: node.right_id,
-            };
-        }
-        out[len] = Some(prev);
-        out.into_iter()
-            .map(|state| state.unwrap_or_else(|| self.initial_key()))
-            .collect()
-    }
-
-    /// 對每個「同讀音多候選」的詞弧群組打分，回傳 `(start, node) -> 成本增量`。
-    ///
-    /// 左文是統計第一名的已解碼前文加上外部 `ctx.left`。任何一組失敗都只
-    /// 影響自己；預算用盡時整批放棄（回 `None`），使用純統計結果。
-    ///
-    /// 只有通過 [`WordGate`] 的詞群才送模型；統計已經確定答案的詞群直接
-    /// 留給 Viterbi，避免模型把簡單題改壞。
-    #[allow(clippy::too_many_arguments)]
-    fn word_deltas(
-        &self,
-        ctx: &JaContext,
-        lat: &Lattice<'_>,
-        prefixes: &[String],
-        suffixes: &[String],
-        states: &[StateKey],
-        reranker: &dyn JaReranker,
-        started: Instant,
-    ) -> Option<HashMap<(usize, usize), f64>> {
-        let budget = reranker.timeout();
-        let mut pending: Vec<WordGroup<'_>> = Vec::new();
-        for (start, _) in prefixes.iter().enumerate() {
-            for group in self.word_groups(lat, start, &states[start]) {
-                pending.push(group);
-            }
-        }
-        let total = pending.len();
-        let gate = self.rerank_gate;
-        pending.retain(|group| gate.allows(group.gap, group.candidates.len()));
-        // 成本差最小的詞群最不確定，優先入選；超過上限的留給統計。
-        pending.sort_by_key(|group| (group.gap, group.start));
-        pending.truncate(WORD_RERANK_MAX_GROUPS);
-        // 入選後照文本順序送，左文才是已解碼的前文；預算用盡時也先保住句首。
-        pending.sort_by_key(|group| group.start);
-        reranker.note_gated(total, pending.len());
-
-        let mut deltas: HashMap<(usize, usize), f64> = HashMap::new();
-        for group in pending {
-            let start = group.start;
-            let candidates = &group.candidates;
-            if started.elapsed() >= budget {
-                reranker.end(true);
-                return None;
-            }
-            let end = candidates
-                .first()
-                .and_then(|cand| cand.nodes.first())
-                .map(|&node| lat.nodes(start)[node].end)
-                .unwrap_or(start);
-            let left = format!("{}{}", ctx.left, prefixes[start]);
-            let right = format!("{}{}", suffixes[end], ctx.right);
-            let surfaces: Vec<&str> = candidates.iter().map(|c| c.surface).collect();
-            let Some(scores) = reranker.score_words(&left, &right, &surfaces) else {
-                continue;
-            };
-            if scores.len() != surfaces.len() {
-                continue;
-            }
-            let costs: Vec<i32> = candidates.iter().map(|c| c.cost).collect();
-            let best_index = order_by_scores(
-                &scores
-                    .iter()
-                    .map(|s| {
-                        if s.is_finite() {
-                            f64::from(*s)
-                        } else {
-                            f64::NEG_INFINITY
-                        }
-                    })
-                    .collect::<Vec<_>>(),
-            )[0];
-            if best_index != 0 && scores[0].is_finite() {
-                reranker.note_changed();
-            }
-            let delta = word_delta(&costs, &scores);
-            for (index, cand) in candidates.iter().enumerate() {
-                if delta[index] == 0.0 {
-                    continue;
-                }
-                for &node in &cand.nodes {
-                    deltas.insert((start, node), delta[index]);
-                }
-            }
-        }
-        reranker.end(false);
-        Some(deltas)
-    }
-
-    /// 列出 `start` 起點上「同讀音多候選」的詞群。
-    ///
-    /// 群組以讀音終點分開，候選依「詞成本＋連接成本」排序（第一筆是統計
-    /// 第一名），並截斷到模型批次上限。連接成本用 `left` 這個統計路徑上的
-    /// 左側狀態計算，所以不確定度反映的是這句裡實際的競爭關係。
-    fn word_groups<'a>(
-        &self,
-        lat: &'a Lattice<'a>,
-        start: usize,
-        left: &StateKey,
-    ) -> Vec<WordGroup<'a>> {
-        let mut by_end: BTreeMap<usize, Vec<WordCandidate<'_>>> = BTreeMap::new();
-        for (index, node) in lat.nodes(start).iter().enumerate() {
-            if !scorable_surface(node) {
-                continue;
-            }
-            let total = node
-                .entry
-                .cost
-                .saturating_add(self.connection_cost(left, node));
-            let group = by_end.entry(node.end).or_default();
-            match group
-                .iter_mut()
-                .find(|cand| cand.surface == node.entry.surface.as_ref())
-            {
-                Some(cand) => {
-                    cand.cost = cand.cost.min(node.entry.cost);
-                    cand.total = cand.total.min(total);
-                    cand.nodes.push(index);
-                }
-                None => group.push(WordCandidate {
-                    surface: node.entry.surface.as_ref(),
-                    cost: node.entry.cost,
-                    total,
-                    nodes: vec![index],
-                }),
-            }
-        }
-        by_end
-            .into_values()
-            .filter_map(|mut candidates| {
-                if candidates.len() < 2 {
-                    return None;
-                }
-                candidates.sort_by(|a, b| {
-                    a.total
-                        .cmp(&b.total)
-                        .then_with(|| a.cost.cmp(&b.cost))
-                        .then_with(|| a.surface.cmp(b.surface))
-                });
-                let floor = candidates.first().map(|cand| cand.total).unwrap_or(0);
-                candidates
-                    .retain(|cand| cand.total.saturating_sub(floor) <= WORD_RERANK_COST_WINDOW);
-                candidates.truncate(WORD_RERANK_MAX_CANDIDATES);
-                if candidates.len() < 2 {
-                    return None;
-                }
-                let gap = candidates[1].total.saturating_sub(candidates[0].total);
-                Some(WordGroup {
-                    start,
-                    gap,
-                    candidates,
-                })
-            })
-            .collect()
     }
 
     fn result(&self, hyps: &[Hypothesis], sr: &SearchResult, lat: &Lattice<'_>) -> JaResult {
@@ -1753,152 +1400,6 @@ fn hypothesis_less(a: &Hypothesis, b: &Hypothesis) -> bool {
 
 fn entry_key(entry: &JaEntry<'_>) -> String {
     format!("{}|{}|{}", entry.surface, entry.reading, entry.pos)
-}
-
-/// 同一段讀音的一個詞弧候選。
-struct WordCandidate<'a> {
-    surface: &'a str,
-    /// 統計成本（詞典原始整數）。
-    cost: i32,
-    /// 排序成本：詞成本＋連接成本，只用來決定統計名次與不確定度。
-    total: i32,
-    /// 這個詞面在 lattice 上的詞弧編號；同詞面的重複詞條共用一個增量。
-    nodes: Vec<usize>,
-}
-
-/// 同一段讀音、同一終點的多個詞面。
-struct WordGroup<'a> {
-    /// 起點（かな單位）。
-    start: usize,
-    /// 統計前兩名的排序成本差；越小越不確定。
-    gap: i32,
-    /// 依排序成本由低到高；第一筆是統計第一名。
-    candidates: Vec<WordCandidate<'a>>,
-}
-
-/// 這個詞弧是否值得送進詞層級重排。
-///
-/// 訓練資料的候選是 2 到 4 字、全漢字、讀音至少 2 個單位、成本落在
-/// [`WORD_RERANK_COST_WINDOW`] 內的詞面；不在這個範圍的詞弧統計已經決定，
-/// 送進模型只會被分佈外的輸入帶偏。
-fn scorable_surface(node: &JaNode<'_>) -> bool {
-    if node.unknown || node.units() < WORD_RERANK_MIN_READING_UNITS {
-        return false;
-    }
-    let surface = node.entry.surface.as_ref();
-    let chars = surface.chars().count();
-    if chars == 0 || chars > WORD_RERANK_MAX_CHARS {
-        return false;
-    }
-    surface
-        .chars()
-        .all(|c| matches!(c, '々' | '〆') || c.script() == UnicodeScript::Han)
-}
-
-/// 每組候選的成本增量（DP 尺度）。
-///
-/// 先照前身 `core/ja/rerank` 的權重把神經分數與統計分數融合，再取與最高分
-/// 的差距換成成本：模型最喜歡的候選不加成本，其餘候選按差距加上去。統計
-/// 成本本身保留在詞弧上，增量只負責在 Viterbi 裡調整相對順序。
-fn word_delta(costs: &[i32], scores: &[f32]) -> Vec<f64> {
-    let fused = fuse_word_scores(costs, scores);
-    let order = order_by_scores(&fused);
-    let top = fused[order[0]];
-    fused
-        .iter()
-        .map(|value| {
-            if value.is_finite() {
-                (top - value).max(0.0) * WORD_SCORE_SCALE
-            } else {
-                0.0
-            }
-        })
-        .collect()
-}
-
-/// 把統計成本與神經分數融合成越高越好的分數。
-///
-/// `stats_i = (max_cost - cost_i) / (max_cost - min_cost)`，所有成本相同時
-/// 給 0.5；第一筆（統計第一名）另外加 [`WORD_DRAFT_BONUS`]。
-/// `neural` 不是有限值的候選沒有分數，融合結果是 `NEG_INFINITY`，呼叫端
-/// 不對它加成本增量。
-fn fuse_word_scores(costs: &[i32], neural: &[f32]) -> Vec<f64> {
-    let valid: Vec<usize> = (0..costs.len().min(neural.len()))
-        .filter(|&index| neural[index].is_finite())
-        .collect();
-    let min = valid.iter().map(|&i| costs[i]).min().unwrap_or(0);
-    let max = valid.iter().map(|&i| costs[i]).max().unwrap_or(0);
-    let span = f64::from(max.saturating_sub(min));
-    (0..costs.len())
-        .map(|index| {
-            if !neural.get(index).is_some_and(|score| score.is_finite()) {
-                return f64::NEG_INFINITY;
-            }
-            let norm = if span > 0.0 {
-                f64::from(max - costs[index]) / span
-            } else {
-                0.5
-            };
-            let draft = if index == 0 { WORD_DRAFT_BONUS } else { 0.0 };
-            WORD_NEURAL_WEIGHT * f64::from(neural[index]) + WORD_STATS_WEIGHT * norm + draft
-        })
-        .collect()
-}
-
-/// 依分數由高到低排出索引；同分保留原本順序。
-fn order_by_scores(scores: &[f64]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..scores.len()).collect();
-    order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then_with(|| a.cmp(&b)));
-    order
-}
-
-/// 統計第一名的已解碼後文：`suffixes[pos]` 是 `pos` 之後所有詞面的串接。
-fn path_suffixes(hyps: &[Hypothesis], lat: &Lattice<'_>, best: usize, len: usize) -> Vec<String> {
-    let mut nodes: Vec<&JaNode> = Vec::new();
-    let mut cursor = Some(best);
-    while let Some(id) = cursor {
-        if let Some((pos, index)) = hyps[id].node {
-            nodes.push(&lat.nodes(pos)[index]);
-        }
-        cursor = hyps[id].prev;
-    }
-    nodes.reverse();
-    let mut out = vec![String::new(); len + 1];
-    let mut current = String::new();
-    let mut next = nodes.len();
-    for pos in (0..=len).rev() {
-        while next > 0 && nodes[next - 1].start >= pos {
-            let node = nodes[next - 1];
-            current.insert_str(0, &node.entry.surface);
-            next -= 1;
-        }
-        out[pos].push_str(&current);
-    }
-    out
-}
-
-/// 統計第一名的已解碼前文：`prefixes[pos]` 是 `pos` 之前所有詞面的串接。
-fn path_prefixes(hyps: &[Hypothesis], lat: &Lattice<'_>, best: usize, len: usize) -> Vec<String> {
-    let mut nodes: Vec<&JaNode> = Vec::new();
-    let mut cursor = Some(best);
-    while let Some(id) = cursor {
-        if let Some((pos, index)) = hyps[id].node {
-            nodes.push(&lat.nodes(pos)[index]);
-        }
-        cursor = hyps[id].prev;
-    }
-    nodes.reverse();
-    let mut out = vec![String::new(); len + 1];
-    let mut current = String::new();
-    let mut next = 0;
-    for (pos, slot) in out.iter_mut().enumerate() {
-        while next < nodes.len() && nodes[next].start < pos {
-            current.push_str(&nodes[next].entry.surface);
-            next += 1;
-        }
-        slot.push_str(&current);
-    }
-    out
 }
 
 /// 詞典成本換成 DP 使用的尺度（Mozc 原始整數除以 1000）。
@@ -2327,185 +1828,6 @@ mod tests {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<JaDecoder>();
         assert_send_sync::<Arc<JaDecoder>>();
-    }
-
-    #[test]
-    fn test_reranker_reorders_and_can_be_disabled() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        /// 把「箸」打成最高分，確認分數真的進入 lattice 成本。
-        struct Prefer {
-            calls: AtomicUsize,
-        }
-
-        impl JaReranker for Prefer {
-            fn score_words(
-                &self,
-                _left: &str,
-                _right: &str,
-                candidates: &[&str],
-            ) -> Option<Vec<f32>> {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                Some(
-                    candidates
-                        .iter()
-                        .map(|surface| if *surface == "箸" { 2.0 } else { 0.0 })
-                        .collect(),
-                )
-            }
-        }
-
-        let reranker = Arc::new(Prefer {
-            calls: AtomicUsize::new(0),
-        });
-        let enabled = test_decoder()
-            .with_reranker(reranker.clone())
-            .with_rerank_gate(WordGate::Off);
-        let reranked = enabled.results(&units("はし"), &JaContext::default(), 3);
-        assert_eq!(reranked[0].surface(), "箸");
-        assert_eq!(reranker.calls.load(Ordering::SeqCst), 1);
-
-        let disabled = enabled.with_rerank_enabled(false);
-        assert!(!disabled.rerank_enabled());
-        let stats = disabled.results(&units("はし"), &JaContext::default(), 3);
-        assert_eq!(stats[0].surface(), "橋");
-        assert_eq!(reranker.calls.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn test_word_reranker_sees_decoded_left_context() {
-        use std::sync::Mutex;
-
-        #[derive(Default)]
-        struct Record {
-            lefts: Mutex<Vec<String>>,
-        }
-
-        impl JaReranker for Record {
-            fn score_words(
-                &self,
-                left: &str,
-                _right: &str,
-                candidates: &[&str],
-            ) -> Option<Vec<f32>> {
-                self.lefts.lock().unwrap().push(left.to_string());
-                Some(vec![0.0; candidates.len()])
-            }
-        }
-
-        let reranker = Arc::new(Record::default());
-        let dec = test_decoder()
-            .with_reranker(reranker.clone())
-            .with_rerank_gate(WordGate::Off);
-        let result = dec.results(&units("きょうはし"), &JaContext::default(), 1);
-        assert_eq!(result[0].surface(), "今日橋");
-        let lefts = reranker.lefts.lock().unwrap();
-        // 第一個群組沒有前文，第二個群組的左文是統計第一名的已解碼前文。
-        assert_eq!(*lefts, vec![String::new(), "今日".to_string()]);
-    }
-
-    #[test]
-    fn test_word_reranker_timeout_keeps_statistics() {
-        use std::time::Duration;
-
-        struct Expired;
-
-        impl JaReranker for Expired {
-            fn score_words(
-                &self,
-                _left: &str,
-                _right: &str,
-                candidates: &[&str],
-            ) -> Option<Vec<f32>> {
-                Some(vec![0.0; candidates.len()])
-            }
-
-            fn timeout(&self) -> Duration {
-                Duration::ZERO
-            }
-        }
-
-        let dec = test_decoder()
-            .with_reranker(Arc::new(Expired))
-            .with_rerank_gate(WordGate::Off);
-        let result = dec.results(&units("はし"), &JaContext::default(), 3);
-        assert_eq!(result[0].surface(), "橋");
-    }
-
-    #[test]
-    fn test_fuse_word_scores_follows_predecessor_weights() {
-        // 成本 1000／2000 正規化成 1.0／0.0，第一名再加 0.1。
-        let fused = fuse_word_scores(&[1_000, 2_000], &[0.0, 1.0]);
-        assert!((fused[0] - 0.3).abs() < 1e-9, "{fused:?}");
-        assert!((fused[1] - 1.0).abs() < 1e-9, "{fused:?}");
-        // 成本相同時統計項給 0.5。
-        let flat = fuse_word_scores(&[1_000, 1_000], &[0.0, 0.0]);
-        assert!((flat[0] - 0.2).abs() < 1e-9, "{flat:?}");
-        assert!((flat[1] - 0.1).abs() < 1e-9, "{flat:?}");
-    }
-
-    #[test]
-    fn test_word_groups_start_at_statistical_best() {
-        let dec = test_decoder();
-        let reading = units("はし");
-        let lat = dec.builder().build(&reading);
-        let groups = dec.word_groups(&lat, 0, &dec.initial_key());
-        assert_eq!(groups.len(), 1);
-        let group = &groups[0];
-        let surfaces: Vec<&str> = group.candidates.iter().map(|c| c.surface).collect();
-        assert_eq!(surfaces, vec!["橋", "箸", "端"]);
-        assert_eq!(group.candidates[0].cost, 1_000);
-        assert_eq!(
-            group.gap,
-            group.candidates[1].total - group.candidates[0].total
-        );
-        assert!(group.gap > 0);
-    }
-
-    #[test]
-    fn test_word_gate_only_lets_uncertain_groups_through() {
-        assert!(WordGate::Off.allows(10_000, 2));
-        assert!(WordGate::Gap(200).allows(199, 2));
-        assert!(!WordGate::Gap(200).allows(200, 2));
-        assert!(WordGate::Candidates(3).allows(10_000, 3));
-        assert!(!WordGate::Candidates(3).allows(0, 2));
-    }
-
-    #[test]
-    fn test_gate_skips_confident_groups() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        #[derive(Default)]
-        struct Count(AtomicUsize);
-
-        impl JaReranker for Count {
-            fn score_words(
-                &self,
-                _left: &str,
-                _right: &str,
-                candidates: &[&str],
-            ) -> Option<Vec<f32>> {
-                self.0.fetch_add(1, Ordering::SeqCst);
-                Some(vec![0.0; candidates.len()])
-            }
-        }
-
-        // 「はし」的三個候選成本差都超過 1，門檻 Gap(1) 不會送模型。
-        let reranker = Arc::new(Count::default());
-        let dec = test_decoder()
-            .with_reranker(reranker.clone())
-            .with_rerank_gate(WordGate::Gap(1));
-        let result = dec.results(&units("はし"), &JaContext::default(), 1);
-        assert_eq!(result[0].surface(), "橋");
-        assert_eq!(reranker.0.load(Ordering::SeqCst), 0);
-
-        // 門檻放寬後同一組會進模型。
-        let reranker = Arc::new(Count::default());
-        let dec = test_decoder()
-            .with_reranker(reranker.clone())
-            .with_rerank_gate(WordGate::Off);
-        let _ = dec.results(&units("はし"), &JaContext::default(), 1);
-        assert_eq!(reranker.0.load(Ordering::SeqCst), 1);
     }
 
     #[test]

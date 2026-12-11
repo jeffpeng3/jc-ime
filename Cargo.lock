@@ -3877,7 +3877,6 @@ name = "ht-ja"
 version = "0.4.1"
 dependencies = [
  "candle-core",
- "candle-nn",
  "candle-transformers",
  "ht-infer",
  "ht-testdata",
@@ -3904,7 +3903,6 @@ version = "0.4.1"
 dependencies = [
  "candle-core",
  "ht-infer",
- "ht-ja",
  "ht-testdata",
  "ht-zh",
  "serde_json",

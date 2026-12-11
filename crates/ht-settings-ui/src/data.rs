@@ -5,7 +5,7 @@
 //! tokenizer 的探測順序與 `ht-engine::resolve_ja_neural` 一致：環境變數、
 //! 資料 manifest、GGUF 同目錄、隨附候選。
 //!
-//! 已移除的角色不在此探測：`ja-rerank` 已棄用且預設關閉，`ja-punct` 與舊的
+//! 已移除的角色不在此探測：`ja-punct` 與舊的
 //! `models/ja-tokenizer/public_core_ja.model` 已不再載入、不隨 MSI 散布。
 //! 把它們當成「缺少」會誤導使用者，因此 UI 完全不列出。Jinen 的 tokenizer
 //! 走 `tokenizer.json`，隨 MSI 散布。
@@ -214,10 +214,9 @@ mod tests {
         .expect("寫入 Jinen tokenizer");
 
         // 已移除角色的舊檔案不影響判定，也不該被當成 Jinen tokenizer。
-        fs::create_dir_all(dir.0.join("models/reranker-extra")).expect("建立舊 reranker 目錄");
+        fs::create_dir_all(dir.0.join("models/old-punct")).expect("建立舊標點目錄");
         fs::create_dir_all(dir.0.join("models/ja-tokenizer")).expect("建立舊分詞器目錄");
-        fs::write(dir.0.join("models/reranker-extra/model.int8.onnx"), b"x")
-            .expect("寫入舊 reranker");
+        fs::write(dir.0.join("models/old-punct/model.int8.onnx"), b"x").expect("寫入舊標點模型");
         fs::write(dir.0.join("models/ja-tokenizer/public_core_ja.model"), b"x")
             .expect("寫入舊分詞器");
 

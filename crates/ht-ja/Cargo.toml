@@ -13,9 +13,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # `nmt_nfkc` 系列規則的字元折疊。
 unicode-normalization = "0.1"
-# candle：reranker 與 Jinen 的推論後端。CPU 後端，不啟用 cuda/metal/mkl。
+# candle：Jinen 的推論後端。CPU 後端，不啟用 cuda/metal/mkl。
 candle-core = { version = "0.11", default-features = false }
-candle-nn = { version = "0.11", default-features = false }
 # Jinen v2 是 Qwen3 架構的 GGUF；量化 forward 直接沿用 candle 的實作。
 candle-transformers = { version = "0.11", default-features = false }
 # Jinen 的 tokenizer.json 是 BPE（NFKC＋Digits、byte_fallback）。

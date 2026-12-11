@@ -80,14 +80,13 @@ TSF 在 `Ready` 取得 bindings，取得焦點時刷新，按鍵路徑最多每 
 | `output-simplified` | `output-variant` 的舊 alias；舊檔遷移用 |
 | `esc-clear` | 外殼行為；引擎不投影、也不放進 `--print-settings` |
 | `simplified-hotkey` | 外殼行為；引擎不投影、也不放進 `--print-settings` |
-| `ja-rerank` | 有 runtime gate，但產品沒有隨附 reranker 資料；不顯示沒有效果的開關 |
 | `preview-0-2` | hidden spec 的相容 no-op：只接受 `on`、`keys()` 不列、不寫回 |
 
-### 已退休（18）
+### 已退休（19）
 
 `candidate-cursor`、`candidate-layout`、`advance-after-select`、
-`emoji-equals-first`、`ja-ambiguous`、`ja-symbols`、`ja-model`、`model-mode`、
-`model-residency-mb`、`allow-placeholders`、`style-tab`、`style-up`、
+`emoji-equals-first`、`ja-ambiguous`、`ja-symbols`、`ja-model`、`ja-rerank`、
+`model-mode`、`model-residency-mb`、`allow-placeholders`、`style-tab`、`style-up`、
 `style-candidate-tab`、`style-candidate-space`、`style-page-size`、
 `style-shift-delete`、`style-candidate-navigation`、`space-selects`。
 

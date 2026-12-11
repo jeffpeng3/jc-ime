@@ -93,7 +93,7 @@ manifest 的 `shipped` 決定，不靠人工比對：
 | 資料包（`scripts/data-bundle.sh`） | 資料根目錄 `manifest.json` 的 `shipped: true` 項目與 `manifest.json` | `ht-data::manifest::CATALOG` |
 | 安裝包 payload（`installer/build.ps1`） | `--bin` 清單的 5 支執行檔、2 份 `ht-tsf` DLL、`ht-tip-register.exe`、`post-install-doctor.ps1`、`data/` 的 `shipped` 檔、授權文件 | 同左（`$shippedBins` 是單一來源） |
 | Linux tar.gz（`build-linux`） | `ht-engine`、`ht-cli`、`ht-settings-ui`、`LICENSE`、`NOTICE`、`legal/`、`docs/install.md` | 同左（`--bin` 清單） |
-| 開發工具（不進任何出貨產物） | `candle-zh-check`、`ja-cost`、`ja-eval`、`jinen-eval`、`jinen-gate`、`zh-calibrate`、`zh-lexmerge`、`candle-quant`、`ht-jadic`、`ht-englishpack` | 各自 Cargo.toml 的 `[[bin]]` `required-features = ["dev"]` |
+| 開發工具（不進任何出貨產物） | `candle-zh-check`、`ja-cost`、`ja-eval`、`jinen-eval`、`jinen-gate`、`zh-calibrate`、`zh-lexmerge`、`ht-jadic`、`ht-englishpack` | 各自 Cargo.toml 的 `[[bin]]` `required-features = ["dev"]` |
 
 - `cargo build --release --workspace` 不建開發工具；`--features dev` 才建。
   `crates/ht-cli/tests/bin_features.rs` 用 `cargo metadata` 鎖住這份分界：漏標

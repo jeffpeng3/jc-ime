@@ -1,7 +1,7 @@
 //! `tokenize ja`：印出 SentencePiece unigram 與最長前綴匹配的切法對照。
 //!
 //! 兩個切法共用同一份詞表，只有「有沒有 piece 分數」不同；`--diff` 只印
-//! 兩者不同的句子，用來解釋 `rerank-fix` 留下的 tokenizer 近似誤差。
+//! 兩者不同的句子，用來檢視 tokenizer 的近似誤差。
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;

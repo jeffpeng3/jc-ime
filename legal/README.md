@@ -16,7 +16,7 @@
 | 程式、建置腳本、文件 | 是 | repo 內的原始碼與文件，AGPL-3.0-only |
 | 日文詞典 pack（Mozc v2）、注音詞典／語言模型、英文詞表、OpenCC 字典 | 是 | 以資料包或安裝包散布；權重與二進位資料不進 git。public-core pack 只是備援，不在 manifest |
 | 日文神經轉換模型（Jinen v2 small） | 是 | 隨安裝包散布，manifest 標 `shipped: true`；權重不進 git |
-| 日文 reranker 與日文標點模型 | 否 | reranker 已棄用、標點模型自 2026-11-20 起不再載入；權重留在資料目錄供回溯，manifest 未列為隨附 |
+| 日文標點模型 | 否 | 自 2026-11-20 起不再載入；權重留在資料目錄供回溯，manifest 未列為隨附。日文 reranker 已於 2026-12-11 整條移除 |
 | 注音選字／標點模型（Funmula） | **否** | 第三方模型，僅由使用者另外下載，本專案不轉散布 |
 | GPUI Kit／GPUI（設定程式 UI） | 是 | Apache-2.0，連進 `ht-settings-ui` 執行檔；附授權全文與聲明 |
 | `ht-testdata` 題庫 | 否 | 僅供內部評測，不隨產品散布 |
@@ -98,8 +98,6 @@ repo 內的檔案相對於本 repo 根目錄。同一個資料包目錄的 `mani
 | `models/zh-punct/model.onnx` | 130,584,075 | `4db3ed40df777347d9c455da01285b01de192d4c210c5f7cd9f0646c727880d8` | L-12 | 否（下載） |
 | `models/zh-punct/vocab.json` | 312,708 | `556dffaffbf4c05211a846dcee55ef735cea68c5754f9bffcc6f9588124172b3` | L-12 | 否（下載） |
 | `models/zh-punct/manifest.json`、`LICENSE`、`README.md`、`NOTICE` | 2,270／1,077／5,596／745 | 見 `models/zh-punct/NOTICE` | L-12 | 否（下載） |
-| `models/reranker-extra/model.int8.onnx` | 34,268,510 | `edf1afeacb89fa5da3d10462b5d9afd85392a91056634dd9ac60d41e37faeeb3` | L-09 | 否 |
-| `models/reranker-extra/vocab.json` | 515,605 | `4528ac15d2c17da1246d85dd6bac9fb09ec987f699c38933ae8b7d38b905e18a` | L-09 | 否 |
 | `models/punctuation-public-core/model.int8.onnx` | 34,240,656 | `2860267deb3da1816b3f53decf786c5f5f478a1b9d327c8c80f2428c643f051b` | L-10 | 否（不再使用） |
 | `models/punctuation-public-core/vocab.json` | 515,605 | `4528ac15d2c17da1246d85dd6bac9fb09ec987f699c38933ae8b7d38b905e18a` | L-10 | 否（不再使用） |
 | `models/ja-tokenizer/public_core_ja.model` | 614,451 | `b25260c9c3d90a754c719e62eea6b8125f08448d48dd4d1755c18edbd00e2078` | L-09、L-10 | 否 |
@@ -108,10 +106,11 @@ repo 內的檔案相對於本 repo 根目錄。同一個資料包目錄的 `mani
 `zh-select` 是 Funmula 的第三方模型：MIT 全文允許散布，安裝包帶本地從 ONNX 轉出的 Q8_0 GGUF
 與載入所需的 `vocab.json`、兩份 manifest，並保留 [`licenses/MIT-Funmula.txt`](licenses/MIT-Funmula.txt)
 與 copyright。`model.onnx` 只當轉檔來源，不進 MSI。`zh-punct` 只列出下載來源與雜湊，**不隨本專案散布**。
-`reranker-extra` 與 `punctuation-public-core` 已不在資料 manifest 的隨附清單，權重留在資料目錄
-供回溯；`ja-tokenizer` 是兩者共用的分詞器，若重新散布，兩份 notice 都要附。`zh-punct` 與
-`punctuation-public-core` 自 2026-11-20 起不再被程式載入，檔案保留。模型清單與逐檔雜湊另見
-[`docs/models.md`](../docs/models.md)。
+`punctuation-public-core` 已不在資料 manifest 的隨附清單，權重留在資料目錄
+供回溯；`ja-tokenizer` 是標點與已移除的 reranker 共用的分詞器，若重新散布，兩份 notice 都要附。
+`zh-punct` 與 `punctuation-public-core` 自 2026-11-20 起不再被程式載入，檔案保留。日文
+reranker（`reranker-extra`）於 2026-12-11 整條移除，權重搬離資料根目錄，見 L-09。
+模型清單與逐檔雜湊另見 [`docs/models.md`](../docs/models.md)。
 
 ### 日文神經轉換（Jinen）
 
@@ -168,8 +167,8 @@ Public Domain，`ja/ajimee_200.json` 是 CC-BY-SA-3.0。若要隨產品散布題
 | L-06 | libchewing-data `chewing_v4` | commit `e5d726d9c09afd562309b05d9adad29940de5ebb` | CC-BY-4.0 | 注音 bigram | 是 | [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt)、[`licenses/CC-BY-4.0.txt`](licenses/CC-BY-4.0.txt) |
 | L-07 | OpenCC `tw2s` 字典 | ver.1.4.2，commit `025f371dc76b598d77384fbdab90c937471844d8` | Apache-2.0 | 台灣正體轉簡體 | 是 | [`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt) |
 | L-08 | English Speller Database（ESDB／SCOWL） | 2026.02.25，commit `7e99edab8e32f9f9ea2b15f249ca8d4d67237410` | SCOWL／ESDB permission（MIT-like） | 英文詞表 `words.bin` | 是 | [`licenses/ESDB-SCOWL-LICENSE.txt`](licenses/ESDB-SCOWL-LICENSE.txt)、[`licenses/ENGLISH-DATA-NOTICE.txt`](licenses/ENGLISH-DATA-NOTICE.txt) |
-| L-09 | `jeffpeng3/0c-ja-reranker` | rev `7450e10fe8b673560044c5db08ad3006a06d7a6e` | CC-BY-SA-4.0 | 日文 reranker 與共用分詞器 | 否 | [`licenses/CC-BY-SA-4.0.txt`](licenses/CC-BY-SA-4.0.txt)、`models/reranker-extra/` |
-| L-10 | `jeffpeng3/0c-ja-punct` | rev `ff9166abc620b6716ac7de73cfa67335e6b985d2` | MIT | 日文標點（2026-11-20 起不再使用；共用分詞器仍由 ja-rerank 使用） | 否（不再使用） | [`licenses/MIT.txt`](licenses/MIT.txt)、`models/punctuation-public-core/` |
+| L-09 | `jeffpeng3/0c-ja-reranker` | rev `7450e10fe8b673560044c5db08ad3006a06d7a6e` | CC-BY-SA-4.0 | 共用分詞器（reranker 模型 2026-12-11 移除；本列保留給分詞器與歷史） | 否 | [`licenses/CC-BY-SA-4.0.txt`](licenses/CC-BY-SA-4.0.txt)、`models/ja-tokenizer/public_core_ja.model` |
+| L-10 | `jeffpeng3/0c-ja-punct` | rev `ff9166abc620b6716ac7de73cfa67335e6b985d2` | MIT | 日文標點（2026-11-20 起不再使用） | 否（不再使用） | [`licenses/MIT.txt`](licenses/MIT.txt)、`models/punctuation-public-core/` |
 | L-11 | `Funmula/0c-sequence-d512`（第三方） | rev `3533e34ef25896afeacc928d136ba7f35783bba7` | MIT | 注音選字 | **是（隨 MSI 散布 GGUF）** | `models/zh-select/model.q8_0.gguf` 等；[`licenses/MIT-Funmula.txt`](licenses/MIT-Funmula.txt) |
 | L-12 | `Funmula/0c-punct-d512`（第三方） | rev `105c2770e0b7cf4ce44a792b3b186000dd1727d9` | MIT | 注音標點（**已移除**：2026-11-20 起不再使用，2026-11-21 從 catalog 與集合 manifest 移除；本列保留作歷史） | **否，僅下載** | `models/zh-punct/`；[`licenses/MIT-Funmula.txt`](licenses/MIT-Funmula.txt) |
 | L-13 | 小麥注音（McBopomofo）詞庫 | commit `a5ad2e94a173d6721b9d52e60f4d0266251a76ba` | MIT | 注音詞條與破音字優先表 | 是 | [`licenses/ZH-DATA-NOTICE.txt`](licenses/ZH-DATA-NOTICE.txt) |
@@ -216,7 +215,7 @@ L-29～L-31 只在程式註解與行為對照中出現，沒有複製程式碼�
 | `models/zh-select/vocab.json` | `zh_select` | L-11 | 是 |
 | `models/zh-select/model.q8_0.gguf` | `zh_select` | L-11 | 是 |
 
-帳本另有幾筆資料目錄檔案（public-core pack、reranker、日文標點、共用分詞器、Funmula 的
+帳本另有幾筆資料目錄檔案（public-core pack、日文標點、共用分詞器、Funmula 的
 `model.onnx`、`LICENSE`、`README.md`、`NOTICE`）標「否」，不進 manifest 的隨附清單。`L-12`
 的 `zh-punct` 已於 2026-11-21 從 catalog 移除。
 

@@ -8,7 +8,7 @@ wrapper（各平台獨立）                  引擎行程
   候選窗   ├─ client crate ── proto ──┘    │
   設定程式 ┘   ht-transport                  ├── ht-core ── ht-data
                                            │      ├── ht-infer
-                                           │      ├── ht-ja（reranker、Jinen）
+                                           │      ├── ht-ja（Jinen）
                                            │      └── ht-zh（注音選字）
                                            ├── ht-settings
                                            └── ht-transport（pipe 名稱規則）
@@ -20,7 +20,7 @@ ht-cli ── ht-core、ht-data、ht-infer、ht-ja、ht-zh、ht-eval、ht-engine
 ht-jadic ── Mozc 匯入與 pack v2 寫出          （資料匯入）
 ht-englishpack ── ht-core                      （英文詞表建置）
 ht-infer ── candle 共用 primitive（GGUF／量化矩陣乘法）
-ht-ja ── ht-infer、candle（reranker、Jinen）
+ht-ja ── ht-infer、candle（Jinen）
 ht-zh ── ht-infer、candle（注音選字）
 ht-settings ── ht-core 的輸入習慣規則            （設定資料模型）
 ht-platform ── wrapper 契約                    （引擎尚未依賴它）
@@ -53,9 +53,9 @@ workspace 目前 20 個成員：`ht-core`、`ht-testdata`、`ht-data`、`ht-infe
 | `ht-data` | 日文 `0CJADIC` pack v1／v2、注音 `lexicon.bin`／`lm.bin` 的 mmap 讀取、manifest 驗證、連接矩陣與 bigram 查詢 | 匯入與寫檔（屬 `ht-jadic`）、轉換決策 |
 | `ht-jadic` | Mozc `dictionary_oss` 解析、去重排序、pack v2 與 manifest 寫出 | 執行期轉換 |
 | `ht-infer` | 共用推論 primitive：錯誤型別、量化矩陣乘法、GGUF 載入、張量 helper | 語言特定的 prompt、tokenizer 與輸出解碼 |
-| `ht-ja` | 日文 reranker、Jinen、SentencePiece tokenizer、模型 manifest | 解碼排序、個人化、session |
+| `ht-ja` | Jinen、SentencePiece tokenizer、模型 manifest | 解碼排序、個人化、session |
 | `ht-zh` | 中文注音選字模型的 forward 與量化權重載入 | 解碼排序、個人化、session、轉檔 |
-| `ht-modelgen` | ONNX → fp32 safetensors → GGUF 的建置期轉檔與 `candle-quant`／`candle-zh-check` 用的工具函式 | 推論；`ht-engine` 的依賴樹不包含它 |
+| `ht-modelgen` | ONNX → fp32 safetensors → GGUF 的建置期轉檔與 `candle-zh-check` 用的工具函式 | 推論；`ht-engine` 的依賴樹不包含它 |
 | `ht-proto` | v7 訊框、請求／回應列舉、版本握手、錯誤碼、候選明細 | 組字狀態 |
 | `ht-platform` | `InputHost`、`HostEvent`、`Clock`、`Scheduler` 的語意契約 | 任何視窗或 OS handle |
 | `ht-engine` | 每條連線的請求迴圈、握手、資料與模型載入、把按鍵交給 `Session`、個人學習檔載入與 flush | 轉換邏輯 |
@@ -159,8 +159,7 @@ runtime；沒有模型時 handle 是 `None`，轉換完全走統計，不報錯�
 - `ht-infer`、`ht-ja`、`ht-zh` 已從舊 `ht-model` 拆出；`ht-core` 仍直接依賴
   `ht-ja`／`ht-zh`。`ht-engine` 啟動時若資料根目錄有 `models/` 就安裝，缺檔只
   警告並維持統計排序。
-- 日文預設走 Jinen small 的門檻混合；reranker 保留程式但預設關閉，標點模型
-  已移除。
+- 日文預設走 Jinen small 的門檻混合；候選重排模型與標點模型已移除。
 - `ht-engine` 正式啟動要求 `--data` 或 `HT_DATA`，並載入注音詞典與日文
   pack；`--allow-empty-data` 才使用空 session，供協定測試與除錯。
 - 注音 `lexicon.bin` 與 `build-zh-bigram/lm.bin` 的讀取接在 `ht-engine` 的

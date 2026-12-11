@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# 清掉 models/manifest.json 裡 drop-punct 已移除的角色（zh-punct、ja-punct）。
+# 清掉 models/manifest.json 裡已移除的角色（zh-punct、ja-punct、ja-rerank）。
 #
 # 用法：
 #   scripts/clean-model-set-manifest.sh [資料根目錄]
 #
 # 資料根目錄省略時讀 HT_DATA_ROOT，預設 /mnt/work/jc/hachitype-data。
 # 只改 <root>/models/manifest.json 的 models 物件，其餘欄位照舊；重複執行
-# 不會再動檔案。解析器已明確忽略這兩個舊角色，不清也能啟動，但清除後
+# 不會再動檔案。解析器已明確忽略這三個舊角色，不清也能啟動，但清除後
 # supervisor.log 與資料 manifest 才會一致。
 set -euo pipefail
 
@@ -39,7 +39,7 @@ models = data.get("models")
 if not isinstance(models, dict):
     raise SystemExit(f"{path} 沒有 models 物件")
 
-removed = [name for name in ("zh-punct", "ja-punct") if name in models]
+removed = [name for name in ("zh-punct", "ja-punct", "ja-rerank") if name in models]
 if not removed:
     print(f"沒有殘留角色：{path}")
     raise SystemExit(0)

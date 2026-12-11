@@ -7,5 +7,4 @@ pub mod input;
 pub mod lexicon;
 pub mod live;
 pub mod personal;
-pub mod rerank;
 pub mod rewrite;

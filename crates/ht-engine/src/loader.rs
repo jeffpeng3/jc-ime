@@ -10,12 +10,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ht_core::ja::decode::{JaDecoder, JaDictionary, JaReranker, JaWordMatch, JaWordSource};
+use ht_core::ja::decode::{JaDecoder, JaDictionary, JaWordMatch, JaWordSource};
 use ht_core::ja::lexicon::{JaEntry, JaLexicon, SingleColumnCost};
-use ht_core::ja::rerank::NeuralReranker;
 use ht_core::lattice::{InMemoryLexicon, LexEntry};
 use ht_core::mixed::{English, ENGLISH_PACK_SUBDIR};
 use ht_core::score::{BigramLm, ScoreContext, ZhLm};
@@ -578,14 +577,6 @@ impl NeuralEngine for JinenEngine {
     }
 }
 
-/// 載入日文 reranker；模型缺席或 ONNX Runtime 不可用時回傳錯誤。
-pub fn load_ja_reranker(root: &Path) -> Result<Arc<NeuralReranker>, LoadError> {
-    let models = ja_models_dir(root);
-    NeuralReranker::load_from_models(&models)
-        .map(Arc::new)
-        .map_err(|err| LoadError(format!("{}：{err}", models.display())))
-}
-
 /// 取得 tw2s 轉換器。
 ///
 /// 字典已經編進 `ht-core`（約 175KB，Apache-2.0），不再依賴資料根目錄的
@@ -632,83 +623,6 @@ pub fn zh_session_config(mode: Mode, resources: &ZhResources) -> SessionConfig {
     }
 }
 
-/// 延遲載入的日文重排器。
-///
-/// 啟動時只記住模型集合路徑，第一次日文轉換才載入 ONNX。載入失敗只記一次
-/// 警告，之後永久退回統計排序。
-pub struct LazyReranker {
-    models: PathBuf,
-    inner: OnceLock<Option<Arc<NeuralReranker>>>,
-}
-
-impl LazyReranker {
-    /// 指定模型集合根目錄。
-    pub fn new(models: impl Into<PathBuf>) -> Self {
-        Self {
-            models: models.into(),
-            inner: OnceLock::new(),
-        }
-    }
-
-    fn get(&self) -> Option<&Arc<NeuralReranker>> {
-        self.inner
-            .get_or_init(|| match NeuralReranker::load_from_models(&self.models) {
-                Ok(reranker) => {
-                    log::info!("已載入日文重排模型：{}", self.models.display());
-                    Some(Arc::new(reranker))
-                }
-                Err(err) => {
-                    log::warn!(
-                        "日文重排模型不可用，沿用統計排序：{}：{err}",
-                        self.models.display()
-                    );
-                    None
-                }
-            })
-            .as_ref()
-    }
-}
-
-impl std::fmt::Debug for LazyReranker {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LazyReranker")
-            .field("models", &self.models)
-            .field("loaded", &self.inner.get().is_some())
-            .finish()
-    }
-}
-
-impl JaReranker for LazyReranker {
-    fn score_words(&self, left: &str, right: &str, candidates: &[&str]) -> Option<Vec<f32>> {
-        self.get()?.score_words(left, right, candidates)
-    }
-
-    fn begin(&self) {
-        if let Some(reranker) = self.get() {
-            reranker.begin();
-        }
-    }
-
-    fn end(&self, timed_out: bool) {
-        if let Some(reranker) = self.get() {
-            reranker.end(timed_out);
-        }
-    }
-
-    fn note_changed(&self) {
-        if let Some(reranker) = self.get() {
-            reranker.note_changed();
-        }
-    }
-
-    fn timeout(&self) -> Duration {
-        match self.inner.get() {
-            Some(Some(reranker)) => reranker.timeout(),
-            _ => Duration::from_millis(100),
-        }
-    }
-}
-
 /// 引擎啟動需要的資料。
 pub struct EngineData {
     /// 資料根目錄。
@@ -717,7 +631,7 @@ pub struct EngineData {
     pub zh: ZhResources,
     /// 英文詞表；`None` 表示使用內建原型詞彙。
     pub english: Option<Arc<English>>,
-    /// 日文解碼器；重排器已接上延遲載入包裝。
+    /// 日文解碼器。
     pub ja: Arc<JaDecoder>,
     /// Jinen 推論 worker；模型缺席或 `HT_JINEN=off` 時為 `None`。
     pub ja_neural: Option<Arc<NeuralRuntime>>,
@@ -981,11 +895,9 @@ fn check_data_manifest(root: &Path) -> Result<(), EngineDataError> {
 ///   缺席時只記 info，引擎以詞典-only 啟動（沒有 unigram-only 退回路徑）。
 /// - `english/` 缺席只記 info；目錄存在但驗證失敗記警告，退回內建原型。
 /// - zh-select 存在就安裝；載入失敗只警告一次，維持統計排序。
-/// - reranker 缺席或壞掉 → 記一次警告後繼續。
 ///
-/// 不再探測 `models/ja-tokenizer/public_core_ja.model`：那是 reranker 與已移除的
-/// 標點模型共用的分詞器，`EngineData` 沒有使用它。Jinen 的 tokenizer 由
-/// [`resolve_ja_neural`] 解析，走資料 manifest 的 `ja_tokenizer` 或 Jinen 隨附檔。
+/// Jinen 的 tokenizer 由 [`resolve_ja_neural`] 解析，走資料 manifest 的
+/// `ja_tokenizer` 或 Jinen 隨附檔。
 pub fn load_engine_data(root: &Path) -> Result<EngineData, EngineDataError> {
     if !root.is_dir() {
         return Err(EngineDataError::MissingRoot(root.to_path_buf()));
@@ -1017,19 +929,15 @@ pub fn load_engine_data(root: &Path) -> Result<EngineData, EngineDataError> {
         message: err.to_string(),
     })?;
     let models = ja_models_dir(root);
-    let mut decoder = load_ja_decoder_with_pack(root, Some(&pack))?;
+    let decoder = load_ja_decoder_with_pack(root, Some(&pack))?;
     if models.is_dir() {
-        decoder = decoder.with_reranker(Arc::new(LazyReranker::new(&models)));
         // 選字模型在啟動時安裝；缺檔或 ONNX 不可用只警告一次，維持統計排序。
         match install_select_model(&models) {
             Ok(()) => log::info!("已安裝 zh-select 模型：{}", models.display()),
             Err(err) => log::warn!("zh-select 不可用，維持統計排序：{err}"),
         }
     } else {
-        log::warn!(
-            "找不到模型目錄 {}，日文重排與 zh-select 停用",
-            models.display()
-        );
+        log::warn!("找不到模型目錄 {}，zh-select 停用", models.display());
     }
     // 日文預設接上 Jinen；缺席只警告一次，維持統計轉換。
     let neural_off = std::env::var(JA_NEURAL_ENV)

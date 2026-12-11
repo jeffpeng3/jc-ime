@@ -120,12 +120,12 @@ Mozc 資料不可整體改標成單一 BSD-3-Clause；上述每一段聲明都�
 SCOWL 部分資料來自 COCA 的 3-gram；該使用受採購時的 NDA 約束。散布時保留上游
 LICENSE 全文，不移除 COCA 段落。
 
-## 9. 日文 reranker（L-09）
+## 9. 日文共用分詞器（L-09）
 
 - 來源：`jeffpeng3/0c-ja-reranker`，rev `7450e10fe8b673560044c5db08ad3006a06d7a6e`；
   <https://huggingface.co/jeffpeng3/0c-ja-reranker/tree/7450e10fe8b673560044c5db08ad3006a06d7a6e>。
-- 使用：`models/reranker-extra/model.int8.onnx`、`vocab.json`，以及共用的
-  `models/ja-tokenizer/public_core_ja.model`。
+- 使用：`models/ja-tokenizer/public_core_ja.model`（與已移除的日文 reranker、標點模型
+  共用的 SentencePiece 分詞器）。
 - 授權：CC-BY-SA-4.0。
 - 訓練資料：CC BY-SA 日文 experimental 語料（Wikipedia 與 Stack Exchange）。
   修改：正規化、去重、抽樣、斷詞、tokenization，模型由 0C 從零訓練。
@@ -133,8 +133,9 @@ LICENSE 全文，不移除 COCA 段落。
   來源方未背書本專案。
 - 全文：[`licenses/CC-BY-SA-4.0.txt`](licenses/CC-BY-SA-4.0.txt)。
 
-模型權重不進 git；2026-11-20 起 reranker 不再預設使用，也不在資料 manifest 的隨附清單。
-若未來重新納入散布，必須附本節與 CC BY-SA 4.0 全文。
+reranker 權重（`models/reranker-extra/`）已於 2026-12-11 整條移除，搬離資料根目錄；
+分詞器本身仍隨資料目錄留存、不進 manifest 的隨附清單。若未來重新納入 reranker 散布，
+必須附本節與 CC BY-SA 4.0 全文。
 
 ## 10. 日文標點（L-10）
 
@@ -281,7 +282,7 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
 | libchewing-data `chewing_v4`（L-06） | 資料＋行為 | `tsi_unigram.arpa`、`bigram_p50.arpa` → 7,028,326 筆 bigram；符號選單分類參考 `symbols.dat`（未複製序列） | CC-BY-4.0（資料）；libchewing 程式 LGPL-2.1-or-later（僅行為參考） | 資料根 `build-zh-bigram/lm.bin`；`crates/ht-core/src/symbols.rs` |
 | OpenCC 1.4.2（L-07） | 資料＋行為 | repo 內 5 個字典共 8,799 行（`TSCharacters` 5,062、`TSPhrases` 484、`TWVariantsRevPhrases` 1,154、`TWVariants` 55、`CJK_Compatibility_Ideographs` 2,044，含註解）；`tw2s` 的正規化、分段、兩組字典最長匹配流程 | Apache-2.0 | `crates/ht-core/data/opencc/`（repo 內副本，與資料根同雜湊）、`crates/ht-core/src/zhconv.rs` |
 | ESDB／SCOWL（L-08） | 資料 | `words.bin` 82,015 詞；排序用 ESDB size prior 加自家產品詞先驗，不是語料詞頻 | SCOWL permission（MIT-like） | 資料根 `english/words.bin`；`crates/ht-englishpack/` |
-| 0c-ja-reranker（L-09） | 資料（不散布） | reranker 權重與共用 tokenizer | CC-BY-SA-4.0 | 資料根 `models/reranker-extra/` |
+| 0c-ja-reranker（L-09） | 資料（不散布） | 共用 tokenizer（reranker 權重 2026-12-11 移除） | CC-BY-SA-4.0 | 資料根 `models/ja-tokenizer/` |
 | 0c-ja-punct（L-10） | 資料（不散布） | 標點模型權重與共用 tokenizer（2026-11-20 起不再載入） | MIT | 資料根 `models/punctuation-public-core/` |
 | Funmula `0c-sequence-d512`（L-11） | 資料 | `model.q8_0.gguf` 35,515,136 bytes、`vocab.json` 312,708 bytes、兩份 manifest | MIT | 資料根 `models/zh-select/`（隨 MSI 散布） |
 | Funmula `0c-punct-d512`（L-12） | 資料（不散布） | `model.onnx` 130,584,075 bytes、`vocab.json` | MIT | 資料根 `models/zh-punct/` |

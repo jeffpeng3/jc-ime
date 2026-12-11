@@ -228,25 +228,31 @@ fn test_selection_and_mode_use_mode_with_one_warning() {
 }
 
 #[test]
-fn test_ja_neural_mode_and_rerank_persist() {
+fn test_ja_neural_mode_persists_and_retired_rerank_key_is_dropped() {
     let dir = tmpdir("ja-neural");
     let path = dir.join("settings.json");
     let mut settings = Settings::default();
     assert_eq!(settings.value("ja-neural-mode").as_deref(), Some("auto"));
-    assert_eq!(settings.value("ja-rerank").as_deref(), Some("off"));
     settings
         .set("ja-neural-mode", crate::JA_NEURAL_QUALITY, "linux")
         .expect("設定");
-    settings.set("ja-rerank", "on", "linux").expect("設定");
     save(&path, &settings).expect("存檔");
     let text = read_text(&path);
     assert!(text.contains("\"ja_neural_mode\": \"quality\""), "{text}");
-    assert!(text.contains("\"ja_rerank\": true"), "{text}");
+    assert!(!text.contains("ja_rerank"), "存檔不該寫回退休鍵：{text}");
+    // 舊檔的 `ja_rerank` 讀檔丟棄、不進 extra、存檔不寫回。
+    fs::write(
+        &path,
+        "{\"ja_neural_mode\": \"quality\", \"ja_rerank\": true}",
+    )
+    .expect("寫入舊檔");
     let (back, error) = load(&path, "linux");
     assert!(error.is_none(), "{error:?}");
     assert_eq!(back.ja_neural_mode, crate::JA_NEURAL_QUALITY);
-    assert!(back.ja_rerank);
-    assert_eq!(back, settings, "來回不一致");
+    save(&path, &back).expect("存檔");
+    let text = read_text(&path);
+    assert!(text.contains("\"ja_neural_mode\": \"quality\""), "{text}");
+    assert!(!text.contains("ja_rerank"), "退休鍵不該寫回：{text}");
     let _ = fs::remove_dir_all(&dir);
 }
 

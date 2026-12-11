@@ -430,7 +430,6 @@ mod tests {
             "ja_live_conversion",
             "ja_learning",
             "ja_neural_mode",
-            "ja_rerank",
             "primary_language",
             "keybinds",
             "input_profile",
