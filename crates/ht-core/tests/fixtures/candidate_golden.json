@@ -65,19 +65,19 @@
       "candidates": [
         {
           "surface": "你",
-          "cost": 13300
+          "cost": 13311
         },
         {
           "surface": "su3",
           "cost": 0
         },
         {
-          "surface": "伲",
-          "cost": 15018
-        },
-        {
           "surface": "妳",
           "cost": 16057
+        },
+        {
+          "surface": "伲",
+          "cost": 17321
         },
         {
           "surface": "擬",
@@ -126,20 +126,20 @@
         {
           "index": 2,
           "selected": "我",
-          "immediate": "伲",
-          "after_select": "我",
-          "commit_text": "我",
-          "after_commit": "",
-          "left": "伲我"
-        },
-        {
-          "index": 3,
-          "selected": "我",
           "immediate": "妳",
           "after_select": "我",
           "commit_text": "我",
           "after_commit": "",
           "left": "妳我"
+        },
+        {
+          "index": 3,
+          "selected": "我",
+          "immediate": "伲",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "伲我"
         },
         {
           "index": 4,
@@ -635,19 +635,19 @@
       "candidates": [
         {
           "surface": "你",
-          "cost": 13300
+          "cost": 13311
         },
         {
           "surface": "su3",
           "cost": 0
         },
         {
-          "surface": "伲",
-          "cost": 15018
-        },
-        {
           "surface": "妳",
           "cost": 16057
+        },
+        {
+          "surface": "伲",
+          "cost": 17321
         },
         {
           "surface": "擬",
@@ -696,20 +696,20 @@
         {
           "index": 2,
           "selected": "我",
-          "immediate": "伲",
-          "after_select": "我",
-          "commit_text": "我",
-          "after_commit": "",
-          "left": "伲我"
-        },
-        {
-          "index": 3,
-          "selected": "我",
           "immediate": "妳",
           "after_select": "我",
           "commit_text": "我",
           "after_commit": "",
           "left": "妳我"
+        },
+        {
+          "index": 3,
+          "selected": "我",
+          "immediate": "伲",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "伲我"
         },
         {
           "index": 4,
@@ -1842,7 +1842,7 @@
       "candidates": [
         {
           "surface": "過去",
-          "cost": 29964
+          "cost": 28398
         },
         {
           "surface": "fm4",
@@ -1850,35 +1850,35 @@
         },
         {
           "surface": "我等一下在過去",
-          "cost": 30151
-        },
-        {
-          "surface": "我等一夏再過去",
-          "cost": 41163
+          "cost": 28829
         },
         {
           "surface": "過趣",
-          "cost": 41284
-        },
-        {
-          "surface": "我等一嚇再過去",
-          "cost": 42309
+          "cost": 39694
         },
         {
           "surface": "我等一下載過去",
-          "cost": 42733
+          "cost": 40560
+        },
+        {
+          "surface": "我等一夏再過去",
+          "cost": 41635
         },
         {
           "surface": "我等一下在過趣",
-          "cost": 43756
+          "cost": 42111
         },
         {
-          "surface": "我等伊夏再過去",
-          "cost": 44139
+          "surface": "我等一嚇再過去",
+          "cost": 42710
         },
         {
           "surface": "我等一下儎過去",
-          "cost": 44613
+          "cost": 42968
+        },
+        {
+          "surface": "過闃",
+          "cost": 43103
         }
       ],
       "picks": [
@@ -1911,15 +1911,6 @@
         },
         {
           "index": 3,
-          "selected": "",
-          "immediate": "我等一夏再過去",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "我等一夏再過去"
-        },
-        {
-          "index": 4,
           "selected": "我等一下再",
           "immediate": "過趣",
           "after_select": "我等一下再",
@@ -1928,16 +1919,7 @@
           "left": "過趣我等一下再"
         },
         {
-          "index": 5,
-          "selected": "",
-          "immediate": "我等一嚇再過去",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "我等一嚇再過去"
-        },
-        {
-          "index": 6,
+          "index": 4,
           "selected": "",
           "immediate": "我等一下載過去",
           "after_select": "",
@@ -1946,7 +1928,16 @@
           "left": "我等一下載過去"
         },
         {
-          "index": 7,
+          "index": 5,
+          "selected": "",
+          "immediate": "我等一夏再過去",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "我等一夏再過去"
+        },
+        {
+          "index": 6,
           "selected": "",
           "immediate": "我等一下在過趣",
           "after_select": "",
@@ -1955,22 +1946,31 @@
           "left": "我等一下在過趣"
         },
         {
-          "index": 8,
+          "index": 7,
           "selected": "",
-          "immediate": "我等伊夏再過去",
+          "immediate": "我等一嚇再過去",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
-          "left": "我等伊夏再過去"
+          "left": "我等一嚇再過去"
         },
         {
-          "index": 9,
+          "index": 8,
           "selected": "",
           "immediate": "我等一下儎過去",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
           "left": "我等一下儎過去"
+        },
+        {
+          "index": 9,
+          "selected": "我等一下再",
+          "immediate": "過闃",
+          "after_select": "我等一下再",
+          "commit_text": "我等一下再",
+          "after_commit": "",
+          "left": "過闃我等一下再"
         }
       ]
     },
@@ -2116,8 +2116,8 @@
       "left": "",
       "candidates": [
         {
-          "surface": "哪裡",
-          "cost": 23086
+          "surface": "在哪裡",
+          "cost": 22723
         },
         {
           "surface": "xu3",
@@ -2125,46 +2125,46 @@
         },
         {
           "surface": "妳現在在哪裡",
-          "cost": 25725
+          "cost": 25362
         },
         {
-          "surface": "你現在再哪裡",
-          "cost": 29863
+          "surface": "再哪裡",
+          "cost": 29474
         },
         {
-          "surface": "哪哩",
-          "cost": 31552
+          "surface": "在哪里",
+          "cost": 30691
         },
         {
-          "surface": "雫里",
-          "cost": 31839
+          "surface": "在哪哩",
+          "cost": 30758
         },
         {
-          "surface": "哪理",
-          "cost": 32064
+          "surface": "在哪理",
+          "cost": 31130
         },
         {
-          "surface": "哪李",
-          "cost": 32327
-        },
-        {
-          "surface": "哪裏",
-          "cost": 32388
+          "surface": "在哪李",
+          "cost": 31322
         },
         {
           "surface": "妳現在再哪裡",
-          "cost": 32502
+          "cost": 32113
+        },
+        {
+          "surface": "在哪裏",
+          "cost": 32508
         }
       ],
       "picks": [
         {
           "index": 0,
-          "selected": "你現在在",
-          "immediate": "哪裡",
-          "after_select": "你現在在",
-          "commit_text": "你現在在",
+          "selected": "你現在",
+          "immediate": "在哪裡",
+          "after_select": "你現在",
+          "commit_text": "你現在",
           "after_commit": "",
-          "left": "哪裡你現在在"
+          "left": "在哪裡你現在"
         },
         {
           "index": 1,
@@ -2186,66 +2186,66 @@
         },
         {
           "index": 3,
-          "selected": "",
-          "immediate": "你現在再哪裡",
-          "after_select": "",
-          "commit_text": "",
+          "selected": "你現在",
+          "immediate": "再哪裡",
+          "after_select": "你現在",
+          "commit_text": "你現在",
           "after_commit": "",
-          "left": "你現在再哪裡"
+          "left": "再哪裡你現在"
         },
         {
           "index": 4,
-          "selected": "你現在在",
-          "immediate": "哪哩",
-          "after_select": "你現在在",
-          "commit_text": "你現在在",
+          "selected": "你現在",
+          "immediate": "在哪里",
+          "after_select": "你現在",
+          "commit_text": "你現在",
           "after_commit": "",
-          "left": "哪哩你現在在"
+          "left": "在哪里你現在"
         },
         {
           "index": 5,
-          "selected": "你現在在",
-          "immediate": "雫里",
-          "after_select": "你現在在",
-          "commit_text": "你現在在",
+          "selected": "你現在",
+          "immediate": "在哪哩",
+          "after_select": "你現在",
+          "commit_text": "你現在",
           "after_commit": "",
-          "left": "雫里你現在在"
+          "left": "在哪哩你現在"
         },
         {
           "index": 6,
-          "selected": "你現在在",
-          "immediate": "哪理",
-          "after_select": "你現在在",
-          "commit_text": "你現在在",
+          "selected": "你現在",
+          "immediate": "在哪理",
+          "after_select": "你現在",
+          "commit_text": "你現在",
           "after_commit": "",
-          "left": "哪理你現在在"
+          "left": "在哪理你現在"
         },
         {
           "index": 7,
-          "selected": "你現在在",
-          "immediate": "哪李",
-          "after_select": "你現在在",
-          "commit_text": "你現在在",
+          "selected": "你現在",
+          "immediate": "在哪李",
+          "after_select": "你現在",
+          "commit_text": "你現在",
           "after_commit": "",
-          "left": "哪李你現在在"
+          "left": "在哪李你現在"
         },
         {
           "index": 8,
-          "selected": "你現在在",
-          "immediate": "哪裏",
-          "after_select": "你現在在",
-          "commit_text": "你現在在",
-          "after_commit": "",
-          "left": "哪裏你現在在"
-        },
-        {
-          "index": 9,
           "selected": "",
           "immediate": "妳現在再哪裡",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
           "left": "妳現在再哪裡"
+        },
+        {
+          "index": 9,
+          "selected": "你現在",
+          "immediate": "在哪裏",
+          "after_select": "你現在",
+          "commit_text": "你現在",
+          "after_commit": "",
+          "left": "在哪裏你現在"
         }
       ]
     },
@@ -2413,7 +2413,7 @@
       "candidates": [
         {
           "surface": "有道理",
-          "cost": 24570
+          "cost": 24170
         },
         {
           "surface": "xu3",
@@ -2421,35 +2421,35 @@
         },
         {
           "surface": "他說的很有道理",
-          "cost": 29419
+          "cost": 28906
+        },
+        {
+          "surface": "有道哩",
+          "cost": 36685
         },
         {
           "surface": "有到裡",
-          "cost": 37586
-        },
-        {
-          "surface": "有道裏",
-          "cost": 37669
-        },
-        {
-          "surface": "有到李",
-          "cost": 38581
-        },
-        {
-          "surface": "有道里",
-          "cost": 38603
+          "cost": 37493
         },
         {
           "surface": "他說的狠有道理",
-          "cost": 38964
+          "cost": 38109
+        },
+        {
+          "surface": "有到李",
+          "cost": 38171
+        },
+        {
+          "surface": "有道里",
+          "cost": 38546
         },
         {
           "surface": "有道裡",
-          "cost": 39150
+          "cost": 39057
         },
         {
-          "surface": "他說的很有道裏",
-          "cost": 39604
+          "surface": "他說的很有道里",
+          "cost": 39809
         }
       ],
       "picks": [
@@ -2483,6 +2483,15 @@
         {
           "index": 3,
           "selected": "他說得很",
+          "immediate": "有道哩",
+          "after_select": "他說得很",
+          "commit_text": "他說得很",
+          "after_commit": "",
+          "left": "有道哩他說得很"
+        },
+        {
+          "index": 4,
+          "selected": "他說得很",
           "immediate": "有到裡",
           "after_select": "他說得很",
           "commit_text": "他說得很",
@@ -2490,16 +2499,16 @@
           "left": "有到裡他說得很"
         },
         {
-          "index": 4,
-          "selected": "他說得很",
-          "immediate": "有道裏",
-          "after_select": "他說得很",
-          "commit_text": "他說得很",
+          "index": 5,
+          "selected": "",
+          "immediate": "他說的狠有道理",
+          "after_select": "",
+          "commit_text": "",
           "after_commit": "",
-          "left": "有道裏他說得很"
+          "left": "他說的狠有道理"
         },
         {
-          "index": 5,
+          "index": 6,
           "selected": "他說得很",
           "immediate": "有到李",
           "after_select": "他說得很",
@@ -2508,22 +2517,13 @@
           "left": "有到李他說得很"
         },
         {
-          "index": 6,
+          "index": 7,
           "selected": "他說得很",
           "immediate": "有道里",
           "after_select": "他說得很",
           "commit_text": "他說得很",
           "after_commit": "",
           "left": "有道里他說得很"
-        },
-        {
-          "index": 7,
-          "selected": "",
-          "immediate": "他說的狠有道理",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "他說的狠有道理"
         },
         {
           "index": 8,
@@ -2537,11 +2537,11 @@
         {
           "index": 9,
           "selected": "",
-          "immediate": "他說的很有道裏",
+          "immediate": "他說的很有道里",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
-          "left": "他說的很有道裏"
+          "left": "他說的很有道里"
         }
       ]
     },
@@ -2636,25 +2636,25 @@
           "committed": ""
         },
         {
-          "preedit": "慢慢的走",
+          "preedit": "慢慢地走",
           "cursor_utf16": 4,
           "cursor_rune": 4,
           "committed": ""
         },
         {
-          "preedit": "慢慢的走ㄍ",
+          "preedit": "慢慢地走ㄍ",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": ""
         },
         {
-          "preedit": "慢慢的走ㄍㄨ",
+          "preedit": "慢慢地走ㄍㄨ",
           "cursor_utf16": 6,
           "cursor_rune": 6,
           "committed": ""
         },
         {
-          "preedit": "慢慢的走ㄍㄨㄛ",
+          "preedit": "慢慢地走ㄍㄨㄛ",
           "cursor_utf16": 7,
           "cursor_rune": 7,
           "committed": ""
@@ -2688,7 +2688,7 @@
       "candidates": [
         {
           "surface": "走過來",
-          "cost": 25933
+          "cost": 26186
         },
         {
           "surface": "x96",
@@ -2700,31 +2700,31 @@
         },
         {
           "surface": "漫漫的走過來",
-          "cost": 30556
+          "cost": 30374
+        },
+        {
+          "surface": "慢慢地走過萊",
+          "cost": 35564
         },
         {
           "surface": "走過萊",
-          "cost": 35848
-        },
-        {
-          "surface": "慢慢得走過來",
-          "cost": 36372
+          "cost": 35683
         },
         {
           "surface": "漫漫地走過來",
-          "cost": 36995
+          "cost": 35863
         },
         {
-          "surface": "慢慢底走過來",
-          "cost": 39330
+          "surface": "慢慢得走過來",
+          "cost": 36557
+        },
+        {
+          "surface": "慢慢地走過徠",
+          "cost": 37361
         },
         {
           "surface": "走過徠",
-          "cost": 39357
-        },
-        {
-          "surface": "走過錸",
-          "cost": 39557
+          "cost": 37480
         }
       ],
       "picks": [
@@ -2766,21 +2766,21 @@
         },
         {
           "index": 4,
+          "selected": "",
+          "immediate": "慢慢地走過萊",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "慢慢地走過萊"
+        },
+        {
+          "index": 5,
           "selected": "慢慢的",
           "immediate": "走過萊",
           "after_select": "慢慢的",
           "commit_text": "慢慢的",
           "after_commit": "",
           "left": "走過萊慢慢的"
-        },
-        {
-          "index": 5,
-          "selected": "",
-          "immediate": "慢慢得走過來",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "慢慢得走過來"
         },
         {
           "index": 6,
@@ -2794,29 +2794,29 @@
         {
           "index": 7,
           "selected": "",
-          "immediate": "慢慢底走過來",
+          "immediate": "慢慢得走過來",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
-          "left": "慢慢底走過來"
+          "left": "慢慢得走過來"
         },
         {
           "index": 8,
+          "selected": "",
+          "immediate": "慢慢地走過徠",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "慢慢地走過徠"
+        },
+        {
+          "index": 9,
           "selected": "慢慢的",
           "immediate": "走過徠",
           "after_select": "慢慢的",
           "commit_text": "慢慢的",
           "after_commit": "",
           "left": "走過徠慢慢的"
-        },
-        {
-          "index": 9,
-          "selected": "慢慢的",
-          "immediate": "走過錸",
-          "after_select": "慢慢的",
-          "commit_text": "慢慢的",
-          "after_commit": "",
-          "left": "走過錸慢慢的"
         }
       ]
     },
@@ -2984,7 +2984,7 @@
       "candidates": [
         {
           "surface": "好",
-          "cost": 26342
+          "cost": 26214
         },
         {
           "surface": "cl3",
@@ -2992,19 +2992,19 @@
         },
         {
           "surface": "這個作法不太好",
-          "cost": 27553
+          "cost": 28237
         },
         {
           "surface": "郝",
-          "cost": 35483
-        },
-        {
-          "surface": "這個座法不太好",
-          "cost": 36063
+          "cost": 35067
         },
         {
           "surface": "這個作法不太郝",
-          "cost": 36694
+          "cost": 37090
+        },
+        {
+          "surface": "這個座法不太好",
+          "cost": 38366
         },
         {
           "surface": "這個坐法不太好",
@@ -3012,15 +3012,15 @@
         },
         {
           "surface": "這個做法不態好",
-          "cost": 40398
+          "cost": 40467
         },
         {
           "surface": "這個做髮不太好",
-          "cost": 40675
+          "cost": 40799
         },
         {
-          "surface": "這個作法不態好",
-          "cost": 41472
+          "surface": "㚼",
+          "cost": 41257
         }
       ],
       "picks": [
@@ -3063,20 +3063,20 @@
         {
           "index": 4,
           "selected": "",
-          "immediate": "這個座法不太好",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "這個座法不太好"
-        },
-        {
-          "index": 5,
-          "selected": "",
           "immediate": "這個作法不太郝",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
           "left": "這個作法不太郝"
+        },
+        {
+          "index": 5,
+          "selected": "",
+          "immediate": "這個座法不太好",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "這個座法不太好"
         },
         {
           "index": 6,
@@ -3107,12 +3107,12 @@
         },
         {
           "index": 9,
-          "selected": "",
-          "immediate": "這個作法不態好",
-          "after_select": "",
-          "commit_text": "",
+          "selected": "這個做法不太",
+          "immediate": "㚼",
+          "after_select": "這個做法不太",
+          "commit_text": "這個做法不太",
           "after_commit": "",
-          "left": "這個作法不態好"
+          "left": "㚼這個做法不太"
         }
       ]
     },
@@ -3266,7 +3266,7 @@
       "candidates": [
         {
           "surface": "沒",
-          "cost": 27109
+          "cost": 25149
         },
         {
           "surface": "ao6",
@@ -3274,35 +3274,35 @@
         },
         {
           "surface": "梅",
-          "cost": 30577
+          "cost": 29079
         },
         {
           "surface": "眉",
-          "cost": 31300
+          "cost": 30292
         },
         {
           "surface": "媒",
-          "cost": 31515
+          "cost": 30507
         },
         {
           "surface": "枚",
-          "cost": 31838
+          "cost": 30830
         },
         {
           "surface": "煤",
-          "cost": 32573
+          "cost": 31565
         },
         {
           "surface": "玫",
-          "cost": 33397
+          "cost": 32389
         },
         {
-          "surface": "湄",
-          "cost": 34158
+          "surface": "酶",
+          "cost": 32409
         },
         {
-          "surface": "黴",
-          "cost": 34219
+          "surface": "莓",
+          "cost": 32764
         }
       ],
       "picks": [
@@ -3381,20 +3381,20 @@
         {
           "index": 8,
           "selected": "作業寫完了",
-          "immediate": "湄",
+          "immediate": "酶",
           "after_select": "作業寫完了",
           "commit_text": "作業寫完了",
           "after_commit": "",
-          "left": "湄作業寫完了"
+          "left": "酶作業寫完了"
         },
         {
           "index": 9,
           "selected": "作業寫完了",
-          "immediate": "黴",
+          "immediate": "莓",
           "after_select": "作業寫完了",
           "commit_text": "作業寫完了",
           "after_commit": "",
-          "left": "黴作業寫完了"
+          "left": "莓作業寫完了"
         }
       ]
     },
@@ -3534,7 +3534,7 @@
       "candidates": [
         {
           "surface": "了",
-          "cost": 25921
+          "cost": 26042
         },
         {
           "surface": "xk7",
@@ -3558,7 +3558,7 @@
         },
         {
           "surface": "嘞",
-          "cost": 37874
+          "cost": 37866
         },
         {
           "surface": "我已經哧過了",
@@ -3830,7 +3830,7 @@
       "candidates": [
         {
           "surface": "高雄",
-          "cost": 27992
+          "cost": 28046
         },
         {
           "surface": "vm/6",
@@ -3838,35 +3838,35 @@
         },
         {
           "surface": "以前我駐在高雄",
-          "cost": 36546
-        },
-        {
-          "surface": "髙雄",
-          "cost": 37120
+          "cost": 36658
         },
         {
           "surface": "以前我住再高雄",
-          "cost": 38169
+          "cost": 37989
+        },
+        {
+          "surface": "髙雄",
+          "cost": 39688
         },
         {
           "surface": "高熊",
-          "cost": 40874
+          "cost": 39846
+        },
+        {
+          "surface": "以前我助再高雄",
+          "cost": 42166
         },
         {
           "surface": "糕熊",
-          "cost": 42213
-        },
-        {
-          "surface": "以前我註再高雄",
-          "cost": 42318
+          "cost": 42693
         },
         {
           "surface": "以前我住再髙雄",
-          "cost": 43696
+          "cost": 45819
         },
         {
-          "surface": "以前我駐在髙雄",
-          "cost": 43749
+          "surface": "膏雄",
+          "cost": 45878
         }
       ],
       "picks": [
@@ -3899,21 +3899,21 @@
         },
         {
           "index": 3,
-          "selected": "以前我住在",
-          "immediate": "髙雄",
-          "after_select": "以前我住在",
-          "commit_text": "以前我住在",
-          "after_commit": "",
-          "left": "髙雄以前我住在"
-        },
-        {
-          "index": 4,
           "selected": "",
           "immediate": "以前我住再高雄",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
           "left": "以前我住再高雄"
+        },
+        {
+          "index": 4,
+          "selected": "以前我住在",
+          "immediate": "髙雄",
+          "after_select": "以前我住在",
+          "commit_text": "以前我住在",
+          "after_commit": "",
+          "left": "髙雄以前我住在"
         },
         {
           "index": 5,
@@ -3926,21 +3926,21 @@
         },
         {
           "index": 6,
+          "selected": "",
+          "immediate": "以前我助再高雄",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "以前我助再高雄"
+        },
+        {
+          "index": 7,
           "selected": "以前我住在",
           "immediate": "糕熊",
           "after_select": "以前我住在",
           "commit_text": "以前我住在",
           "after_commit": "",
           "left": "糕熊以前我住在"
-        },
-        {
-          "index": 7,
-          "selected": "",
-          "immediate": "以前我註再高雄",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "以前我註再高雄"
         },
         {
           "index": 8,
@@ -3953,12 +3953,12 @@
         },
         {
           "index": 9,
-          "selected": "",
-          "immediate": "以前我駐在髙雄",
-          "after_select": "",
-          "commit_text": "",
+          "selected": "以前我住在",
+          "immediate": "膏雄",
+          "after_select": "以前我住在",
+          "commit_text": "以前我住在",
           "after_commit": "",
-          "left": "以前我駐在髙雄"
+          "left": "膏雄以前我住在"
         }
       ]
     },
@@ -4133,7 +4133,7 @@
       "candidates": [
         {
           "surface": "茶",
-          "cost": 38106
+          "cost": 37317
         },
         {
           "surface": "t86",
@@ -4141,35 +4141,35 @@
         },
         {
           "surface": "查",
-          "cost": 38475
+          "cost": 37398
         },
         {
           "surface": "你要喝咖啡還視察",
-          "cost": 39598
+          "cost": 39129
         },
         {
           "surface": "察",
-          "cost": 40371
+          "cost": 39819
         },
         {
           "surface": "碴",
-          "cost": 43229
+          "cost": 42677
         },
         {
           "surface": "槎",
-          "cost": 43718
+          "cost": 43166
         },
         {
           "surface": "茬",
-          "cost": 44526
+          "cost": 43974
+        },
+        {
+          "surface": "你要喝咖啡還室茶",
+          "cost": 44125
         },
         {
           "surface": "査",
-          "cost": 44936
-        },
-        {
-          "surface": "义",
-          "cost": 45023
+          "cost": 44384
         }
       ],
       "picks": [
@@ -4247,21 +4247,21 @@
         },
         {
           "index": 8,
+          "selected": "",
+          "immediate": "你要喝咖啡還室茶",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "你要喝咖啡還室茶"
+        },
+        {
+          "index": 9,
           "selected": "你要喝咖啡還是",
           "immediate": "査",
           "after_select": "你要喝咖啡還是",
           "commit_text": "你要喝咖啡還是",
           "after_commit": "",
           "left": "査你要喝咖啡還是"
-        },
-        {
-          "index": 9,
-          "selected": "你要喝咖啡還是",
-          "immediate": "义",
-          "after_select": "你要喝咖啡還是",
-          "commit_text": "你要喝咖啡還是",
-          "after_commit": "",
-          "left": "义你要喝咖啡還是"
         }
       ]
     },
@@ -4352,25 +4352,25 @@
           "committed": ""
         },
         {
-          "preedit": "那加餐",
+          "preedit": "那家餐",
           "cursor_utf16": 3,
           "cursor_rune": 3,
           "committed": ""
         },
         {
-          "preedit": "那加餐ㄊ",
+          "preedit": "那家餐ㄊ",
           "cursor_utf16": 4,
           "cursor_rune": 4,
           "committed": ""
         },
         {
-          "preedit": "那加餐ㄊㄧ",
+          "preedit": "那家餐ㄊㄧ",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": ""
         },
         {
-          "preedit": "那加餐ㄊㄧㄥ",
+          "preedit": "那家餐ㄊㄧㄥ",
           "cursor_utf16": 6,
           "cursor_rune": 6,
           "committed": ""
@@ -4464,7 +4464,7 @@
       "candidates": [
         {
           "surface": "定位",
-          "cost": 29723
+          "cost": 28523
         },
         {
           "surface": "jo4",
@@ -4472,35 +4472,35 @@
         },
         {
           "surface": "訂位",
-          "cost": 30303
+          "cost": 28985
         },
         {
           "surface": "訂為",
-          "cost": 36794
+          "cost": 35672
         },
         {
           "surface": "訂未",
-          "cost": 37255
-        },
-        {
-          "surface": "那家餐廳很男定位",
-          "cost": 37366
-        },
-        {
-          "surface": "那家餐廳很南定位",
-          "cost": 38094
+          "cost": 35938
         },
         {
           "surface": "定為",
-          "cost": 38103
+          "cost": 37055
         },
         {
-          "surface": "那家餐廳狠難訂位",
-          "cost": 38557
+          "surface": "那家餐廳很男定位",
+          "cost": 37255
         },
         {
           "surface": "定未",
-          "cost": 38966
+          "cost": 37783
+        },
+        {
+          "surface": "訂味",
+          "cost": 37968
+        },
+        {
+          "surface": "那家餐廳很南定位",
+          "cost": 37983
         }
       ],
       "picks": [
@@ -4551,24 +4551,6 @@
         },
         {
           "index": 5,
-          "selected": "",
-          "immediate": "那家餐廳很男定位",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "那家餐廳很男定位"
-        },
-        {
-          "index": 6,
-          "selected": "",
-          "immediate": "那家餐廳很南定位",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "那家餐廳很南定位"
-        },
-        {
-          "index": 7,
           "selected": "那家餐廳很難",
           "immediate": "定為",
           "after_select": "那家餐廳很難",
@@ -4577,22 +4559,40 @@
           "left": "定為那家餐廳很難"
         },
         {
-          "index": 8,
+          "index": 6,
           "selected": "",
-          "immediate": "那家餐廳狠難訂位",
+          "immediate": "那家餐廳很男定位",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
-          "left": "那家餐廳狠難訂位"
+          "left": "那家餐廳很男定位"
         },
         {
-          "index": 9,
+          "index": 7,
           "selected": "那家餐廳很難",
           "immediate": "定未",
           "after_select": "那家餐廳很難",
           "commit_text": "那家餐廳很難",
           "after_commit": "",
           "left": "定未那家餐廳很難"
+        },
+        {
+          "index": 8,
+          "selected": "那家餐廳很難",
+          "immediate": "訂味",
+          "after_select": "那家餐廳很難",
+          "commit_text": "那家餐廳很難",
+          "after_commit": "",
+          "left": "訂味那家餐廳很難"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "那家餐廳很南定位",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "那家餐廳很南定位"
         }
       ]
     },
@@ -4753,43 +4753,43 @@
       "candidates": [
         {
           "surface": "便宜",
-          "cost": 17884
+          "cost": 18093
         },
         {
           "surface": "u6",
           "cost": 0
         },
         {
+          "surface": "哪一個比繳便宜",
+          "cost": 34543
+        },
+        {
           "surface": "平宜",
-          "cost": 34566
+          "cost": 34908
         },
         {
           "surface": "哪一個比腳便宜",
-          "cost": 35761
-        },
-        {
-          "surface": "哪一個比繳便宜",
-          "cost": 36347
+          "cost": 35021
         },
         {
           "surface": "哪一個比角便宜",
-          "cost": 36790
+          "cost": 35962
+        },
+        {
+          "surface": "哪一個筆繳便宜",
+          "cost": 36393
+        },
+        {
+          "surface": "平移",
+          "cost": 36947
+        },
+        {
+          "surface": "便移",
+          "cost": 37100
         },
         {
           "surface": "便一",
-          "cost": 37250
-        },
-        {
-          "surface": "哪一個筆較便宜",
-          "cost": 37366
-        },
-        {
-          "surface": "便怡",
-          "cost": 37523
-        },
-        {
-          "surface": "平一",
-          "cost": 37542
+          "cost": 37195
         }
       ],
       "picks": [
@@ -4813,6 +4813,15 @@
         },
         {
           "index": 2,
+          "selected": "",
+          "immediate": "哪一個比繳便宜",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "哪一個比繳便宜"
+        },
+        {
+          "index": 3,
           "selected": "哪一個比較",
           "immediate": "平宜",
           "after_select": "哪一個比較",
@@ -4821,22 +4830,13 @@
           "left": "平宜哪一個比較"
         },
         {
-          "index": 3,
+          "index": 4,
           "selected": "",
           "immediate": "哪一個比腳便宜",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
           "left": "哪一個比腳便宜"
-        },
-        {
-          "index": 4,
-          "selected": "",
-          "immediate": "哪一個比繳便宜",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "哪一個比繳便宜"
         },
         {
           "index": 5,
@@ -4849,39 +4849,39 @@
         },
         {
           "index": 6,
+          "selected": "",
+          "immediate": "哪一個筆繳便宜",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "哪一個筆繳便宜"
+        },
+        {
+          "index": 7,
+          "selected": "哪一個比較",
+          "immediate": "平移",
+          "after_select": "哪一個比較",
+          "commit_text": "哪一個比較",
+          "after_commit": "",
+          "left": "平移哪一個比較"
+        },
+        {
+          "index": 8,
+          "selected": "哪一個比較",
+          "immediate": "便移",
+          "after_select": "哪一個比較",
+          "commit_text": "哪一個比較",
+          "after_commit": "",
+          "left": "便移哪一個比較"
+        },
+        {
+          "index": 9,
           "selected": "哪一個比較",
           "immediate": "便一",
           "after_select": "哪一個比較",
           "commit_text": "哪一個比較",
           "after_commit": "",
           "left": "便一哪一個比較"
-        },
-        {
-          "index": 7,
-          "selected": "",
-          "immediate": "哪一個筆較便宜",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "哪一個筆較便宜"
-        },
-        {
-          "index": 8,
-          "selected": "哪一個比較",
-          "immediate": "便怡",
-          "after_select": "哪一個比較",
-          "commit_text": "哪一個比較",
-          "after_commit": "",
-          "left": "便怡哪一個比較"
-        },
-        {
-          "index": 9,
-          "selected": "哪一個比較",
-          "immediate": "平一",
-          "after_select": "哪一個比較",
-          "commit_text": "哪一個比較",
-          "after_commit": "",
-          "left": "平一哪一個比較"
         }
       ]
     },
@@ -5042,7 +5042,7 @@
       "candidates": [
         {
           "surface": "嗎",
-          "cost": 28794
+          "cost": 27145
         },
         {
           "surface": "a8 ",
@@ -5050,35 +5050,35 @@
         },
         {
           "surface": "媽",
-          "cost": 33604
+          "cost": 33329
         },
         {
           "surface": "明天會下與嗎",
-          "cost": 35322
+          "cost": 35218
         },
         {
-          "surface": "明天會夏宇嗎",
-          "cost": 36686
-        },
-        {
-          "surface": "明天會廈語嗎",
-          "cost": 36686
-        },
-        {
-          "surface": "明天會夏雨嗎",
-          "cost": 36686
+          "surface": "明天會夏語嗎",
+          "cost": 36636
         },
         {
           "surface": "嬤",
-          "cost": 36973
+          "cost": 36698
+        },
+        {
+          "surface": "明天會夏雨嗎",
+          "cost": 36967
         },
         {
           "surface": "明天會嚇與嗎",
-          "cost": 37074
+          "cost": 37275
         },
         {
-          "surface": "明天會夏禹嗎",
-          "cost": 37817
+          "surface": "明天會夏宇嗎",
+          "cost": 37596
+        },
+        {
+          "surface": "明天會夏雨媽",
+          "cost": 37743
         }
       ],
       "picks": [
@@ -5121,20 +5121,20 @@
         {
           "index": 4,
           "selected": "",
-          "immediate": "明天會夏宇嗎",
+          "immediate": "明天會夏語嗎",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
-          "left": "明天會夏宇嗎"
+          "left": "明天會夏語嗎"
         },
         {
           "index": 5,
-          "selected": "",
-          "immediate": "明天會廈語嗎",
-          "after_select": "",
-          "commit_text": "",
+          "selected": "明天會下雨",
+          "immediate": "嬤",
+          "after_select": "明天會下雨",
+          "commit_text": "明天會下雨",
           "after_commit": "",
-          "left": "明天會廈語嗎"
+          "left": "嬤明天會下雨"
         },
         {
           "index": 6,
@@ -5147,15 +5147,6 @@
         },
         {
           "index": 7,
-          "selected": "明天會下雨",
-          "immediate": "嬤",
-          "after_select": "明天會下雨",
-          "commit_text": "明天會下雨",
-          "after_commit": "",
-          "left": "嬤明天會下雨"
-        },
-        {
-          "index": 8,
           "selected": "",
           "immediate": "明天會嚇與嗎",
           "after_select": "",
@@ -5164,13 +5155,22 @@
           "left": "明天會嚇與嗎"
         },
         {
-          "index": 9,
+          "index": 8,
           "selected": "",
-          "immediate": "明天會夏禹嗎",
+          "immediate": "明天會夏宇嗎",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
-          "left": "明天會夏禹嗎"
+          "left": "明天會夏宇嗎"
+        },
+        {
+          "index": 9,
+          "selected": "",
+          "immediate": "明天會夏雨媽",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "明天會夏雨媽"
         }
       ]
     },
@@ -5338,7 +5338,7 @@
       "candidates": [
         {
           "surface": "峇",
-          "cost": 34850
+          "cost": 34589
         },
         {
           "surface": "18 ",
@@ -5346,35 +5346,35 @@
         },
         {
           "surface": "八",
-          "cost": 35499
+          "cost": 34712
         },
         {
           "surface": "巴",
-          "cost": 35787
+          "cost": 35037
         },
         {
           "surface": "吧",
-          "cost": 36675
-        },
-        {
-          "surface": "芭",
-          "cost": 39242
+          "cost": 36132
         },
         {
           "surface": "疤",
-          "cost": 39699
+          "cost": 37501
+        },
+        {
+          "surface": "芭",
+          "cost": 38765
         },
         {
           "surface": "叭",
-          "cost": 40270
+          "cost": 39793
         },
         {
           "surface": "捌",
-          "cost": 41008
+          "cost": 40531
         },
         {
           "surface": "笆",
-          "cost": 41679
+          "cost": 41202
         }
       ],
       "picks": [
@@ -5426,20 +5426,20 @@
         {
           "index": 5,
           "selected": "我們搭捷運去",
-          "immediate": "芭",
-          "after_select": "我們搭捷運去",
-          "commit_text": "我們搭捷運去",
-          "after_commit": "",
-          "left": "芭我們搭捷運去"
-        },
-        {
-          "index": 6,
-          "selected": "我們搭捷運去",
           "immediate": "疤",
           "after_select": "我們搭捷運去",
           "commit_text": "我們搭捷運去",
           "after_commit": "",
           "left": "疤我們搭捷運去"
+        },
+        {
+          "index": 6,
+          "selected": "我們搭捷運去",
+          "immediate": "芭",
+          "after_select": "我們搭捷運去",
+          "commit_text": "我們搭捷運去",
+          "after_commit": "",
+          "left": "芭我們搭捷運去"
         },
         {
           "index": 7,
@@ -5564,19 +5564,19 @@
           "committed": ""
         },
         {
-          "preedit": "把門關啟",
+          "preedit": "把門關起",
           "cursor_utf16": 4,
           "cursor_rune": 4,
           "committed": ""
         },
         {
-          "preedit": "把門關啟ㄌ",
+          "preedit": "把門關起ㄌ",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": ""
         },
         {
-          "preedit": "把門關啟ㄌㄞ",
+          "preedit": "把門關起ㄌㄞ",
           "cursor_utf16": 6,
           "cursor_rune": 6,
           "committed": ""
@@ -5592,7 +5592,7 @@
       "candidates": [
         {
           "surface": "關起來",
-          "cost": 19502
+          "cost": 19791
         },
         {
           "surface": "x96",
@@ -5600,19 +5600,23 @@
         },
         {
           "surface": "關啟來",
-          "cost": 31604
+          "cost": 31937
+        },
+        {
+          "surface": "靶門關起來",
+          "cost": 32433
         },
         {
           "surface": "觀起來",
-          "cost": 35688
-        },
-        {
-          "surface": "關啟萊",
-          "cost": 35696
+          "cost": 34996
         },
         {
           "surface": "關起萊",
-          "cost": 35799
+          "cost": 35926
+        },
+        {
+          "surface": "關啟萊",
+          "cost": 35978
         },
         {
           "surface": "官起來",
@@ -5620,15 +5624,11 @@
         },
         {
           "surface": "把們關起來",
-          "cost": 36201
+          "cost": 36253
         },
         {
           "surface": "關綺來",
-          "cost": 36536
-        },
-        {
-          "surface": "關豈來",
-          "cost": 37360
+          "cost": 36718
         }
       ],
       "picks": [
@@ -5643,12 +5643,12 @@
         },
         {
           "index": 1,
-          "selected": "把門關啟",
+          "selected": "把門關起",
           "immediate": "x96",
-          "after_select": "把門關啟",
-          "commit_text": "把門關啟",
+          "after_select": "把門關起",
+          "commit_text": "把門關起",
           "after_commit": "",
-          "left": "x96把門關啟"
+          "left": "x96把門關起"
         },
         {
           "index": 2,
@@ -5661,21 +5661,21 @@
         },
         {
           "index": 3,
+          "selected": "",
+          "immediate": "靶門關起來",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "靶門關起來"
+        },
+        {
+          "index": 4,
           "selected": "把門",
           "immediate": "觀起來",
           "after_select": "把門",
           "commit_text": "把門",
           "after_commit": "",
           "left": "觀起來把門"
-        },
-        {
-          "index": 4,
-          "selected": "把門",
-          "immediate": "關啟萊",
-          "after_select": "把門",
-          "commit_text": "把門",
-          "after_commit": "",
-          "left": "關啟萊把門"
         },
         {
           "index": 5,
@@ -5689,6 +5689,15 @@
         {
           "index": 6,
           "selected": "把門",
+          "immediate": "關啟萊",
+          "after_select": "把門",
+          "commit_text": "把門",
+          "after_commit": "",
+          "left": "關啟萊把門"
+        },
+        {
+          "index": 7,
+          "selected": "把門",
           "immediate": "官起來",
           "after_select": "把門",
           "commit_text": "把門",
@@ -5696,7 +5705,7 @@
           "left": "官起來把門"
         },
         {
-          "index": 7,
+          "index": 8,
           "selected": "",
           "immediate": "把們關起來",
           "after_select": "",
@@ -5705,22 +5714,13 @@
           "left": "把們關起來"
         },
         {
-          "index": 8,
+          "index": 9,
           "selected": "把門",
           "immediate": "關綺來",
           "after_select": "把門",
           "commit_text": "把門",
           "after_commit": "",
           "left": "關綺來把門"
-        },
-        {
-          "index": 9,
-          "selected": "把門",
-          "immediate": "關豈來",
-          "after_select": "把門",
-          "commit_text": "把門",
-          "after_commit": "",
-          "left": "關豈來把門"
         }
       ]
     },
@@ -5881,7 +5881,7 @@
       "candidates": [
         {
           "surface": "打電話",
-          "cost": 24617
+          "cost": 24148
         },
         {
           "surface": "cj84",
@@ -5889,35 +5889,35 @@
         },
         {
           "surface": "她一直在打電話",
-          "cost": 25810
+          "cost": 25209
         },
         {
           "surface": "他一直再打電話",
-          "cost": 27920
+          "cost": 27940
         },
         {
           "surface": "她一直再打電話",
-          "cost": 28845
+          "cost": 28865
         },
         {
           "surface": "打電化",
-          "cost": 37256
+          "cost": 36842
         },
         {
           "surface": "她一直在打電化",
-          "cost": 38449
+          "cost": 37903
         },
         {
           "surface": "他一直載打電話",
-          "cost": 40427
+          "cost": 39995
         },
         {
           "surface": "打電畫",
-          "cost": 40786
+          "cost": 40574
         },
         {
-          "surface": "他一直儎打電話",
-          "cost": 40889
+          "surface": "打店化",
+          "cost": 40730
         }
       ],
       "picks": [
@@ -6004,12 +6004,12 @@
         },
         {
           "index": 9,
-          "selected": "",
-          "immediate": "他一直儎打電話",
-          "after_select": "",
-          "commit_text": "",
+          "selected": "他一直在",
+          "immediate": "打店化",
+          "after_select": "他一直在",
+          "commit_text": "他一直在",
           "after_commit": "",
-          "left": "他一直儎打電話"
+          "left": "打店化他一直在"
         }
       ]
     },
@@ -6149,7 +6149,7 @@
       "candidates": [
         {
           "surface": "五分鐘",
-          "cost": 31044
+          "cost": 29621
         },
         {
           "surface": "5j/ ",
@@ -6157,35 +6157,35 @@
         },
         {
           "surface": "再等我五分鐘",
-          "cost": 31915
+          "cost": 30605
         },
         {
           "surface": "五分鍾",
-          "cost": 36380
+          "cost": 34971
         },
         {
           "surface": "再等我五分鍾",
-          "cost": 37251
-        },
-        {
-          "surface": "舞分鐘",
-          "cost": 39155
-        },
-        {
-          "surface": "武分鐘",
-          "cost": 39197
+          "cost": 35955
         },
         {
           "surface": "五分中",
-          "cost": 39843
+          "cost": 37591
         },
         {
-          "surface": "再等我舞分鐘",
-          "cost": 40026
+          "surface": "再等我五分中",
+          "cost": 38575
+        },
+        {
+          "surface": "武分鐘",
+          "cost": 38577
+        },
+        {
+          "surface": "舞分鐘",
+          "cost": 38640
         },
         {
           "surface": "再等我武分鐘",
-          "cost": 40068
+          "cost": 39561
         }
       ],
       "picks": [
@@ -6237,14 +6237,23 @@
         {
           "index": 5,
           "selected": "在等我",
-          "immediate": "舞分鐘",
+          "immediate": "五分中",
           "after_select": "在等我",
           "commit_text": "在等我",
           "after_commit": "",
-          "left": "舞分鐘在等我"
+          "left": "五分中在等我"
         },
         {
           "index": 6,
+          "selected": "",
+          "immediate": "再等我五分中",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "再等我五分中"
+        },
+        {
+          "index": 7,
           "selected": "在等我",
           "immediate": "武分鐘",
           "after_select": "在等我",
@@ -6253,22 +6262,13 @@
           "left": "武分鐘在等我"
         },
         {
-          "index": 7,
+          "index": 8,
           "selected": "在等我",
-          "immediate": "五分中",
+          "immediate": "舞分鐘",
           "after_select": "在等我",
           "commit_text": "在等我",
           "after_commit": "",
-          "left": "五分中在等我"
-        },
-        {
-          "index": 8,
-          "selected": "",
-          "immediate": "再等我舞分鐘",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "再等我舞分鐘"
+          "left": "舞分鐘在等我"
         },
         {
           "index": 9,
@@ -6494,43 +6494,43 @@
       "candidates": [
         {
           "surface": "上班",
-          "cost": 26430
+          "cost": 22888
         },
         {
           "surface": "10 ",
           "cost": 0
         },
         {
-          "surface": "你昨天怎麼眉來上班",
-          "cost": 34577
-        },
-        {
-          "surface": "你昨天怎麼沒萊上班",
-          "cost": 36627
+          "surface": "你昨天怎麼梅來上班",
+          "cost": 34390
         },
         {
           "surface": "上般",
-          "cost": 37976
+          "cost": 35464
         },
         {
-          "surface": "你昨天怎麼梅萊上班",
-          "cost": 38165
+          "surface": "你昨天怎麼沒萊上班",
+          "cost": 36210
         },
         {
           "surface": "上搬",
-          "cost": 39208
+          "cost": 36696
         },
         {
           "surface": "上斑",
-          "cost": 39596
+          "cost": 37084
         },
         {
-          "surface": "你昨天怎麼沒徠上班",
-          "cost": 40136
+          "surface": "你昨天怎麼梅萊上班",
+          "cost": 37740
         },
         {
-          "surface": "你昨天怎麼沒錸上班",
-          "cost": 40336
+          "surface": "上扳",
+          "cost": 38173
+        },
+        {
+          "surface": "上頒",
+          "cost": 38291
         }
       ],
       "picks": [
@@ -6555,23 +6555,14 @@
         {
           "index": 2,
           "selected": "",
-          "immediate": "你昨天怎麼眉來上班",
+          "immediate": "你昨天怎麼梅來上班",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
-          "left": "你昨天怎麼眉來上班"
+          "left": "你昨天怎麼梅來上班"
         },
         {
           "index": 3,
-          "selected": "",
-          "immediate": "你昨天怎麼沒萊上班",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "你昨天怎麼沒萊上班"
-        },
-        {
-          "index": 4,
           "selected": "你昨天怎麼沒來",
           "immediate": "上般",
           "after_select": "你昨天怎麼沒來",
@@ -6580,16 +6571,16 @@
           "left": "上般你昨天怎麼沒來"
         },
         {
-          "index": 5,
+          "index": 4,
           "selected": "",
-          "immediate": "你昨天怎麼梅萊上班",
+          "immediate": "你昨天怎麼沒萊上班",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
-          "left": "你昨天怎麼梅萊上班"
+          "left": "你昨天怎麼沒萊上班"
         },
         {
-          "index": 6,
+          "index": 5,
           "selected": "你昨天怎麼沒來",
           "immediate": "上搬",
           "after_select": "你昨天怎麼沒來",
@@ -6598,7 +6589,7 @@
           "left": "上搬你昨天怎麼沒來"
         },
         {
-          "index": 7,
+          "index": 6,
           "selected": "你昨天怎麼沒來",
           "immediate": "上斑",
           "after_select": "你昨天怎麼沒來",
@@ -6607,22 +6598,31 @@
           "left": "上斑你昨天怎麼沒來"
         },
         {
-          "index": 8,
+          "index": 7,
           "selected": "",
-          "immediate": "你昨天怎麼沒徠上班",
+          "immediate": "你昨天怎麼梅萊上班",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
-          "left": "你昨天怎麼沒徠上班"
+          "left": "你昨天怎麼梅萊上班"
+        },
+        {
+          "index": 8,
+          "selected": "你昨天怎麼沒來",
+          "immediate": "上扳",
+          "after_select": "你昨天怎麼沒來",
+          "commit_text": "你昨天怎麼沒來",
+          "after_commit": "",
+          "left": "上扳你昨天怎麼沒來"
         },
         {
           "index": 9,
-          "selected": "",
-          "immediate": "你昨天怎麼沒錸上班",
-          "after_select": "",
-          "commit_text": "",
+          "selected": "你昨天怎麼沒來",
+          "immediate": "上頒",
+          "after_select": "你昨天怎麼沒來",
+          "commit_text": "你昨天怎麼沒來",
           "after_commit": "",
-          "left": "你昨天怎麼沒錸上班"
+          "left": "上頒你昨天怎麼沒來"
         }
       ]
     },
@@ -6817,55 +6817,55 @@
       "left": "",
       "candidates": [
         {
-          "surface": "水",
-          "cost": 28528
+          "surface": "喝水",
+          "cost": 26667
         },
         {
           "surface": "gjo3",
           "cost": 0
         },
         {
-          "surface": "髓",
-          "cost": 15088
-        },
-        {
-          "surface": "每天都要記得呵水",
-          "cost": 31901
+          "surface": "呵水",
+          "cost": 34415
         },
         {
           "surface": "每天都要計得喝水",
-          "cost": 37747
+          "cost": 37912
         },
         {
           "surface": "每天都要既得喝水",
           "cost": 38639
         },
         {
+          "surface": "每天都要寄得喝水",
+          "cost": 40959
+        },
+        {
           "surface": "每天都要紀德喝水",
-          "cost": 38751
-        },
-        {
-          "surface": "每天都要既得呵水",
-          "cost": 40549
-        },
-        {
-          "surface": "每天都要紀德呵水",
-          "cost": 40661
+          "cost": 41054
         },
         {
           "surface": "每天都要記德喝水",
-          "cost": 40922
+          "cost": 41063
+        },
+        {
+          "surface": "每天都要季德喝水",
+          "cost": 41429
+        },
+        {
+          "surface": "訶水",
+          "cost": 41814
         }
       ],
       "picks": [
         {
           "index": 0,
-          "selected": "每天都要記得喝",
-          "immediate": "水",
-          "after_select": "每天都要記得喝",
-          "commit_text": "每天都要記得喝",
+          "selected": "每天都要記得",
+          "immediate": "喝水",
+          "after_select": "每天都要記得",
+          "commit_text": "每天都要記得",
           "after_commit": "",
-          "left": "水每天都要記得喝"
+          "left": "喝水每天都要記得"
         },
         {
           "index": 1,
@@ -6878,24 +6878,15 @@
         },
         {
           "index": 2,
-          "selected": "每天都要記得喝",
-          "immediate": "髓",
-          "after_select": "每天都要記得喝",
-          "commit_text": "每天都要記得喝",
+          "selected": "每天都要記得",
+          "immediate": "呵水",
+          "after_select": "每天都要記得",
+          "commit_text": "每天都要記得",
           "after_commit": "",
-          "left": "髓每天都要記得喝"
+          "left": "呵水每天都要記得"
         },
         {
           "index": 3,
-          "selected": "",
-          "immediate": "每天都要記得呵水",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "每天都要記得呵水"
-        },
-        {
-          "index": 4,
           "selected": "",
           "immediate": "每天都要計得喝水",
           "after_select": "",
@@ -6904,13 +6895,22 @@
           "left": "每天都要計得喝水"
         },
         {
-          "index": 5,
+          "index": 4,
           "selected": "",
           "immediate": "每天都要既得喝水",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
           "left": "每天都要既得喝水"
+        },
+        {
+          "index": 5,
+          "selected": "",
+          "immediate": "每天都要寄得喝水",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "每天都要寄得喝水"
         },
         {
           "index": 6,
@@ -6924,29 +6924,29 @@
         {
           "index": 7,
           "selected": "",
-          "immediate": "每天都要既得呵水",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "每天都要既得呵水"
-        },
-        {
-          "index": 8,
-          "selected": "",
-          "immediate": "每天都要紀德呵水",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "每天都要紀德呵水"
-        },
-        {
-          "index": 9,
-          "selected": "",
           "immediate": "每天都要記德喝水",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
           "left": "每天都要記德喝水"
+        },
+        {
+          "index": 8,
+          "selected": "",
+          "immediate": "每天都要季德喝水",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "每天都要季德喝水"
+        },
+        {
+          "index": 9,
+          "selected": "每天都要記得",
+          "immediate": "訶水",
+          "after_select": "每天都要記得",
+          "commit_text": "每天都要記得",
+          "after_commit": "",
+          "left": "訶水每天都要記得"
         }
       ]
     },
@@ -7121,7 +7121,7 @@
       "candidates": [
         {
           "surface": "貴",
-          "cost": 29348
+          "cost": 28257
         },
         {
           "surface": "ejo4",
@@ -7129,35 +7129,35 @@
         },
         {
           "surface": "櫃",
-          "cost": 35001
+          "cost": 33982
         },
         {
           "surface": "跪",
-          "cost": 35874
+          "cost": 34855
         },
         {
           "surface": "桂",
-          "cost": 36032
+          "cost": 35013
         },
         {
           "surface": "會",
-          "cost": 36347
+          "cost": 35315
         },
         {
           "surface": "蹶",
-          "cost": 38857
+          "cost": 37838
         },
         {
           "surface": "会",
-          "cost": 39272
+          "cost": 38253
         },
         {
           "surface": "鱖",
-          "cost": 40549
+          "cost": 39530
         },
         {
           "surface": "溎",
-          "cost": 40742
+          "cost": 39723
         }
       ],
       "picks": [
@@ -7480,43 +7480,43 @@
       "candidates": [
         {
           "surface": "加班",
-          "cost": 24217
+          "cost": 23621
         },
         {
           "surface": "10 ",
           "cost": 0
         },
         {
+          "surface": "家班",
+          "cost": 32502
+        },
+        {
           "surface": "家般",
-          "cost": 32511
+          "cost": 32542
         },
         {
           "surface": "加般",
-          "cost": 32958
-        },
-        {
-          "surface": "家班",
-          "cost": 32997
+          "cost": 32790
         },
         {
           "surface": "嘉班",
-          "cost": 33232
+          "cost": 32922
         },
         {
           "surface": "加搬",
-          "cost": 34190
+          "cost": 34022
         },
         {
           "surface": "加斑",
-          "cost": 34578
+          "cost": 34410
         },
         {
-          "surface": "加頒",
-          "cost": 35785
+          "surface": "家搬",
+          "cost": 35226
         },
         {
-          "surface": "加扳",
-          "cost": 36656
+          "surface": "佳班",
+          "cost": 35226
         }
       ],
       "picks": [
@@ -7541,6 +7541,15 @@
         {
           "index": 2,
           "selected": "老闆說今天不用",
+          "immediate": "家班",
+          "after_select": "老闆說今天不用",
+          "commit_text": "老闆說今天不用",
+          "after_commit": "",
+          "left": "家班老闆說今天不用"
+        },
+        {
+          "index": 3,
+          "selected": "老闆說今天不用",
           "immediate": "家般",
           "after_select": "老闆說今天不用",
           "commit_text": "老闆說今天不用",
@@ -7548,22 +7557,13 @@
           "left": "家般老闆說今天不用"
         },
         {
-          "index": 3,
+          "index": 4,
           "selected": "老闆說今天不用",
           "immediate": "加般",
           "after_select": "老闆說今天不用",
           "commit_text": "老闆說今天不用",
           "after_commit": "",
           "left": "加般老闆說今天不用"
-        },
-        {
-          "index": 4,
-          "selected": "老闆說今天不用",
-          "immediate": "家班",
-          "after_select": "老闆說今天不用",
-          "commit_text": "老闆說今天不用",
-          "after_commit": "",
-          "left": "家班老闆說今天不用"
         },
         {
           "index": 5,
@@ -7595,20 +7595,20 @@
         {
           "index": 8,
           "selected": "老闆說今天不用",
-          "immediate": "加頒",
+          "immediate": "家搬",
           "after_select": "老闆說今天不用",
           "commit_text": "老闆說今天不用",
           "after_commit": "",
-          "left": "加頒老闆說今天不用"
+          "left": "家搬老闆說今天不用"
         },
         {
           "index": 9,
           "selected": "老闆說今天不用",
-          "immediate": "加扳",
+          "immediate": "佳班",
           "after_select": "老闆說今天不用",
           "commit_text": "老闆說今天不用",
           "after_commit": "",
-          "left": "加扳老闆說今天不用"
+          "left": "佳班老闆說今天不用"
         }
       ]
     }
