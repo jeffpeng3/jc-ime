@@ -1,6 +1,6 @@
 //! 真實資料的顯示與提交一致性：長串都要做到「畫面看到什麼就送出什麼」。
 //!
-//! 需要 `HT_TESTDATA`（預設 `/mnt/work/jc/hachitype-data`）；資料不存在時跳過。
+//! 需要 `HT_TESTDATA`（預設由 git 推出的 repo 兄弟目錄 `hachitype-data`）；資料不存在時跳過。
 //!
 //! Table-driven：原本 2 個測試函式合併成一個，共 4 個案例（三條長串＋一個
 //! 長日文文節預覽）；子行程由共用 harness 常駐，同一個資料設定只啟動一次，

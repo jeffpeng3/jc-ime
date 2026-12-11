@@ -8,7 +8,9 @@ int4 用 ORT 的 MatMulNBitsQuantizer（舊名 MatMul4BitsQuantizer）。
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -16,8 +18,25 @@ import onnx
 from onnxruntime.quantization import QuantType, quantize_dynamic
 from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
 
-QUANT_ROOT = Path("/mnt/work/jc/hachitype-data/models/quant")
-MODELS_ROOT = Path("/mnt/work/jc/hachitype-data/models")
+def _data_root() -> Path:
+    """外部資料根目錄：repo 的兄弟目錄，由 git 共同目錄推出。"""
+    for name in ("HT_TESTDATA", "HT_DATA_ROOT"):
+        value = os.environ.get(name)
+        if value:
+            return Path(value)
+    repo = Path(__file__).resolve().parents[2]
+    out = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return Path(out).parent.parent / "hachitype-data"
+
+
+DATA_ROOT = _data_root()
+QUANT_ROOT = DATA_ROOT / "models/quant"
+MODELS_ROOT = DATA_ROOT / "models"
 
 
 def copy_sidecars(model: str) -> None:

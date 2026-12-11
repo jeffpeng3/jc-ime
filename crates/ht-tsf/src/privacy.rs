@@ -1,7 +1,5 @@
 //! 在記錄鍵碼或接觸引擎之前檢查 TSF 欄位政策；不讀取文件文字。
 //!
-//! 起始自 0c `platforms/windows/tsf/src/privacy.rs`（main `8f443af`）的移植，
-//! 之後大幅改寫；本檔現況與上游不同，註解只標示起始來源，比較以上游 commit 為準。
 //! 0c 的這支檔案不依賴 `service`／`session`，因此可以與 T4、T6 平行移植。
 //! `log`、`guarded`、物件計數與插入點探測在 adapter spike 階段先於本模組內
 //! 提供過渡實作；T6 接到 TSF 生命週期時改指向真正的 `crate::*`。

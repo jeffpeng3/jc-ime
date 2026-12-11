@@ -1124,13 +1124,13 @@ mod tests {
             "--data",
             "/srv/hachitype/data",
             "--settings",
-            "/home/jeff/.local/state/hachitype/settings.json",
+            "/home/user/.local/state/hachitype/settings.json",
         ]) else {
             panic!("應該解析成功");
         };
         assert_eq!(
             resolve_personal_dir(&options),
-            Some(PathBuf::from("/home/jeff/.local/state/hachitype")),
+            Some(PathBuf::from("/home/user/.local/state/hachitype")),
             "沒有 --personal-dir 時要跟 --settings 同一個目錄"
         );
 
@@ -1138,7 +1138,7 @@ mod tests {
             "--data",
             "/srv/hachitype/data",
             "--settings",
-            "/home/jeff/.local/state/hachitype/settings.json",
+            "/home/user/.local/state/hachitype/settings.json",
             "--personal-dir",
             "/var/tmp/ht-personal",
         ]) else {

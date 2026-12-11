@@ -1,10 +1,8 @@
 //! 輸入指示器的「中／英」按鈕與輸入法選單。
 //!
-//! 起始自 0c `langbar.rs`（main `8f443af`）的移植，之後大幅改寫；本檔現況與上游不同，
-//! 註解只標示起始來源，比較以上游 commit 為準。起始版本是 `ITfLangBarItemButton` 完整
-//! 實作：Activate 時 AddItem、Deactivate 時 RemoveItem 成對；左鍵切換中英、右鍵三項選單；
-//! `GetIcon` 與 `GetText` 共用同一個 `indicator_text`；`AdviseSink` 用 `try_borrow_mut`
-//! 防止宿主在 OnUpdate 期間重入。
+//! 起始版本是 `ITfLangBarItemButton` 完整實作：Activate 時 AddItem、Deactivate 時
+//! RemoveItem 成對；左鍵切換中英、右鍵三項選單；`GetIcon` 與 `GetText` 共用同一個
+//! `indicator_text`；`AdviseSink` 用 `try_borrow_mut` 防止宿主在 OnUpdate 期間重入。
 //!
 //! 選單命令改接 **ht-settings-ui**：它是 `#![windows_subsystem = "windows"]` 的 GUI
 //! 執行檔，沒有 0c-ui 那種 IPC 命令管道；這裡用 `Command::args()`（空白路徑安全）

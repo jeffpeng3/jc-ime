@@ -4,7 +4,7 @@
 用法（唯讀分析）：
 
     uv run --with zstandard scripts/ja-size/analyze_pack.py \
-        /mnt/work/jc/hachitype-data/packs/ja-lexicon-mozc-v2.pack
+        <資料根目錄>/packs/ja-lexicon-mozc-v2.pack
 
 產生變體 pack 給 `ht-cli eval ja --pack` 用：
 

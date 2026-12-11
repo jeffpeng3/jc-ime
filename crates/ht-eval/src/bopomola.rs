@@ -1,6 +1,7 @@
 //! BopoMola 評測集的轉檔：把「前文|句子[|讀音]」與「一行一句」轉成 [`EvalCase`]。
 //!
-//! BopoMola（`/mnt/work/jc/ref/bopomola/eval`，HEAD `b310201`）的評測集用兩類
+//! BopoMola（本機參考克隆 `/mnt/work/jc/ref/bopomola/eval`，HEAD `b310201`；
+//! 位於 repo 外，不進版控）的評測集用兩類
 //! 格式：
 //!
 //! * 管線格式 `前文|句子[|讀音]`：`dev/` 五檔、`sw/`、`probe/s2r-probe.txt`，以及

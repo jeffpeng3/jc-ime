@@ -1519,7 +1519,7 @@ pub fn usage() -> String {
          ht-cli data verify <root> [--manifest <manifest.json>] [--json]\n  \
          ht-cli data status <root> [--manifest <manifest.json>] [--json]\n\n\
          --backend 只接受 candle；ORT 已移除，其他值會直接報錯。\n\
-         --testdata 預設讀 HT_TESTDATA，再退回 /mnt/work/jc/hachitype-data/ht-testdata。\n\
+         --testdata 預設讀 HT_TESTDATA，再退回外部資料根目錄（repo 的兄弟目錄，由 git 推出）下的 ht-testdata。\n\
          --corpus 是 ja/ 目錄裡的題庫名稱；目錄下每份題庫 json 都會被掃到。\n\
          --data 指向注音二進位資料包（lexicon.bin、lm.bin、manifest.json）；\n\
          指定時注音走真實詞庫並自動載入同目錄的 lm.bin。\n\

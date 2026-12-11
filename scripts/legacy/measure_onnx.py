@@ -18,7 +18,23 @@ from pathlib import Path
 
 import numpy as np
 
-QUANT = Path("/mnt/work/jc/hachitype-data/models/quant")
+def _data_root() -> Path:
+    """外部資料根目錄：repo 的兄弟目錄，由 git 共同目錄推出。"""
+    for name in ("HT_TESTDATA", "HT_DATA_ROOT"):
+        value = os.environ.get(name)
+        if value:
+            return Path(value)
+    repo = Path(__file__).resolve().parents[2]
+    out = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return Path(out).parent.parent / "hachitype-data"
+
+
+QUANT = _data_root() / "models/quant"
 INPUTS = Path("/tmp/opencode/quant-inputs")
 REPORT = Path("/tmp/opencode/quant-measure.json")
 

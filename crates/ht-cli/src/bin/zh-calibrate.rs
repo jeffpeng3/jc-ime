@@ -9,7 +9,7 @@
 //!
 //! ```sh
 //! cargo run -p ht-cli --release --bin zh-calibrate -- \
-//!   --dev /mnt/work/jc/hachitype-data/ht-testdata/fuzzy/fuzzy-input.json
+//!   --dev <資料根目錄>/ht-testdata/fuzzy/fuzzy-input.json
 //! ```
 
 use std::collections::HashSet;

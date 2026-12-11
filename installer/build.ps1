@@ -47,11 +47,13 @@
     只傳 x.y.z。檔名與顯示版本仍是完整版本。
 
 .EXAMPLE
-    .\installer\build.ps1 -DataRoot Z:\mnt\work\jc\hachitype-data
+    # DataRoot 是 repo 外部的資料根目錄（外部參照；例如 WSL 的資料根目錄
+    # 在 Windows 端是獨立磁碟機路徑）。
+    .\installer\build.ps1 -DataRoot Z:\path\to\hachitype-data
 
 .EXAMPLE
     # Cargo.toml 是 0.1.0-rc.1：VersionInfoVersion 0.1.0.1，檔名含 -rc.1。
-    .\installer\build.ps1 -DataRoot Z:\mnt\work\jc\hachitype-data -IsoVersion 0.1.0.1
+    .\installer\build.ps1 -DataRoot Z:\path\to\hachitype-data -IsoVersion 0.1.0.1
 #>
 
 # 說明區塊必須是檔案的第一個元素，Get-Help 才讀得到，所以 #Requires 放在它

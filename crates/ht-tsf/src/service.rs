@@ -1,5 +1,4 @@
-//! TextService：TSF 的 text input processor。起始自 0c `service.rs`（main `8f443af`）的移植，
-//! 之後大幅改寫；本檔現況與上游不同，註解只標示起始來源，比較以上游 commit 為準。
+//! TextService：TSF 的 text input processor。
 //!
 //! 只接事件、送協定、依快照更新組字區；狀態集中在 [`State`]，所有 COM 回呼都包在
 //! [`crate::guarded`] 裡，可能重入的位置用 `try_borrow_mut` 回錯而非 panic。
