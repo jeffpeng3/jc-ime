@@ -6,7 +6,7 @@ n/a。
 | Go 檔案 | Rust 檔案 | 狀態 |
 |---|---|---|
 | n/a | `rust-toolchain.toml` | 新增：`channel = "1.100.0"`，`components = ["rustfmt", "clippy"]` |
-| n/a | `.github/workflows/ci.yml` | rewritten：兩個 job 改用 `dtolnay/rust-toolchain@master` 加 `toolchain: 1.100.0`，linux job 另加一致性檢查 |
+| n/a | `.github/workflows/ci.yml` | rewritten：job 改用 `dtolnay/rust-toolchain@master` 加 `toolchain: 1.100.0`，`linux`／`linux-lint` 另加一致性檢查 |
 | n/a | `.github/workflows/release.yml` | rewritten：三個 job 同上，`toolchain: 1.100.0` |
 | n/a | `docs/port/toolchain-pin.md` | 本檔案 |
 
@@ -51,13 +51,14 @@ GitHub Actions 的 `dtolnay/rust-toolchain` **不會**讀這個檔案（它的 `
           components: rustfmt, clippy
 ```
 
-`ci.yml` 的 linux job 另有一步「工具鏈版本與 rust-toolchain.toml 一致」，用
+`ci.yml` 的 `linux` 與 `linux-lint` job 另有一步「工具鏈版本與
+rust-toolchain.toml 一致」，用
 `tomllib` 讀檔案、與 `rustc --version` 比對，不一致就讓 job 失敗。這樣漏改
 workflow 時會明確報錯，而不是默默地用兩份不同版本跑。release workflow 沒有
 這一步（它的目的是發佈產物，不是驗證 repo 設定），改版時仍必須一起改。
 
 `rust-toolchain.toml` 只固定 channel 與 component，不固定 target；需要額外
-target 的地方照舊寫在 workflow（linux job 的 `targets:
+target 的地方照舊寫在 workflow（`linux-lint` job 的 `targets:
 x86_64-pc-windows-msvc`、release windows job 的 `rustup target add
 i686-pc-windows-msvc`）。
 
@@ -65,15 +66,15 @@ i686-pc-windows-msvc`）。
 
 1. 本機 `rustup toolchain install <新版>`，確認本機原本的落差已經浮現。
 2. 改 `rust-toolchain.toml` 的 `channel`。
-3. 改 **兩個** workflow：`.github/workflows/ci.yml`（linux、windows 兩個 job）
-   與 `.github/workflows/release.yml`（verify、windows、linux 三個 job）的
-   `toolchain:`。總共 5 處。
+3. 改 **兩個** workflow：`.github/workflows/ci.yml`（`linux`、`linux-lint`、
+   windows 三個 job）與 `.github/workflows/release.yml`（verify、windows、linux
+   三個 job）的 `toolchain:`。總共 6 處。
 4. 跑一次全量 gate（見下節），把新版 fmt／clippy 造成的差異一併修掉，單獨
    一個 commit「升級工具鏈」。
 5. 推上去看 CI 綠燈；release workflow 沒有排程，第一次實際驗證會落在下一個
    標籤。想先確認就把 `workflow_dispatch` 跑一次（只產 artifact，不建立 Release）。
 
-漏改的症狀：CI 的 linux job 在「工具鏈版本與 rust-toolchain.toml 一致」這步
+漏改的症狀：CI 的 `linux`／`linux-lint` job 在「工具鏈版本與 rust-toolchain.toml 一致」這步
 以 `::error::rustc ... 不一致` 失敗。
 
 ## 全量 gate

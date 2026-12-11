@@ -135,7 +135,7 @@ pub struct BopomolaOptions {
 
 /// 一個評測集的載入方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Loader {
+pub(crate) enum Loader {
     /// 管線格式 `前文|句子[|讀音]`。
     Pipe,
     /// 學習回歸 `learn/cases.tsv`（Tab 分隔 5 欄）。
@@ -143,23 +143,23 @@ enum Loader {
 }
 
 /// 一個評測集的規格。
-struct SetSpec {
+pub(crate) struct SetSpec {
     /// 顯示名稱。
-    name: &'static str,
+    pub(crate) name: &'static str,
     /// 相對根目錄的路徑。
-    rel: &'static str,
+    pub(crate) rel: &'static str,
     /// 載入方式。
-    loader: Loader,
+    pub(crate) loader: Loader,
     /// `true`＝已收進 repo 的 CC0 檔，缺少時報錯；`false`＝本機快取，缺少時跳過。
-    required: bool,
+    pub(crate) required: bool,
     /// `true`＝題目本身 CC0，case id 清單可以進版控；`false`＝CC BY-ND 或授權未明，
     /// id 清單只留本機。
-    public_ids: bool,
+    pub(crate) public_ids: bool,
 }
 
 /// 要評的集合。`dev`／`probe/s2r-probe`／`learn` 是已收進 repo 的 CC0 檔（缺少報錯）；
 /// `sw/sensitive-reading` 與 `trap`／`daily`／`moedict` 是本機取得／快取（缺少跳過並提示）。
-const SETS: &[SetSpec] = &[
+pub(crate) const SETS: &[SetSpec] = &[
     SetSpec {
         name: "dev/user-typing",
         rel: "dev/user-typing.txt",
@@ -330,7 +330,7 @@ impl SetResult {
 
 /// 一列的判準：預設寬鬆對照，`--exact` 時精確比對。
 #[derive(Clone, Copy)]
-enum Judge<'a> {
+pub(crate) enum Judge<'a> {
     /// 候選與正解原字串相等。
     Exact,
     /// 候選與正解各套一次寬鬆對照再比。
@@ -339,7 +339,7 @@ enum Judge<'a> {
 
 impl Judge<'_> {
     /// 正解在判準下的正規化結果；每個候選都跟它比。
-    fn want(&self, reference: &str) -> String {
+    pub(crate) fn want(&self, reference: &str) -> String {
         match self {
             Self::Exact => reference.to_string(),
             Self::Lenient(lenient) => lenient.apply(reference),
@@ -347,7 +347,7 @@ impl Judge<'_> {
     }
 
     /// 候選是否符合正規化後的正解。
-    fn matches(&self, candidate: &str, want: &str) -> bool {
+    pub(crate) fn matches(&self, candidate: &str, want: &str) -> bool {
         match self {
             Self::Exact => candidate == want,
             Self::Lenient(lenient) => lenient.apply(candidate) == want,
@@ -357,7 +357,7 @@ impl Judge<'_> {
 
 /// 寬鬆對照表的路徑：`HT_VARIANTS`（空字串等於沒設）優先，否則
 /// `<共用資料根>/ref/bopomola/eval/variants.tsv`。
-fn resolve_variants_path(env: Option<OsString>) -> Result<PathBuf, CliError> {
+pub(crate) fn resolve_variants_path(env: Option<OsString>) -> Result<PathBuf, CliError> {
     if let Some(value) = env.filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(value));
     }
@@ -539,31 +539,15 @@ fn retain_for_split(rows: &mut Vec<ht_eval::BopomolaRow>, holdout: &HashSet<Stri
     rows.retain(|row| holdout.contains(&row.id) == (split == Split::Holdout));
 }
 
-/// 載入一個集合；缺少本機快取時回傳 `None` 並提示（repo 檔缺少仍是錯誤）。
-fn load_rows(root: &Path, spec: &SetSpec) -> Result<Option<Vec<ht_eval::BopomolaRow>>, CliError> {
-    let path = root.join(spec.rel);
-    if !path.is_file() {
-        if spec.required {
-            return Err(CliError::data(format!(
-                "缺少已收進 repo 的 {}：{}",
-                spec.name,
-                path.display()
-            )));
-        }
-        eprintln!(
-            "提示：{name} 的資料檔 {path} 不存在，跳過；產生／取得方式見 scripts/eval/README.md",
-            name = spec.name,
-            path = path.display()
-        );
-        return Ok(None);
-    }
-    let rows = match spec.loader {
-        Loader::Pipe => ht_eval::load_pipe(&path, spec.name)
-            .map_err(|err| CliError::eval(format!("讀取 {} 失敗：{err}", path.display())))?,
-        Loader::Learn => ht_eval::load_learn(&path, spec.name)
-            .map_err(|err| CliError::eval(format!("讀取 {} 失敗：{err}", path.display())))?,
-    };
-    Ok(Some(rows))
+/// id 的集合名稱；由 [`SETS`] 的最長前綴決定。
+fn set_name(id: &str) -> Option<&'static str> {
+    SETS.iter()
+        .filter(|spec| {
+            id.strip_prefix(spec.name)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .max_by_key(|spec| spec.name.len())
+        .map(|spec| spec.name)
 }
 
 /// 把切分清單寫進 `dir`，並印出每集的分配與兩個檔案的 SHA-256。
@@ -649,9 +633,9 @@ fn write_split_file(path: &Path, ids: &[String]) -> Result<String, CliError> {
     Ok(ht_eval::sha256_hex(text.as_bytes()))
 }
 
-/// 跑完所有集合，輸出每集分數與總表。
-pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliError> {
-    let root = match &options.root {
+/// 解析評測集根目錄；未指定時用 repo 的 `testdata/eval/bopomola`。
+pub(crate) fn resolve_root(root: &Option<PathBuf>) -> Result<PathBuf, CliError> {
+    match root {
         Some(path) => {
             if !path.is_dir() {
                 return Err(CliError::data(format!(
@@ -659,20 +643,55 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
                     path.display()
                 )));
             }
-            path.clone()
+            Ok(path.clone())
         }
         None => {
             let repo = ht_testdata::repo_testdata().join("eval").join("bopomola");
             if repo.is_dir() {
-                repo
+                Ok(repo)
             } else {
-                return Err(CliError::data(format!(
+                Err(CliError::data(format!(
                     "找不到 BopoMola 評測集根目錄：{}（可用 --root 指定）",
                     repo.display()
-                )));
+                )))
             }
         }
+    }
+}
+
+/// 載入一個集合的列；本機快取缺少時回傳 `None`（`required` 的集合缺少時報錯）。
+pub(crate) fn load_rows(
+    root: &std::path::Path,
+    spec: &SetSpec,
+) -> Result<Option<Vec<ht_eval::BopomolaRow>>, CliError> {
+    let path = root.join(spec.rel);
+    if !path.is_file() {
+        if spec.required {
+            return Err(CliError::data(format!(
+                "缺少已收進 repo 的 {}：{}",
+                spec.name,
+                path.display()
+            )));
+        }
+        eprintln!(
+            "提示：{name} 的資料檔 {path} 不存在，跳過；產生／取得方式見 scripts/eval/README.md",
+            name = spec.name,
+            path = path.display()
+        );
+        return Ok(None);
+    }
+    let rows = match spec.loader {
+        Loader::Pipe => ht_eval::load_pipe(&path, spec.name)
+            .map_err(|err| CliError::eval(format!("讀取 {} 失敗：{err}", path.display())))?,
+        Loader::Learn => ht_eval::load_learn(&path, spec.name)
+            .map_err(|err| CliError::eval(format!("讀取 {} 失敗：{err}", path.display())))?,
     };
+    Ok(Some(rows))
+}
+
+/// 跑完所有集合，輸出每集分數與總表。
+pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliError> {
+    let root = resolve_root(&options.root)?;
 
     // 產生切分清單時只需要題庫，不載入引擎資料。
     if let Some(dir) = &options.write_split {
@@ -820,17 +839,6 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
         )?;
     }
     Ok(())
-}
-
-/// id 的集合名稱；由 [`SETS`] 的最長前綴決定。
-fn set_name(id: &str) -> Option<&'static str> {
-    SETS.iter()
-        .filter(|spec| {
-            id.strip_prefix(spec.name)
-                .is_some_and(|rest| rest.starts_with('/'))
-        })
-        .max_by_key(|spec| spec.name.len())
-        .map(|spec| spec.name)
 }
 
 /// 逐列計分的共用輸出與判準。
@@ -1390,6 +1398,42 @@ mod tests {
     }
 
     #[test]
+    fn table_and_json_report_judge_and_cer() {
+        let result = SetResult {
+            name: "t".to_string(),
+            n: 2,
+            top1: 1,
+            errors: 2,
+            gold_len: 4,
+            ..SetResult::default()
+        };
+        let mut table = Vec::new();
+        write_table(
+            std::slice::from_ref(&result),
+            32,
+            "src",
+            "判準甲",
+            Split::All,
+            &mut table,
+        )
+        .unwrap();
+        let table = String::from_utf8(table).unwrap();
+        assert!(table.contains("判準：判準甲"), "{table}");
+        assert!(table.contains("50.0%"), "{table}");
+        assert!(table.contains("50.00%"), "CER 2÷4：{table}");
+
+        let mut json = Vec::new();
+        write_json(&[result], 32, "src", "判準甲", false, Split::All, &mut json).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(value["judge"], "判準甲");
+        assert_eq!(value["exact"], false);
+        assert_eq!(value["sets"][0]["errors"], 2);
+        assert_eq!(value["sets"][0]["gold_len"], 4);
+        assert!((value["sets"][0]["cer"].as_f64().unwrap() - 0.5).abs() < 1e-12);
+        assert!((value["total"]["cer"].as_f64().unwrap() - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
     fn split_parse_accepts_three_values() {
         assert_eq!(Split::parse("all"), Some(Split::All));
         assert_eq!(Split::parse("tune"), Some(Split::Tune));
@@ -1507,42 +1551,6 @@ mod tests {
         let mut original: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
         original.sort();
         assert_eq!(merged, original, "tune 與 holdout 合起來就是全部");
-    }
-
-    #[test]
-    fn table_and_json_report_judge_and_cer() {
-        let result = SetResult {
-            name: "t".to_string(),
-            n: 2,
-            top1: 1,
-            errors: 2,
-            gold_len: 4,
-            ..SetResult::default()
-        };
-        let mut table = Vec::new();
-        write_table(
-            std::slice::from_ref(&result),
-            32,
-            "src",
-            "判準甲",
-            Split::All,
-            &mut table,
-        )
-        .unwrap();
-        let table = String::from_utf8(table).unwrap();
-        assert!(table.contains("判準：判準甲"), "{table}");
-        assert!(table.contains("50.0%"), "{table}");
-        assert!(table.contains("50.00%"), "CER 2÷4：{table}");
-
-        let mut json = Vec::new();
-        write_json(&[result], 32, "src", "判準甲", false, Split::All, &mut json).unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
-        assert_eq!(value["judge"], "判準甲");
-        assert_eq!(value["exact"], false);
-        assert_eq!(value["sets"][0]["errors"], 2);
-        assert_eq!(value["sets"][0]["gold_len"], 4);
-        assert!((value["sets"][0]["cer"].as_f64().unwrap() - 0.5).abs() < 1e-12);
-        assert!((value["total"]["cer"].as_f64().unwrap() - 0.5).abs() < 1e-12);
     }
 
     #[test]

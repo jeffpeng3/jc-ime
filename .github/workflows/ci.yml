@@ -120,11 +120,14 @@ jobs:
             echo "iso_version=${iso_version}"
           } >> "${GITHUB_OUTPUT}"
 
-  linux:
-    name: linux (core)
+  # 與 linux 測試平行：lint、dev 工具編譯、Windows target 型別檢查、授權清單、
+  # 品牌掃描都不需要資料包，也不該排在測試前面序列執行。v0.4.2 的 linux job
+  # 41 分 20 秒裡這些佔 12 分 03 秒（dev 工具建置 10:21、dev 工具測試 1:49、
+  # Windows target 13 秒、其餘 20 秒），拆出來之後 linux 只剩測試的牆鐘時間。
+  linux-lint:
+    name: linux (lint & dev)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # 收尾清理需要刪快取的權限；job 層級覆蓋 workflow 的 contents: read。
     permissions:
       contents: read
       actions: write
@@ -138,6 +141,94 @@ jobs:
           components: rustfmt, clippy
           # Windows 目標的型別檢查用；不需要 MSVC 工具鏈。
           targets: x86_64-pc-windows-msvc
+      - name: 工具鏈版本與 rust-toolchain.toml 一致
+        run: |
+          pinned=$(python3 -c 'import tomllib,pathlib;print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text())["toolchain"]["channel"])')
+          active=$(rustc --version | cut -d' ' -f2)
+          if [[ "${active}" != "${pinned}" ]]; then
+            echo "::error::rustc ${active} 與 rust-toolchain.toml 的 ${pinned} 不一致"
+            exit 1
+          fi
+          echo "rustc ${active}（rust-toolchain.toml）"
+      - name: 系統依賴（GPUI Kit 的 X11／Wayland／字型）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev
+      # 與 linux 測試 job 分開的 key：這裡產的是 clippy 與 release dev 產物，
+      # 測試 job 產的是 test profile 產物。共用一個 key 時兩邊會互相覆蓋，
+      # 每次都得重編（v0.4.2 的 dev 建置就是整棵相依重編，花了 10 分 21 秒）。
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-linux-lint
+          cache-targets: "true"
+          cache-all-crates: "true"
+          cache-on-failure: "true"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      # dev 工具的分界：出貨建置（build-windows／build-linux）不帶 feature，
+      # 開發 bin 靠 `required-features = ["dev"]` 擋住。這步只驗「release profile
+      # 帶 feature 時仍能編」，不上傳、不打包，也不進安裝包。
+      #
+      # 用 check 不用 build：dev bin 不是出貨物，真的跑起來由同一輪 nextest
+      # （--features dev）負責；build 的 thin LTO 連結對這步沒有意義。
+      # 本機實測（20 核 aarch64，冷 target）build 80s／1361 CPU 秒、
+      # check 24s／209 CPU 秒，約 1/6.5；換算 4 核 runner 由 620s 降到約 95s。
+      - name: Dev 工具型別檢查（--features dev）
+        run: cargo check --release --workspace --features dev
+      - name: Windows 目標型別檢查
+        # 用 Windows target 跑型別檢查，補上 Linux 建置看不到的 `cfg(windows)`
+        # 分支。只做 check、不連結，所以 Linux runner 不需要 MSVC 工具鏈。
+        #
+        # 兩個 crate 不在這裡檢查，它們的 C 相依需要 MSVC 的 C 編譯器與 Windows
+        # SDK，Linux runner 沒有：
+        # - `ht-cli`：目前仍暫排除；`data download` 移除後已無 ureq，待 CI 驗證後再開
+        # - `ht-settings-ui`：GPUI（資源檔需要 resource compiler，另有 C 相依）
+        # 這兩個 crate 的 Windows 建置由 windows (msvc) job 負責。
+        run: >
+          cargo check --workspace --all-targets
+          --exclude ht-cli --exclude ht-settings-ui
+          --target x86_64-pc-windows-msvc
+      # 授權清單是散布條件，不能跟 Cargo.lock 脫節。改了相依沒重跑
+      # scripts/gen-rust-notices.py 就讓 CI 紅，不要等到發版才發現安裝包少條款。
+      # 全文從 ~/.cargo/registry/cache 的 .crate 讀，快取還原後就有。
+      - name: 檢查 Rust 依賴授權清單
+        run: python3 scripts/gen-rust-notices.py --check
+      # 品牌識別字守門：repo 內不得殘留舊品牌前綴（allowlist 與理由見
+      # scripts/check-brand.py 檔頭）。純文字掃描，很快。
+      - name: 品牌識別字檢查
+        run: python3 scripts/check-brand.py
+
+  # 全量測試是 linux 的牆鐘主體（v0.4.2：2609 支、測試 1213.8 秒＋編譯 91 秒）。
+  # 4 核 runner 的 nextest 預設 4 條執行緒，測試的 CPU 時間加起來 4833 秒，
+  # 已經把 4 核吃滿（平均平行度 3.98），所以只有多 runner 才能再縮。
+  # 切兩半跟 windows (msvc) 1/2、2/2 同一套：`--partition slice:N/2`，最後
+  # 用同一段「相加／交集／漏掉」驗證覆蓋。
+  linux:
+    name: linux (core) ${{ matrix.slice }}/2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2]
+    # 收尾清理需要刪快取的權限；job 層級覆蓋 workflow 的 contents: read。
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v5
+      # 版本由 rust-toolchain.toml 決定；這裡寫死同一版，因為 action 不會讀
+      # 該檔案。兩邊要一起改（見 docs/port/toolchain-pin.md）。
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy
       - name: 工具鏈版本與 rust-toolchain.toml 一致
         run: |
           pinned=$(python3 -c 'import tomllib,pathlib;print(tomllib.loads(pathlib.Path("rust-toolchain.toml").read_text())["toolchain"]["channel"])')
@@ -181,7 +272,9 @@ jobs:
           # PR 的快取只有同一條 PR 讀得到，卻照樣佔 repo 的 10GB 額度。
           # 只在 main 存檔，PR 只還原；本 workflow 只在 push main 與
           # workflow_dispatch 跑，tag 不會另外觸發。
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # 兩個 slice 共用一個 key；只讓 slice 1 存檔，避免同時上傳同一份
+          # 2～3GB 的 target（另一邊上傳一定輸，白花 1～3 分鐘）。
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.slice == 1 }}
       # 部署環境一定有資料根目錄，CI 不能在「沒有資料」的降級環境跑測試。
       # 兩個 repo variable 都是公開的，fork PR 也讀得到；任一為空就明確失敗。
       # 資料包解開後接近 1GB，每次重下重解要一分多鐘。key 直接綁 SHA-256：
@@ -302,75 +395,106 @@ jobs:
       - name: 儲存資料包快取
         if: >-
           steps.data-cache.outputs.cache-hit != 'true' &&
-          github.event_name != 'pull_request'
+          github.event_name != 'pull_request' &&
+          matrix.slice == 1
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/hachitype-data
           key: hachitype-data-${{ runner.os }}-${{ vars.HT_DATA_BUNDLE_SHA256 }}
-      - name: Format
-        run: cargo fmt --all -- --check
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      # dev 工具的分界：出貨建置（build-windows／build-linux）不帶 feature，
-      # 開發 bin 靠 `required-features = ["dev"]` 擋住。這步只驗「帶 feature
-      # 時仍能編、測試仍能跑」，不上傳、不打包，也不進安裝包。
-      - name: Dev 工具建置（--features dev）
-        run: cargo build --release --workspace --features dev
-      - name: Dev 工具測試（ht-cli，--features dev）
-        # `eval_ja_parity` 要起 `ja-eval` 子行程，測試 target 也標了
-        # required-features = ["dev"]；不帶 feature 時它不會跑，這裡補回來。
-        run: cargo nextest run -p ht-cli --features dev
-      - name: Windows 目標型別檢查
-        # 用 Windows target 跑型別檢查，補上 Linux 建置看不到的 `cfg(windows)`
-        # 分支。只做 check、不連結，所以 Linux runner 不需要 MSVC 工具鏈。
-        #
-        # 兩個 crate 不在這裡檢查，它們的 C 相依需要 MSVC 的 C 編譯器與 Windows
-        # SDK，Linux runner 沒有：
-        # - `ht-cli`：目前仍暫排除；`data download` 移除後已無 ureq，待 CI 驗證後再開
-        # - `ht-settings-ui`：GPUI（資源檔需要 resource compiler，另有 C 相依）
-        # 這兩個 crate 的 Windows 建置由 windows (msvc) job 負責。
-        run: >
-          cargo check --workspace --all-targets
-          --exclude ht-cli --exclude ht-settings-ui
-          --target x86_64-pc-windows-msvc
       - name: Test（nextest，解開後的資料包）
         # 直接拿解開後的資料根目錄當 HT_TESTDATA 跑全量，順便證明 bundle
         # 自己就自足。少了測試會讀的檔案（例如
         # build-zh-bigram/manifest.json、ja-src/lexicon/words.tsv）在這裡紅，
         # 不會等測試 skip 完才發現。
         # CI 一定有資料包；缺資料要直接紅，不能像本機一樣靜默跳過。
+        #
+        # 全量只跑這一輪：
+        # - `--features dev` 讓 `eval_ja_parity`（要起 `ja-eval` 子行程、測試
+        #   target 標了 required-features = ["dev"]）跟其他測試同一輪跑，不必
+        #   再開一個 `-p ht-cli --features dev`（v0.4.2 實測那一輪 109 秒）。
+        # - `NEXTEST_LOG` 留下完整輸出，下一步掃它驗真實資料測試，不必重跑
+        #   119 支（v0.4.2 實測 225 秒）。
         env:
           HT_REQUIRE_DATA: "1"
-        run: bash scripts/verify-data-bundle-tests.sh "${HT_IMEDATA}"
+          NEXTEST_LOG: ${{ runner.temp }}/nextest-full.log
+        run: >-
+          bash scripts/verify-data-bundle-tests.sh "${HT_IMEDATA}"
+          --features dev --partition slice:${{ matrix.slice }}/2
       # 全量綠不代表真實資料測試真的跑過：缺資料或過濾條件錯誤時可能 0 條。
-      # 這步只跑檔名含 `_data`／`real_` 的 binary，要求清單與執行數都大於 0。
+      # 這裡不重跑測試，只比對「檔名含 `_data`／`real_` 的測試」是否都在上一輪
+      # 的輸出裡留下 PASS 行；清單為 0、有一條沒出現、或出現失敗狀態都紅。
+      # 參數必須與上面的 Test 步**完全一致**（`--features dev` 與
+      # `--partition`）：腳本用它列「本輪實際會跑的測試」（測試步驟沒有 `-E`，
+      # 集合是全 workspace 2640 支），再跟 `-E` 清單取交集。少一個
+      # `--features dev` 就會拿 2609 支的索引空間去切，兩邊的 slice 整體錯位、
+      # 每一條都變成「沒執行證據」（實作說明見
+      # scripts/check-real-data-tests.sh 檔頭）。
       - name: 真實資料測試不得為 0
         env:
           HT_REQUIRE_DATA: "1"
-        run: bash scripts/check-real-data-tests.sh
+        run: >-
+          bash scripts/check-real-data-tests.sh
+          --from-log "${RUNNER_TEMP}/nextest-full.log"
+          --features dev --partition slice:${{ matrix.slice }}/2
       # 注音 golden 是產品驗收門檻：passed 必須等於案例數，案例數也必須是 45。
       # 目前 golden 內容已 45/45，這步應維持綠；內容或載具改壞就讓 CI 紅。
+      # 跟 windows 1/2 一樣只在一邊跑，避免同一件事做兩次。
       - name: 注音 golden gate
+        if: matrix.slice == 1
         run: cargo run -q -p ht-cli -- eval zh-golden
-      # nextest 不跑 doctest，另一行補齊。兩步都失敗即紅。
+      # nextest 不跑 doctest，另一行補齊。兩步都失敗即紅。只在 slice 1 跑。
       - name: Doctest
+        if: matrix.slice == 1
         run: cargo test --workspace --doc
-      # 授權清單是散布條件，不能跟 Cargo.lock 脫節。改了相依沒重跑
-      # scripts/gen-rust-notices.py 就讓 CI 紅，不要等到發版才發現安裝包少條款。
-      # 全文從 ~/.cargo/registry/cache 的 .crate 讀，上面的步驟已經抓好三個平台。
-      - name: 檢查 Rust 依賴授權清單
-        run: python3 scripts/gen-rust-notices.py --check
-      # 品牌識別字守門：repo 內不得殘留舊品牌前綴（allowlist 與理由見
-      # scripts/check-brand.py 檔頭）。純文字掃描，很快，不另開 job。
-      - name: 品牌識別字檢查
-        run: python3 scripts/check-brand.py
+      # 拆分後最容易出的錯是「漏掉一批」或「兩邊都跑同一批」。cargo nextest list
+      # 不受 --partition 影響仍列出全部測試，用 filter-match 標記這條屬於哪一邊，
+      # 這裡用 sort + comm 實際比對三份清單：兩邊相加 == 完整清單、交集為空、
+      # 沒有測試不屬於任何一邊（與 windows 1/2 同一段）。
+      - name: 驗證 partition 覆蓋（相加、交集、漏掉）
+        if: always() && matrix.slice == 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="partition-check"
+          rm -rf "${work}"
+          mkdir -p "${work}"
+          list() {
+            local name="$1"
+            shift
+            cargo nextest list --workspace --message-format json "$@" > "${work}/${name}.json"
+            jq -r '.["rust-suites"][] | . as $s | .testcases | to_entries[]
+                   | select(.value["filter-match"].status == "matches")
+                   | "\($s["binary-id"])::\(.key)"' "${work}/${name}.json" \
+              | sort -u > "${work}/${name}.txt"
+          }
+          list all
+          list p1 --partition slice:1/2
+          list p2 --partition slice:2/2
+          all_count=$(wc -l < "${work}/all.txt" | tr -d '[:space:]')
+          p1_count=$(wc -l < "${work}/p1.txt" | tr -d '[:space:]')
+          p2_count=$(wc -l < "${work}/p2.txt" | tr -d '[:space:]')
+          cat "${work}/p1.txt" "${work}/p2.txt" | sort -u > "${work}/union.txt"
+          comm -12 "${work}/p1.txt" "${work}/p2.txt" > "${work}/both.txt" || true
+          comm -23 "${work}/all.txt" "${work}/union.txt" > "${work}/missing.txt" || true
+          echo "完整清單 ${all_count} 條；slice:1/2 ${p1_count} 條；slice:2/2 ${p2_count} 條"
+          if [[ -s "${work}/both.txt" ]]; then
+            echo "::error::有測試同時屬於兩個 partition："
+            sed -n '1,20p' "${work}/both.txt"
+            exit 1
+          fi
+          if [[ -s "${work}/missing.txt" ]]; then
+            echo "::error::有測試不屬於任何 partition："
+            sed -n '1,20p' "${work}/missing.txt"
+            exit 1
+          fi
+          echo "partition 覆蓋正確：${p1_count} + ${p2_count} = ${all_count}"
 
       # 收尾清理舊快取：只在 main 跑，PR 不動快取。清理失敗不讓 build 變紅。
       # 並行 run 可能正在使用既有快取，所以跳過建立未滿 1 小時的項目；
       # 保護窗再長會讓每日多次發版的 tag 快取永遠清不掉。
       # 腳本會把判定與結果寫入 $GITHUB_STEP_SUMMARY，continue-on-error 也看得到。
       - name: 清理舊快取
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && matrix.slice == 1
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1952,7 +2076,7 @@ jobs:
     # 等不到、少驗一半。
     # 安裝 smoke 會實際安裝與反安裝 setup.exe，壞掉的安裝包不該發出去。
     if: github.event_name == 'push' && needs.check-tag.outputs.has_tag == 'true'
-    needs: [check-tag, linux, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]
+    needs: [check-tag, linux, linux-lint, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

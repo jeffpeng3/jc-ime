@@ -129,20 +129,20 @@ else
 	echo "prepare-root: split/holdout-nd.txt：不存在（本機 BY-ND 清單，未建立；需要時跑 scripts/eval/split.sh）"
 fi
 
-# 2 產生 generated/*.readings（trap／daily 讀 repo 的 sets，moedict 讀 ref）。
+# 3 產生 generated/*.readings（trap／daily 讀 repo 的 sets，moedict 讀 ref）。
 python3 "$REPO/scripts/eval/bopomola-readings.py" \
 	--ref "$REF" --out "$OUT/generated" ||
 	fail "產生讀音到 $OUT/generated 失敗（見上方訊息）"
 
-# 3 上游檔（gitignore，本機取得）。
+# 4 上游檔（gitignore，本機取得）。
 mkdir -p "$OUT/sw" "$OUT/probe"
 cp "$REF/eval/sw/sensitive-reading.txt" "$OUT/sw/sensitive-reading.txt" ||
 	fail "複製 sw/sensitive-reading.txt 失敗"
 cp "$REF/eval/probe/colloq-probe-words.tsv" "$OUT/probe/colloq-probe-words.tsv" ||
 	fail "複製 probe/colloq-probe-words.tsv 失敗"
 
-# 4 數題：規則與 ht-eval 的 load_pipe／load_learn 一致（略過空行、`#` 註解、
-#   壞列；只算有讀音、可評分的列）。輸出每集表、驗證總計，並寫 MANIFEST（5）。
+# 5 數題：規則與 ht-eval 的 load_pipe／load_learn 一致（略過空行、`#` 註解、
+#   壞列；只算有讀音、可評分的列）。輸出每集表、驗證總計，並寫 MANIFEST（6）。
 if ! python3 - "$OUT" "$EXPECTED_TOTAL" "$REPO" "$HT_COMMIT" "$REF" "$REF_COMMIT" <<'PY'
 import sys
 from datetime import datetime, timezone

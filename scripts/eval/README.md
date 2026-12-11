@@ -285,6 +285,153 @@ cargo run -p ht-cli -- bopomola --data /mnt/work/jc/hachitype-data/build-zh  # �
   案例計算，找不到案例另外計入 OOV。
 - **CER**：Σ錯字數 ÷ Σ正解字數（就是 `--rowstats` 的後兩欄），印成百分比、小數 2 位。
 
+## 使用者負擔指標：`ht-cli replay`
+
+`bopomola` 是 stateless：一個讀音丟進 `ZhConverter::nbest`，只看候選排名。
+`replay` 走引擎實際路徑：`load_engine_data` → `EngineData::session_config`
+→ 逐音節 `Session::press`，看使用者實際看到的第一名顯示。量的是「要選幾次字」
+與「省下多少鍵」。
+
+```sh
+# 目前的資料根；1151 題（release 約 45 秒）
+cargo run --release -p ht-cli -- replay \
+  --root /mnt/work/jc/eval/bopomola \
+  --per-case /tmp/replay.percase.tsv \
+  --rowstats /tmp/replay.rowstats
+
+# 對照舊 lm（只換 lm，詞典用目前 build-zh；會用舊 lm 的 unigram 重建詞典成本）
+cargo run --release -p ht-cli -- replay \
+  --root /mnt/work/jc/eval/bopomola \
+  --lm /mnt/work/jc/attic/lm-before-exclude/build-zh-bigram/lm.bin
+```
+
+`replay` 預設重用同一個 `Session`（每題 `Session::reset()`；不送出、不寫學習，
+`committed` 恆為空）；`--no-reuse` 每題重開。`reuse_matches_reopen` 單元測試抽
+`dev/user-typing.txt` 前 10 題，逐欄比對重用與重開的 `picks`／`keystrokes`／
+`gold_len`／`top1_ok`／`oov`／顯示字串。日文神經模型預設關閉（`HT_JINEN=off`），
+zh-select 預設關閉；`--select-model on` 才開。
+
+### 定義（可稽核）
+
+1. 一題的讀音逐音節轉成按鍵（`Keyboard::standard()`；一聲用 Space，聲調鍵也算），
+   全部按進 `Session`；讀音鍵數記為 `reading_keys`。
+2. 打完最後一鍵後讀 `Session::preedit()`，這是第一名顯示。
+3. `gold_len`：正解去掉標點（`，。？！：、；` 與 ASCII 對應）後的 Unicode 純量值
+   個數；與 BopoMola 的「每百字」一致，分母不計標點。
+4. `picks`：第一名顯示與正解**逐字比**，同一位置不同或短的一邊缺字就算一次；
+   判準（預設寬鬆對照，`--exact` 精確比對）下算對的列是 0。標點在比較前兩邊都
+   去掉。每個不同的字算一次「選字」，選字鍵以 **1 鍵** 計；方向鍵、開窗、翻頁
+   不計（見限制）。
+5. `keystrokes = reading_keys + picks`。Enter 不計，因為基準與實際兩邊都有。
+6. `kyss = 1 − Σkeystrokes ÷ Σ(reading_keys + gold_len)`。分母是「逐字選字」基準：
+   每個字打完整讀音＋選第一個候選一次；整句解碼省下的就是每字那次選字鍵。
+7. `top1_ok`：第一名顯示在判準下等於正解。
+8. `oov`：`top1_ok` 為假，且正解不在最後一次的候選清單（深度 `--top`，預設 32）
+   裡。這是 oracle@N 的相反，和 `bopomola` 的 OOV 同義；候選清單是引擎最後顯示的
+   那一份（含整句候選與尾端詞候選）。
+9. `picks_per100 = Σpicks ÷ Σgold_len × 100`。
+
+`--per-case FILE` 輸出逐題明細（TSV，沒有句子或讀音內容）：
+
+```
+set	id	picks	keystrokes	gold_len	top1_ok	oov
+dev/user-typing	dev/user-typing/1	0	38	12	1	0
+```
+
+`--rowstats` 仍是既有格式（`列號\t對錯\t錯字數\t正解字數`），**不含 picks**；
+picks 只在 `--per-case`。
+
+### 與 BopoMola 的對照
+
+BopoMola 的 replay 指標（`docs/spec/evaluation.md` §4.6）：
+
+- `picks`：**改選次數**，用 `--correct` 實際模擬「移游標→開窗→翻頁→按數字鍵」，
+  一個詞級候選可以一次修好多個字；`picks_per100` 的分子是改選次數，分母是正解
+  字數（不計標點）。
+- `kyss`：`Σideal ÷ Σactual`（理想鍵數÷實際鍵數）；`ideal` 是讀音鍵＋1 Enter，
+  `actual` 是打字＋改選（游標、開窗、翻頁、數字、Enter）。標點算一鍵。
+
+這裡的差異（刻意簡化，因為 `Session` 沒有公開的候選視窗模擬 API）：
+
+| 項目 | BopoMola replay | `ht-cli replay` |
+|---|---|---|
+| picks 單位 | 一次改選（可修多字） | 一個不同的字 |
+| 選字鍵 | 游標＋開窗＋翻頁＋數字 | 固定 1 鍵 |
+| 分母 gold_len | 正解字數，不計標點 | 同左 |
+| kyss | ideal ÷ actual | 1 − actual ÷ 逐字選字基準 |
+| OOV | oracle@N 的反面 | 最後候選清單的 oracle@N 反面 |
+
+所以兩邊的 `picks_per100`／`kyss` **不能直接比大小**；同一個引擎版本內看趨勢、
+或和同一個 `replay` 的前一版比，才有意義。
+
+### 目前資料根（1151 題，release，2026-12-12）
+
+| 集合 | n | picks/100 | kyss | top1 | OOV | CER |
+|---|---:|---:|---:|---:|---:|---:|
+| dev/user-typing | 76 | 0.66 | 0.2372 | 94.7% | 3.9% | 0.66% |
+| dev/user-reported | 203 | 6.75 | 0.2262 | 59.6% | 17.2% | 6.75% |
+| dev/existing | 109 | 3.47 | 0.2347 | 82.6% | 9.2% | 3.47% |
+| dev/homophones | 165 | 2.21 | 0.2355 | 83.6% | 12.1% | 2.21% |
+| dev/oov | 25 | 2.16 | 0.2357 | 88.0% | 0.0% | 2.16% |
+| sw/sensitive-reading | 11 | 15.00 | 0.2024 | 72.7% | 18.2% | 15.00% |
+| probe/s2r-probe | 83 | 2.17 | 0.2411 | 85.5% | 9.6% | 2.17% |
+| learn/cases | 70 | 2.31 | 0.2345 | 85.7% | 11.4% | 2.31% |
+| trap | 64 | 3.97 | 0.2360 | 82.8% | 9.4% | 3.97% |
+| daily | 45 | 2.78 | 0.2332 | 82.2% | 11.1% | 2.78% |
+| moedict | 300 | 3.85 | 0.2314 | 79.7% | 9.7% | 3.85% |
+| **總計** | **1151** | **3.50** | **0.2332** | **79.1%** | **10.9%** | **3.50%** |
+
+同一份資料下 `bopomola`（stateless）的 top-1 是 79.4%，`replay` 是 79.1%；差 3 列
+（`dev/user-reported/120`、`dev/homophones/56`、`dev/homophones/57`）；前兩列是
+顯示錯、正解對（「一件」→「一鍵」、「問道」→「問到」），第三列是顯示「問到」、
+正解「問道」。這是引擎整句路徑與
+stateless `nbest` 的既有差異（候選剪枝／即時顯示路徑），不是評分器不同；兩者都用
+同一份寬鬆對照。
+
+### 舊 lm 對照（`attic/lm-before-exclude`，lm SHA-256 `8e517a75…`）
+
+1151 題的彙總**完全相同**：picks/100 3.50、kyss 0.2332、top1 79.1%、CER 3.50%。
+唯一差異是 `moedict/293` 的 `oov` 從 0 變 1，所以 OOV 10.9% → 11.0%。逐題
+`--per-case` 只有這一列不同。
+
+「一店回到前五」在這份 1151 題裡**沒有對應的列**（全集沒有「一店」）。另外用單題
+探針跑引擎路徑：讀音 `ㄧˋ ㄉㄧㄢˋ`、正解「一店」時，目前 lm 的第一名是「譯電」、
+「一店」在第 5 名；舊 lm 的第一名也是「譯電」、「一店」掉到第 6 名（和
+`zh_reading_rules` 的「一店掉到第 6 名」訊號一致）。用 `replay --top 5` 跑這個
+迷你根：
+
+| lm | picks | keystrokes | top1_ok | oov |
+|---|---:|---:|---:|---:|
+| 目前 | 2 | 8 | 0 | 0 |
+| 舊 | 2 | 8 | 0 | 1 |
+
+也就是說：
+
+- **picks_per100 與 kyss 分不出「一店」在第 5 名還是第 6 名**：選字只算「第一名
+  不是正解」的次數（兩邊都是 2），不看正解在候選清單的第幾名，也不計方向鍵、
+  開窗與翻頁距離。
+- `oov` 只有在正解掉出 `--top` 名時才變動；用 `--top 5`（和
+  `zh_reading_rules` 的候選深度一致）量時，目前 0、舊 1。用預設 oracle 深度 32
+  量時兩邊都是 0，因為第 6 名仍在 32 名內。
+- 這個 LM 對照在 1151 題上沒改動任何一列的第一名；若要量「回到前五」，需要一個
+  真的含該詞的列，或另加 rank-aware 的指標（平均排名／oracle@N；`bopomola`
+  已經有）。
+
+### 這個指標不涵蓋什麼
+
+- **候選排名距離**：picks 一次就是 1 鍵；第 2 名與第 30 名同價。要量排名請另報
+  平均排名／oracle@N。
+- **方向鍵與翻頁**：不計游標移動、開窗、翻頁；真實按鍵數會更多，`kyss` 是高估的。
+- **改字的編輯距離**：picks 用逐字位置，不模擬 Levenshtein 對齊；一個詞級候選
+  一次修好兩個字時仍記 2 次。
+- **學習與前文**：不重播 `learn/cases.tsv` 的學習模擬，也不把 `前文|` 餵進
+  `Session`（`Session` 沒有公開的左文注入；`committed` 只能靠送出累積）。baseline
+  與 `bopomola` 一樣是零前文。
+- **標點**：語料的讀音欄沒有標點；`sets/trap.txt`、`sets/daily.txt` 各 1 列的正解
+  有標點，`gold_len` 與 picks 都去掉它，top1 仍照原字串比，可能因此算錯（已知 2 列）。
+- **神經重排**：zh-select 預設關閉（與 `bopomola` 相同），所以不是 App 的完整
+  出貨排序；`--select-model on` 可開，但模型與執行環境要一致才可比。
+
 ## 寬鬆對照（lenient）
 
 規則照 BopoMola `docs/spec/evaluation.md` §1.3，`crates/ht-eval/src/lenient.rs`：

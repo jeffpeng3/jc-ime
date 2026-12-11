@@ -32,6 +32,12 @@ Windows 的 `windows (msvc)` job 已改用 `cargo nextest run --workspace` 加
 資料包也能編過、跑得動，另外涵蓋 i686 與 installer 的獨立 workspace，和資料
 齊全的 gate 分工不同。
 
+Linux 的測試 job 現在也切成 `--partition slice:1/2`／`slice:2/2` 兩個
+平行 job，覆蓋驗證（兩邊相加等於完整清單、交集為空、沒有漏掉）只在 1/2 跑；
+「真實資料測試真的跑過」改掃全量那一輪的輸出（`NEXTEST_LOG` ＋
+`check-real-data-tests.sh --from-log`），不再重跑 119 支。partition 與清單的
+語意（`slice` 是對篩選後的集合再切）見 [`docs/ci.md`](../ci.md)。
+
 切 Windows nextest 時要注意 `ht-tsf` 的 host 測試：它們用
 `host_test_lock::serial()` 序列化，但這把鎖是行程內的 `Mutex`，nextest 每個
 測試一個 process，跨 process 不會互斥。若下一輪 CI 出現 ht-tsf host 測試

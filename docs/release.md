@@ -1,11 +1,14 @@
 # 發佈流程
 
-`ci.yml` 是唯一入口。push main 時 `check-tag` 與六個測試／建置 job 同時起步：
-linux／test-windows 測試、拆成兩半的 `windows-msvc-1`／`windows-msvc-2`，以及
-build-windows／build-linux。build 只 `needs: check-tag`，不等測試；`publish` 等
-`check-tag`、四個測試、兩個 build 與 `install-smoke` 都成功
-才建立 GitHub Release。帶版本標籤的 push 會在 `build-windows` 產出 setup.exe 後跑
-`install-smoke`（見〈Windows CI 驗證〉），安裝或反安裝失敗就不發版。
+`ci.yml` 是唯一入口。push main 時 `check-tag` 與一組測試／建置 job 同時起步：
+`linux-lint`（fmt、clippy、dev 工具的型別檢查、Windows target 型別檢查、授權
+清單、品牌）、拆成兩半的 `linux` 測試（`1/2`／`2/2`）、`test-windows`、拆成
+兩半的 `windows-msvc-1`／`windows-msvc-2`，以及 build-windows／build-linux。
+job 版面、時間預算與每一步的理由見 [`ci.md`](ci.md)。build 只 `needs: check-tag`，
+不等測試；`publish` 等 `check-tag`、`linux`、`linux-lint`、四個測試、兩個 build
+與 `install-smoke` 都成功才建立 GitHub Release。帶版本標籤的 push 會在
+`build-windows` 產出 setup.exe 後跑 `install-smoke`（見〈Windows CI 驗證〉），
+安裝或反安裝失敗就不發版。
 沒有版本標籤的 push 也會建 setup.exe 並跑 install-smoke，只是不發版：安裝器
 自己就是最常壞的地方，等發版才發現的代價遠高於每次多花六分鐘 runner。
 `workflow_dispatch` 沒有額外 input，行為與 push main 相同但不發版。
@@ -101,9 +104,11 @@ manifest 的 `shipped` 決定，不靠人工比對：
 - 資料包的 `shipped` 清單與安裝包的 `data/` 由同一份 `ht-data::manifest::CATALOG`
   決定；`dev_only` 的檔（`models/zh-select/model.onnx`、轉檔中間的
   `model.safetensors`）不在 catalog，因此兩邊都不出現。
-- `ci.yml` 的 `linux` job 多兩步「Dev 工具建置（`--features dev`）」與「Dev 工具
-  測試（`ht-cli`，`--features dev`）」：只驗開發工具仍能編、`eval_ja_parity`
-  仍能跑，不上傳、不打包。`build-windows`／`build-linux` 維持不帶 feature。
+- `ci.yml` 的 `linux-lint` job 用 `cargo check --release --workspace --features dev`
+  驗開發工具仍能編；實際執行由 `linux` 測試 job 的 `--features dev` nextest 覆蓋
+  （`eval_ja_parity` 會 spawn `ja-eval`）。不上傳、不打包。`build-windows`／
+  `build-linux` 維持不帶 feature。為什麼是 `check` 而不是 `build`、少驗了什麼，
+  見 [`ci.md`](ci.md)。
 - 需要跑開發工具的腳本要自己帶 `--features dev`：`scripts/prepare-zh-select.sh`
   （`candle-zh-check`）、`scripts/build_english_pack.sh`（`ht-englishpack`）。
 - 出貨 bin 的既有行為與 profile（`strip`、`lto = "thin"`、`unwind`）不變；`dev`
@@ -270,13 +275,14 @@ signtool verify /pa /v hachitype-<version>-x64-setup.exe
 | Job | 產出 |
 |---|---|
 | `check-tag` | `fetch-tags: true` + `git fetch --tags --force origin`，用 `github.sha` 比對 `v*` 標籤（最多三次，間隔 3 秒）；輸出 `has_tag`／`version`／`iso_version` |
-| `linux`（測試） | 下載資料包 → fmt／clippy／Windows target check／Dev 工具建置（`--features dev`）／Dev 工具測試／test → 清理快取 |
+| `linux-lint` | fmt → clippy → `cargo check --release --workspace --features dev` → Windows target 型別檢查 → 授權清單 → 品牌掃描；不需要資料包，與測試平行 |
+| `linux`（測試 1/2、2/2） | 下載資料包 → 全量 nextest（`--features dev --partition slice:N/2`）→ 掃 `NEXTEST_LOG` 驗真實資料測試 → 注音 golden／Doctest／partition 覆蓋驗證（只在 1/2）→ 清理快取（只在 1/2）；見 [`ci.md`](ci.md) |
 | `windows-msvc-1`／`windows-msvc-2`（測試） | 兩個平行 job，各跑 `cargo nextest run --workspace --no-fail-fast --partition slice:1/2`／`slice:2/2`；建置與資料包步驟相同，1/2 另外跑 Doctest 與 partition 覆蓋驗證，2/2 只還原快取（見〈Windows 測試拆分〉） |
 | `test-windows`（測試） | 所有 push／PR；`cargo test --workspace --exclude ht-settings-ui` → Windows 專屬 crate 的 clippy → i686 型別檢查 → `installer/ht-tip-register` 測試 |
 | `build-windows` | `needs: check-tag`，與測試同時起步；下載資料包並驗 SHA → `verify-bundle.py` → Inno Setup 6 → `installer/build.ps1 -IsoVersion <x.y.z>`（腳本補上 rc 序號）→ setup.exe、checksum、`data-manifest.json`，輸出 `signed`；每次 push main 與 `workflow_dispatch` 都跑 |
 | `install-smoke` | `needs: [check-tag, build-windows]`，條件同 `build-windows`；下載 setup.exe → 靜默安裝 → 跑 `post-install-doctor.ps1` → 斷言 TSF profile 機碼與語言清單 → `unins000.exe` 反安裝 → 斷言清乾淨 |
 | `build-linux` | `needs: check-tag`，與測試同時起步；GPUI 系統依賴 → `cargo build --release -p ht-engine -p ht-cli -p ht-settings-ui` → tar.gz 與 checksum → 清理快取 |
-| `publish` | `needs: [check-tag, linux, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]`；全部成功才下載兩個 artifact、建立或更新 GitHub Release，不查 CI run |
+| `publish` | `needs: [check-tag, linux, linux-lint, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]`；全部成功才下載兩個 artifact、建立或更新 GitHub Release，不查 CI run |
 
 Windows 建置必須指定 target（`--target x86_64-pc-windows-msvc`），否則 `build.ps1` 的 payload 路徑會不符。執行檔與兩支 TSF DLL 都用 `--release`，產物在 `target/<triple>/release`（x86 DLL 在 `target/i686-pc-windows-msvc/release`）。`build.ps1` 找不到目錄就直接失敗。
 
@@ -288,7 +294,7 @@ Windows 的 Python 輸出必須是 UTF-8。Windows job 設 `PYTHONUTF8=1`，`bui
 
 build job 不跑 `cargo fmt`、clippy、test；那些由 `ci.yml` 在日常 push／PR 負責。`verify` 當初的 `cargo test --workspace --release` 已移除：CI 在 push main 時跑過同一批測試，release profile 重跑只是多花 8～9 分鐘。
 
-`publish` 直接宣告 `needs: [check-tag, linux, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]`：check-tag 失敗、任一測試失敗、安裝或反安裝失敗，或沒有版本標籤時都不會發版。`build-windows`／`build-linux` 只 `needs: check-tag`，與測試同時起步；`install-smoke` 等 setup.exe 產出後才跑。`release.yml` 已移除 `workflow_call`，`workflow_dispatch` 只產 artifact，供手動測試 build。
+`publish` 直接宣告 `needs: [check-tag, linux, linux-lint, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]`：check-tag 失敗、任一測試或 lint 失敗、安裝或反安裝失敗，或沒有版本標籤時都不會發版。`build-windows`／`build-linux` 只 `needs: check-tag`，與測試同時起步；`install-smoke` 等 setup.exe 產出後才跑。`release.yml` 已移除 `workflow_call`，`workflow_dispatch` 只產 artifact，供手動測試 build。
 
 ### Windows 測試拆分（nextest slice partition）
 
@@ -412,7 +418,8 @@ release 與 CI 都用 `Swatinem/rust-cache@v2`。
 
 | Workflow | Job | shared-key | cache-all-crates |
 |---|---|---|---|
-| `ci.yml` | `linux`（測試） | `ci-linux` | `true` |
+| `ci.yml` | `linux-lint` | `ci-linux-lint` | `true` |
+| `ci.yml` | `linux`（測試 1/2、2/2） | `ci-linux` | `true` |
 | `ci.yml` | `windows-msvc-1`／`windows-msvc-2`（測試） | `ci-windows` | `true` |
 | `ci.yml` | `test-windows`（Windows 測試） | `test-windows` | `true` |
 | `ci.yml` | `build-linux` | `release-linux` | `false` |
@@ -422,6 +429,9 @@ release 與 CI 都用 `Swatinem/rust-cache@v2`。
 
 CI 連 workspace crate 的產物一起快取：每個 commit 通常只改幾個 crate，還原後 cargo 只
 重編改到的。release 只快取依賴，release 產物一份太大，每個 tag 存一份會擠掉其他快取。
+`linux` 的兩個 slice 共用 `ci-linux`，只有 1/2 存檔：兩邊同時上傳同一份 2～3 GB
+的 target，另一邊一定輸，白花 1～3 分鐘。`linux-lint` 另外一份 `ci-linux-lint`，
+理由見 [`ci.md`](ci.md)。
 
 `linux` 與兩個 `windows-msvc-*` 在測試前下載與 release 相同的資料包；`HT_IMEDATA` 由公開
 variable 提供，fork PR 也讀得到。資料包本身不快取，每個 job 都重新下載並驗 SHA-256。
@@ -661,7 +671,7 @@ release workflow 只能證明「建置與打包成功」，下面這些要在第
 - [ ] `legal/licenses/MIT-Funmula.txt` 已隨 setup.exe 安裝，copyright 與授權全文保留。
 - [ ] `LICENSE`、`NOTICE`、`legal/` 已打進 setup.exe（`installer-payload` 的缺口）。
 - [ ] `legal/RUST-THIRD-PARTY-NOTICES.md` 與 `Cargo.lock` 一致：
-      `python3 scripts/gen-rust-notices.py --check`（CI 的 linux job 每次都跑）。
+      `python3 scripts/gen-rust-notices.py --check`（CI 的 `linux-lint` job 每次都跑）。
 - [ ] `Cargo.toml` 版本符合 `x.y.z` 或 `x.y.z-<pre-release>`，`v<version>` 標籤
       與它完全一致；RC 的 `VersionInfoVersion` 是三段數字加 rc 序號
       （`0.1.0-rc.9` → `0.1.0.9`）。
