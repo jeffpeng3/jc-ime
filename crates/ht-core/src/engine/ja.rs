@@ -23,8 +23,8 @@
 //! [`RomajiInput`] 即時算出；引擎內部的 `unit_readings` 只是給
 //! `candidates()`／`boundary()` 用的中間值快取，不寫回 unit。
 //!
-//! 候選排序沿用 ja 既有 rerank：`candidates()` 直接呼叫共用
-//! [`JaDecoder`]（詞層重排、統計排序都在解碼器內），引擎不另寫一套排序。
+//! 候選排序沿用 ja 解碼器的統計排序：`candidates()` 直接呼叫共用
+//! [`JaDecoder`]，引擎不另寫一套排序。
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -130,10 +130,9 @@ impl JaEngine {
 
     /// 注入 production 的日文解碼器（ja-lane：引擎擁有組裝資源）。
     ///
-    /// `Session::new` 呼叫；與 `SessionConfig::ja` 是同一份 `Arc`（rerank
-    /// 開關已在 `Session::new` 內套好），引擎的候選組裝
-    /// （[`JaEngine::assemble_candidates`]）用引擎自己的解碼器，不再借用
-    /// `Session`。`new()` 簽名不變，單元測試引擎不受影響。
+    /// `Session::new` 呼叫；與 `SessionConfig::ja` 是同一份 `Arc`，引擎的
+    /// 候選組裝（[`JaEngine::assemble_candidates`]）用引擎自己的解碼器，
+    /// 不再借用 `Session`。`new()` 簽名不變，單元測試引擎不受影響。
     pub(crate) fn with_production(decoder: Option<Arc<JaDecoder>>) -> Self {
         Self::with_decoder(decoder)
     }
@@ -311,9 +310,9 @@ impl LanguageEngine for JaEngine {
     /// 版本，回整份就是放大 range（違反本文件的承諾）。沒有重建過
     /// （單元測試引擎）時走原本的即時解碼。
     ///
-    /// 即時解碼的排序沿用 ja 既有 rerank：整段範圍走與
+    /// 即時解碼的排序沿用 ja 的統計排序：整段範圍走與
     /// `Session::rebuild_ja()` 同一個 [`JaDecoder::results`]（N-best，解碼器
-    /// 內含詞層重排與統計排序）；局部範圍走 [`JaDecoder::candidates`]。
+    /// 內含統計排序）；局部範圍走 [`JaDecoder::candidates`]。
     /// 引擎不重寫排序，也不做顯示組裝（原始羅馬字插入、截斷是 core 的候選
     /// 窗工作，§7.3）。
     fn candidates(
@@ -399,8 +398,8 @@ impl LanguageEngine for JaEngine {
 
     /// 不綁 lane：給一段羅馬字按鍵，日文引擎自己還原かな再解碼。
     ///
-    /// 與 [`LanguageEngine::candidates`] 共用 [`JaDecoder`]：候選順序、詞層
-    /// 重排與統計排序都在解碼器內，混打不必另外維護一套日文解讀。
+    /// 與 [`LanguageEngine::candidates`] 共用 [`JaDecoder`]：候選順序與
+    /// 統計排序都在解碼器內，混打不必另外維護一套日文解讀。
     fn candidates_for(
         &mut self,
         keys: &[SyllableKey<'_>],
@@ -1031,11 +1030,9 @@ mod tests {
         assert_eq!(keys_of(engine.units()), ["ni", "ho", "n"]);
     }
 
-    /// 與 `Session::new()` 同語意的解碼器：`ja_rerank` 預設關閉，複製一份
-    /// 停用重排（`Session::new()` 對 `config.ja` 做同一件事）。
+    /// 與 `Session::new()` 同語意的解碼器。
     fn engine_decoder() -> Option<Arc<JaDecoder>> {
         crate::test_support::ja_decoder()
-            .map(|decoder| Arc::new((*decoder).clone().with_rerank_enabled(false)))
     }
 
     #[test]

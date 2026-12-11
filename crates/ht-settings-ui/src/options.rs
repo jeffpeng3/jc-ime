@@ -285,7 +285,7 @@ pub const ZH: [Opt; 9] = [
 /// 日文分頁。
 ///
 /// `ja-live-conversion` 是 `ja-conversion` 的舊 alias，保留給舊檔但不顯示；
-/// `ja-model`、`ja-rerank` 與 `ja-ambiguous` 沒有可用的 runtime 效果或已退休。
+/// `ja-model` 與 `ja-ambiguous` 沒有可用的 runtime 效果或已退休。
 pub const JA: [Opt; 3] = [
     Opt {
         key: "ja-neural-mode",

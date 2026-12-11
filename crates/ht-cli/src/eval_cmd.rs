@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ht_core::decode::{Decoder, Locks};
-use ht_core::ja::decode::{JaContext, WordGate};
+use ht_core::ja::decode::JaContext;
 use ht_core::ja::input::{RomajiEvent, RomajiInput};
 use ht_core::key::{Key, KeyCode};
 use ht_core::lang::Mode;
@@ -273,10 +273,6 @@ pub struct JaOptions {
     pub corpus: String,
     /// 日文 pack；未指定時由 `HT_JA_PACK` 與資料根目錄決定。
     pub pack: Option<PathBuf>,
-    /// 是否接上神經重排。
-    pub rerank: bool,
-    /// 詞群門檻；`None` 表示不重排。
-    pub gate: Option<WordGate>,
     /// 左文來源。
     pub left: LeftMode,
     /// 是否啟用 Jinen 神經轉換：`auto`（預設）、`quality` 或 `off`。
@@ -323,8 +319,6 @@ pub fn ja(options: JaOptions, out: &mut dyn Write) -> Result<(), CliError> {
         testdata,
         corpus,
         pack,
-        rerank,
-        gate,
         left,
         neural,
         live,
@@ -346,7 +340,6 @@ pub fn ja(options: JaOptions, out: &mut dyn Write) -> Result<(), CliError> {
     let dir = data::testdata_dir(testdata)?;
     let (rules, selected) = select_ja_corpora(&dir, &corpus)?;
     let root = data::data_root(&dir);
-    let decoder = data::load_ja_decoder_with_pack(&root, pack.as_deref())?;
     let mut neural_config = match neural {
         crate::cli::NeuralMode::Auto => ht_core::session::NeuralConfig::default(),
         crate::cli::NeuralMode::Quality => ht_core::session::NeuralConfig::quality(),
@@ -370,24 +363,7 @@ pub fn ja(options: JaOptions, out: &mut dyn Write) -> Result<(), CliError> {
             }
         }
     }
-    let reranker = if rerank {
-        match data::load_ja_reranker(&root) {
-            Ok(reranker) => Some(reranker),
-            Err(err) => {
-                eprintln!("警告：--rerank on 無法載入 reranker，維持統計排序：{err}");
-                None
-            }
-        }
-    } else {
-        None
-    };
-    let decoder = match (&reranker, gate) {
-        (Some(reranker), Some(gate)) => {
-            let trait_object: Arc<dyn ht_core::ja::decode::JaReranker> = reranker.clone();
-            decoder.with_reranker(trait_object).with_rerank_gate(gate)
-        }
-        _ => decoder,
-    };
+    let decoder = data::load_ja_decoder_with_pack(&root, pack.as_deref())?;
     let mut converter = JaConverter::new(decoder).with_neural(neural_config);
     if live {
         // 逐字変換模擬實際輸入：debounce 與時間預算都由評測的牆鐘負責，
@@ -457,29 +433,6 @@ pub fn ja(options: JaOptions, out: &mut dyn Write) -> Result<(), CliError> {
         )?;
     } else {
         write!(out, "{}", run.to_table())?;
-    }
-    if let Some(reranker) = &reranker {
-        let stats = reranker.stats();
-        let line = format!(
-            "rerank [{}]：calls {}，groups_total {}，groups {}，skipped {}，scored {}，\
-             changed {}，timeout {}，error {}，inference p50 {:.2} ms／p95 {:.2} ms\n",
-            ht_infer::BACKEND_NAME,
-            stats.calls,
-            stats.groups_total,
-            stats.groups,
-            stats.skipped,
-            stats.scored,
-            stats.changed,
-            stats.timeouts,
-            stats.errors,
-            stats.p50_ms,
-            stats.p95_ms
-        );
-        if json {
-            eprint!("{line}");
-        } else {
-            write!(out, "{line}")?;
-        }
     }
     if let Some(stats) = neural_stats.filter(|_| neural != crate::cli::NeuralMode::Off) {
         if json {

@@ -38,7 +38,7 @@ payload 只有 `build.ps1` 的 `$shippedBins` 與資料 `shipped` 清單，不�
 | `ht-tsf.dll`、`ht-tsf-x86.dll`、`ht-tip-register.exe` | 是 |
 | `post-install-doctor.ps1`、`LICENSE`、`NOTICE`、`legal/` | 是 |
 | `data/`：manifest 的 `shipped: true` 項目（13 個檔）＋ `manifest.json` | 是 |
-| `candle-zh-check`、`ja-cost`、`ja-eval`、`jinen-eval`、`jinen-gate`、`zh-calibrate`、`zh-lexmerge`、`candle-quant`、`ht-jadic`、`ht-englishpack` | 否（`--features dev` 才建） |
+| `candle-zh-check`、`ja-cost`、`ja-eval`、`jinen-eval`、`jinen-gate`、`zh-calibrate`、`zh-lexmerge`、`ht-jadic`、`ht-englishpack` | 否（`--features dev` 才建） |
 | `models/zh-select/model.onnx` 與轉檔中間的 `model.safetensors` | 否（dev_only，不在 `ht-data` 的 catalog） |
 
 `$shippedBins` 若被誤標 `required-features = ["dev"]`，`cargo build` 會直接報

@@ -122,8 +122,8 @@ mbx 只在明確呼叫時生效（`mbx ...`、`scripts/check.sh`）；plain `car
 `installer/build.ps1` 的 `$shippedBins` 一致）。開發工具靠
 `required-features = ["dev"]` 擋住，要 `--features dev` 才建：`ht-cli` 有
 `candle-zh-check`、`ja-cost`、`ja-eval`、`jinen-eval`、`jinen-gate`、
-`zh-calibrate`、`zh-lexmerge`；`candle-quant` 在 `ht-modelgen`、`ht-jadic` 在
-`ht-jadic`、`ht-englishpack` 在 `ht-englishpack`。跑它們時要自己帶 feature
+`zh-calibrate`、`zh-lexmerge`；`ht-jadic` 在 `ht-jadic`、`ht-englishpack` 在
+`ht-englishpack`。跑它們時要自己帶 feature
 與 `-p`，例如 `cargo run --release -p ht-cli --features dev --bin jinen-gate -- ...`。
 新增 bin 時先決定出貨還是開發：開發工具就標 `required-features = ["dev"]`，
 不要放進 `installer/build.ps1` 的 `$shippedBins` 或 CI 的出貨清單。

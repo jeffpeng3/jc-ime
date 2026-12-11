@@ -218,13 +218,6 @@ pub fn ja_models_dir(root: &Path) -> PathBuf {
     loader::ja_models_dir(root)
 }
 
-/// 載入日文 reranker。
-pub fn load_ja_reranker(
-    root: &Path,
-) -> Result<std::sync::Arc<ht_core::ja::rerank::NeuralReranker>, CliError> {
-    loader::load_ja_reranker(root).map_err(to_cli)
-}
-
 /// 載入日文解碼器，`pack` 覆寫預設 pack。
 pub fn load_ja_decoder_with_pack(
     root: &Path,

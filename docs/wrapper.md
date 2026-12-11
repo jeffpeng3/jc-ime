@@ -29,7 +29,6 @@
 | client crate | `ht-transport` 已實作；Linux／macOS adapter 尚未實作 | `crates/ht-transport` |
 | 神經模型（注音選字） | 已接線，資料與模型存在時啟動即安裝 | `crates/ht-core/src/zh/select.rs` |
 | 神經模型（日文轉換） | 已接線，Jinen small 預設開啟，逾時回退統計 | `crates/ht-core/src/session/neural.rs` |
-| 神經模型（日文重排） | 程式在，但預設關閉，不建議使用 | `loader.rs` 的 `ja_rerank` |
 | 學習資料持久化 | 已實作，啟動載入 `personal.json`，定期與關線時寫回 | `crates/ht-engine/src/main.rs`、`lib.rs` |
 | Windows TSF wrapper | 已實作（x64／x86 DLL），可安裝並用 `Win+Space` 選取 | `crates/ht-tsf` |
 
@@ -988,12 +987,10 @@ Windows 是 named pipe，Linux 是 abstract namespace，macOS／其他 unix 是
 8. **中英模式由外殼保存**。引擎沒有執行期 `Toggle`；切換語言仍須重啟引擎。
 9. **`undo_learning`／`forget_word` 沒有協定入口**。核心方法已實作，但
    wrapper 只能送 `reset_personal` 清空全部學習，不能單筆 undo。
-10. **日文 reranker 預設關閉**。重排由 Jinen small 取代，`ja_rerank` 只
-    保留給實驗。
-11. **引擎沒有 `--mode`**。核心只剩混打；英文直出與中英切換由外殼處理。
-12. **右文脈沒進 Jinen**。`max_context_chars.right` 欄位存在，但 prompt
+10. **引擎沒有 `--mode`**。核心只剩混打；英文直出與中英切換由外殼處理。
+11. **右文脈沒進 Jinen**。`max_context_chars.right` 欄位存在，但 prompt
     只送左文脈。
-13. **引擎、CLI 與設定程式只建 x64**。TSF DLL 有 x64 與 x86 兩份，共用同一個
+12. **引擎、CLI 與設定程式只建 x64**。TSF DLL 有 x64 與 x86 兩份，共用同一個
     CLSID；引擎是獨立行程，32 位元程式仍連得到。安裝器是 Inno Setup；
     setup.exe 的簽章取決於建置時有沒有提供憑證。
 

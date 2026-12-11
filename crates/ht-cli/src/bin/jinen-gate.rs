@@ -366,7 +366,7 @@ fn collect(args: &Args) -> Result<(), String> {
                 "gguf2": args.gguf2.as_ref().map(|p| p.display().to_string()),
                 "jinen2_hits": rows.iter().filter(|row| row.jinen2_hit).count(),
                 "pack": "ja-lexicon-mozc-v2.pack",
-                "decoder": "Viterbi + context 矩陣，無 reranker、無 LM、無 particle rewrite",
+                "decoder": "Viterbi + context 矩陣，無 LM、無 particle rewrite",
                 "context": "",
                 "threads": args.threads,
                 "max_new_tokens": args.max_new_tokens,

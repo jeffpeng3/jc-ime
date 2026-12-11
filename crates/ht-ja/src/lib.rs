@@ -1,22 +1,16 @@
-//! 日文模型：候選重排、SentencePiece tokenizer 與 Jinen。
+//! 日文模型：Jinen 轉換與 SentencePiece tokenizer。
 //!
 //! 只放日文的模型程式；共用推論 primitive 在 `ht-infer`，模型集合與角色在
-//! `ht-core::model_set`。模型檔格式、載入順序與 fallback 跟原本的
-//! `ht-model` 相同。
+//! `ht-core::model_set`。SentencePiece tokenizer 供 `ht-cli tokenize ja`
+//! 檢視資料根目錄的 `models/ja-tokenizer/`。
 
 pub mod candle;
-pub mod layout;
 pub mod manifest;
-pub mod rerank;
 pub mod spm;
 pub mod tokenizer;
 
 pub use candle::jinen::{Generation, Jinen};
-pub use manifest::{
-    ModelSpec, DEFAULT_BOS_ID, DEFAULT_CANDIDATE_SLOT, DEFAULT_CONTEXT_TOKENS, DEFAULT_EOS_ID,
-    DEFAULT_MODEL_FILE, DEFAULT_PAD_ID, DEFAULT_SEQ_LEN, DEFAULT_TIMEOUT_MS, DEFAULT_VOCAB_FILE,
-};
-pub use rerank::Reranker;
+pub use manifest::ModelSpec;
 pub use tokenizer::{Strategy, Tokenizer};
 
 #[cfg(test)]

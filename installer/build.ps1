@@ -108,8 +108,8 @@ if ($Configuration -eq 'release') {
 # 被建出來。
 #
 # 只建出貨的 bin：dev 工具（candle-zh-check、ja-cost、ja-eval、jinen-eval、
-# jinen-gate、zh-calibrate、zh-lexmerge、candle-quant、ht-jadic、
-# ht-englishpack）已由各自的 Cargo.toml 標 `required-features = ["dev"]`，
+# jinen-gate、zh-calibrate、zh-lexmerge、ht-jadic、ht-englishpack）已由各自
+# 的 Cargo.toml 標 `required-features = ["dev"]`，
 # 不帶 `--features dev` 的建置根本不會建它們，這裡不需要維護排除清單。
 # 不能拆成第二次 cargo 呼叫：feature 統一的範圍會從四個 package 變成只有
 # ht-cli，ht-core、ht-infer 等相依 crate 全部換指紋重編，實測多花 3m27s。

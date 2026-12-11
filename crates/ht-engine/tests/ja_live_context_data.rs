@@ -6,8 +6,12 @@
 //! sentence 不同。
 //!
 //! 需要 `HT_TESTDATA`；資料不存在時跳過。神經轉換關閉，避免 60 ms 互動
-//! 預算讓同一份資料在不同機器上時好時壞；左文是否真的送進解碼器的決定性
-//! 驗證在 `ht-core` 的 `test_ja_live_sees_committed_left_context`。
+//! 預算讓同一份資料在不同機器上時好時壞。
+//!
+//! 這支測試驗的是「送出日文後、停頓當下 live 與 sentence 看到同一份左文」：
+//! 兩條路徑的停頓畫面一致，且統計首選相同。日文 reranker 移除後，這裡
+//! 不再驗「左文是否送進解碼器」——那需要自訂重排器當觀測器，已隨 reranker
+//! 一起刪除。
 //!
 //! Table-driven：原本 4 個測試函式合併成一個；子行程由共用 harness 常駐，
 //! `primary_language × ja_conversion` 四種設定各啟動一次，每個案例開自己的
@@ -170,8 +174,7 @@ fn ja_live_context_data_cases() {
 /// 這個案例跑兩段序列，序列寫在函式裡（`steps` 欄位不適用）：
 /// - 句首：沒有左文。
 /// - `hashiwo` 的出貨統計首選是「橋を」，不是「箸を」；這組只驗 live 與
-///   sentence 在已送出日文後停頓畫面一致。真正的「箸を」左文證明在 ht-core
-///   的 `test_ja_live_sees_committed_left_context`（自訂 reranker）。
+///   sentence 在已送出日文後停頓畫面一致。
 fn live_matches_sentence_for_hashi_pair(root: &Path, case: &Case) {
     // 句首：沒有左文。
     let start = assert_live_matches_sentence(root, case.primary, &["hashi", "<idle>"], case);
