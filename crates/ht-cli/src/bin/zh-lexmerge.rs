@@ -391,6 +391,9 @@ fn run() -> Result<(), CliError> {
         counts_sha.as_deref(),
         &options.bigram_exclude,
         rebuilt_lm.excluded,
+        &lm_bytes,
+        &lexicon_bytes,
+        rebuilt_lm.bigrams,
     )?;
 
     Ok(())
@@ -980,9 +983,23 @@ fn write_report(
     bigram_counts_sha: Option<&str>,
     bigram_exclude: &[(String, String)],
     bigram_excluded: usize,
+    lm_bytes: &[u8],
+    lexicon_bytes: &[u8],
+    bigram_count: usize,
 ) -> Result<(), CliError> {
     let mut text = String::new();
     let counts = &result.report.counts;
+
+    // 產物摘要：拿到 report.txt 就能對 SHA，不必另外開 manifest。
+    text.push_str(&format!(
+        "== 產物 ==\n  lm.bin sha256：{}；大小 {} 位元組；bigram 數 {}\n  \
+         lexicon.bin sha256：{}；大小 {} 位元組\n",
+        ht_data::zh::format::sha256_hex(lm_bytes),
+        lm_bytes.len(),
+        bigram_count,
+        ht_data::zh::format::sha256_hex(lexicon_bytes),
+        lexicon_bytes.len(),
+    ));
 
     // 來源 pin 清單（帳本）。
     text.push_str("== 來源 pin 清單（sources/ledger.tsv）==\n");
