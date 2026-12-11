@@ -47,12 +47,27 @@ use ht_data::zh::{Lexicon, Lm};
 /// 所有合成值在報告裡可追溯。
 const PSEUDO_COUNT: f64 = DEFAULT_PSEUDO_UNI;
 
+/// T2／T3 新詞的 unigram 佔位值預設。
+///
+/// 它不是「偽計數」——那組詞沒有真實頻率；它只是讓詞面留在 LM 裡，成本
+/// 落在候選截斷線內，不要因為 UNSEEN 而整批消失。取 1e-7：比 T1 的
+/// 1e-6 低一個數量級，排序仍由 prw／bigram 主導。
+const DEFAULT_PSEUDO_LOW: f64 = 1.0e-7;
+
 /// `PseudoUnigramPolicy` 字串：manifest 與 report.txt 共用同一份措辭。
-fn pseudo_policy(pseudo_added: usize, no_uni: usize) -> String {
-    format!(
-        "只給 T1 新詞（有真實頻率）偽計數 {PSEUDO_COUNT}；T2／T3 新詞不進 LM，\
-         引擎用 UNSEEN=1e-8。本次 T1 新詞 {pseudo_added}、T2／T3 不進 LM {no_uni}。"
-    )
+fn pseudo_policy(pseudo_low: f64, pseudo_added: usize, low_added: usize, no_uni: usize) -> String {
+    if pseudo_low > 0.0 {
+        format!(
+            "T1 新詞（有真實頻率）偽計數 {PSEUDO_COUNT:e}；T2／T3 新詞寫佔位 unigram \
+             {pseudo_low:e}（只寫 unigram、不建 bigram，不改變它們的分數來源）。\
+             本次 T1 新詞 {pseudo_added}、T2／T3 佔位 {low_added}。"
+        )
+    } else {
+        format!(
+            "只給 T1 新詞（有真實頻率）偽計數 {PSEUDO_COUNT:e}；T2／T3 新詞不進 LM，\
+             引擎用 UNSEEN=1e-8。本次 T1 新詞 {pseudo_added}、T2／T3 無 unigram {no_uni}。"
+        )
+    }
 }
 
 /// overlay-add 要排除的標籤（CC BY-ND 3.0 TW，不可改作）。
@@ -67,8 +82,8 @@ origin 是 CDC／政府名錄（cc-cedict、gov-agencies、moe-schools、nhi-hos
 moi-places、moi-villages）→T2；origin 只有 cns11643 或含 mcbopomofo-rare→T3；\
 在基底 LM 有真實頻率（uni>平滑地板）→T1；其餘→T2。規則產生（不在 TSV）的讀音\
 繼承同詞面主讀音（prw 最大）的 tier。BopoMola 詞條：分數封頂\
-（-7.17149945／-7.04116568／-6.60980192）→T2，否則→T1。T2／T3 新詞不進 LM\
-（引擎用 UNSEEN=1e-8），不塞 PseudoUnigram。";
+（-7.17149945／-7.04116568／-6.60980192）→T2，否則→T1。T2／T3 新詞寫較低的\
+佔位 unigram（預設 1e-7，`--pseudo-low` 可調，0 表示不寫）；不建 bigram。";
 
 fn main() -> ExitCode {
     match run() {
@@ -304,9 +319,15 @@ fn run() -> Result<(), CliError> {
         .map_err(|err| CliError::data(format!("寫入 {lexicon_out:?}：{err}")))?;
     eprintln!("shadow lexicon.bin：{} 位元組。", lexicon_bytes.len());
 
-    // 6. 重建 shadow lm.bin：抽出基底 unigram／bigram，只給 T1 新詞偽計數。
-    let (lm_bytes, bigram_count, lm_words, pseudo_added, no_uni) =
-        rebuild_lm(&lm_path, &result.entries, &existing_surfaces)?;
+    // 6. 重建 shadow lm.bin：抽出基底 unigram／bigram，T1 新詞偽計數，
+    //    T2/T3 新詞佔位（`--pseudo-low`，0 表示不寫）。
+    let rebuilt_lm = rebuild_lm(
+        &lm_path,
+        &result.entries,
+        &existing_surfaces,
+        options.pseudo_low,
+    )?;
+    let lm_bytes = rebuilt_lm.bytes;
     let lm_out = options.out.join("lm.bin");
     std::fs::write(&lm_out, &lm_bytes)
         .map_err(|err| CliError::data(format!("寫入 {lm_out:?}：{err}")))?;
@@ -324,13 +345,14 @@ fn run() -> Result<(), CliError> {
         &lexicon_bytes,
         &lm_bytes,
         &result,
-        bigram_count,
-        lm_words,
+        rebuilt_lm.bigrams,
+        rebuilt_lm.words,
         path_clamps.len(),
         &ledger_sha,
         &tier_counts,
-        pseudo_added,
-        no_uni,
+        rebuilt_lm.t1_added,
+        rebuilt_lm.low_added,
+        rebuilt_lm.no_uni,
     )?;
 
     // 9. 衝突報告。
@@ -340,9 +362,10 @@ fn run() -> Result<(), CliError> {
         &path_clamps,
         &ledger,
         &tier_counts,
-        lm_words,
-        pseudo_added,
-        no_uni,
+        rebuilt_lm.words,
+        rebuilt_lm.t1_added,
+        rebuilt_lm.low_added,
+        rebuilt_lm.no_uni,
     )?;
 
     Ok(())
@@ -593,17 +616,24 @@ fn read_file(path: &Path) -> Result<String, CliError> {
     std::fs::read_to_string(path).map_err(|err| CliError::data(format!("{path:?}：{err}")))
 }
 
-/// 重建 shadow lm.bin。回傳（編碼後位元組, bigram 數, unigram 詞面數, 拿到偽
-/// 計數的 T1 新詞面數, 沒有 unigram 的 T2/T3 新詞面數）。
-///
-/// 抽出基底 LM 的 unigram（`Lm::unigrams`）與 bigram（`Compact::each_bigram`），
-/// **只給 T1 新詞**偽計數；T2/T3 新詞不進 LM（引擎用 `UNSEEN`），在 manifest
-/// 記錄「哪些詞沒有 unigram、為什麼」。`Compact::build` → `encode`。
+/// `rebuild_lm` 的結果。
+struct RebuiltLm {
+    bytes: Vec<u8>,
+    bigrams: usize,
+    words: usize,
+    t1_added: usize,
+    low_added: usize,
+    no_uni: usize,
+}
+
+/// 重建 shadow lm.bin。抽出基底 LM 的 unigram 與 bigram，T1 新詞給偽計數、
+/// T2／T3 新詞寫佔位值（`pseudo_low`，0 表示不寫）。
 fn rebuild_lm(
     lm_path: &Path,
     entries: &[ht_data::zh::merge::MergedEntry],
     existing_surfaces: &BTreeSet<&str>,
-) -> Result<(Vec<u8>, usize, usize, usize, usize), CliError> {
+    pseudo_low: f64,
+) -> Result<RebuiltLm, CliError> {
     let bytes =
         std::fs::read(lm_path).map_err(|err| CliError::data(format!("{lm_path:?}：{err}")))?;
     let compact = Compact::decode(&bytes)
@@ -620,8 +650,7 @@ fn rebuild_lm(
     });
     eprintln!("基底 LM：{} 詞、{} bigram。", uni.len(), bi.len());
 
-    // 新詞面（不在既有詞面集合、非 ht）：任一看法是 T1（有真實頻率）→ 給偽計數；
-    // 全部封頂（T2/T3）→ 不進 LM。
+    // 新詞面（不在既有詞面集合、非 ht）：T1→偽計數；T2/T3→佔位值（可設 0 關閉）。
     let mut new_surfaces: BTreeSet<&str> = BTreeSet::new();
     let mut tier1_surfaces: BTreeSet<&str> = BTreeSet::new();
     for entry in entries {
@@ -637,27 +666,37 @@ fn rebuild_lm(
         }
     }
     let mut added = 0usize;
+    let mut low_added = 0usize;
     for surface in &new_surfaces {
-        if !tier1_surfaces.contains(surface) {
-            continue; // T2/T3：不進 LM。
-        }
         if uni.contains_key(*surface) {
             continue;
         }
-        uni.insert((*surface).to_string(), PSEUDO_COUNT);
-        added += 1;
+        if tier1_surfaces.contains(surface) {
+            uni.insert((*surface).to_string(), PSEUDO_COUNT);
+            added += 1;
+        } else if pseudo_low > 0.0 {
+            uni.insert((*surface).to_string(), pseudo_low);
+            low_added += 1;
+        }
     }
-    let no_uni = new_surfaces.len() - added;
+    let no_uni = new_surfaces.len() - added - low_added;
     eprintln!(
-        "新詞偽計數 {} 詞（T1）；不進 LM {} 詞（T2/T3，引擎用 UNSEEN）。",
-        added, no_uni
+        "新詞 unigram：T1 偽計數 {} 詞；T2/T3 佔位 {} 詞；沒有 unigram {} 詞。",
+        added, low_added, no_uni
     );
 
     let rebuilt =
         Compact::build(&uni, &bi).map_err(|err| CliError::data(format!("重建 LM：{err}")))?;
     let bigrams = rebuilt.bigrams();
-    let lm_words = uni.len();
-    Ok((rebuilt.encode(), bigrams, lm_words, added, no_uni))
+    let words = uni.len();
+    Ok(RebuiltLm {
+        bytes: rebuilt.encode(),
+        bigrams,
+        words,
+        t1_added: added,
+        low_added,
+        no_uni,
+    })
 }
 
 /// 寫 manifest.json：除了 size／SHA-256／counts，還記錄 tier 規則（TierSource）、
@@ -674,6 +713,7 @@ fn write_manifest(
     ledger_sha: &str,
     tier_counts: &[usize; 4],
     pseudo_added: usize,
+    low_added: usize,
     no_uni: usize,
 ) -> Result<(), CliError> {
     // 沿用基底 pack（`lexicon/base/manifest.json`）的 0c-compile options，
@@ -707,8 +747,17 @@ fn write_manifest(
         );
         obj.insert("PseudoUnigram".to_string(), serde_json::json!(PSEUDO_COUNT));
         obj.insert(
+            "PseudoUnigramT2T3".to_string(),
+            serde_json::json!(options.pseudo_low),
+        );
+        obj.insert(
             "PseudoUnigramPolicy".to_string(),
-            serde_json::json!(pseudo_policy(pseudo_added, no_uni)),
+            serde_json::json!(pseudo_policy(
+                options.pseudo_low,
+                pseudo_added,
+                low_added,
+                no_uni
+            )),
         );
         obj.insert(
             "DisplaceEpsilon".to_string(),
@@ -768,6 +817,7 @@ fn write_report(
     tier_counts: &[usize; 4],
     lm_words: usize,
     pseudo_added: usize,
+    low_added: usize,
     no_uni: usize,
 ) -> Result<(), CliError> {
     let mut text = String::new();
@@ -785,14 +835,18 @@ fn write_report(
     // 各 tier 筆數。
     text.push_str(&format!(
         "\n== 各 tier 筆數（flags bit 2–3）==\n  未分層：{}\n  T1：{}\n  T2：{}\n  T3：{}\n\
-         \n== LM tier 政策 ==\n  lm_words：{}\n  PseudoUnigram：{}\n  PseudoUnigramPolicy：{}\n",
+         \n== LM tier 政策 ==\n  lm_words：{}\n  PseudoUnigram（T1）：{}\n  PseudoUnigramT2T3：{}\n  T1 新詞數：{}\n  T2／T3 佔位數：{}\n  T2／T3 無 unigram 數：{}\n  PseudoUnigramPolicy：{}\n",
         tier_counts[0],
         tier_counts[1],
         tier_counts[2],
         tier_counts[3],
         lm_words,
         PSEUDO_COUNT,
-        pseudo_policy(pseudo_added, no_uni),
+        options.pseudo_low,
+        pseudo_added,
+        low_added,
+        no_uni,
+        pseudo_policy(options.pseudo_low, pseudo_added, low_added, no_uni),
     ));
 
     text.push_str(&format!(
@@ -908,6 +962,11 @@ struct Options {
     out: PathBuf,
     /// 使用 B+ 模式：新詞分數以我們的 lm unigram 為準（預設關，維持 A）。
     score_from_lm: bool,
+    /// T2／T3 新詞的 unigram 佔位值；`0` 表示不寫（引擎用 UNSEEN）。
+    ///
+    /// 預設 1e-7：明顯低於 T1 的 1e-6，但仍是 LM 裡存在的值，避免候選
+    /// 因 UNSEEN 落在第 32 名之後而整批被截掉。
+    pseudo_low: f64,
 }
 
 impl Options {
@@ -916,6 +975,7 @@ impl Options {
         let mut data = PathBuf::from("/mnt/work/jc/hachitype-data");
         let mut out: Option<PathBuf> = None;
         let mut score_from_lm = false;
+        let mut pseudo_low = DEFAULT_PSEUDO_LOW;
         let mut iter = args.into_iter();
         while let Some(arg) = iter.next() {
             match arg.as_str() {
@@ -940,6 +1000,20 @@ impl Options {
                 "--score-from-lm" => {
                     score_from_lm = true;
                 }
+                "--pseudo-low" => {
+                    let v = iter
+                        .next()
+                        .ok_or_else(|| CliError::Usage("--pseudo-low 需要一個值".into()))?;
+                    let value: f64 = v
+                        .parse()
+                        .map_err(|_| CliError::Usage(format!("--pseudo-low 不是數字：{v}")))?;
+                    if !value.is_finite() || value < 0.0 || value > 1.0 {
+                        return Err(CliError::Usage(format!(
+                            "--pseudo-low 要在 0..=1（0 表示不寫）：{v}"
+                        )));
+                    }
+                    pseudo_low = value;
+                }
                 other => {
                     return Err(CliError::Usage(format!("不認得的參數 {other}")));
                 }
@@ -951,6 +1025,7 @@ impl Options {
             data,
             out,
             score_from_lm,
+            pseudo_low,
         })
     }
 }
