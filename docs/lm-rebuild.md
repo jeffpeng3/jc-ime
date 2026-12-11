@@ -1,0 +1,118 @@
+# 注音基底 LM 與 shadow 資料包重建
+
+這頁記錄「BC13_max12」這顆注音語言模型與上層 shadow 資料包（`build-zh/`＋
+`build-zh-bigram/`）的可重現配方。目的：任何人拿到同一份來源資料，都能重建出
+位元組相同的 `lm.bin`，並用 SHA-256 核對。
+
+**外部參照**：`0c-compile` 與它的 `data/` 來源目錄不在這個 repo；本頁的路徑
+一律用變數表示，執行時由操作者提供，repo 不依賴任何開發機路徑。
+
+```sh
+COMPILE=/path/to/0c-compile          # 外部工具（0c 資料管線）
+COMPILE_DATA=/path/to/0c-ime/data    # 外部來源：lexicon/、lm/、ja/、english/
+DATA=/path/to/hachitype-data         # 資料根（見 docs/data-ledger.md）
+OUT=$PWD/build-lm                    # 輸出目錄（可以在 repo 外）
+```
+
+## 1. 基底 LM：`0c-compile`
+
+BC13_max12 的完整參數（`options` 也記在產物的 `manifest.json`）：
+
+```sh
+"$COMPILE" -data "$COMPILE_DATA" -out "$OUT/base" \
+  -unigram 'mcbopomofo=2,0c_collect=1' \
+  -unigram-fallback 'chewing-v4,zhwiki' \
+  -alpha 0.5 -fallback-scale 0.25 \
+  -bigram 'bopomola=1,chewing-v4=3' \
+  -bigram-max 12000000 \
+  -prune-mu 0.7 -prune-by entropy \
+  -max-variants 4 \
+  -rare 'cns11643,mcbopomofo-rare'
+```
+
+四個關鍵旗標（改動任何一個都會得到不同的 `lm.bin`）：
+
+| 旗標 | BC13_max12 | 作用 |
+|---|---|---|
+| `-bigram` | `bopomola=1,chewing-v4=3` | bigram 來源與混權；來源檔是 `$COMPILE_DATA/lm/bigram/<ID>.tsv` |
+| `-bigram-max` | `12000000` | 熵剪枝後保留的 bigram 上限（0＝不剪枝）。BC13_max12 剪枝前 13,295,511 |
+| `-prune-mu` | `0.7` | 剪枝時假設的執行期內插權重 μ。實測 `-prune-mu 0` 與 0.7 位元組相同（0 視為未設定） |
+| `-alpha` | `0.5` | unigram 平滑的虛擬次數（`UnigramAlpha`） |
+
+其餘旗標照上表；`-inherit/-neutral/-polyphone/-yibu/-relative-readings` 都用
+預設 `true`。
+
+核對點（整份檔案的 SHA-256）：
+
+```
+base/lm.bin       7a971c79598f1a7c2b044c6d3eee284a4af000e6cf5bc22315e5d11e6eefce95
+base/lexicon.bin  46721ccb95e55c7fc36abd3a351f9191eef087e47bd30b580c5711c05dc30f57
+```
+
+## 2. shadow 資料包：`zh-lexmerge`
+
+`zh-lexmerge` 是 repo 內的開發用 bin（`required-features = ["dev"]`，不進
+release pack）。它讀 `<資料根>/lexicon/base/`（上一步的產物）＋
+`<資料根>/lexicon/{chars.tsv,words.tsv,sources/ledger.tsv}`＋BopoMola 來源，
+輸出 `lexicon.bin`、`lm.bin`、`manifest.json`、`report.txt`。
+
+先把資料根換成「基底是剛編好的 pack」：`<資料根>/lexicon/base/` 放上
+`lm.bin`、`lexicon.bin`、`manifest.json`（都來自 `$OUT/base`），其餘
+`chars.tsv`、`words.tsv`、`sources/`、`opencc/` 用原本的資料根。
+
+```sh
+cargo build --release -p ht-cli --features dev --bin zh-lexmerge
+
+./target/release/zh-lexmerge \
+  --data "$DATA" --out "$OUT/build-zh" \
+  --score-from-lm --pseudo-low 0
+```
+
+- `--score-from-lm`：B+ 模式，新詞分數以我們的 unigram 為準。
+- `--pseudo-low <0..=1>`：T2／T3 新詞的 unigram 佔位值。
+  - `0`＝不寫 T2／T3（引擎用 UNSEEN）。**出貨的 tier 政策①就是這個**。
+  - `1e-7`＝預設值；讓 T2／T3 詞面留在 LM 裡、落在候選截斷線內。
+- 產物就位：`lm.bin` 放 `<out>-bigram/lm.bin`（與 `build-zh/` 同層），
+  `lexicon.bin`、`manifest.json` 留在 `<out>/`。
+
+核對點：
+
+```
+--pseudo-low 0     lm.bin  8e517a75b40b6c6b74bbf063adbde6749083057e1e3a47ba49f6c5ce46058bcd
+                   lm.bin 53,433,197 位元組；lexicon.bin 5956a7d7…（21,789,146 位元組）
+--pseudo-low 1e-7  lm.bin  7df0177d4d6da57c1655d46b24ba1864bace4bfecbea0296431c7a5f51861561
+                   lm.bin 60,423,869 位元組（多了 345,519 個佔位詞）
+```
+
+`manifest.json` 的 `counts.lm_words`＝LM 的 unigram 詞數、`counts.bigrams`＝
+bigram 數；`options.PseudoUnigramT2T3`／`options.PseudoUnigramPolicy` 會記下
+佔位政策。
+
+## 3. 低頻 bigram 剪枝（量測用旋鈕）
+
+`zh-lexmerge` 另外可以丟掉尾巴的 bigram：
+
+```sh
+./target/release/zh-lexmerge --data "$DATA" --out "$OUT/build-zh" \
+  --score-from-lm --pseudo-low 1e-7 \
+  --bigram-min-count 11 \
+  --bigram-counts /path/to/bopomola-counts.tsv
+```
+
+- `--bigram-min-count <N>`：預設 `0`（不砍，輸出與不加旗標逐位元組相同）。
+- 次數來源是 BopoMola 的整數 pair 次數（`前詞\t後詞\t整數次數`）。
+- **只砍有列在次數檔、且次數 < N 的 bigram**；沒有列出的 pair（chewing-v4
+  獨有）保留——那份檔案沒有牠們的次數，不能當成 0 次砍掉。
+- N 與實際砍掉的筆數會寫進 `manifest.options.BigramMinCount`／
+  `BigramPruned`／`BigramCountsSha256` 與 `report.txt`。
+
+## 4. 從零驗證
+
+1. `0c-compile` 產物兩個 SHA 對上 §1。
+2. `zh-lexmerge --pseudo-low 0` 的 `lm.bin` 對上 `8e517a75…`、`lexicon.bin`
+   對上 `5956a7d7…`。
+3. 上層 `manifest.json` 用 `ht-cli data manifest` 重算後，`ht-cli data verify`
+   13/13、0 錯誤。
+
+時間參考（20 核機器）：`0c-compile` 約 31 秒；`zh-lexmerge` 約 25–40 秒；
+兩者都是 CPU bound，記憶體高峰約數 GB。
