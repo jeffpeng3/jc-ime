@@ -8,6 +8,8 @@ use std::path::PathBuf;
 
 use ht_core::Mode;
 
+use crate::bopomola_cmd::Split;
+
 /// 日文評測的左文來源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LeftMode {
@@ -332,6 +334,10 @@ pub enum Command {
         rowstats: Option<PathBuf>,
         /// 用精確比對（改動前的行為）；預設寬鬆對照。
         exact: bool,
+        /// 切分：`all`（預設）／`tune`／`holdout`。
+        split: Split,
+        /// 產生切分清單到這個目錄，而不是評測。
+        write_split: Option<PathBuf>,
     },
     /// 顯示說明。
     Help,
@@ -980,6 +986,8 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
     let mut cases = None;
     let mut rowstats = None;
     let mut exact = false;
+    let mut split = Split::All;
+    let mut write_split = None;
     let mut index = 0usize;
     while index < args.len() {
         match args[index].as_str() {
@@ -1011,6 +1019,17 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
                 rowstats = Some(PathBuf::from(value(args, index, "--rowstats")?));
             }
             "--exact" => exact = true,
+            "--split" => {
+                index += 1;
+                let text = value(args, index, "--split")?;
+                split = Split::parse(text).ok_or_else(|| {
+                    CliError::Usage(format!("--split 必須是 all、tune 或 holdout：{text}"))
+                })?;
+            }
+            "--write-split" => {
+                index += 1;
+                write_split = Some(PathBuf::from(value(args, index, "--write-split")?));
+            }
             other => {
                 return Err(CliError::Usage(format!("bopomola 不認得的參數 {other}")));
             }
@@ -1025,6 +1044,8 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
         cases,
         rowstats,
         exact,
+        split,
+        write_split,
     })
 }
 
@@ -1334,6 +1355,8 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
             cases,
             rowstats,
             exact,
+            split,
+            write_split,
         } => crate::bopomola_cmd::run(
             &crate::bopomola_cmd::BopomolaOptions {
                 root: root.clone(),
@@ -1343,6 +1366,8 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
                 cases: cases.clone(),
                 rowstats: rowstats.clone(),
                 exact: *exact,
+                split: *split,
+                write_split: write_split.clone(),
             },
             out,
         ),
@@ -1527,7 +1552,7 @@ pub fn usage() -> String {
          ht-cli mixed-split --keys <字串>... [--testdata <dir>] [--data <dir>] [--incremental] [--repeat 1] [--steps] [--json]\n  \
          ht-cli mixed-diff [--seed 1] [--count 20000] [--top 3] [--testdata <dir>] [--data <dir>] [--json] [--cases <file>]\n  \
          ht-cli corpus-diff [--source <dir>] [--limit 0] [--top 5] [--json] [--cases <file>]\n  \
-         ht-cli bopomola [--root <dir>] [--data <dir>] [--top 32] [--json] [--cases <file>] [--rowstats <file>] [--exact]\n  \
+         ht-cli bopomola [--root <dir>] [--data <dir>] [--top 32] [--json] [--cases <file>] [--rowstats <file>] [--exact] [--split all|tune|holdout] [--write-split <dir>]\n  \
          ht-cli convert <reading> [--mode en] [--testdata <dir>] [--data <dir>] [--lm <lm.bin>] [--mu <0..1>] [--stats] [--n 5] [--select-model on|off] [--backend candle] [--user-data <dir>] [--pick <n>] [--json]\n  \
          ht-cli tokenize ja [--testdata <dir>] [--vocab <model>] [--text <字串>]... [--diff] [--json]\n  \
          ht-cli bench <file> [--testdata <dir>] [--data <dir>] [--repeat 20] [--json]\n\
@@ -1557,7 +1582,9 @@ pub fn usage() -> String {
          資料包完整隨安裝包散布，沒有下載子命令。缺少下載項不影響引擎啟動，只會降級。\n\
          bopomola 預設用寬鬆對照（單字對照＋variants.tsv 最長匹配）；--exact 回到精確比對。\n\
          bopomola 的 variants.tsv 路徑讀 HT_VARIANTS，沒設用 <共用資料根>/ref/bopomola/eval/variants.tsv。\n\
-         bopomola --rowstats <file> 輸出每列 列號<TAB>對錯<TAB>錯字數<TAB>正解字數（只有數字、tab、換行）。\n",
+         bopomola --rowstats <file> 輸出每列 列號<TAB>對錯<TAB>錯字數<TAB>正解字數（只有數字、tab、換行）。\n\
+         bopomola --split tune|holdout 用 split/ 的固定切分清單過濾（預設 all，輸出與舊版相同）；\n\
+         調參只看 tune，宣稱改善用 --split holdout。--write-split <dir> 產生清單（seed=20261212）。\n",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -2051,6 +2078,8 @@ mod tests {
                 cases: None,
                 rowstats: Some(PathBuf::from("/tmp/rows.tsv")),
                 exact: true,
+                split: Split::All,
+                write_split: None,
             }
         );
         // 預設是寬鬆對照。
@@ -2064,8 +2093,60 @@ mod tests {
                 cases: None,
                 rowstats: None,
                 exact: false,
+                split: Split::All,
+                write_split: None,
             }
         );
+    }
+
+    #[test]
+    fn parses_bopomola_split_and_write_split() {
+        assert_eq!(
+            parse(&args(&["bopomola", "--split", "holdout"])).unwrap(),
+            Command::Bopomola {
+                root: None,
+                data: None,
+                top: 32,
+                json: false,
+                cases: None,
+                rowstats: None,
+                exact: false,
+                split: Split::Holdout,
+                write_split: None,
+            }
+        );
+        assert_eq!(
+            parse(&args(&["bopomola", "--split", "tune"])).unwrap(),
+            Command::Bopomola {
+                root: None,
+                data: None,
+                top: 32,
+                json: false,
+                cases: None,
+                rowstats: None,
+                exact: false,
+                split: Split::Tune,
+                write_split: None,
+            }
+        );
+        assert_eq!(
+            parse(&args(&["bopomola", "--write-split", "/tmp/split"])).unwrap(),
+            Command::Bopomola {
+                root: None,
+                data: None,
+                top: 32,
+                json: false,
+                cases: None,
+                rowstats: None,
+                exact: false,
+                split: Split::All,
+                write_split: Some(PathBuf::from("/tmp/split")),
+            }
+        );
+        // 只收三個值，其他一律當使用錯誤。
+        assert!(parse(&args(&["bopomola", "--split", "dev"])).is_err());
+        assert!(parse(&args(&["bopomola", "--split"])).is_err());
+        assert!(parse(&args(&["bopomola", "--write-split"])).is_err());
     }
 
     #[test]

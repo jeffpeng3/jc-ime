@@ -240,3 +240,5 @@ fi
 
 echo "prepare-root: 跑 baseline："
 echo "  cargo run --release -p ht-cli -- bopomola --root $OUT --data <build-zh-merged-b> --top 32"
+echo "prepare-root: 產生／核對 tune／holdout 切分："
+echo "  scripts/eval/split.sh --root $OUT"

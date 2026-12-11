@@ -11,6 +11,9 @@
 scripts/eval/
   prepare-root.sh        # 建立 worktree 外的共用評測資料根（可重複跑）
   bopomola-readings.py   # 產生 trap／daily／moedict 的注音讀音（本機快取）
+  split.sh               # 產生／核對 tune／holdout 切分清單
+  holdout.sh             # tune 與 holdout 各跑一次＋stats.py compare
+  stats.py               # 配對統計（McNemar、bootstrap、MDE）
 testdata/eval/bopomola/
   # 已收進版控（CC0）：
   dev/*.txt              # user-typing 76、user-reported 203、existing 109、
@@ -19,11 +22,13 @@ testdata/eval/bopomola/
   sets/daily.txt 45      # 自寫日常集（無讀音欄）
   learn/cases.tsv 70     # 學習回歸 14 組×5
   probe/s2r-probe.txt 83 # 變調探針
+  split/holdout.txt      # CC0 集合的 holdout case id（seed 20261212，169 題）
   # 本機取得（gitignore，不散布）：
   sw/sensitive-reading.txt 11  # 降權回歸；上游未標示授權，需向上游確認
   probe/colloq-probe-words.tsv # 口語詞表；CC BY-ND 3.0 TW（教育部）；未評分
   # 本機快取（gitignore）：
   generated/             # 產生讀音檔
+  split/holdout-nd.txt   # moedict／sw 的 holdout id；CC BY-ND，只留本機
 ```
 
 ## 授權boundary
@@ -37,6 +42,8 @@ testdata/eval/bopomola/
 | `variants.tsv`、`forms.tsv`、`forms-extra.tsv`（同義寫法判準） | CC BY-ND 3.0 TW | **否**，只留本機 |
 | `accept/*.tsv`（逐列可接受答案） | 句子 CC0／依據欄 BY-ND | **否**，只留本機 |
 | `generated/*.readings`（產生讀音） | 小麥注音詞庫衍生（MIT） | **否**，本機快取（gitignore） |
+| `split/holdout.txt`（CC0 集合的 holdout id） | CC0 | **是** |
+| `split/holdout-nd.txt`（moedict／sw 的 holdout id） | 上游 CC BY-ND 3.0 TW／授權未明 | **否**，只留本機（gitignore） |
 
 ## 怎麼取得 BopoMola 參考 repo
 
@@ -127,6 +134,9 @@ scripts/eval/prepare-root.sh --out /tmp/eval-root-test  # 或指定目錄
 參考 repo 或小麥詞庫不存在時會直接報錯並列出取得指令，不會靜默跳過
 （靜默跳過正是分母漂移的來源）。參考 repo 路徑可用 `HT_BOPOMOLA_REF` 覆寫。
 
+第 1 步也會把版控內的 `split/holdout.txt` 複製到共用根；`split/holdout-nd.txt`
+是本機檔，prepare-root 不會覆寫它。
+
 任何 worktree 都用同一個根跑：
 
 ```sh
@@ -146,6 +156,103 @@ cargo run --release -p ht-cli -- bopomola \
 （MIT）的衍生工作。進 repo 等於散布，違反「BY-ND 只留本機」的既有約定；改成
 本機產生＋共用根，既不散布又能讓所有 worktree 用同一份分母。
 
+## 調參與驗收切分（tune／holdout）
+
+拿同一批 1151 題調參又驗收會過擬合：lm-ship 這幾輪（BC13、排除 `藝|店`、
+pseudo-low）都看過全部題目。現在把題目切成兩半：
+
+* **tune**：調參只看這一邊（920 題）。
+* **holdout**：調參時不看，只在宣稱改善時跑（231 題）。
+
+### 切分規則
+
+- 固定種子 `20261212`；對 case id（`集合/列號`，例如 `dev/existing/7`）做
+  FNV-1a 64 hash（種子前端混入），排序後取前 20%（四捨五入）為 holdout。
+- **按集合分層**：11 個集合各自切，不會有某個集合整批落在同一邊。
+- 不看檔案順序或時間；同一份題庫＋同一 seed 產生逐位元組相同的清單
+  （`scripts/eval/split.sh` 每次都會再產生一次到暫存目錄比對）。
+- `tune` 是 holdout 的補集：`--split tune` 直接留「不在清單上的題目」，
+  所以 `tune + holdout == all` 是構造保證，`--rowstats` 的列也一一對應。
+
+目前分配（seed `20261212`，`--split` 的 `n` 加總）：
+
+| 集合 | n | holdout | tune | id 清單 |
+|---|---:|---:|---:|---|
+| dev/user-typing | 76 | 15 | 61 | CC0 |
+| dev/user-reported | 203 | 41 | 162 | CC0 |
+| dev/existing | 109 | 22 | 87 | CC0 |
+| dev/homophones | 165 | 33 | 132 | CC0 |
+| dev/oov | 25 | 5 | 20 | CC0 |
+| sw/sensitive-reading | 11 | 2 | 9 | 本機（BY-ND／授權未明） |
+| probe/s2r-probe | 83 | 17 | 66 | CC0 |
+| learn/cases | 70 | 14 | 56 | CC0 |
+| trap | 64 | 13 | 51 | CC0 |
+| daily | 45 | 9 | 36 | CC0 |
+| moedict | 300 | 60 | 240 | 本機（CC BY-ND） |
+| **總計** | **1151** | **231** | **920** | |
+
+### 清單放哪裡
+
+- `split/holdout.txt`（評測根的 `split/`）：只放 **CC0** 集合的 id，repo 內有
+  一份 `testdata/eval/bopomola/split/holdout.txt`，`prepare-root.sh` 會複製到根。
+- `split/holdout-nd.txt`：`moedict`／`sw` 是 CC BY-ND，它們的 id 清單只在本機、
+  不進版控，跟 `variants.tsv` 同一個原則（`.gitignore` 有擋）。
+- 缺 CC0 清單時 `--split` 直接報錯；有 BY-ND 集合但缺本機清單也報錯，不會
+  悄悄把它們算進 tune。清單裡有已載入集合卻不存在的 id 也會報錯（題庫換版
+  要重新產生切分）。
+
+產生與核對：
+
+```sh
+scripts/eval/split.sh                      # 產生到 <repo 上一層>/eval/bopomola/split
+scripts/eval/split.sh --root <root> --update-repo   # 同步 repo 內的 CC0 清單
+```
+
+`--update-repo` 之後要 commit `testdata/eval/bopomola/split/holdout.txt`；
+CI 比對不依賴它執行，但切分可重現性要靠這份檔。
+
+### 怎麼跑
+
+```sh
+ht-cli bopomola --root <root> --split tune      # 調參：只看這一邊
+ht-cli bopomola --root <root> --split holdout   # 驗收：只跑一次
+ht-cli bopomola --root <root> --split all       # 全部；與不給 --split 相同
+ht-cli bopomola --root <root>                    # 預設 all，輸出與舊版逐位元組相同
+```
+
+表格摘要會多一行 `split: holdout (n=231)`；JSON 只在 `tune`／`holdout` 時多
+`"split": {"name": …, "n": …}`。`--split all` 與不給旗標完全同一個輸出。
+
+一次跑完兩邊並比較：
+
+```sh
+scripts/eval/holdout.sh --root <root> --out /tmp/after --before /tmp/before --label lm-ship
+```
+
+沒有 `--before` 時只輸出本次數字；`--before` 指到改動前同一 root、同一 split
+的輸出目錄（要有 `tune.rowstats`／`holdout.rowstats`），腳本會對兩邊各呼叫
+`stats.py compare`。
+
+### 流程規則
+
+- 調參（門檻、剪枝、權重）只看 tune；holdout 不看、不挑參數、不因 holdout
+  變差改回 tune。
+- 要宣稱改善：用 `--split holdout` 跑一次，附 `stats.py compare` 的 McNemar p
+  值與 Δtop1／ΔCER 區間，並註明基準是哪一版。
+- holdout 的 `n=231`，一題約 0.43pp；小差異本來就分不出來，看區間與 p 值。
+- **CI 不跑 holdout**：CI 沒有 CC BY-ND 題庫，也沒有必要；gate 維持現狀。
+  holdout 由沒參與調參的人（或另一個 agent）在驗收時跑。
+
+### 已知限制
+
+1. `dev/existing` 與 `trap`＋`daily` 的句子重疊（見「已知限制」第 2 點），
+   切分是**按列**不是按句子；同一句可能在兩個集合各出現一次、落在不同邊。
+2. 切分只保證「調參沒看過 holdout 的列」；`dev/*` 與 `trap`／`daily` 的來源
+   風格相近，holdout 不是完全獨立的分布外測試。
+3. 改題庫（新增／刪除列）會讓列號與 hash 排序改變；換版就要重新產生清單並
+   重跑基準，不要拿舊 rowstats 直接比。
+
+
 ## 怎麼跑 baseline
 
 ```sh
@@ -153,6 +260,8 @@ cargo run -p ht-cli -- bopomola            # 表格輸出（預設寬鬆對照�
 cargo run -p ht-cli -- bopomola --exact    # 改動前的精確比對
 cargo run -p ht-cli -- bopomola --json     # JSON 輸出
 cargo run -p ht-cli -- bopomola --top 32   # oracle@N 的深度（預設 32）
+cargo run -p ht-cli -- bopomola --split tune      # 調參：只看 tune 切分
+cargo run -p ht-cli -- bopomola --split holdout   # 驗收：holdout 切分
 cargo run -p ht-cli -- bopomola --rowstats /tmp/bopomola.rowstats  # 逐列統計
 cargo run -p ht-cli -- bopomola --data /mnt/work/jc/hachitype-data/build-zh  # 指定資料包
 ```

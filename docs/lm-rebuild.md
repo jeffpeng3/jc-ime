@@ -4,6 +4,21 @@
 `build-zh-bigram/`）的可重現配方。目的：任何人拿到同一份來源資料，都能重建出
 位元組相同的 `lm.bin`，並用 SHA-256 核對。
 
+## 0. 調參與驗收切分（holdout）
+
+1151 題已按集合分層切成 **tune（920）** 與 **holdout（231）**，固定 seed
+`20261212`；切分方法、清單位置與腳本見 `scripts/eval/README.md`
+（「調參與驗收切分」）。
+
+- 本頁後面的分數是**切分之前**、對全部 1151 題量的；拿來重現 LM 可以，拿來
+  宣稱「這次調參有改善」不行。
+- 調參（例如下面的 `-prune-mu`、`-bigram` 混權、`--pseudo-low`、`--bigram-exclude`）
+  只看 `--split tune`。
+- 驗收用同一份程式與資料跑 `--split holdout`，並附
+  `scripts/eval/stats.py compare` 的 McNemar p 值與 Δ 區間；一次跑完兩邊用
+  `scripts/eval/holdout.sh`。
+- CI 不跑 holdout（CI 沒有 CC BY-ND 題庫），維持現狀。
+
 **外部參照**：`0c-compile` 與它的 `data/` 來源目錄不在這個 repo；本頁的路徑
 一律用變數表示，執行時由操作者提供，repo 不依賴任何開發機路徑。
 

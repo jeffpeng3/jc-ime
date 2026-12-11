@@ -27,6 +27,9 @@ data/
 # 取得方式見 scripts/eval/README.md。
 /testdata/eval/bopomola/sw/sensitive-reading.txt
 /testdata/eval/bopomola/probe/colloq-probe-words.tsv
+# moedict／sw 是 CC BY-ND，切分清單（case id）也只留本機、不進版控；
+# CC0 集合的清單 testdata/eval/bopomola/split/holdout.txt 才進版控。
+/testdata/eval/bopomola/split/holdout-nd.txt
 models/
 *.tmp
 .tmp*/
