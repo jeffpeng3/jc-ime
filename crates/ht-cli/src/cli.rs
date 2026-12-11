@@ -333,6 +333,29 @@ pub enum Command {
         /// 用精確比對（改動前的行為）；預設寬鬆對照。
         exact: bool,
     },
+    /// 走引擎實際路徑重播 BopoMola 評測集，量每百字選字次數與省鍵。
+    Replay {
+        /// 評測集根目錄；未指定時用 repo 的 `testdata/eval/bopomola`。
+        root: Option<PathBuf>,
+        /// 引擎資料根目錄（含 `build-zh/` 與 `build-zh-bigram/`）。
+        data_root: Option<PathBuf>,
+        /// 覆寫 bigram 語言模型；對照舊 lm 時用。
+        lm: Option<PathBuf>,
+        /// 候選深度；同時是 OOV 的 oracle@N。
+        top: usize,
+        /// 輸出 JSON 而非表格。
+        json: bool,
+        /// 逐題明細（TSV）輸出路徑。
+        per_case: Option<PathBuf>,
+        /// 逐列統計輸出路徑。
+        rowstats: Option<PathBuf>,
+        /// 用精確比對；預設寬鬆對照。
+        exact: bool,
+        /// 重用同一個 session；`--no-reuse` 每題重開。
+        reuse: bool,
+        /// 啟用 zh-select 神經重排；預設關閉。
+        select_model: bool,
+    },
     /// 顯示說明。
     Help,
     /// 顯示版本。
@@ -361,6 +384,7 @@ pub fn parse(args: &[String]) -> Result<Command, CliError> {
         "mixed-diff" => parse_mixed_diff(&args[1..]),
         "corpus-diff" => parse_corpus_diff(&args[1..]),
         "bopomola" => parse_bopomola(&args[1..]),
+        "replay" => parse_replay(&args[1..]),
         "command" => {
             let action = args.get(1).ok_or_else(|| {
                 CliError::Usage("command 需要一個 action，例如 symbol_menu".to_string())
@@ -1028,6 +1052,86 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
     })
 }
 
+/// 解析 `replay` 子命令。
+fn parse_replay(args: &[String]) -> Result<Command, CliError> {
+    let mut root = None;
+    let mut data_root = None;
+    let mut lm = None;
+    let mut top = 32usize;
+    let mut json = false;
+    let mut per_case = None;
+    let mut rowstats = None;
+    let mut exact = false;
+    let mut reuse = true;
+    let mut select_model = false;
+    let mut index = 0usize;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--root" => {
+                index += 1;
+                root = Some(PathBuf::from(value(args, index, "--root")?));
+            }
+            "--data-root" => {
+                index += 1;
+                data_root = Some(PathBuf::from(value(args, index, "--data-root")?));
+            }
+            "--lm" => {
+                index += 1;
+                lm = Some(PathBuf::from(value(args, index, "--lm")?));
+            }
+            "--top" => {
+                index += 1;
+                let text = value(args, index, "--top")?;
+                top = text
+                    .parse()
+                    .map_err(|_| CliError::Usage(format!("--top 必須是整數：{text}")))?;
+                if top == 0 {
+                    return Err(CliError::Usage("--top 至少 1".to_string()));
+                }
+            }
+            "--json" => json = true,
+            "--per-case" => {
+                index += 1;
+                per_case = Some(PathBuf::from(value(args, index, "--per-case")?));
+            }
+            "--rowstats" => {
+                index += 1;
+                rowstats = Some(PathBuf::from(value(args, index, "--rowstats")?));
+            }
+            "--exact" => exact = true,
+            "--no-reuse" => reuse = false,
+            "--select-model" => {
+                index += 1;
+                select_model = match value(args, index, "--select-model")? {
+                    "on" => true,
+                    "off" => false,
+                    other => {
+                        return Err(CliError::Usage(format!(
+                            "--select-model 只接受 on 或 off：{other}"
+                        )))
+                    }
+                };
+            }
+            other => {
+                return Err(CliError::Usage(format!("replay 不認得的參數 {other}")));
+            }
+        }
+        index += 1;
+    }
+    Ok(Command::Replay {
+        root,
+        data_root,
+        lm,
+        top,
+        json,
+        per_case,
+        rowstats,
+        exact,
+        reuse,
+        select_model,
+    })
+}
+
 /// 解析 `on`／`off` 開關。
 fn switch(value: &str, flag: &str) -> Result<bool, CliError> {
     match value {
@@ -1346,6 +1450,32 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
             },
             out,
         ),
+        Command::Replay {
+            root,
+            data_root,
+            lm,
+            top,
+            json,
+            per_case,
+            rowstats,
+            exact,
+            reuse,
+            select_model,
+        } => crate::replay_cmd::run(
+            &crate::replay_cmd::ReplayOptions {
+                root: root.clone(),
+                data_root: data_root.clone(),
+                lm: lm.clone(),
+                top: *top,
+                json: *json,
+                per_case: per_case.clone(),
+                rowstats: rowstats.clone(),
+                exact: *exact,
+                reuse: *reuse,
+                select_model: *select_model,
+            },
+            out,
+        ),
         Command::Help => {
             write!(out, "{}", usage())?;
             Ok(())
@@ -1528,6 +1658,7 @@ pub fn usage() -> String {
          ht-cli mixed-diff [--seed 1] [--count 20000] [--top 3] [--testdata <dir>] [--data <dir>] [--json] [--cases <file>]\n  \
          ht-cli corpus-diff [--source <dir>] [--limit 0] [--top 5] [--json] [--cases <file>]\n  \
          ht-cli bopomola [--root <dir>] [--data <dir>] [--top 32] [--json] [--cases <file>] [--rowstats <file>] [--exact]\n  \
+         ht-cli replay [--root <dir>] [--data-root <dir>] [--lm <lm.bin>] [--top 32] [--per-case <file>] [--rowstats <file>] [--json] [--exact] [--no-reuse] [--select-model on|off]\n  \
          ht-cli convert <reading> [--mode en] [--testdata <dir>] [--data <dir>] [--lm <lm.bin>] [--mu <0..1>] [--stats] [--n 5] [--select-model on|off] [--backend candle] [--user-data <dir>] [--pick <n>] [--json]\n  \
          ht-cli tokenize ja [--testdata <dir>] [--vocab <model>] [--text <字串>]... [--diff] [--json]\n  \
          ht-cli bench <file> [--testdata <dir>] [--data <dir>] [--repeat 20] [--json]\n\
@@ -1557,7 +1688,10 @@ pub fn usage() -> String {
          資料包完整隨安裝包散布，沒有下載子命令。缺少下載項不影響引擎啟動，只會降級。\n\
          bopomola 預設用寬鬆對照（單字對照＋variants.tsv 最長匹配）；--exact 回到精確比對。\n\
          bopomola 的 variants.tsv 路徑讀 HT_VARIANTS，沒設用 <共用資料根>/ref/bopomola/eval/variants.tsv。\n\
-         bopomola --rowstats <file> 輸出每列 列號<TAB>對錯<TAB>錯字數<TAB>正解字數（只有數字、tab、換行）。\n",
+         bopomola --rowstats <file> 輸出每列 列號<TAB>對錯<TAB>錯字數<TAB>正解字數（只有數字、tab、換行）。\n\
+         replay 走引擎實際路徑（load_engine_data → Session::press）；picks＝第一名顯示與正解不同的字數，\
+         kyss＝1−Σ(讀音鍵＋選字鍵)÷Σ(讀音鍵＋正解字數)，OOV＝正解不在前 --top 名候選。\n\
+         replay 預設重用 session（每題 reset）並關閉 zh-select；--no-reuse 每題重開、--select-model on 開啟模型。\n",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -2066,6 +2200,57 @@ mod tests {
                 exact: false,
             }
         );
+    }
+
+    #[test]
+    fn parses_replay_flags_and_defaults() {
+        assert_eq!(
+            parse(&args(&["replay"])).unwrap(),
+            Command::Replay {
+                root: None,
+                data_root: None,
+                lm: None,
+                top: 32,
+                json: false,
+                per_case: None,
+                rowstats: None,
+                exact: false,
+                reuse: true,
+                select_model: false,
+            }
+        );
+        assert_eq!(
+            parse(&args(&[
+                "replay",
+                "--data-root",
+                "/data/root",
+                "--lm",
+                "/tmp/old.lm",
+                "--per-case",
+                "/tmp/per.tsv",
+                "--top",
+                "16",
+                "--no-reuse",
+                "--select-model",
+                "on",
+            ]))
+            .unwrap(),
+            Command::Replay {
+                root: None,
+                data_root: Some(PathBuf::from("/data/root")),
+                lm: Some(PathBuf::from("/tmp/old.lm")),
+                top: 16,
+                json: false,
+                per_case: Some(PathBuf::from("/tmp/per.tsv")),
+                rowstats: None,
+                exact: false,
+                reuse: false,
+                select_model: true,
+            }
+        );
+        assert!(parse(&args(&["replay", "--select-model", "yes"])).is_err());
+        assert!(parse(&args(&["replay", "--top", "0"])).is_err());
+        assert!(parse(&args(&["replay", "----bogus"])).is_err());
     }
 
     #[test]
