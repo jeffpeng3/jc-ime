@@ -11047,7 +11047,7 @@
       "candidates": [
         {
           "surface": "廖吃吃吃",
-          "cost": 27054
+          "cost": 26982
         },
         {
           "surface": "t ",
@@ -11055,11 +11055,11 @@
         },
         {
           "surface": "料吃吃吃",
-          "cost": 27973
+          "cost": 27901
         },
         {
           "surface": "料吃吃喫",
-          "cost": 37237
+          "cost": 37516
         },
         {
           "surface": "廖喫吃吃",
@@ -11071,11 +11071,7 @@
         },
         {
           "surface": "料吃吃癡",
-          "cost": 37726
-        },
-        {
-          "surface": "料吃吃痴",
-          "cost": 37864
+          "cost": 38005
         },
         {
           "surface": "廖癡吃吃",
@@ -11084,6 +11080,10 @@
         {
           "surface": "廖吃吃癡",
           "cost": 38087
+        },
+        {
+          "surface": "料吃吃痴",
+          "cost": 38143
         },
         {
           "surface": "廖痴吃吃",
@@ -11107,7 +11107,7 @@
         },
         {
           "surface": "料吃吃嗤",
-          "cost": 39292
+          "cost": 39571
         },
         {
           "surface": "廖嗤吃吃",
@@ -11118,12 +11118,12 @@
           "cost": 39653
         },
         {
-          "surface": "料吃吃哧",
-          "cost": 40321
+          "surface": "料嗤吃吃",
+          "cost": 40572
         },
         {
-          "surface": "料吃吃絺",
-          "cost": 40328
+          "surface": "料吃吃哧",
+          "cost": 40600
         }
       ]
     },
@@ -12364,21 +12364,21 @@
           "handled": true
         },
         {
-          "preedit": "警北",
+          "preedit": "景北",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "警北",
+          "preedit": "景北",
           "cursor_utf16": 1,
           "cursor_rune": 1,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "警北",
+          "preedit": "景北",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
@@ -17070,63 +17070,63 @@
           "handled": true
         },
         {
-          "preedit": "吃警",
+          "preedit": "吃井",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "吃警",
+          "preedit": "吃井",
           "cursor_utf16": 1,
           "cursor_rune": 1,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "吃警",
+          "preedit": "吃井",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "吃警ㄉ",
+          "preedit": "吃井ㄉ",
           "cursor_utf16": 3,
           "cursor_rune": 3,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "吃警ㄉK",
+          "preedit": "吃井ㄉK",
           "cursor_utf16": 4,
           "cursor_rune": 4,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "吃警ㄉKㄠ",
+          "preedit": "吃井ㄉKㄠ",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "吃警ㄉKㄎㄠ",
+          "preedit": "吃井ㄉKㄎㄠ",
           "cursor_utf16": 6,
           "cursor_rune": 6,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "吃警ㄉK\"ㄎㄠ",
+          "preedit": "吃井ㄉK\"ㄎㄠ",
           "cursor_utf16": 7,
           "cursor_rune": 7,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "吃警ㄉK\"+ㄎㄠ",
+          "preedit": "吃井ㄉK\"+ㄎㄠ",
           "cursor_utf16": 8,
           "cursor_rune": 8,
           "committed": "",
@@ -17783,42 +17783,42 @@
           "handled": true
         },
         {
-          "preedit": "勝吃",
+          "preedit": "剩吃",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "勝吃",
+          "preedit": "剩吃",
           "cursor_utf16": 1,
           "cursor_rune": 1,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "勝吃",
+          "preedit": "剩吃",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "勝吃V",
+          "preedit": "剩吃V",
           "cursor_utf16": 3,
           "cursor_rune": 3,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "勝吃Vㄊ",
+          "preedit": "剩吃Vㄊ",
           "cursor_utf16": 4,
           "cursor_rune": 4,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "勝吃Vㄊ˙",
+          "preedit": "剩吃Vㄊ˙",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
@@ -21537,77 +21537,77 @@
           "handled": true
         },
         {
-          "preedit": "欽盛",
+          "preedit": "欽聖",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "欽盛ㄑ",
+          "preedit": "欽聖ㄑ",
           "cursor_utf16": 3,
           "cursor_rune": 3,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "欽盛ㄑㄧ",
+          "preedit": "欽聖ㄑㄧ",
           "cursor_utf16": 4,
           "cursor_rune": 4,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "欽盛ㄑㄧㄣ",
+          "preedit": "欽聖ㄑㄧㄣ",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "欽聖欽",
+          "preedit": "欽盛親",
           "cursor_utf16": 3,
           "cursor_rune": 3,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "欽聖欽",
+          "preedit": "欽盛親",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "欽聖欽",
+          "preedit": "欽盛親",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "欽聖fup ",
+          "preedit": "欽盛fup ",
           "cursor_utf16": 6,
           "cursor_rune": 6,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "欽聖fup ㄊ",
+          "preedit": "欽盛fup ㄊ",
           "cursor_utf16": 7,
           "cursor_rune": 7,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "欽聖欽ㄊG",
+          "preedit": "欽盛親ㄊG",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "欽聖欽ㄊGㄋ",
+          "preedit": "欽盛親ㄊGㄋ",
           "cursor_utf16": 6,
           "cursor_rune": 6,
           "committed": "",
@@ -21615,87 +21615,87 @@
         }
       ],
       "left": "",
-      "final_commit": "欽聖欽ㄊGㄋ",
+      "final_commit": "欽盛親ㄊGㄋ",
       "candidates": [
         {
-          "surface": "欽聖欽ㄊ",
-          "cost": 58202
+          "surface": "欽盛親ㄊ",
+          "cost": 56285
         },
         {
           "surface": "w ",
           "cost": 0
         },
         {
+          "surface": "欽聖欽ㄊ",
+          "cost": 57081
+        },
+        {
+          "surface": "親盛親ㄊ",
+          "cost": 57166
+        },
+        {
           "surface": "欽盛欽ㄊ",
-          "cost": 58268
-        },
-        {
-          "surface": "欽盛親ㄊ",
-          "cost": 59817
-        },
-        {
-          "surface": "欽聖親ㄊ",
-          "cost": 60649
-        },
-        {
-          "surface": "欽盛侵ㄊ",
-          "cost": 61643
+          "cost": 58818
         },
         {
           "surface": "欽聖侵ㄊ",
-          "cost": 62475
+          "cost": 61214
         },
         {
-          "surface": "欽盛嶔ㄊ",
-          "cost": 64455
-        },
-        {
-          "surface": "欽盛衾ㄊ",
-          "cost": 65252
+          "surface": "欽盛侵ㄊ",
+          "cost": 61926
         },
         {
           "surface": "欽聖嶔ㄊ",
-          "cost": 65287
+          "cost": 64026
         },
         {
-          "surface": "欽盛駸ㄊ",
-          "cost": 65840
+          "surface": "欽盛嶔ㄊ",
+          "cost": 64738
         },
         {
           "surface": "欽聖衾ㄊ",
-          "cost": 66084
-        },
-        {
-          "surface": "欽盛綅ㄊ",
-          "cost": 66355
+          "cost": 64823
         },
         {
           "surface": "欽聖駸ㄊ",
-          "cost": 66672
+          "cost": 65411
         },
         {
-          "surface": "欽盛廞ㄊ",
-          "cost": 66985
+          "surface": "欽盛衾ㄊ",
+          "cost": 65535
         },
         {
           "surface": "欽聖綅ㄊ",
-          "cost": 67187
+          "cost": 65926
+        },
+        {
+          "surface": "欽盛駸ㄊ",
+          "cost": 66123
         },
         {
           "surface": "欽聖廞ㄊ",
-          "cost": 67817
+          "cost": 66556
+        },
+        {
+          "surface": "欽盛綅ㄊ",
+          "cost": 66638
+        },
+        {
+          "surface": "欽盛廞ㄊ",
+          "cost": 67268
         },
         {
           "surface": "清聖欽ㄊ",
-          "cost": 56097
+          "cost": 56168
         },
         {
           "surface": "欽盛清ㄊ",
-          "cost": 56473
+          "cost": 56273
         },
         {
-          "surface": "清盛清ㄊ",
-          "cost": 56995
+          "surface": "青盛清ㄊ",
+          "cost": 56664
         }
       ]
     },
@@ -22658,56 +22658,56 @@
           "handled": true
         },
         {
-          "preedit": "警北",
+          "preedit": "景北",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "警北ㄓ",
+          "preedit": "景北ㄓ",
           "cursor_utf16": 3,
           "cursor_rune": 3,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "警北ㄓㄨ",
+          "preedit": "景北ㄓㄨ",
           "cursor_utf16": 4,
           "cursor_rune": 4,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "警北ㄓㄨㄥ",
+          "preedit": "景北ㄓㄨㄥ",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "警北ㄓㄨㄥˊ",
+          "preedit": "景北ㄓㄨㄥˊ",
           "cursor_utf16": 6,
           "cursor_rune": 6,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "警北ㄓㄨㄥˊ",
+          "preedit": "景北ㄓㄨㄥˊ",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "警北ㄓㄨㄥˊ",
+          "preedit": "景北ㄓㄨㄥˊ",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "警北ㄓㄨㄥˊ",
+          "preedit": "景北ㄓㄨㄥˊ",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
@@ -22852,7 +22852,7 @@
       "candidates": [
         {
           "surface": "差阿ㄌ",
-          "cost": 53231
+          "cost": 52281
         },
         {
           "surface": "x ",
@@ -22860,11 +22860,11 @@
         },
         {
           "surface": "雌阿ㄌ",
-          "cost": 53808
+          "cost": 53037
         },
         {
           "surface": "差啊ㄌ",
-          "cost": 56792
+          "cost": 55661
         },
         {
           "surface": "呲啊ㄌ",
@@ -22920,7 +22920,7 @@
         },
         {
           "surface": "吃阿ㄌ",
-          "cost": 46618
+          "cost": 46332
         }
       ]
     },
@@ -25736,98 +25736,98 @@
           "handled": true
         },
         {
-          "preedit": "北勝N]GA資ㄜ",
+          "preedit": "北盛N]GA仔ㄜ",
           "cursor_utf16": 8,
           "cursor_rune": 8,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北勝N]GA<資ㄜ",
+          "preedit": "北盛N]GA<仔ㄜ",
           "cursor_utf16": 9,
           "cursor_rune": 9,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北勝N]GA<資ㄜG",
+          "preedit": "北盛N]GA<仔ㄜG",
           "cursor_utf16": 10,
           "cursor_rune": 10,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北勝N]GA<資ㄜGR",
+          "preedit": "北盛N]GA<仔ㄜGR",
           "cursor_utf16": 11,
           "cursor_rune": 11,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北勝N]GA<資ㄜGRU",
+          "preedit": "北盛N]GA<仔ㄜGRU",
           "cursor_utf16": 12,
           "cursor_rune": 12,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北勝N]GA<GRU茲阿ㄧ",
+          "preedit": "北盛N]GA<GRU仔阿ㄧ",
           "cursor_utf16": 13,
           "cursor_rune": 13,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北勝N]GA<GRU茲阿ㄧㄛ",
+          "preedit": "北盛N]GA<GRU仔阿ㄧㄛ",
           "cursor_utf16": 14,
           "cursor_rune": 14,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北勝N]GA<GRU茲阿ㄧㄤ",
+          "preedit": "北盛N]GA<GRU仔阿ㄧㄤ",
           "cursor_utf16": 14,
           "cursor_rune": 14,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北勝N]GA<GRU茲阿ㄧㄡ",
+          "preedit": "北盛N]GA<GRU仔阿ㄧㄡ",
           "cursor_utf16": 14,
           "cursor_rune": 14,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北勝N]GA<GRU茲阿ㄧㄡU",
+          "preedit": "北盛N]GA<GRU仔阿ㄧㄡU",
           "cursor_utf16": 15,
           "cursor_rune": 15,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北勝N]GA<GRU茲阿ㄧㄡUS",
+          "preedit": "北盛N]GA<GRU仔阿ㄧㄡUS",
           "cursor_utf16": 16,
           "cursor_rune": 16,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北勝N]GA<GRU茲阿ㄧㄡUS",
+          "preedit": "北盛N]GA<GRU仔阿ㄧㄡUS",
           "cursor_utf16": 16,
           "cursor_rune": 16,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北勝N]GA<GRU茲阿ㄧㄡUSM",
+          "preedit": "北盛N]GA<GRU仔阿ㄧㄡUSM",
           "cursor_utf16": 17,
           "cursor_rune": 17,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北勝N]GA<GRUUSM茲阿優ㄢ",
+          "preedit": "北盛N]GA<GRUUSM仔阿優ㄢ",
           "cursor_utf16": 17,
           "cursor_rune": 17,
           "committed": "",
@@ -25835,87 +25835,87 @@
         }
       ],
       "left": "",
-      "final_commit": "北勝N]GA<GRUUSM茲阿優ㄢ",
+      "final_commit": "北盛N]GA<GRUUSM仔阿優ㄢ",
       "candidates": [
         {
-          "surface": "北勝茲阿優",
-          "cost": 52957
+          "surface": "北盛仔阿優",
+          "cost": 50452
         },
         {
           "surface": "u. ",
           "cost": 0
         },
         {
-          "surface": "北勝仔阿優",
-          "cost": 53125
+          "surface": "北勝資阿優",
+          "cost": 51759
         },
         {
-          "surface": "北勝茲阿憂",
-          "cost": 56166
+          "surface": "北盛仔阿悠",
+          "cost": 53518
         },
         {
-          "surface": "北勝仔阿憂",
-          "cost": 56334
+          "surface": "北盛仔阿憂",
+          "cost": 53595
         },
         {
-          "surface": "北勝茲阿幽",
-          "cost": 57040
+          "surface": "北盛仔阿幽",
+          "cost": 54469
         },
         {
-          "surface": "北勝仔阿幽",
-          "cost": 57208
+          "surface": "北勝資阿悠",
+          "cost": 54825
         },
         {
-          "surface": "北勝茲阿悠",
-          "cost": 57328
+          "surface": "北勝資阿憂",
+          "cost": 54902
         },
         {
-          "surface": "北勝仔阿悠",
-          "cost": 57496
+          "surface": "北盛仔阿呦",
+          "cost": 55423
+        },
+        {
+          "surface": "北盛仔阿攸",
+          "cost": 55627
+        },
+        {
+          "surface": "北盛仔痾優",
+          "cost": 55741
+        },
+        {
+          "surface": "北勝資阿幽",
+          "cost": 55776
         },
         {
           "surface": "北勝資痾優",
-          "cost": 57729
+          "cost": 56349
         },
         {
-          "surface": "北聖姿痾優",
-          "cost": 57829
+          "surface": "北盛仔痾憂",
+          "cost": 56365
         },
         {
-          "surface": "北勝茲阿呦",
-          "cost": 57994
+          "surface": "北勝資阿呦",
+          "cost": 56730
         },
         {
-          "surface": "北勝仔阿呦",
-          "cost": 58162
+          "surface": "北盛仔婀優",
+          "cost": 56801
         },
         {
-          "surface": "北勝茲阿攸",
-          "cost": 58198
+          "surface": "北勝資阿攸",
+          "cost": 56934
         },
         {
           "surface": "北勝資痾憂",
-          "cost": 58353
+          "cost": 56973
         },
         {
-          "surface": "北勝仔阿攸",
-          "cost": 58366
-        },
-        {
-          "surface": "北聖姿痾憂",
-          "cost": 58453
+          "surface": "北盛仔痾幽",
+          "cost": 57239
         },
         {
           "surface": "北勝資婀優",
-          "cost": 58789
-        },
-        {
-          "surface": "北聖姿婀優",
-          "cost": 58889
-        },
-        {
-          "surface": "北勝資痾幽",
-          "cost": 59227
+          "cost": 57409
         }
       ]
     },
@@ -36920,28 +36920,28 @@
           "handled": true
         },
         {
-          "preedit": "景棟",
+          "preedit": "井洞",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "景棟ㄑ",
+          "preedit": "井洞ㄑ",
           "cursor_utf16": 3,
           "cursor_rune": 3,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "景棟ㄑㄧ",
+          "preedit": "井洞ㄑㄧ",
           "cursor_utf16": 4,
           "cursor_rune": 4,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "景棟ㄑㄧㄣ",
+          "preedit": "井洞ㄑㄧㄣ",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
@@ -37974,49 +37974,49 @@
           "handled": true
         },
         {
-          "preedit": "子勝吃",
+          "preedit": "子盛吃",
           "cursor_utf16": 3,
           "cursor_rune": 3,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "子勝吃",
+          "preedit": "子盛吃",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "子勝吃",
+          "preedit": "子盛吃",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "子勝t ",
+          "preedit": "子盛t ",
           "cursor_utf16": 4,
           "cursor_rune": 4,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "子勝t R",
+          "preedit": "子盛t R",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "子勝吃RV",
+          "preedit": "子盛吃RV",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "子勝吃RVZ",
+          "preedit": "子盛吃RVZ",
           "cursor_utf16": 6,
           "cursor_rune": 6,
           "committed": "",
@@ -39222,56 +39222,56 @@
           "handled": true
         },
         {
-          "preedit": "歐QSF+餔",
+          "preedit": "區QSF+庯",
           "cursor_utf16": 6,
           "cursor_rune": 6,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "歐QSF+餔V",
+          "preedit": "區QSF+庯V",
           "cursor_utf16": 7,
           "cursor_rune": 7,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "歐QSF+餔VQ",
+          "preedit": "區QSF+庯VQ",
           "cursor_utf16": 8,
           "cursor_rune": 8,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "歐QSF+VQ餔ㄖ",
+          "preedit": "區QSF+VQ庯ㄖ",
           "cursor_utf16": 9,
           "cursor_rune": 9,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "歐QSF+VQ餔ㄖJ",
+          "preedit": "區QSF+VQ庯ㄖJ",
           "cursor_utf16": 10,
           "cursor_rune": 10,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "歐QSF+VQJ餔ㄖㄔ",
+          "preedit": "區QSF+VQJ庯ㄖㄔ",
           "cursor_utf16": 11,
           "cursor_rune": 11,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "歐QSF+VQJ_餔ㄖㄔ",
+          "preedit": "區QSF+VQJ_庯ㄖㄔ",
           "cursor_utf16": 12,
           "cursor_rune": 12,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "歐QSF+VQJ_@餔ㄖㄔ",
+          "preedit": "區QSF+VQJ_@庯ㄖㄔ",
           "cursor_utf16": 13,
           "cursor_rune": 13,
           "committed": "",
@@ -46371,28 +46371,28 @@
           "handled": true
         },
         {
-          "preedit": "親吃棟J$A詩二",
+          "preedit": "親吃洞J$A獅二",
           "cursor_utf16": 8,
           "cursor_rune": 8,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "親吃棟J$A_詩二",
+          "preedit": "親吃洞J$A_獅二",
           "cursor_utf16": 9,
           "cursor_rune": 9,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "親吃棟J$A_詩二Z",
+          "preedit": "親吃洞J$A_獅二Z",
           "cursor_utf16": 10,
           "cursor_rune": 10,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "親吃棟J$A_詩二ZG",
+          "preedit": "親吃洞J$A_獅二ZG",
           "cursor_utf16": 11,
           "cursor_rune": 11,
           "committed": "",
@@ -46400,67 +46400,67 @@
         }
       ],
       "left": "",
-      "final_commit": "親吃棟J$A_詩二ZG",
+      "final_commit": "親吃洞J$A_獅二ZG",
       "candidates": [
         {
           "surface": "二",
-          "cost": 48672
+          "cost": 47811
         },
         {
           "surface": "-4",
           "cost": 0
         },
         {
+          "surface": "親吃棟詩二",
+          "cost": 48569
+        },
+        {
           "surface": "親吃動詩二",
-          "cost": 48736
-        },
-        {
-          "surface": "親吃洞獅二",
-          "cost": 49134
-        },
-        {
-          "surface": "親吃凍屍二",
-          "cost": 49976
+          "cost": 48633
         },
         {
           "surface": "欽吃洞獅二",
-          "cost": 50302
+          "cost": 48979
+        },
+        {
+          "surface": "親吃凍屍二",
+          "cost": 49093
         },
         {
           "surface": "親吃棟施二",
-          "cost": 50371
-        },
-        {
-          "surface": "親吃動施二",
-          "cost": 50435
+          "cost": 50063
         },
         {
           "surface": "親吃棟師二",
-          "cost": 50872
+          "cost": 50109
+        },
+        {
+          "surface": "親吃動施二",
+          "cost": 50127
         },
         {
           "surface": "親吃動師二",
-          "cost": 50936
+          "cost": 50173
         },
         {
-          "surface": "親吃棟溼二",
-          "cost": 50976
-        },
-        {
-          "surface": "親吃動溼二",
-          "cost": 51040
+          "surface": "欽吃凍屍二",
+          "cost": 50261
         },
         {
           "surface": "親吃棟失二",
           "cost": 51095
         },
         {
-          "surface": "欽吃凍屍二",
-          "cost": 51144
-        },
-        {
           "surface": "親吃動失二",
           "cost": 51159
+        },
+        {
+          "surface": "親吃棟溼二",
+          "cost": 51221
+        },
+        {
+          "surface": "親吃動溼二",
+          "cost": 51285
         },
         {
           "surface": "親吃棟濕二",
@@ -46471,11 +46471,11 @@
           "cost": 51734
         },
         {
-          "surface": "親吃洞獅貳",
-          "cost": 53426
+          "surface": "貳",
+          "cost": 53693
         },
         {
-          "surface": "貳",
+          "surface": "親吃棟詩貳",
           "cost": 54175
         },
         {
@@ -48533,28 +48533,28 @@
           "handled": true
         },
         {
-          "preedit": "ㄓㄨㄥˊ欽盛",
+          "preedit": "ㄓㄨㄥˊ欽聖",
           "cursor_utf16": 6,
           "cursor_rune": 6,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "ㄓㄨㄥˊ欽盛",
+          "preedit": "ㄓㄨㄥˊ欽聖",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "ㄓㄨㄥˊ欽盛",
+          "preedit": "ㄓㄨㄥˊ欽聖",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "ㄓㄨㄥˊ欽盛",
+          "preedit": "ㄓㄨㄥˊ欽聖",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
@@ -52732,28 +52732,28 @@
           "handled": true
         },
         {
-          "preedit": "北嗎棟",
+          "preedit": "北嗎動",
           "cursor_utf16": 3,
           "cursor_rune": 3,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北嗎棟",
+          "preedit": "北嗎動",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北嗎棟",
+          "preedit": "北嗎動",
           "cursor_utf16": 3,
           "cursor_rune": 3,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "北嗎棟%",
+          "preedit": "北嗎動%",
           "cursor_utf16": 4,
           "cursor_rune": 4,
           "committed": "",
@@ -52761,79 +52761,79 @@
         }
       ],
       "left": "",
-      "final_commit": "北嗎棟%",
+      "final_commit": "北嗎動%",
       "candidates": [
         {
-          "surface": "棟",
-          "cost": 29224
+          "surface": "動",
+          "cost": 28214
         },
         {
           "surface": "2j/4",
           "cost": 0
         },
         {
-          "surface": "北嘛棟",
-          "cost": 31447
+          "surface": "北嘛動",
+          "cost": 31511
         },
         {
-          "surface": "北麽棟",
-          "cost": 34930
+          "surface": "北麽動",
+          "cost": 34994
         },
         {
-          "surface": "鉳嗎棟",
-          "cost": 37487
+          "surface": "鉳嗎動",
+          "cost": 36958
         },
         {
-          "surface": "北麼棟",
-          "cost": 38482
+          "surface": "北麼動",
+          "cost": 38546
         },
         {
-          "surface": "北吗棟",
-          "cost": 38998
+          "surface": "北吗動",
+          "cost": 39062
         },
         {
-          "surface": "北幺棟",
-          "cost": 39294
+          "surface": "北幺動",
+          "cost": 39358
         },
         {
-          "surface": "鉳嘛棟",
-          "cost": 39602
-        },
-        {
-          "surface": "北蟆棟",
-          "cost": 39617
-        },
-        {
-          "surface": "北蟇棟",
+          "surface": "鉳嘛動",
           "cost": 39666
         },
         {
-          "surface": "鉳麽棟",
-          "cost": 43085
+          "surface": "北蟆動",
+          "cost": 39681
         },
         {
-          "surface": "鉳麼棟",
-          "cost": 46637
+          "surface": "北蟇動",
+          "cost": 39730
         },
         {
-          "surface": "鉳吗棟",
-          "cost": 47153
+          "surface": "鉳麽動",
+          "cost": 43149
         },
         {
-          "surface": "鉳幺棟",
-          "cost": 47449
+          "surface": "鉳麼動",
+          "cost": 46701
         },
         {
-          "surface": "鉳蟆棟",
-          "cost": 47772
+          "surface": "鉳吗動",
+          "cost": 47217
         },
         {
-          "surface": "鉳蟇棟",
-          "cost": 47821
+          "surface": "鉳幺動",
+          "cost": 47513
+        },
+        {
+          "surface": "鉳蟆動",
+          "cost": 47836
+        },
+        {
+          "surface": "鉳蟇動",
+          "cost": 47885
         },
         {
           "surface": "頓",
-          "cost": 29286
+          "cost": 28805
         }
       ]
     },
@@ -53270,63 +53270,63 @@
           "handled": true
         },
         {
-          "preedit": "盛盛",
+          "preedit": "勝勝",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "盛盛ㄇ",
+          "preedit": "勝勝ㄇ",
           "cursor_utf16": 3,
           "cursor_rune": 3,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "盛盛ㄇㄚ",
+          "preedit": "勝勝ㄇㄚ",
           "cursor_utf16": 4,
           "cursor_rune": 4,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "盛盛嗎",
+          "preedit": "勝勝嗎",
           "cursor_utf16": 3,
           "cursor_rune": 3,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "盛盛嗎",
+          "preedit": "勝勝嗎",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "盛盛嗎",
+          "preedit": "勝勝嗎",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "盛盛a87",
+          "preedit": "勝勝a87",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "盛盛a87V",
+          "preedit": "勝勝a87V",
           "cursor_utf16": 6,
           "cursor_rune": 6,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "盛盛嗎V{",
+          "preedit": "勝勝嗎V{",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
@@ -53334,63 +53334,67 @@
         }
       ],
       "left": "",
-      "final_commit": "盛盛嗎V{",
+      "final_commit": "勝勝嗎V{",
       "candidates": [
         {
           "surface": "嗎",
-          "cost": 26876
+          "cost": 23779
         },
         {
           "surface": "a87",
           "cost": 0
         },
         {
-          "surface": "勝勝嗎",
-          "cost": 26962
-        },
-        {
-          "surface": "聖聖嗎",
-          "cost": 27359
+          "surface": "盛盛嗎",
+          "cost": 26267
         },
         {
           "surface": "聖盛嗎",
-          "cost": 27771
+          "cost": 26950
+        },
+        {
+          "surface": "聖聖嗎",
+          "cost": 27194
         },
         {
           "surface": "嘛",
-          "cost": 28991
-        },
-        {
-          "surface": "勝剩嗎",
-          "cost": 29151
+          "cost": 27605
         },
         {
           "surface": "聖勝嗎",
-          "cost": 29237
+          "cost": 27782
         },
         {
-          "surface": "勝聖嗎",
-          "cost": 29295
+          "surface": "剩聖嗎",
+          "cost": 28502
         },
         {
-          "surface": "勝勝嘛",
-          "cost": 29333
+          "surface": "勝剩嗎",
+          "cost": 28843
+        },
+        {
+          "surface": "盛盛嘛",
+          "cost": 29269
         },
         {
           "surface": "聖剩嗎",
-          "cost": 29621
+          "cost": 29313
         },
         {
           "surface": "聖聖嘛",
-          "cost": 29672
+          "cost": 29931
         },
         {
           "surface": "聖盛嘛",
-          "cost": 29886
+          "cost": 29952
         },
         {
-          "surface": "勝聖嘛",
-          "cost": 31608
+          "surface": "麽",
+          "cost": 31088
+        },
+        {
+          "surface": "剩聖嘛",
+          "cost": 31239
         },
         {
           "surface": "聖勝嘛",
@@ -53405,16 +53409,12 @@
           "cost": 32358
         },
         {
-          "surface": "麽",
-          "cost": 32474
+          "surface": "盛盛麽",
+          "cost": 32752
         },
         {
-          "surface": "勝勝麽",
-          "cost": 32816
-        },
-        {
-          "surface": "聖聖麽",
-          "cost": 33155
+          "surface": "勝賸嗎",
+          "cost": 33159
         }
       ]
     },
@@ -59260,49 +59260,49 @@
           "handled": true
         },
         {
-          "preedit": "洞嗎",
+          "preedit": "動嗎",
           "cursor_utf16": 2,
           "cursor_rune": 2,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "洞嗎",
+          "preedit": "動嗎",
           "cursor_utf16": 1,
           "cursor_rune": 1,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "洞嗎",
+          "preedit": "動嗎",
           "cursor_utf16": 1,
           "cursor_rune": 1,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "洞a87",
+          "preedit": "動a87",
           "cursor_utf16": 4,
           "cursor_rune": 4,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "洞a87T",
+          "preedit": "動a87T",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "洞嗎 T",
+          "preedit": "動嗎 T",
           "cursor_utf16": 4,
           "cursor_rune": 4,
           "committed": "",
           "handled": true
         },
         {
-          "preedit": "洞嗎 4T",
+          "preedit": "動嗎 4T",
           "cursor_utf16": 5,
           "cursor_rune": 5,
           "committed": "",
@@ -60066,7 +60066,7 @@
       "candidates": [
         {
           "surface": "ㄇ一兒",
-          "cost": 49053
+          "cost": 48872
         },
         {
           "surface": "- ",
@@ -60074,11 +60074,11 @@
         },
         {
           "surface": "ㄇ依兒",
-          "cost": 51529
+          "cost": 51769
         },
         {
           "surface": "ㄇ伊兒",
-          "cost": 51958
+          "cost": 51824
         },
         {
           "surface": "ㄇ醫兒",

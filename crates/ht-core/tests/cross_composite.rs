@@ -260,8 +260,9 @@ fn ab_type_two_letter_prefix() {
 
 /// 驗收 5：純中文 ji3su3 → 候選與 base 逐位元相同。
 ///
-/// base 值凍結自 2026-12-09 的實測（同一份資料根）；candidate_golden
-/// fixture 的 ji3su3 案是同一份契約的逐位元版本。
+/// base 值凍結自 2026-12-11 的實測（lm-ship 換 BC13_max12 lm.bin 之後的
+/// 同一份資料根）；candidate_golden fixture 的 ji3su3 案是同一份契約的逐位元
+/// 版本。
 #[test]
 fn ji3su3_bitwise_unchanged() {
     let Some(ctx) = context() else { return };
@@ -274,11 +275,11 @@ fn ji3su3_bitwise_unchanged() {
         .map(|candidate| (candidate.surface.clone(), candidate.cost))
         .collect();
     let expected: Vec<(String, i32)> = [
-        ("你", 13300),
+        ("你", 13311),
         ("su3", 0),
-        ("伲", 15018),
         ("妳", 16057),
         ("擬", 17436),
+        ("伲", 19624),
         ("祢", 22334),
         ("昵", 22715),
         ("薿", 23171),

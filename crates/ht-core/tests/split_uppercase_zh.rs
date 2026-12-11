@@ -354,11 +354,11 @@ fn pure_zhuyin_ji3su3_unchanged() {
         .map(|candidate| (candidate.surface.clone(), candidate.cost))
         .collect();
     let expected: Vec<(String, i32)> = [
-        ("你", 13300),
+        ("你", 13311),
         ("su3", 0),
-        ("伲", 15018),
         ("妳", 16057),
         ("擬", 17436),
+        ("伲", 19624),
         ("祢", 22334),
         ("昵", 22715),
         ("薿", 23171),

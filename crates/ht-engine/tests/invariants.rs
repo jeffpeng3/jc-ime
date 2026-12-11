@@ -1135,8 +1135,9 @@ fn i8_undo_rolls_back_to_before_commit(
 /// I-8：學習效果只在排序，不直接替換 Unit surface；候選集合不變，只有順序變。
 /// 這個案例也是「rank 的 lift 改 0」的紅燈標的。
 fn i8_learning_changes_only_ranking(session: &mut CoreSession, case: &CoreCase, data: &EngineData) {
-    // 注音符號：`注音符號`（首位）與 `註音符號`（後段）讀音相同、成本差小於
-    // lift 上限，被動學習累積後能把後段拉前。
+    // 注音符號：`注音符號`（首位）與 `註音符號`（後段）讀音相同。BC13_max12
+    // 把兩者的成本差距拉到 1.5 lift 以上，學習不再能把後者推上首位；本案例
+    // 因此驗證「學習只改排序鍵、不改候選集合」，lift 本身用 rank_key 量。
     let keys = "5j4up zj6cl4";
     core_type(session, keys);
     let baseline = core_surfaces(session);
@@ -1168,7 +1169,7 @@ fn i8_learning_changes_only_ranking(session: &mut CoreSession, case: &CoreCase, 
     );
 
     // 學習後的候選清單：集合不變，只有順序變（學習不替換 surface）。
-    let mut learned_session = core_fresh_session(data, store);
+    let mut learned_session = core_fresh_session(data, store.clone());
     core_type(&mut learned_session, keys);
     let learned = core_surfaces(&learned_session);
     let baseline_set: BTreeSet<&str> = baseline.iter().map(String::as_str).collect();
@@ -1178,9 +1179,19 @@ fn i8_learning_changes_only_ranking(session: &mut CoreSession, case: &CoreCase, 
         "case {}: 學習只改排序，候選集合不變：baseline={baseline:?} learned={learned:?}",
         case.name
     );
-    assert_eq!(
-        learned[0], "註音符號",
-        "case {}: 學習後的 註音符號 應被拉前：learned={learned:?}",
+
+    // lift 直接量：同一個成本下，學過的排序鍵要比空 store 小。
+    let target_cost = session
+        .candidates()
+        .iter()
+        .find(|candidate| candidate.surface == "註音符號")
+        .expect("baseline 要有 註音符號")
+        .cost;
+    let empty = PersonalStore::new();
+    assert!(
+        store.rank_key("註音符號", keys, target_cost).1
+            < empty.rank_key("註音符號", keys, target_cost).1,
+        "case {}: 學習後的 註音符號 排序鍵要變小：cost={target_cost}",
         case.name
     );
     assert_ne!(

@@ -1565,11 +1565,11 @@ fn select_then_backspace_keeps_zh_window_candidates(session: &mut Session, case:
             "這個我愛你妳這個",
             "這個我愛你你這各",
             "這個我愛你擬這個",
+            "這個我愛你你這箇",
             "這個我愛你妳這各",
             "這個我愛你祢這個",
-            "這個我愛你昵這個",
-            "這個我愛你你這箇",
             "這個我愛你你這鉻",
+            "這個我愛你昵這個",
         ],
         "case {}: 候選順序要與 base 相同",
         case.name
