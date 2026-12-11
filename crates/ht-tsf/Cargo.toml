@@ -4,11 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "0c 架構移植的 Windows TSF 文字服務（COM 外殼、註冊、候選窗、IPC）"
+description = "0c 架構移植的 Windows TSF 文字服務本體（註冊、候選窗、IPC）"
 
 [lib]
-# DLL 本體是 cdylib；rlib 讓 host test 與其他 crate 能引用型別。
-crate-type = ["cdylib", "rlib"]
+# 只產 rlib：COM DLL 外殼在 ht-tsf-dll（crate-type 只寫 cdylib）。`cdylib + rlib`
+# 的 unit 拿不到 `-C lto=thin`，同圖的相依也跟著不帶 bitcode，第二次 cargo 呼叫
+# 就會把相依全部重編（見根 Cargo.toml 與 installer/build.ps1 的說明）。
+crate-type = ["rlib"]
 
 [features]
 # 預設關閉：在 COM 邊界（含按鍵）注入一次 panic，驗證降級與重設。

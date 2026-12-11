@@ -3,9 +3,10 @@
     建置 HachiType 注音的可攜 payload 與 Inno Setup setup.exe。
 
 .DESCRIPTION
-    步驟：cargo build（x64 的執行檔、x64 與 i686 的 ht-tsf，以及
-    ht-tip-register）→ 使用或產生資料 manifest → 暫存 payload（程式、資料、
-    授權文件）→ check-payload.py → 選用簽章 → ISCC 編 installer/hachitype.iss。
+    步驟：cargo build（x64 的 5 支執行檔與 x64 的 ht_tsf.dll 一次建完、
+    i686 的 ht_tsf.dll 另一次、ht-tip-register）→ 使用或產生資料 manifest →
+    暫存 payload（程式、資料、授權文件）→ check-payload.py → 選用簽章 →
+    ISCC 編 installer/hachitype.iss。
 
     執行檔與兩支 TSF DLL 都用 `--release` 建置（panic = unwind）。DLL 用
     `catch_unwind` 攔下 COM 邊界的 panic 回 HRESULT，不能 abort；執行檔不被
@@ -104,16 +105,27 @@ if ($Configuration -eq 'release') {
 }
 
 # 實際執行的 cargo 參數只定義一次，建置與錯誤訊息共用，避免兩者不一致。
-# ht-tsf 是 cdylib：執行檔的建置用 --bin 挑 target，DLL 要單獨建，否則不會
-# 被建出來。
 #
 # 只建出貨的 bin：dev 工具（candle-zh-check、ja-cost、ja-eval、jinen-eval、
 # jinen-gate、zh-calibrate、zh-lexmerge、candle-quant、ht-jadic、
 # ht-englishpack）已由各自的 Cargo.toml 標 `required-features = ["dev"]`，
 # 不帶 `--features dev` 的建置根本不會建它們，這裡不需要維護排除清單。
-# 不能拆成第二次 cargo 呼叫：feature 統一的範圍會從四個 package 變成只有
-# ht-cli，ht-core、ht-infer 等相依 crate 全部換指紋重編，實測多花 3m27s。
-# 單次呼叫用 --bin 逐一挑出貨的 target。
+#
+# x64 的 5 支 exe 與 ht_tsf.dll 一次建完（--bin 挑 exe、--lib 挑 DLL）：
+# - 分兩次呼叫會讓 cargo 各自解一次 feature 集合與 unit 圖，第二次（只有
+#   ht-tsf-dll）解出來的相依指紋和第一次不同，ht-core、ht-data、ht-infer、
+#   ht-ja、ht-zh、ht-proto 全部重編一次。0.4.0/0.4.1 的 build-windows log
+#   就是這樣多花一輪（本機 x86_64-pc-windows-msvc 交叉編譯實測：兩次呼叫
+#   162 + 143 個 crate，單次呼叫 165 個，一趟完成）。
+# - 不能改成「第二次也用同一組 -p 加 --lib」：實測 162 + 154 個 crate，比現行
+#   還多。feature 範圍一致不等於指紋一致——`cdylib + rlib` 的 unit 不會拿到
+#   `-C lto=thin`，整棵相依樹也跟著不帶 bitcode（`-C linker-plugin-lto`），
+#   所以兩次呼叫的相依一定換指紋。DLL 外殼因此拆到 ht-tsf-dll（純 cdylib），
+#   ht-tsf 只留 rlib，見根 Cargo.toml 的說明。
+# - 合成單次後 4 支 exe 仍帶 bitcode、照樣吃 thin LTO；ht-tsf-smoke 的
+#   .text 佈局會因為 `windows` crate 的 feature 聯集多一組而改變，這是
+#   cargo 的事，不是行為改變。
+# 單次呼叫用 --bin 逐一挑出貨的 target，--lib 讓 ht-tsf-dll 的 cdylib 被建出來。
 $shippedBins = @(
     'ht-engine', 'ht-engine-launcher', 'ht-cli', 'ht-settings-ui', 'ht-tsf-smoke'
 )
@@ -122,13 +134,13 @@ $shippedPackages = @(
 )
 $cargoX64Args = @('build') + $profileArgs + @(
     '--target', $Target
-) + @($shippedPackages | ForEach-Object { '-p'; $_ }) +
-    @($shippedBins | ForEach-Object { '--bin'; $_ })
-$cargoTsfX64Args = @('build') + $profileArgs + @(
-    '--target', $Target, '-p', 'ht-tsf'
-)
+) + @($shippedPackages | ForEach-Object { '-p'; $_ }) + @(
+    '-p', 'ht-tsf-dll'
+) + @($shippedBins | ForEach-Object { '--bin'; $_ }) + @('--lib')
+# 32 位元只有 ht-tsf.dll，同樣是 ht-tsf-dll 的 cdylib（不同的 target，重編是
+# 必然，沒有快取可共用）。
 $cargoTsfX86Args = @('build') + $profileArgs + @(
-    '--target', $TargetX86, '-p', 'ht-tsf'
+    '--target', $TargetX86, '-p', 'ht-tsf-dll'
 )
 $cargoHelperArgs = @('build') + $profileArgs + @(
     '--target', $Target,
@@ -162,6 +174,7 @@ $buildStartedAt = (Get-Date).ToUniversalTime()
 
 # 先建置，再解析輸出目錄。Resolve-ReleaseDir 只驗證既有產物；若在建置前呼叫，
 # 乾淨的 runner 上必定找不到 target\<triple>\<profile>（RC1 在 build.ps1:107 失敗）。
+# 這一步同時建出 5 支出貨 exe 與 x64 的 ht_tsf.dll（--lib 挑 ht-tsf-dll 的 cdylib）。
 Invoke-Checked '建置 workspace 程式' {
     & cargo @cargoX64Args
 }
@@ -169,10 +182,6 @@ Invoke-Checked '建置 workspace 程式' {
 # 32 位元的 TSF DLL。TSF 依宿主行程的位元數載入 TIP，沒有這一份，
 # 舊版 Office 等 32 位元程式就看不到輸入法。引擎、CLI 與設定程式只有 x64 版。
 # 兩支 DLL 與執行檔用同一組 release profile，理由見檔頭。
-Invoke-Checked '建置 x64 ht-tsf' {
-    & cargo @cargoTsfX64Args
-}
-
 Invoke-Checked '建置 x86 ht-tsf' {
     & cargo @cargoTsfX86Args
 }
@@ -197,7 +206,8 @@ function Resolve-ReleaseDir {
 }
 
 $ReleaseDir = Resolve-ReleaseDir $Target $Configuration (Format-CargoCommand $cargoX64Args)
-$TsfDirX64 = Resolve-ReleaseDir $Target $Configuration (Format-CargoCommand $cargoTsfX64Args)
+# x64 的 DLL 與 exe 同一次建置、同一個輸出目錄。
+$TsfDirX64 = $ReleaseDir
 $TsfDirX86 = Resolve-ReleaseDir $TargetX86 $Configuration (Format-CargoCommand $cargoTsfX86Args)
 Write-Host "==> 使用 x64 建置輸出 $ReleaseDir"
 
@@ -282,7 +292,7 @@ Write-Host '==> 暫存 payload'
 if (Test-Path $Payload) { Remove-Item $Payload -Recurse -Force }
 New-Item -ItemType Directory -Path $Payload | Out-Null
 
-# ht-tsf 是 cdylib，Cargo 的 lib target 名稱用底線，產物因此是 ht_tsf.dll；
+# ht-tsf-dll 是 cdylib，`[lib] name = "ht_tsf"`，Cargo 的產物因此是 ht_tsf.dll；
 # payload 內才改成安裝腳本使用的 ht-tsf.dll／ht-tsf-x86.dll。
 # 其餘 bin target 保留連字號：ht-engine.exe、ht-engine-launcher.exe、
 # ht-cli.exe、ht-settings-ui.exe、ht-tsf-smoke.exe，已用 cargo metadata 確認。

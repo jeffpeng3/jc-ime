@@ -51,7 +51,8 @@ TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式
 | `ht-settings` | 設定與模型包的資料模型、驗證、原子寫檔 |
 | `ht-settings-ui` | GPUI Kit 設定程式，讀寫 `settings.json` |
 | `ht-transport` | wrapper 端 client：named pipe 傳輸、握手、逾時與重連、pipe 名稱解析 |
-| `ht-tsf` | Windows TSF 文字服務（x64 cdylib）：組字、候選窗、顯示屬性與按鍵 |
+| `ht-tsf` | Windows TSF 文字服務本體（rlib）：組字、候選窗、顯示屬性與按鍵 |
+| `ht-tsf-dll` | `ht_tsf.dll` 的 COM 外殼（只產 cdylib：`DllGetClassObject`／`DllCanUnloadNow`／註冊與反註冊） |
 | `ht-tsf-register` | 共用的 COM／TSF 註冊常式 |
 | `ht-tsf-smoke` | 免管理員的 TSF 註冊與載入冒煙測試 |
 
@@ -65,6 +66,10 @@ TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式
 cargo build --workspace
 cargo check --workspace --all-targets
 ```
+
+Windows 安裝包（`ht_tsf.dll`、`ht-tsf-x86.dll` 與 5 支出貨 exe）由
+`installer/build.ps1` 建置：x64 那一次 cargo 呼叫同時建出 5 支 exe 與 `ht-tsf-dll`
+的 cdylib（`--bin` 挑 exe、`--lib` 挑 DLL），i686 的 DLL 另一次。
 
 模型推論使用 candle，只讀模型目錄的量化權重（`model.gguf`／`model.q8_0.gguf`），
 不需要外部動態庫；fp32 轉檔只在建置期（`ht-modelgen`）使用。需要驗證 reranker 時加 `--rerank on`。

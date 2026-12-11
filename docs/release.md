@@ -280,7 +280,7 @@ signtool verify /pa /v hachitype-<version>-x64-setup.exe
 
 Windows 建置必須指定 target（`--target x86_64-pc-windows-msvc`），否則 `build.ps1` 的 payload 路徑會不符。執行檔與兩支 TSF DLL 都用 `--release`，產物在 `target/<triple>/release`（x86 DLL 在 `target/i686-pc-windows-msvc/release`）。`build.ps1` 找不到目錄就直接失敗。
 
-`Cargo.toml` 的 `[profile.release]` 開 `strip = "symbols"`、`lto = "thin"`，`codegen-units` 維持預設 16，panic 維持預設 `unwind`：TSF DLL 用 `catch_unwind` 攔下 COM 邊界的 panic 回 HRESULT，不能改成 abort，單一 profile 也不用在 Windows 多編一份依賴圖。執行檔不被宿主載入，`ht-engine`、`ht-cli`、`ht-engine-launcher`、`ht-tsf-smoke` 在 `main` 裝 `ht_platform::install_panic_hook`：panic 時印一行 log 後 `abort()`，結束碼 SIGABRT（134），stderr 不印 backtrace；`ht-tsf` 不裝（見 `crates/ht-platform/src/panic_hook.rs` 的模組註解）。注意 cargo 對 `cdylib + rlib` 的 unit 在 windows-msvc 不會傳 `-C lto=thin`，DLL 實際只吃到 `strip`。`installer/ht-tip-register` 是獨立 workspace，`[profile.release]` 寫在它自己的 `Cargo.toml`。
+`Cargo.toml` 的 `[profile.release]` 開 `strip = "symbols"`、`lto = "thin"`，`codegen-units` 維持預設 16，panic 維持預設 `unwind`：TSF DLL 用 `catch_unwind` 攔下 COM 邊界的 panic 回 HRESULT，不能改成 abort，單一 profile 也不用在 Windows 多編一份依賴圖。執行檔不被宿主載入，`ht-engine`、`ht-cli`、`ht-engine-launcher`、`ht-tsf-smoke` 在 `main` 裝 `ht_platform::install_panic_hook`：panic 時印一行 log 後 `abort()`，結束碼 SIGABRT（134），stderr 不印 backtrace；`ht-tsf` 不裝（見 `crates/ht-platform/src/panic_hook.rs` 的模組註解）。注意 cargo 對 `cdylib + rlib` 的 unit 在 windows-msvc 不會傳 `-C lto=thin`，同圖的相依也跟著拿不到 bitcode；COM 外殼因此拆到 `ht-tsf-dll`（只產 cdylib），`ht-tsf` 只留 rlib，DLL 現在真的吃到 thin LTO，x64 的 exe 與 DLL 也在同一次 `cargo build` 建完。`installer/ht-tip-register` 是獨立 workspace，`[profile.release]` 寫在它自己的 `Cargo.toml`。
 
 `+crt-static` 是 Windows 出貨條件，TSF DLL 不能依賴 `vcruntime140.dll`。旗標統一放在 `.cargo/config.toml` 的 `[target.x86_64-pc-windows-msvc]` 與 `[target.i686-pc-windows-msvc]`；`build.ps1` 的 `cargo build` 依照這組 rustflags，不會因 `RUSTFLAGS` 變動而全量重編。資料驗證改走 Python 後，workflow 不再為了驗證單獨編一次 `ht-cli`。
 
@@ -340,9 +340,9 @@ Windows 的程式有 66 處 `#[cfg(windows)]`，Linux 的 `cargo test` 完全看
 
 1. `cargo test --workspace --no-fail-fast --exclude ht-settings-ui`。`ht-settings-ui`
    依賴 GPUI，與 Linux job 一樣排除；`--no-fail-fast` 讓一次 run 看到所有失敗的 crate。
-2. `cargo clippy -p ht-tsf -p ht-transport -p ht-tsf-register -p ht-tsf-smoke -p ht-cli --all-targets -- -D warnings`。
+2. `cargo clippy -p ht-tsf -p ht-tsf-dll -p ht-transport -p ht-tsf-register -p ht-tsf-smoke -p ht-cli --all-targets -- -D warnings`。
    Linux 的 `--workspace` clippy 只編得到非 Windows 分支，這一步才檢查 Windows 專屬程式。
-3. `cargo check -p ht-tsf -p ht-tsf-register -p ht-tsf-smoke --all-targets --target i686-pc-windows-msvc`。
+3. `cargo check -p ht-tsf -p ht-tsf-dll -p ht-tsf-register -p ht-tsf-smoke --all-targets --target i686-pc-windows-msvc`。
    32 位元 TSF DLL 的型別檢查；不連結，實際 DLL 由 `build-windows` 建置。
 4. `cargo test --manifest-path installer/ht-tip-register/Cargo.toml --all-targets`。
    `installer/ht-tip-register` 有自己的 `[workspace]`，不在 `--workspace` 裡。

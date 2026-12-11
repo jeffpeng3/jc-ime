@@ -56,12 +56,13 @@
 | `ht-jadic` | Mozc `dictionary_oss` 匯入、pack v2 與 manifest 寫出 | `serde`、`serde_json`、`sha2` | 無 | 否 |
 | `ht-englishpack` | ESDB／SCOWL 與產品詞表轉成 `0cEN` 資料包 | `ht-core` | 無 | 否 |
 | `ht-settings` | 設定與模型包的資料模型、驗證、原子寫檔；不含 UI | `ht-core`（只用 inputstyle）、`sha2` | `ht-engine`、`ht-settings-ui` | lib，隨 engine／settings-ui |
-| `ht-tsf` | Windows TSF 文字服務、COM 外殼、按鍵、組字、候選窗、自有 IPC | `ht-proto`、`ht-tsf-register`、`windows`、`windows-core` | 無 | `ht-tsf.dll`（x64／x86） |
-| `ht-tsf-register` | 共用的 COM／TSF 註冊常式；只有 rlib，不提供 COM 匯出 | `windows`（只有 Windows target） | `ht-tsf` | lib，連結進 `ht-tsf.dll` |
+| `ht-tsf` | Windows TSF 文字服務本體：按鍵、組字、候選窗、自有 IPC；只產 rlib | `ht-proto`、`ht-tsf-register`、`windows`、`windows-core` | `ht-tsf-dll` | lib，連結進 `ht-tsf.dll` |
+| `ht-tsf-dll` | COM 外殼與 DLL 進入點（`DllGetClassObject`／`DllCanUnloadNow`／註冊與反註冊）；只產 cdylib | `ht-tsf`、`ht-tsf-register`、`windows`、`windows-core` | 無 | `ht-tsf.dll`（x64／x86） |
+| `ht-tsf-register` | 共用的 COM／TSF 註冊常式；只有 rlib，不提供 COM 匯出 | `windows`（只有 Windows target） | `ht-tsf`、`ht-tsf-dll` | lib，連結進 `ht-tsf.dll` |
 | `ht-settings-ui` | GPUI Kit 設定程式，讀寫 `settings.json` | `ht-data`、`ht-settings`、`gpui-kit` | 無 | `ht-settings-ui.exe` |
 | `ht-tsf-smoke` | 安裝診斷工具（doctor），輸出 `hachitype-doctor/1` JSON，13 項檢查 | `ht-proto`、`ht-windows`、`windows` | 無 | `ht-tsf-smoke.exe` |
 
-workspace 目前有 20 個成員。`docs/architecture.md` 寫 19 個，漏了
+workspace 目前有 22 個成員。`docs/architecture.md` 寫 19 個，漏了
 `ht-engine-launcher`；`README.md` 的 crate 表也漏了 `ht-engine-launcher` 與
 `ht-tsf-register`。這是文件漂移，不是 Cargo 設定錯誤。
 
@@ -568,7 +569,7 @@ zh-select 與 ja-rerank，改成 trait 注入會動到 `Session` 初始化與
 
 | 順序 | 項目 | 級別 | 說明 |
 |---|---|---|---|
-| 1 | 量測現況 | P1，先做 | 記錄 `ht-tsf.dll`、`ht-settings-ui.exe` 大小、`cargo clean` 後 `-p ht-tsf` 與 `-p ht-settings-ui` 的建置時間，以及 `cargo tree` 的 candle 路徑。沒有這些數字就不做大型拆分 |
+| 1 | 量測現況 | P1，先做 | 記錄 `ht-tsf.dll`、`ht-settings-ui.exe` 大小、`cargo clean` 後 `-p ht-tsf-dll` 與 `-p ht-settings-ui` 的建置時間，以及 `cargo tree` 的 candle 路徑。沒有這些數字就不做大型拆分 |
 | 2 | 修 `ht-tsf` 的 pipe registry 覆寫 | P1 | 只動 `ht-tsf` 與測試，補上 `HKCU\Software\hachitype\EnginePipe`，加一個與 `ht-transport` 規則對照的測試。這是目前會讓按鍵失效的行為問題 |
 | 3 | A：`ht-windows` 改名 `ht-transport` | P1 | 機械式改名，單獨 commit，先讓名稱與文件一致 |
 | 4 | C：平台 adapter 命名，刪除 `ht-linux`／`ht-mac` | P1 | 沒有依賴者，與改名一起做可減少文件來回；未來只建立有實作的 adapter |
@@ -616,7 +617,7 @@ P2 的 5 到 8 各自獨立，不要同一個 PR。P3 的 9 到 11 可以等下�
 |---|---|---|
 | `ht-tsf.dll` x64／x86 大小 | 判斷 D 與 G 是否值得 | 待量測 |
 | `ht-settings-ui.exe` 大小 | 判斷 E 的收益 | 待量測 |
-| `cargo clean` 後 `-p ht-tsf` clean build | 判斷 D 與 G 的建置收益 | 待量測 |
+| `cargo clean` 後 `-p ht-tsf-dll` clean build | 判斷 D 與 G 的建置收益 | 待量測 |
 | `cargo clean` 後 `-p ht-settings-ui` clean build | 判斷 E 的建置收益 | 待量測 |
 | `ht-infer` 切割後的行數與依賴 | 判斷薄 runtime 是否值得保留 | 待量測 |
 | `ht-zh`／`ht-ja` 拆出後的 build 時間 | 判斷語言 crate 是否讓建置變慢 | 待量測 |

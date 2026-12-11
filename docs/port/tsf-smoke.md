@@ -52,12 +52,16 @@ Linux 也會一起編譯並跑單元測試。
 ## 建置與執行
 
 ```bat
-cargo build --release --target x86_64-pc-windows-msvc -p ht-tsf -p ht-tsf-smoke
+cargo build --release --target x86_64-pc-windows-msvc -p ht-tsf-dll -p ht-tsf-smoke
 ht-tsf-smoke.exe
 ht-tsf-smoke.exe --json
 ht-tsf-smoke.exe --check ui-probe
 ht-tsf-smoke.exe --ui-probe --json
 ```
+
+`ht-tsf-dll` 才是產出 `ht_tsf.dll` 的 crate（`crate-type = ["cdylib"]`，
+`[lib] name = "ht_tsf"`）；`ht-tsf` 只是它的 rlib。要連 5 支出貨 exe 一起建、
+並且和安裝包走同一條路徑，用 `installer/build.ps1`。
 
 - 沒給 `--dll` 時依序找：`HT_TSF_DLL` 環境變數 → 執行檔同目錄的
   `ht-tsf.dll` → `LoadLibraryW` 的標準搜尋路徑（目前目錄、`PATH`）。
@@ -70,14 +74,8 @@ ht-tsf-smoke.exe --ui-probe --json
   安裝並啟用本產品。
 - 結束碼：`0` 全部通過或只有警告、`1` 至少一項 `[FAIL]`、`2` 參數錯誤。
 
-`ht_test_key` 只在 `debug_assertions` 或 `ht-tsf` 開了 `test-export` feature 時
-才會匯出：
-
-```bat
-cargo build --release --features test-export -p ht-tsf
-```
-
-release DLL 沒有這個符號是正常出貨狀態，診斷程式只會印一行 `[INFO]`。
+`ht_test_key` 這個除錯匯出目前不存在：`ht-tsf` 沒有 `test-export` feature，release 與
+debug 建置的 DLL 都不會匯出它。診斷程式探測不到時只印一行 `[INFO]`，不影響判定。
 
 ## 安裝後執行（選項，預設不跑）
 
@@ -578,7 +576,7 @@ Go 參考實作（`/mnt/work/jc/ref/0c-ime`）沒有 TSF 外殼、沒有 Windows
 | `internal/zh/keyboard.go`、`internal/zh/input.go` | `crates/ht-core/src/zh/keyboard.rs`、`key.rs`（既有） | ported；`ht_test_key` 經 `ht-tsf::keys::translate` 沿用，沒有另抄鍵位表 |
 | n/a（Go 沒有 TSF 實作） | `crates/ht-tsf-smoke/src/main.rs`、`checks.rs` | rewritten；十三項檢查的流程與 `--json` |
 | n/a | `crates/ht-tsf-smoke/src/dll.rs`（`LoadLibraryW`、`DllGetClassObject`、`DllCanUnloadNow`、`ht_test_key`） | rewritten |
-| n/a | `crates/ht-tsf-smoke/src/product.rs`（CLSID、profile GUID、LANGID） | rewritten；值與 `ht-tsf/src/guids.rs` 相同（cdylib 無法 import，只能留一份） |
+| n/a | `crates/ht-tsf-smoke/src/product.rs`（CLSID、profile GUID、LANGID） | rewritten；值與 `ht-tsf/src/guids.rs` 相同（診斷程式不依賴 `ht-tsf` 的 rlib，驗的是安裝目錄裡的 DLL，所以留一份） |
 | n/a | `crates/ht-tsf-smoke/src/profile.rs`（機碼路徑、`InputMethodTips` 比對、安裝目錄） | rewritten；純字串，Linux 也編譯與測試 |
 | n/a | `crates/ht-tsf-smoke/src/registry.rs`（`CTF\TIP`、`LanguageProfile`、`InprocServer32`、HKCU 語言清單，64 位元與 32 位元兩個檢視） | rewritten |
 | n/a | `crates/ht-tsf-smoke/src/install.rs`（安裝檔案、SHA-256、PE 版本資源） | rewritten |
@@ -588,7 +586,7 @@ Go 參考實作（`/mnt/work/jc/ref/0c-ime`）沒有 TSF 外殼、沒有 Windows
 | n/a | `crates/ht-tsf-smoke/src/ui_probe_rules.rs`（rect／插入點／提交文字／Esc 的判定） | 新增；純函式，Linux 也有單元測試 |
 | n/a | `crates/ht-tsf-smoke/src/report.rs`（人類輸出與 `hachitype-doctor/1` JSON） | rewritten；Linux 也會編譯 |
 | n/a | `installer/post-install-doctor.ps1`（安裝後執行、log、剪貼簿與訊息框） | 新增；install-smoke 共用 |
-| n/a（Go 沒有 Windows 外殼） | `crates/ht-tsf/src/lib.rs` 的 `ht_test_key` | rewritten；`debug_assertions` 或 feature `test-export` 才編譯 |
+| n/a（Go 沒有 Windows 外殼） | `crates/ht-tsf/src/lib.rs` 的 `ht_test_key` | 已移除；現行 DLL 沒有這個匯出，也沒有 `test-export` feature |
 
 參考實作是 <https://github.com/LeafHW/hufu-ime-rust> 的
 `platform/windows/hufu-tsf-smoke`（不是 Go）。沿用它的順序：DLL → 類廠 →

@@ -205,7 +205,7 @@ Linux 只能做靜態檢查：
 HT_DATA_ROOT=/mnt/work/jc/hachitype-data bash installer/validate-linux.sh
 uv run --no-project installer/check-payload.py /path/to/payload
 cd installer/ht-tip-register && cargo check --target x86_64-pc-windows-gnu --all-targets
-cargo check --target i686-pc-windows-msvc -p ht-tsf
+cargo check --target i686-pc-windows-msvc -p ht-tsf-dll
 ```
 
 `validate-linux.sh` 會檢查 `[Setup]`／`[Code]` 的關鍵設定、`[Files]` 的每個
