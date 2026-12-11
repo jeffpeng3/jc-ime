@@ -171,6 +171,66 @@ CI 的 `linux` nextest 與 `test-compat` 都設 `HT_REQUIRE_DATA=1`，所以缺�
 修改，要跟 `testdata/golden/` 的 `cases.json` 與 `expected/*.jsonl` 一起
 commit；只重新上傳資料包不算完成。
 
+## 視窗解碼與 stateless n-best 的既知分歧（釘住）
+
+`ht-cli bopomola`（stateless）與 `ht-cli replay`（引擎實際路徑）在 1151 題
+評測中有 3 題 top-1 不同。這是既知、已釘住的分歧；釘住它的測試是
+`crates/ht-engine/tests/known_stateless_vs_session_divergence.rs`。
+
+### 機制：視窗解碼 vs 整句解碼
+
+兩條路徑共用同一份詞典、LM 與解碼器構造（`Decoder::new`＋`LmScorer`、
+`beam = DEFAULT_BEAM`），差異只在解碼範圍：
+
+- **stateless**：`ZhConverter::nbest`（`crates/ht-cli/src/converter.rs`）把整句
+  音節一次丟進 `Lattice::build`＋`Decoder::nbest`，整句 bigram 上下文。
+- **Session**：`rebuild_zh_inner`（`crates/ht-core/src/engine/zh_candidates.rs`）
+  每鍵只重解「尾巴 `ZH_WINDOW_SYLLABLES=4` 音節＋左上下文
+  `ZH_WINDOW_CONTEXT=2` 音節」的視窗；視窗外的前綴片段釘住沿用上一次結果
+  （`window_locks` 鎖成 `segmentation`），`stitch_segments` 把前綴、視窗、後綴
+  接回。這是 `28c7d61`（2026-11-30，「注音長句只重解尾巴視窗」）的延遲最佳化。
+
+到/道、鍵/件 這類同音選擇在看不見整句的視窗裡決定；一旦釘住，後續按鍵不會用
+更多上下文重解它，整句解碼的正確答案反轉不了。句長 > 6 音節時視窗小於整句，
+分歧只可能在長句出現。
+
+### 釘住的 3 題
+
+| id | 讀音 | 正解（stateless top1） | Session 顯示（釘住值） |
+|---|---|---|---|
+| dev/user-reported/120 | ㄕㄨㄛ ㄕˋ ㄊㄚ ㄗㄨㄛˋ ㄉㄜ˙ ㄧ ㄐㄧㄢˋ ㄅㄨˋ ㄕㄨˇ ㄐㄧㄠˇ ㄅㄣˇ | 說是他做的一鍵部署腳本 | 說是他做的一件部署腳本 |
+| dev/homophones/56 | ㄨㄛˇ ㄨㄣˋ ㄉㄠˋ ㄌㄜ˙ ㄗㄨㄟˋ ㄒㄧㄣ ㄉㄜ˙ ㄒㄧㄠ ㄒㄧˊ | 我問到了最新的消息 | 我問道了最新的消息 |
+| dev/homophones/57 | ㄌㄠˇ ㄕ ㄨㄣˋ ㄉㄠˋ ㄕㄟˊ ㄓ ㄉㄠˋ ㄉㄚˊ ㄢˋ | 老師問道誰知道答案 | 老師問到誰知道答案 |
+
+測試各驗兩件事：(a) stateless n-best top1＝正解（整句解碼是對的）；(b) Session
+的 `preedit()`＝釘住值（與正解不同是預期）。用 `HT_TESTDATA` 的資料根，缺資料
+依「缺資料與 golden gate」的 pattern 跳過；zh-select 模型關閉（與 `replay`／
+`bopomola` 同，釘住值不依賴模型檔）。
+
+釘住值基於 lm `ed41faf9`（2026-12-12）。歷史：視窗機制早於 v0.4.0；最舊的
+attic LM（`1beed99d`，pre-BC13）下這 3 題不分歧，BC13_max12 LM 重建（`13cf78a`）
+之後才出現；藝|店 排除（`ed41faf9`）沒有改變這 3 題。資料輪或視窗參數改動讓
+這 3 題翻轉時，先重跑診斷（整句 vs 視窗、逐音節追蹤）確認是資料還是行為變更，
+再動期望值。
+
+### 影響面
+
+- 1151 題的 top1_ok 差異恰好這 3 題（0.26%）。照 top-1 字串比則有 5 題：多
+  `probe/s2r-probe/23`、`moedict/55`，那 2 題兩條路徑都錯、錯法不同，不影響
+  top1% 計數。
+- `picks_per100`：3 題各貢獻 1 次 picks（3／Σ336）；全對時 3.50 → 3.47
+  （−0.03）。
+- stateless 是評測路徑，使用者看到的一直是 Session 路徑。Session 輸出仍是合法
+  解碼（一件／問道／問到都是真實詞），代價是整句上下文下的最佳解。
+
+### 若要做準度
+
+正解是 **settle/commit 時整句重解一次**：打字中維持視窗解碼（低延遲），輸入
+完成（無未完成注音、游標在結尾、短 idle）時做一次性整句重解更新顯示。只增加
+「完成時」一次 O(n) 解碼，不回退逐鍵延遲。這屬延遲／準度的產品決策，要另開
+任務評估。**不要**調大 `ZH_WINDOW_SYLLABLES` 或關掉視窗：那等於逐鍵整句解碼，
+全部長句的打字延遲一起回退。
+
 ## 用法
 
 ```sh
