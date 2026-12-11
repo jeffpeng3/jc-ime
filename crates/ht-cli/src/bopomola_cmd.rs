@@ -7,7 +7,8 @@
 //! OOV 比例。
 //!
 //! 指標定義（見 `scripts/eval/README.md`）：
-//! * **正確率（top-1）**：候選第一項與正解完全相同。
+//! * **正確率（top-1）**：候選第一項與正解相等（預設先套寬鬆對照，見
+//!   [`ht_eval::Lenient`]；`--exact` 回到改動前的精確比對）。
 //! * **top-5**：正解出現在前 5 個候選（歷史相容欄位）。
 //! * **top-10**：正解出現在前 10 個候選；對齊 TSF 候選窗一頁 10 格。
 //! * **oracle@N**：正解出現在前 N 個候選（N＝`--top`，預設 32）。
@@ -15,6 +16,12 @@
 //!   名內無法讀到正解」的代理，不是「讀音不在詞庫」的嚴格 OOV。
 //! * **平均候選排名**：正解在候選列表中的第一次出現位置（1 起算）的平均；
 //!   只對有找到的案例計算，找不到案例另外計入 OOV。
+//! * **CER**：Σ錯字數 ÷ Σ正解字數（`--rowstats` 的後兩欄），印成百分比，
+//!   小數 2 位。
+//!
+//! 寬鬆對照的異體字表路徑讀 `HT_VARIANTS`（空字串等於沒設），預設是
+//! `<共用資料根>/ref/bopomola/eval/variants.tsv`（由 `ht_testdata::shared_root`
+//! 推出）。`--exact` 不讀表，評分回到改動前的精確比對。
 //!
 //! 硬性限制：
 //! * `--data <詞庫>` 只給 `build-zh` 這類 unigram-only 詞庫時，會接上同層的
@@ -25,9 +32,9 @@
 //!   `generated/`（已 gitignore）；快取不存在時該集跳過並提示。
 //! * `dev/existing.txt` 的句子集合與 `trap`＋`daily` 完全相同（109＝109），但
 //!   讀音標記不同；兩邊都評，重疊列為已知限制。
-//! * 同義寫法判準（`variants.tsv`／`forms.tsv`，CC BY-ND）只在本機；目前評分
-//!   器只做精確比對，lenient 比對列為已知限制。
+//! * 異體字表（`variants.tsv`，CC BY-ND）只在本機、不進版控。
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -47,6 +54,10 @@ pub struct BopomolaOptions {
     pub json: bool,
     /// 把逐題候選清單與正解排名寫成 JSON 檔；評測工具用，不影響一般輸出。
     pub cases: Option<PathBuf>,
+    /// 把逐列統計寫成 rowstats 檔（`列號\t對錯\t錯字數\t正解字數`）。
+    pub rowstats: Option<PathBuf>,
+    /// 用精確比對（改動前的行為）；不加時預設寬鬆對照。
+    pub exact: bool,
 }
 
 /// 一個評測集的載入方式。
@@ -164,6 +175,10 @@ struct SetResult {
     rank_sum: usize,
     /// 有找到正解的案例數。
     rank_found: usize,
+    /// 錯字數總和（rowstats 的錯字欄，判準下算對的列是 0）。
+    errors: u64,
+    /// 正解字數總和（rowstats 的正解字數欄）。
+    gold_len: u64,
 }
 
 /// 逐題評測明細；`--cases` 用，記錄完整候選清單與正解排名。
@@ -216,6 +231,57 @@ impl SetResult {
             Some(self.rank_sum as f64 / self.rank_found as f64)
         }
     }
+    /// 字元錯誤率：Σ錯字數 ÷ Σ正解字數；正解字數總和 0 時回傳 0。
+    fn cer_rate(&self) -> f64 {
+        if self.gold_len == 0 {
+            0.0
+        } else {
+            self.errors as f64 / self.gold_len as f64
+        }
+    }
+}
+
+/// 一列的判準：預設寬鬆對照，`--exact` 時精確比對。
+#[derive(Clone, Copy)]
+enum Judge<'a> {
+    /// 候選與正解原字串相等。
+    Exact,
+    /// 候選與正解各套一次寬鬆對照再比。
+    Lenient(&'a ht_eval::Lenient),
+}
+
+impl Judge<'_> {
+    /// 正解在判準下的正規化結果；每個候選都跟它比。
+    fn want(&self, reference: &str) -> String {
+        match self {
+            Self::Exact => reference.to_string(),
+            Self::Lenient(lenient) => lenient.apply(reference),
+        }
+    }
+
+    /// 候選是否符合正規化後的正解。
+    fn matches(&self, candidate: &str, want: &str) -> bool {
+        match self {
+            Self::Exact => candidate == want,
+            Self::Lenient(lenient) => lenient.apply(candidate) == want,
+        }
+    }
+}
+
+/// 寬鬆對照表的路徑：`HT_VARIANTS`（空字串等於沒設）優先，否則
+/// `<共用資料根>/ref/bopomola/eval/variants.tsv`。
+fn resolve_variants_path(env: Option<OsString>) -> Result<PathBuf, CliError> {
+    if let Some(value) = env.filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(value));
+    }
+    let root = ht_testdata::shared_root().ok_or_else(|| {
+        CliError::eval("找不到共用資料根，無法定位 variants.tsv；請設定 HT_VARIANTS".to_string())
+    })?;
+    Ok(root
+        .join("ref")
+        .join("bopomola")
+        .join("eval")
+        .join("variants.tsv"))
 }
 
 /// 比例；分母 0 回傳 0。
@@ -286,109 +352,199 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
     data::disable_select_model();
     let converter = ZhConverter::new(resources);
 
+    // 判準：預設寬鬆對照；`--exact` 回到改動前的精確比對，不讀 variants 表。
+    let lenient = if options.exact {
+        None
+    } else {
+        let path = resolve_variants_path(std::env::var_os("HT_VARIANTS"))?;
+        let table = ht_eval::Lenient::load(&path)
+            .map_err(|err| CliError::eval(format!("載入寬鬆對照表失敗：{err}")))?;
+        Some((path, table))
+    };
+    let judge = match &lenient {
+        Some((_, table)) => Judge::Lenient(table),
+        None => Judge::Exact,
+    };
+    let judge_label = match &lenient {
+        Some((path, table)) => format!(
+            "寬鬆對照（{}，{} 組異體對；HT_VARIANTS 可覆寫）",
+            path.display(),
+            table.len()
+        ),
+        None => "精確比對（--exact）".to_string(),
+    };
+
     let mut results = Vec::new();
     let mut details = Vec::new();
-    for spec in SETS {
-        let path = root.join(spec.rel);
-        if !path.is_file() {
-            if spec.required {
-                return Err(CliError::data(format!(
-                    "缺少已收進 repo 的 {}：{}",
-                    spec.name,
-                    path.display()
-                )));
-            }
-            eprintln!(
-                "提示：{name} 的資料檔 {path} 不存在，跳過；產生／取得方式見 scripts/eval/README.md",
-                name = spec.name,
-                path = path.display()
-            );
-            continue;
-        }
-        let rows = match spec.loader {
-            Loader::Pipe => ht_eval::load_pipe(&path, spec.name)
-                .map_err(|err| CliError::eval(format!("讀取 {} 失敗：{err}", path.display())))?,
-            Loader::Learn => ht_eval::load_learn(&path, spec.name)
-                .map_err(|err| CliError::eval(format!("讀取 {} 失敗：{err}", path.display())))?,
+    let mut rowstats: Vec<(bool, String, String)> = Vec::new();
+    {
+        let mut scorer = Scorer {
+            judge,
+            set: "",
+            collect: options.cases.is_some(),
+            details: &mut details,
+            rowstats: &mut rowstats,
         };
-        let mut result = measure(
-            &converter,
-            &rows,
-            options.top,
-            spec.name,
-            options.cases.is_some(),
-            &mut details,
-        )?;
-        result.name = spec.name.to_string();
-        results.push(result);
+        for spec in SETS {
+            let path = root.join(spec.rel);
+            if !path.is_file() {
+                if spec.required {
+                    return Err(CliError::data(format!(
+                        "缺少已收進 repo 的 {}：{}",
+                        spec.name,
+                        path.display()
+                    )));
+                }
+                eprintln!(
+                    "提示：{name} 的資料檔 {path} 不存在，跳過；產生／取得方式見 scripts/eval/README.md",
+                    name = spec.name,
+                    path = path.display()
+                );
+                continue;
+            }
+            let rows = match spec.loader {
+                Loader::Pipe => ht_eval::load_pipe(&path, spec.name).map_err(|err| {
+                    CliError::eval(format!("讀取 {} 失敗：{err}", path.display()))
+                })?,
+                Loader::Learn => ht_eval::load_learn(&path, spec.name).map_err(|err| {
+                    CliError::eval(format!("讀取 {} 失敗：{err}", path.display()))
+                })?,
+            };
+            scorer.set = spec.name;
+            let mut result = measure(&converter, &rows, options.top, &mut scorer);
+            result.name = spec.name.to_string();
+            results.push(result);
+        }
     }
 
+    if let Some(path) = &options.rowstats {
+        std::fs::write(path, ht_eval::format_rowstats(&rowstats))
+            .map_err(|err| CliError::eval(format!("寫入 {} 失敗：{err}", path.display())))?;
+    }
     if let Some(path) = &options.cases {
         write_cases(path, &details)?;
     }
 
     if options.json {
-        write_json(&results, options.top, &source, out)?;
+        write_json(
+            &results,
+            options.top,
+            &source,
+            &judge_label,
+            options.exact,
+            out,
+        )?;
     } else {
-        write_table(&results, options.top, &source, out)?;
+        write_table(&results, options.top, &source, &judge_label, out)?;
     }
     Ok(())
 }
 
-/// 對一集的列逐題轉換並計指標；`collect` 為真時把逐題明細收進 `details`
-/// （`--cases` 用），否則不複製候選字串，維持一般評測的既有效能。
+/// 逐列計分的共用輸出與判準。
+struct Scorer<'a, 'b> {
+    /// 這一輪的判準。
+    judge: Judge<'a>,
+    /// 目前的集合名稱（`--cases` 的 `set` 欄）。
+    set: &'a str,
+    /// 是否收逐題明細。
+    collect: bool,
+    /// 逐題明細（`--cases`）。
+    details: &'b mut Vec<CaseDetail>,
+    /// rowstats 的列（對錯、選出的句子、正解）。
+    rowstats: &'b mut Vec<(bool, String, String)>,
+}
+
+impl Scorer<'_, '_> {
+    /// 對一列計分：候選清單（字面、成本）已由轉換器取得。
+    ///
+    /// 對錯、top-k、oracle 與排名都照判準；rowstats 的錯字數用選出的句子與
+    /// 正解**原字串**算，對的列是 0。
+    fn score(
+        &mut self,
+        result: &mut SetResult,
+        row: &ht_eval::BopomolaRow,
+        case: &ht_eval::EvalCase,
+        ranked: &[(String, i32)],
+    ) {
+        result.n += 1;
+        let want = self.judge.want(&case.reference);
+        let found = ranked
+            .iter()
+            .position(|(surface, _)| self.judge.matches(surface, &want));
+        let first = ranked
+            .first()
+            .map(|(surface, _)| surface.clone())
+            .unwrap_or_default();
+        let ok = found == Some(0);
+        let (errors, gold_len) = ht_eval::row_stats(&first, &case.reference, ok);
+        result.errors += u64::from(errors);
+        result.gold_len += u64::from(gold_len);
+        self.rowstats
+            .push((ok, first.clone(), case.reference.clone()));
+
+        if self.collect {
+            self.details.push(CaseDetail {
+                set: self.set.to_string(),
+                id: case.id.clone(),
+                context: row.context.clone(),
+                reading: case.reading.clone(),
+                expected: case.reference.clone(),
+                accept: case.accept.clone(),
+                rank: found.map(|position| position + 1),
+                candidates: ranked.to_vec(),
+            });
+        }
+
+        if ok {
+            result.top1 += 1;
+        }
+        if ranked
+            .iter()
+            .take(5)
+            .any(|(surface, _)| self.judge.matches(surface, &want))
+        {
+            result.top5 += 1;
+        }
+        if ranked
+            .iter()
+            .take(10)
+            .any(|(surface, _)| self.judge.matches(surface, &want))
+        {
+            result.top10 += 1;
+        }
+        match found {
+            Some(position) => {
+                result.oracle += 1;
+                // 第一次出現的位置（1 起算）。
+                result.rank_sum += position + 1;
+                result.rank_found += 1;
+            }
+            None => result.oov += 1,
+        }
+    }
+}
+
+/// 對一集的列逐題轉換並計指標；明細與 rowstats 由 [`Scorer`] 收集。
 fn measure(
     converter: &ZhConverter,
     rows: &[ht_eval::BopomolaRow],
     top: usize,
-    set: &str,
-    collect: bool,
-    details: &mut Vec<CaseDetail>,
-) -> Result<SetResult, CliError> {
+    scorer: &mut Scorer<'_, '_>,
+) -> SetResult {
     let mut result = SetResult::default();
     for row in rows {
         let Some(case) = row.to_eval_case() else {
             result.skipped += 1;
             continue;
         };
-        let ranked = converter.nbest(&case.reading, top);
-        let candidates: Vec<String> = ranked.iter().map(|c| c.surface.clone()).collect();
-        result.n += 1;
-        let hit = candidates.iter().any(|c| c == &case.reference);
-        let rank = candidates.iter().position(|c| c == &case.reference);
-        if collect {
-            details.push(CaseDetail {
-                set: set.to_string(),
-                id: case.id.clone(),
-                context: row.context.clone(),
-                reading: case.reading.clone(),
-                expected: case.reference.clone(),
-                accept: case.accept.clone(),
-                rank: rank.map(|pos| pos + 1),
-                candidates: ranked.iter().map(|c| (c.surface.clone(), c.cost)).collect(),
-            });
-        }
-        if candidates.first().map(String::as_str) == Some(case.reference.as_str()) {
-            result.top1 += 1;
-        }
-        if candidates.iter().take(5).any(|c| c == &case.reference) {
-            result.top5 += 1;
-        }
-        if candidates.iter().take(10).any(|c| c == &case.reference) {
-            result.top10 += 1;
-        }
-        if hit {
-            result.oracle += 1;
-            // 第一次出現的位置（1 起算）。
-            if let Some(pos) = candidates.iter().position(|c| c == &case.reference) {
-                result.rank_sum += pos + 1;
-                result.rank_found += 1;
-            }
-        } else {
-            result.oov += 1;
-        }
+        let ranked: Vec<(String, i32)> = converter
+            .nbest(&case.reading, top)
+            .into_iter()
+            .map(|candidate| (candidate.surface, candidate.cost))
+            .collect();
+        scorer.score(&mut result, row, &case, &ranked);
     }
-    Ok(result)
+    result
 }
 
 /// 把逐題明細寫成 JSON；欄位順序固定，方便 diff。
@@ -427,21 +583,23 @@ fn write_table(
     results: &[SetResult],
     top: usize,
     source: &str,
+    judge: &str,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     writeln!(out, "BopoMola 評測集 baseline（引擎資料：{source}）")?;
-    writeln!(out, "指標：正確率＝top-1；oracle@{top}＝正解在前 {top} 名；OOV＝正解不在前 {top} 名；平均排名只對有找到的案例計算")?;
+    writeln!(out, "判準：{judge}")?;
+    writeln!(out, "指標：正確率＝top-1；oracle@{top}＝正解在前 {top} 名；OOV＝正解不在前 {top} 名；平均排名只對有找到的案例計算；CER＝Σ錯字數÷Σ正解字數")?;
     writeln!(out)?;
     writeln!(
         out,
-        "{:<22} {:>4} {:>8} {:>8} {:>8} {:>10} {:>8} {:>9} {:>5}",
-        "集合", "n", "正確率", "top5", "top10", "oracle", "OOV", "平均排名", "跳過"
+        "{:<22} {:>4} {:>8} {:>8} {:>8} {:>10} {:>8} {:>9} {:>5} {:>8}",
+        "集合", "n", "正確率", "top5", "top10", "oracle", "OOV", "平均排名", "跳過", "CER"
     )?;
     let mut total = SetResult::default();
     for result in results {
         writeln!(
             out,
-            "{:<22} {:>4} {:>7.1}% {:>7.1}% {:>7.1}% {:>9.1}% {:>7.1}% {:>9} {:>5}",
+            "{:<22} {:>4} {:>7.1}% {:>7.1}% {:>7.1}% {:>9.1}% {:>7.1}% {:>9} {:>5} {:>7.2}%",
             result.name,
             result.n,
             result.top1_rate() * 100.0,
@@ -454,6 +612,7 @@ fn write_table(
                 None => "—".to_string(),
             },
             result.skipped,
+            result.cer_rate() * 100.0,
         )?;
         total.n += result.n;
         total.top1 += result.top1;
@@ -464,11 +623,13 @@ fn write_table(
         total.rank_sum += result.rank_sum;
         total.rank_found += result.rank_found;
         total.skipped += result.skipped;
+        total.errors += result.errors;
+        total.gold_len += result.gold_len;
     }
     writeln!(out)?;
     writeln!(
         out,
-        "{:<22} {:>4} {:>7.1}% {:>7.1}% {:>7.1}% {:>9.1}% {:>7.1}% {:>9}",
+        "{:<22} {:>4} {:>7.1}% {:>7.1}% {:>7.1}% {:>9.1}% {:>7.1}% {:>9} {:>5} {:>7.2}%",
         "總計",
         total.n,
         total.top1_rate() * 100.0,
@@ -480,6 +641,8 @@ fn write_table(
             Some(rank) => format!("{rank:.2}"),
             None => "—".to_string(),
         },
+        total.skipped,
+        total.cer_rate() * 100.0,
     )?;
     Ok(())
 }
@@ -489,6 +652,8 @@ fn write_json(
     results: &[SetResult],
     top: usize,
     source: &str,
+    judge: &str,
+    exact: bool,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
     let mut total = SetResult::default();
@@ -509,6 +674,9 @@ fn write_json(
             "oracle_rate": result.oracle_rate(),
             "oov_rate": result.oov_rate(),
             "avg_rank": result.avg_rank(),
+            "errors": result.errors,
+            "gold_len": result.gold_len,
+            "cer": result.cer_rate(),
         }));
         total.n += result.n;
         total.top1 += result.top1;
@@ -519,10 +687,14 @@ fn write_json(
         total.rank_sum += result.rank_sum;
         total.rank_found += result.rank_found;
         total.skipped += result.skipped;
+        total.errors += result.errors;
+        total.gold_len += result.gold_len;
     }
     let json = serde_json::json!({
         "source": source,
         "top": top,
+        "judge": judge,
+        "exact": exact,
         "sets": sets,
         "total": {
             "n": total.n,
@@ -532,6 +704,9 @@ fn write_json(
             "oracle_rate": total.oracle_rate(),
             "oov_rate": total.oov_rate(),
             "avg_rank": total.avg_rank(),
+            "errors": total.errors,
+            "gold_len": total.gold_len,
+            "cer": total.cer_rate(),
         },
     });
     writeln!(
@@ -696,6 +871,175 @@ mod tests {
                 let rows = ht_eval::load_pipe(&path, rel).expect("產生讀音檔應可解析");
                 assert!(!rows.is_empty(), "{rel} 不應為空");
             }
+        }
+    }
+
+    fn table(text: &str) -> ht_eval::Lenient {
+        ht_eval::Lenient::parse(std::path::Path::new("variants-test.tsv"), text).unwrap()
+    }
+
+    fn row(sentence: &str) -> ht_eval::BopomolaRow {
+        ht_eval::BopomolaRow {
+            id: "t/1".to_string(),
+            context: String::new(),
+            sentence: sentence.to_string(),
+            reading: Some("ㄊㄚ".to_string()),
+        }
+    }
+
+    /// 對一列計分；候選成本固定 0（判準只看字面）。
+    fn score(
+        gold: &str,
+        candidates: &[&str],
+        judge: &Judge<'_>,
+    ) -> (SetResult, Vec<(bool, String, String)>) {
+        let row = row(gold);
+        let case = row.to_eval_case().unwrap();
+        let ranked: Vec<(String, i32)> = candidates
+            .iter()
+            .map(|surface| ((*surface).to_string(), 0))
+            .collect();
+        let mut result = SetResult::default();
+        let mut details = Vec::new();
+        let mut rowstats = Vec::new();
+        let mut scorer = Scorer {
+            judge: *judge,
+            set: "t",
+            collect: false,
+            details: &mut details,
+            rowstats: &mut rowstats,
+        };
+        scorer.score(&mut result, &row, &case, &ranked);
+        (result, rowstats)
+    }
+
+    #[test]
+    fn lenient_char_map_counts_variant_as_correct() {
+        let lenient = table("");
+        let judge = Judge::Lenient(&lenient);
+        let (result, rowstats) = score("她很好", &["他很好", "她很好"], &judge);
+        assert_eq!(result.n, 1);
+        assert_eq!(result.top1, 1);
+        assert_eq!(result.oracle, 1);
+        assert_eq!(
+            rowstats,
+            vec![(true, "他很好".to_string(), "她很好".to_string())]
+        );
+        assert_eq!(ht_eval::format_rowstats(&rowstats), "1\t1\t0\t3\n");
+    }
+
+    #[test]
+    fn exact_judge_restores_precise_comparison() {
+        let (result, rowstats) = score("她很好", &["他很好", "她很好"], &Judge::Exact);
+        assert_eq!(result.top1, 0, "精確比對不算異體字");
+        assert_eq!(result.top5, 1, "正解仍在候選清單裡");
+        assert_eq!(result.oov, 0);
+        assert_eq!(
+            rowstats,
+            vec![(false, "他很好".to_string(), "她很好".to_string())]
+        );
+        assert_eq!(ht_eval::format_rowstats(&rowstats), "1\t0\t1\t3\n");
+    }
+
+    #[test]
+    fn lenient_uses_longest_variant_match() {
+        let lenient = table("甲乙\t丙丁\n甲\t戊\n");
+        let judge = Judge::Lenient(&lenient);
+        let (result, rowstats) = score("他甲乙", &["她丙丁"], &judge);
+        assert_eq!(result.top1, 1);
+        assert!(rowstats[0].0);
+        // 只有較短的甲→戊 可用時，字串不會等於正解。
+        let (result, _) = score("他甲乙", &["他戊乙"], &judge);
+        assert_eq!(result.top1, 0);
+    }
+
+    #[test]
+    fn rank_and_windows_use_the_judge() {
+        let lenient = table("");
+        let judge = Judge::Lenient(&lenient);
+        let (result, rowstats) = score("她很好", &["你", "他很好"], &judge);
+        assert_eq!(result.top1, 0);
+        assert_eq!(result.top5, 1);
+        assert_eq!(result.top10, 1);
+        assert_eq!(result.oracle, 1);
+        assert_eq!(result.rank_sum, 2, "排名是第一次符合判準的位置");
+        assert_eq!(result.rank_found, 1);
+        assert_eq!(
+            rowstats,
+            vec![(false, "你".to_string(), "她很好".to_string())]
+        );
+        // 錯字數是選出的句子與正解原字串的距離。
+        assert_eq!(ht_eval::format_rowstats(&rowstats), "1\t0\t3\t3\n");
+    }
+
+    #[test]
+    fn cer_is_errors_over_gold_length() {
+        let result = SetResult {
+            errors: 3,
+            gold_len: 5,
+            ..SetResult::default()
+        };
+        assert!((result.cer_rate() - 0.6).abs() < 1e-12);
+        let empty = SetResult::default();
+        assert_eq!(empty.cer_rate(), 0.0);
+    }
+
+    #[test]
+    fn table_and_json_report_judge_and_cer() {
+        let result = SetResult {
+            name: "t".to_string(),
+            n: 2,
+            top1: 1,
+            errors: 2,
+            gold_len: 4,
+            ..SetResult::default()
+        };
+        let mut table = Vec::new();
+        write_table(
+            std::slice::from_ref(&result),
+            32,
+            "src",
+            "判準甲",
+            &mut table,
+        )
+        .unwrap();
+        let table = String::from_utf8(table).unwrap();
+        assert!(table.contains("判準：判準甲"), "{table}");
+        assert!(table.contains("50.0%"), "{table}");
+        assert!(table.contains("50.00%"), "CER 2÷4：{table}");
+
+        let mut json = Vec::new();
+        write_json(&[result], 32, "src", "判準甲", false, &mut json).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(value["judge"], "判準甲");
+        assert_eq!(value["exact"], false);
+        assert_eq!(value["sets"][0]["errors"], 2);
+        assert_eq!(value["sets"][0]["gold_len"], 4);
+        assert!((value["sets"][0]["cer"].as_f64().unwrap() - 0.5).abs() < 1e-12);
+        assert!((value["total"]["cer"].as_f64().unwrap() - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn variants_path_honours_env_and_falls_back_to_shared_root() {
+        use std::ffi::OsString;
+        assert_eq!(
+            resolve_variants_path(Some(OsString::from("/tmp/custom.tsv"))).unwrap(),
+            PathBuf::from("/tmp/custom.tsv")
+        );
+        // 空字串等於沒設。
+        assert_eq!(
+            resolve_variants_path(None).ok(),
+            resolve_variants_path(Some(OsString::new())).ok()
+        );
+        match ht_testdata::shared_root() {
+            Some(root) => assert_eq!(
+                resolve_variants_path(None).unwrap(),
+                root.join("ref")
+                    .join("bopomola")
+                    .join("eval")
+                    .join("variants.tsv")
+            ),
+            None => assert!(resolve_variants_path(None).is_err()),
         }
     }
 }

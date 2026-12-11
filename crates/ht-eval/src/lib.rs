@@ -5,6 +5,8 @@
 //!
 //! * [`Converter`] 是唯一的轉換介面；這個 crate 不依賴 `ht-core`。
 //! * [`evaluate`] 計算 top-1、top-k（default k=5）與固定 top-10、詞邊界與延遲。
+//! * [`Lenient`] 是寬鬆對照（單字對照＋異體字表最長匹配）；[`format_rowstats`]
+//!   是逐列統計檔的唯一寫出函式。
 //! * [`FuzzyReport`] 彙總模糊輸入題庫的語言×擾動 raw／fallback 指標。
 //! * [`Report`] 可以輸出成與 `ja/baseline.json` 相同形狀的 JSON 或表格。
 //! * [`RuleSet::gate`] 依 `rules.json` 的容許量判定是否退步。
@@ -15,8 +17,10 @@ mod error;
 mod fuzzy;
 mod golden;
 mod ja;
+mod lenient;
 mod metrics;
 mod report;
+mod rowstats;
 mod sha256;
 
 /// 回傳位元組的 SHA-256，以小寫十六進位表示。
@@ -49,9 +53,11 @@ pub use ja::{
     load_ja_corpus_set, load_rules, run_ja, CorpusRule, Gate, JaCase, JaCorpus, JaCorpusEntry,
     RuleSet, JA_SCHEMA,
 };
+pub use lenient::{char_map, Lenient};
 pub use metrics::{
     boundary_counts, chunks, edit_distance, evaluate, harmonic, is_han, percentile, ratio,
     segment_boundaries, CaseResult, Conversion, Converter, CorpusEvaluation, CorpusMetrics,
     EvalCase, RunOptions, TOP10, TOP5,
 };
 pub use report::{CorpusRun, EngineInfo, GateResult, Report, Run, SCHEMA};
+pub use rowstats::{format_rowstats, row_stats};

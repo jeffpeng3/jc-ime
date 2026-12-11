@@ -16,8 +16,9 @@
 //! * `trap`／`daily`／`moedict` 沒有讀音欄，讀音由 `scripts/eval/bopomola-readings.py`
 //!   用 BopoMola 的 `to_syllables`（小麥注音詞庫，MIT）產生到本機快取；本模組讀
 //!   產生後的檔，不讀原始無讀音檔。
-//! * 同義寫法判準（`variants.tsv`／`forms.tsv`，CC BY-ND）只在本機；目前評分器只
-//!   做精確比對，lenient 比對列為已知限制。
+//! * 同義寫法判準：`variants.tsv`（CC BY-ND）只在本機、不進版控；評分器預設
+//!   套 [`crate::Lenient`]（單字對照＋異體字表最長匹配），`--exact` 可回到
+//!   精確比對。
 
 use std::path::Path;
 

@@ -136,9 +136,10 @@ cargo run --release -p ht-cli -- bopomola \
   --data /mnt/work/jc/hachitype-data/build-zh-merged-b --top 32
 ```
 
-期望輸出：**n=1151、top-1 848、top-5 1088、top-10 1105、oracle@32 1128、OOV 23**
+期望輸出（`--exact`，即改動前的精確比對）：**n=1151、top-1 848、top-5 1088、top-10 1105、oracle@32 1128、OOV 23**
 （73.7%／94.5%／96.0%／98.0%／2.0%）。不同 worktree 只要 `--root` 指到同一個根，
-這些數字必須完全相同。
+這些數字必須完全相同。**不加 `--exact` 時預設是寬鬆對照，top-1 會比上面高**（同義寫法
+不再算錯）；兩組要一起報，見「寬鬆對照」。
 
 為什麼不進版控：這三份檔的授權見上表——`sw/sensitive-reading.txt` 上游未標示、
 `colloq-probe-words.tsv` 是 CC BY-ND 3.0 TW、`generated/*.readings` 是小麥詞庫
@@ -148,9 +149,11 @@ cargo run --release -p ht-cli -- bopomola \
 ## 怎麼跑 baseline
 
 ```sh
-cargo run -p ht-cli -- bopomola            # 表格輸出
+cargo run -p ht-cli -- bopomola            # 表格輸出（預設寬鬆對照）
+cargo run -p ht-cli -- bopomola --exact    # 改動前的精確比對
 cargo run -p ht-cli -- bopomola --json     # JSON 輸出
 cargo run -p ht-cli -- bopomola --top 32   # oracle@N 的深度（預設 32）
+cargo run -p ht-cli -- bopomola --rowstats /tmp/bopomola.rowstats  # 逐列統計
 cargo run -p ht-cli -- bopomola --data /mnt/work/jc/hachitype-data/build-zh  # 指定資料包
 ```
 
@@ -161,7 +164,8 @@ cargo run -p ht-cli -- bopomola --data /mnt/work/jc/hachitype-data/build-zh  # �
 
 ## 指標定義
 
-- **正確率（top-1）**：候選第一項與正解完全相同。
+- **正確率（top-1）**：候選第一項與正解相等。預設是**寬鬆對照**（見下）；
+  加 `--exact` 回到改動前的精確比對。
 - **top-5**：正解出現在前 5 個候選（歷史相容欄位）。
 - **top-10**：正解出現在前 10 個候選；TSF 候選窗一頁 10 格
   （`DEFAULT_ROWS = 10`），所以第一頁命中率＝top-10。
@@ -170,12 +174,45 @@ cargo run -p ht-cli -- bopomola --data /mnt/work/jc/hachitype-data/build-zh  # �
   正解」的代理，**不是**「讀音不在詞庫」的嚴格 OOV。
 - **平均候選排名**：正解在候選列表中的第一次出現位置（1 起算）的平均；只對有找到的
   案例計算，找不到案例另外計入 OOV。
+- **CER**：Σ錯字數 ÷ Σ正解字數（就是 `--rowstats` 的後兩欄），印成百分比、小數 2 位。
+
+## 寬鬆對照（lenient）
+
+規則照 BopoMola `docs/spec/evaluation.md` §1.3，`crates/ht-eval/src/lenient.rs`：
+
+1. 先套單字對照：`她妳它牠嘗周臺裏 → 他你他他嚐週台裡`。
+2. 再套異體字表：每行 `異體<TAB>標準形`，由左至右**最長匹配**，每個匹配換成標準形。
+3. 候選與正解各套一次再比；top-1、top-5、top-10、oracle 與平均排名都用同一個判準。
+
+`variants.tsv` 的路徑讀環境變數 `HT_VARIANTS`（空字串等於沒設）；沒設時用
+`<共用資料根>/ref/bopomola/eval/variants.tsv`（`<共用資料根>` 由 git 共同目錄推出，
+通常是主 repo 的上一層）。檔案不存在、不是 UTF-8、壞行或重複鍵都是**明確錯誤**，
+不會靜默跳過。表是 CC BY-ND 3.0 TW，**只在本機、不進版控**，repo 與測試 fixture
+都不放。
+
+`--exact` 完全跳過這一步，評分回到改動前的精確比對（也不讀表），方便新舊對照。
+換成 lenient 後分數會變高（同義寫法不再算錯）；同一份資料下兩組都要報。
+
+## 逐列統計（rowstats）
+
+`ht-cli bopomola --rowstats FILE` 輸出每列一行
+`列號<TAB>對錯<TAB>錯字數<TAB>正解字數`：
+
+- 列號從 1 起，跨所有評測集連續編號（跳過的列不計）。
+- 對錯依判準（預設寬鬆對照，`--exact` 時精確比對）。
+- 錯字數：對的列是 0；錯的列是**選出的句子與正解原字串**的 Levenshtein 距離
+  （單位是 Unicode 純量值）。
+- 正解字數：正解句子的 Unicode 純量值個數。
+- 檔內只有 ASCII 數字、tab 與換行，沒有任何文字；整份檔由
+  `ht_eval::format_rowstats` 這一個純函式寫出。
+
+`--rowstats` 可以和 `--exact`、`--json` 併用；`tools/evalstats.py compare` 之類的
+配對比較工具可以直接吃這個格式。
 
 ## 已知限制
 
-1. **lenient 比對未實作**：`variants.tsv`／`forms.tsv` 的「同義寫法不算錯」判準
-   （BopoMola 的 `Lenient`：char_map＋variants 最長比對）需要 BY-ND 檔案，只留本機。
-   目前評分器只做**精確比對**；同義寫法會被算錯。
+1. **forms 判準未實作**：這裡只有 BopoMola 判準 v1（單字對照＋`variants.tsv`）；
+   `forms.tsv`／`forms-extra.tsv` 的合法寫法表（判準 v2）還沒接進來。
 2. **existing.txt 與 trap＋daily 重疊**：`dev/existing.txt` 的句子集合與 `trap`＋`daily`
    完全相同（109＝109），但讀音標記不同（existing 用 BopoMola 原有讀音，trap／daily
    用 `to_syllables` 產生）。兩邊都評，重疊列為已知限制。

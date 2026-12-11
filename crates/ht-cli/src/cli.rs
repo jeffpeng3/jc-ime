@@ -328,6 +328,10 @@ pub enum Command {
         json: bool,
         /// 把逐題候選清單與正解排名寫成 JSON 檔（評測用，不影響一般輸出）。
         cases: Option<PathBuf>,
+        /// 把逐列統計寫成 rowstats 檔。
+        rowstats: Option<PathBuf>,
+        /// 用精確比對（改動前的行為）；預設寬鬆對照。
+        exact: bool,
     },
     /// 顯示說明。
     Help,
@@ -974,6 +978,8 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
     let mut top = 32usize;
     let mut json = false;
     let mut cases = None;
+    let mut rowstats = None;
+    let mut exact = false;
     let mut index = 0usize;
     while index < args.len() {
         match args[index].as_str() {
@@ -1000,6 +1006,11 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
                 index += 1;
                 cases = Some(PathBuf::from(value(args, index, "--cases")?));
             }
+            "--rowstats" => {
+                index += 1;
+                rowstats = Some(PathBuf::from(value(args, index, "--rowstats")?));
+            }
+            "--exact" => exact = true,
             other => {
                 return Err(CliError::Usage(format!("bopomola 不認得的參數 {other}")));
             }
@@ -1012,6 +1023,8 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
         top,
         json,
         cases,
+        rowstats,
+        exact,
     })
 }
 
@@ -1319,6 +1332,8 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
             top,
             json,
             cases,
+            rowstats,
+            exact,
         } => crate::bopomola_cmd::run(
             &crate::bopomola_cmd::BopomolaOptions {
                 root: root.clone(),
@@ -1326,6 +1341,8 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
                 top: *top,
                 json: *json,
                 cases: cases.clone(),
+                rowstats: rowstats.clone(),
+                exact: *exact,
             },
             out,
         ),
@@ -1510,7 +1527,7 @@ pub fn usage() -> String {
          ht-cli mixed-split --keys <字串>... [--testdata <dir>] [--data <dir>] [--incremental] [--repeat 1] [--steps] [--json]\n  \
          ht-cli mixed-diff [--seed 1] [--count 20000] [--top 3] [--testdata <dir>] [--data <dir>] [--json] [--cases <file>]\n  \
          ht-cli corpus-diff [--source <dir>] [--limit 0] [--top 5] [--json] [--cases <file>]\n  \
-         ht-cli bopomola [--root <dir>] [--data <dir>] [--top 32] [--json] [--cases <file>]\n  \
+         ht-cli bopomola [--root <dir>] [--data <dir>] [--top 32] [--json] [--cases <file>] [--rowstats <file>] [--exact]\n  \
          ht-cli convert <reading> [--mode en] [--testdata <dir>] [--data <dir>] [--lm <lm.bin>] [--mu <0..1>] [--stats] [--n 5] [--select-model on|off] [--backend candle] [--user-data <dir>] [--pick <n>] [--json]\n  \
          ht-cli tokenize ja [--testdata <dir>] [--vocab <model>] [--text <字串>]... [--diff] [--json]\n  \
          ht-cli bench <file> [--testdata <dir>] [--data <dir>] [--repeat 20] [--json]\n\
@@ -1537,7 +1554,10 @@ pub fn usage() -> String {
          data manifest 會實際算大小與 SHA-256；下載項不存在就略過，隨附檔缺少則失敗。\n\
          data verify 逐檔檢查存在、大小與 SHA-256；缺少隨附檔或內容不符會回傳非零。\n\
          data status 只查下載項（shipped: false），列出已存在、缺少或雜湊不符。\n\
-         資料包完整隨安裝包散布，沒有下載子命令。缺少下載項不影響引擎啟動，只會降級。\n",
+         資料包完整隨安裝包散布，沒有下載子命令。缺少下載項不影響引擎啟動，只會降級。\n\
+         bopomola 預設用寬鬆對照（單字對照＋variants.tsv 最長匹配）；--exact 回到精確比對。\n\
+         bopomola 的 variants.tsv 路徑讀 HT_VARIANTS，沒設用 <共用資料根>/ref/bopomola/eval/variants.tsv。\n\
+         bopomola --rowstats <file> 輸出每列 列號<TAB>對錯<TAB>錯字數<TAB>正解字數（只有數字、tab、換行）。\n",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -2011,6 +2031,41 @@ mod tests {
         // download 子命令已移除。
         assert!(parse(&args(&["data", "download", "/data/root"])).is_err());
         assert!(parse(&args(&["data", "download", "/data/root", "--quiet"])).is_err());
+    }
+
+    #[test]
+    fn parses_bopomola_rowstats_and_exact() {
+        assert_eq!(
+            parse(&args(&[
+                "bopomola",
+                "--rowstats",
+                "/tmp/rows.tsv",
+                "--exact",
+            ]))
+            .unwrap(),
+            Command::Bopomola {
+                root: None,
+                data: None,
+                top: 32,
+                json: false,
+                cases: None,
+                rowstats: Some(PathBuf::from("/tmp/rows.tsv")),
+                exact: true,
+            }
+        );
+        // 預設是寬鬆對照。
+        assert_eq!(
+            parse(&args(&["bopomola"])).unwrap(),
+            Command::Bopomola {
+                root: None,
+                data: None,
+                top: 32,
+                json: false,
+                cases: None,
+                rowstats: None,
+                exact: false,
+            }
+        );
     }
 
     #[test]
