@@ -8,6 +8,7 @@
 pub mod encode;
 pub mod error;
 pub mod format;
+pub mod ledger;
 pub mod lexicon;
 pub mod lm;
 pub mod merge;
@@ -19,7 +20,12 @@ pub use error::ZhDataError;
 pub use format::{
     FileInfo, Manifest, Reader, LEXICON_MAGIC, LEXICON_VERSION, LM_MAGIC, LM_VERSION,
 };
-pub use lexicon::{Entries, EntryView, Lexicon, FLAG_CORRECTION, FLAG_RARE};
+pub use ledger::{
+    chars_origin_map, check_origins, collect_origins, parse_ledger, words_origin_map, LedgerRow,
+};
+pub use lexicon::{
+    Entries, EntryView, Lexicon, FLAG_CORRECTION, FLAG_RARE, FLAG_TIER_MASK, FLAG_TIER_SHIFT,
+};
 pub use lm::{Lm, BOS, UNSEEN};
 
 use std::path::Path;
