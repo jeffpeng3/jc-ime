@@ -864,6 +864,15 @@ fn core_type(session: &mut CoreSession, text: &str) {
     }
 }
 
+/// 打好一整段注音讀音（空白分隔音節），走使用者的按鍵路徑。
+fn core_type_reading(session: &mut CoreSession, reading: &str) {
+    let keyboard = ht_core::zh::keyboard::Keyboard::standard();
+    for syllable in ht_core::zh::syllable::parse_reading(reading) {
+        let keys = keyboard.keys(&syllable).expect("音節應該有對應按鍵");
+        core_type(session, &keys);
+    }
+}
+
 fn core_left(session: &mut CoreSession) {
     session.press(Key::new(KeyCode::ArrowLeft, None, false));
 }
@@ -1134,25 +1143,23 @@ fn i8_undo_rolls_back_to_before_commit(
 
 /// I-8：學習效果只在排序，不直接替換 Unit surface；候選集合不變，只有順序變。
 /// 這個案例也是「rank 的 lift 改 0」的紅燈標的。
-fn i8_learning_changes_only_ranking(session: &mut CoreSession, case: &CoreCase, data: &EngineData) {
-    // 注音符號：`注音符號`（首位）與 `註音符號`（後段）讀音相同。BC13_max12
-    // 把兩者的成本差距拉到 1.5 lift 以上，學習不再能把後者推上首位；本案例
-    // 因此驗證「學習只改排序鍵、不改候選集合」，lift 本身用 rank_key 量。
-    let keys = "5j4up zj6cl4";
-    core_type(session, keys);
-    let baseline = core_surfaces(session);
-    assert_eq!(
-        baseline[0], "注音符號",
-        "case {}: 學習前首位是 注音符號：{baseline:?}",
-        case.name
-    );
-
-    // 被動學習：反複選同一個非首位候選，每次 +0.25 uni；六次後頂到 lift 上限。
-    let mut store = session.personal().clone();
+fn i8_learning_changes_only_ranking(
+    _session: &mut CoreSession,
+    case: &CoreCase,
+    data: &EngineData,
+) {
+    // 在長句裡被動選「反映」六次（每次 +0.25，累積到 lift 上限 1.5）。
+    // 短讀音 ㄈㄢˇ ㄧㄥˋ 的「反應」與「反映」成本差 579，小於 lift 上限，
+    // 所以同一個 store 換到短讀音時，學過的詞必須真的被拉前——這是端到端
+    // 行為，不只看 rank_key。BC13 之前用「注音符號／註音符號」；那組在
+    // BC13 的成本差是 5,338，遠超 lift 上限，無法再驗拉前。
+    let sentence = "ㄧㄡˇ ㄨㄣˋ ㄊㄧˊ ㄑㄧㄥˇ ㄒㄧㄤˋ ㄓㄨˇ ㄍㄨㄢˇ ㄈㄢˇ ㄧㄥˋ";
+    let short = "ㄈㄢˇ ㄧㄥˋ";
+    let mut store = PersonalStore::new();
     for _ in 0..6 {
         let mut fresh = core_fresh_session(data, store.clone());
-        core_type(&mut fresh, keys);
-        let index = core_candidate_index(&fresh, "註音符號", case);
+        core_type_reading(&mut fresh, sentence);
+        let index = core_candidate_index(&fresh, "反映", case);
         assert!(
             fresh.choose_candidate(index).is_some(),
             "case {}: 被動選字應套用",
@@ -1162,15 +1169,25 @@ fn i8_learning_changes_only_ranking(session: &mut CoreSession, case: &CoreCase, 
         store = fresh.personal().clone();
     }
     assert!(
-        store.uni.get("註音符號").copied().unwrap_or(0.0) >= 1.5,
+        store.uni.get("反映").copied().unwrap_or(0.0) >= 1.5,
         "case {}: 學習應累積到 lift 上限：uni={:?}",
         case.name,
         store.uni
     );
 
-    // 學習後的候選清單：集合不變，只有順序變（學習不替換 surface）。
-    let mut learned_session = core_fresh_session(data, store.clone());
-    core_type(&mut learned_session, keys);
+    // 學習前：短讀音的首位是「反應」。
+    let mut baseline_session = core_fresh_session(data, PersonalStore::new());
+    core_type_reading(&mut baseline_session, short);
+    let baseline = core_surfaces(&baseline_session);
+    assert_eq!(
+        baseline[0], "反應",
+        "case {}: 學習前首位是 反應：{baseline:?}",
+        case.name
+    );
+
+    // 學習後：候選集合不變、順序改變，學過的「反映」真的要排到首位。
+    let mut learned_session = core_fresh_session(data, store);
+    core_type_reading(&mut learned_session, short);
     let learned = core_surfaces(&learned_session);
     let baseline_set: BTreeSet<&str> = baseline.iter().map(String::as_str).collect();
     let learned_set: BTreeSet<&str> = learned.iter().map(String::as_str).collect();
@@ -1179,24 +1196,27 @@ fn i8_learning_changes_only_ranking(session: &mut CoreSession, case: &CoreCase, 
         "case {}: 學習只改排序，候選集合不變：baseline={baseline:?} learned={learned:?}",
         case.name
     );
-
-    // lift 直接量：同一個成本下，學過的排序鍵要比空 store 小。
-    let target_cost = session
-        .candidates()
+    let baseline_at = baseline
         .iter()
-        .find(|candidate| candidate.surface == "註音符號")
-        .expect("baseline 要有 註音符號")
-        .cost;
-    let empty = PersonalStore::new();
+        .position(|surface| surface == "反映")
+        .expect("baseline 要有 反映");
+    let learned_at = learned
+        .iter()
+        .position(|surface| surface == "反映")
+        .expect("learned 要有 反映");
     assert!(
-        store.rank_key("註音符號", keys, target_cost).1
-            < empty.rank_key("註音符號", keys, target_cost).1,
-        "case {}: 學習後的 註音符號 排序鍵要變小：cost={target_cost}",
+        learned_at < baseline_at,
+        "case {}: 學習後的 反映 應往前：baseline={baseline:?} learned={learned:?}",
+        case.name
+    );
+    assert_eq!(
+        learned[0], "反映",
+        "case {}: 學習後的 反映 應排首位：learned={learned:?}",
         case.name
     );
     assert_ne!(
-        baseline[0], "註音符號",
-        "case {}: 學習前 註音符號 不應是首位：baseline={baseline:?}",
+        baseline[0], "反映",
+        "case {}: 學習前 反映 不應是首位：baseline={baseline:?}",
         case.name
     );
 }
