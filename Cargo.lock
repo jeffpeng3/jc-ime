@@ -3982,6 +3982,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ht-tsf-dll"
+version = "0.4.1"
+dependencies = [
+ "ht-tsf",
+ "ht-tsf-register",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+]
+
+[[package]]
 name = "ht-tsf-register"
 version = "0.4.1"
 dependencies = [

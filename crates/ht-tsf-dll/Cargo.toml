@@ -1,0 +1,32 @@
+[package]
+name = "ht-tsf-dll"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "ht-tsf 的 COM DLL 外殼：只產 cdylib（ht_tsf.dll）"
+
+[lib]
+# 產物檔名沿用 lib target 名稱：ht_tsf.dll。installer/build.ps1、
+# hachitype.iss 與 POST 安裝 script 都靠這個名字，不要改。
+name = "ht_tsf"
+crate-type = ["cdylib"]
+
+# panic-test 的注入點在 ht-tsf 的 log.rs（COM 邊界都會經過 guarded），
+# 建 DLL 驗降級時要從這個 crate 開，不然 `-p ht-tsf-dll --features panic-test`
+# 只會開到外殼自己的（空的）feature。
+[features]
+panic-test = ["ht-tsf/panic-test"]
+
+# 外殼全部是 Win32／COM，非 Windows 編成空 cdylib（lib.rs 開頭 #![cfg(windows)]）。
+# 相依也一併放進 cfg(windows)：Linux 的 cargo check 不會把 `windows` 拉進來編，
+# 那條路徑上 windows-future 會因為 windows-threading 的 #![cfg(windows)] 而編不過。
+[target.'cfg(windows)'.dependencies]
+ht-tsf = { path = "../ht-tsf" }
+ht-tsf-register = { path = "../ht-tsf-register" }
+windows-core = "0.62"
+# 只要 Foundation 與 Com：其餘 Win32 需求都在 ht-tsf 的 rlib 裡。
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+] }

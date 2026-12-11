@@ -1,7 +1,8 @@
 //! 本產品的固定識別碼。
 //!
-//! 值必須與 `crates/ht-tsf/src/guids.rs` 一致。`ht-tsf` 只產出 cdylib，冒煙程式
-//! 沒辦法直接 `use` 它的常數，所以這裡留一份；兩邊都是發佈後不可改的契約值。
+//! 值必須與 `crates/ht-tsf/src/guids.rs` 一致。冒煙程式驗的是安裝目錄裡的
+//! `ht-tsf.dll`，不依賴 `ht-tsf` 的 rlib，所以這裡留一份；兩邊都是發佈後不可改的
+//! 契約值。
 
 use windows::core::GUID;
 

@@ -23,7 +23,8 @@
 | `ht-windows/src/pipe.rs` | `CreateFileW` 實作 | `#[cfg(windows)] mod imp`；非 Windows 用 `#[cfg(not(windows))] mod imp` 的替身回 `Error::Unsupported` | 已正確 |
 | `ht-windows/src/worker.rs` | `CancelSynchronousIo`、執行緒 handle | 函式內 `#[cfg(windows)]`／`#[cfg(not(windows))]` | 已正確 |
 | `ht-windows/Cargo.toml` | `windows-sys` | `[target.'cfg(windows)'.dependencies]` | 已正確 |
-| `ht-tsf/src/lib.rs` | 整個 crate 都是 TSF／COM | crate 開頭 `#![cfg(windows)]`，非 Windows 只剩空 cdylib | 已正確 |
+| `ht-tsf/src/lib.rs` | TSF／COM 本體 | 本體是 rlib，非 Windows 只編 `session`、`log` 等跨平台模組；COM 外殼移到 `ht-tsf-dll` | 已正確 |
+| `ht-tsf-dll/src/lib.rs` | COM 進入點與 class factory | crate 開頭 `#![cfg(windows)]`，非 Windows 只剩空 cdylib | 已正確 |
 | `ht-tsf/Cargo.toml` | `windows`、`windows-core`、`ht-core`、`ht-proto`、`ht-windows` | 原本是無條件相依，Linux 也會編 | **全部移到 `[target.'cfg(windows)'.dependencies]`** |
 | `ht-tsf-smoke/src/main.rs` | 兩份 `main` | `#[cfg(windows)]`／`#[cfg(not(windows))]`；六個 windows 專屬模組逐項 `#[cfg(windows)]` | 已正確 |
 | `ht-tsf-smoke/src/report.rs` | 只做輸出格式化，不碰 Win32 | 平台無關，兩邊都編（`cfg_attr` 關掉未使用警告） | 已正確 |
@@ -39,7 +40,8 @@
 |---|---|---|---|
 | `ht-engine` | unix socket、SIGTERM、abstract socket 鎖 | named pipe、具名 mutex、Ctrl+Break | stdio 可用；`--socket` 回明確錯誤；鎖是 no-op |
 | `ht-windows` | `NamedPipe` 替身，`connect` 回 `Error::Unsupported` | `CreateFileW` + 背景往返執行緒 | 同 Unix |
-| `ht-tsf` | 空 cdylib，零相依 | 完整 TSF 文字服務 | 同 Unix |
+| `ht-tsf` | 跨平台模組（`session`、`log` 等），零 Win32 相依 | 完整 TSF 文字服務本體 | 同 Unix |
+| `ht-tsf-dll` | 空 cdylib | `ht_tsf.dll` 的 COM 外殼 | 同 Unix |
 | `ht-tsf-smoke` | 印訊息後以 2 結束 | 七項檢查 | 同 Unix |
 | `ht-linux` | `unix.rs`：唯一允許出現 `UnixStream` 的地方 | `unsupported.rs`：公開介面照舊，全部回 `Unsupported` | 同 Windows |
 | `ht-mac` | 同 `ht-linux`（之後接 launchd） | 同 `ht-linux` | 同 Windows |
@@ -61,8 +63,8 @@ Linux job 新增一步：
     --target x86_64-pc-windows-msvc
 ```
 
-理由：Linux 建置看不到任何 `cfg(windows)` 分支。`ht-tsf` 在 Linux 是空殼，
-`ht-engine` 的 named pipe、`ht-windows` 的 `CreateFileW` 全部不編譯，所以
+理由：Linux 建置看不到任何 `cfg(windows)` 分支。`ht-tsf` 在 Linux 只編跨平台模組、
+`ht-tsf-dll` 是空 cdylib，`ht-engine` 的 named pipe、`ht-windows` 的 `CreateFileW` 全部不編譯，所以
 「Linux CI 綠燈」對 Windows 程式碼沒有保證，只能靠 `windows (msvc)` job 在
 Windows 上跑。加上這一步之後，Linux job 也會用 Windows 目標做型別檢查，`cfg`
 接錯、`windows-sys` feature 少開、Windows 專屬 API 用錯，在 PR 就會失敗。
@@ -112,7 +114,7 @@ cargo fmt --all -- --check                                                通過
 - 不是 unix 也不是 Windows 的平台（例如未來的手持裝置）刻意保持可編譯：
   stdio 模式可用，`--socket`、單一實例鎖、健康檢查退回明確的 no-op 或錯誤。
   這樣 `cargo check` 不會被未知平台擋住，但也不會假裝功能存在。
-- `ht-tsf` 在非 Windows 產出的 cdylib 沒有任何符號。這是刻意的：不提供替代實作，
+- `ht-tsf-dll` 在非 Windows 產出的 cdylib 沒有任何符號。這是刻意的：不提供替代實作，
   呼叫端在非 Windows 本來就不該載入它。
 
 ## 新增平台程式碼時放哪裡

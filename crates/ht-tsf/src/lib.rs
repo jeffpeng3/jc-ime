@@ -5,8 +5,9 @@
 //! 狀態機、Present、兩條 su 硬要求）與 `langbar`（完整 ITfLangBarItemButton）。
 //!
 //! 非 Windows 平台只編 `session` 與 `log`，讓 Linux CI 的 `cargo check --workspace`
-//! 不被 Windows API 擋住。DLL 註冊與 COM 工廠都在本 crate，共用的註冊常式放在
-//! `ht-tsf-register`。舊版 TSF 已移除。
+//! 不被 Windows API 擋住。共用的註冊常式放在 `ht-tsf-register`；COM DLL 的
+//! 進入點與 class factory 在 `ht-tsf-dll`（只產 cdylib），本 crate 只產 rlib。
+//! 舊版 TSF 已移除。
 
 pub mod session;
 
@@ -73,8 +74,6 @@ pub mod candidate;
 pub mod caret;
 #[cfg(windows)]
 pub mod displayattr;
-#[cfg(windows)]
-pub mod dll;
 #[cfg(windows)]
 pub mod edit;
 #[cfg(windows)]

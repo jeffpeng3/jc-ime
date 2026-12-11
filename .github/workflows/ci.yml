@@ -940,7 +940,7 @@ jobs:
       - name: Clippy（Windows 專屬 crate）
         run: >
           cargo clippy
-          -p ht-tsf -p ht-transport -p ht-tsf-register -p ht-tsf-smoke -p ht-cli
+          -p ht-tsf -p ht-tsf-dll -p ht-transport -p ht-tsf-register -p ht-tsf-smoke -p ht-cli
           --all-targets -- -D warnings
 
       # 32 位元目標只做 check、不連結：i686 的 TSF DLL 由 build.ps1 建置，
@@ -948,7 +948,7 @@ jobs:
       - name: 32 位元型別檢查
         run: >
           cargo check
-          -p ht-tsf -p ht-tsf-register -p ht-tsf-smoke
+          -p ht-tsf -p ht-tsf-dll -p ht-tsf-register -p ht-tsf-smoke
           --all-targets --target i686-pc-windows-msvc
 
       # installer/ht-tip-register 有自己的 [workspace]，不在 --workspace 裡，
@@ -991,7 +991,7 @@ jobs:
           toolchain: 1.100.0
           components: rustfmt, clippy
 
-      # 32 位元的 TSF DLL：build.ps1 會另外建 i686-pc-windows-msvc 的 ht-tsf，
+      # 32 位元的 TSF DLL：build.ps1 會另外建 i686-pc-windows-msvc 的 ht-tsf-dll，
       # 讓舊版 Office 等 32 位元程式也載入得到輸入法。
       - name: 加入 i686 target（32 位元 TSF DLL）
         shell: pwsh

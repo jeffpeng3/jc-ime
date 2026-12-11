@@ -17,6 +17,7 @@ members = [
     "crates/ht-englishpack",
     "crates/ht-settings",
     "crates/ht-tsf",
+    "crates/ht-tsf-dll",
     "crates/ht-tsf-register",
     "crates/ht-settings-ui",
     "crates/ht-tsf-smoke",
@@ -33,8 +34,11 @@ members = [
 # 10～14%（Linux），wall time 卻多約 20%，以 CI 時間優先。
 #
 # 注意：cargo 對 `cdylib + rlib` 的 unit 在 windows-msvc 不會傳 `-C lto=thin`，
-# 所以 DLL 實際只吃到 `strip`，不是 thin LTO；而且 strip 之後 DLL 也沒有
-# backtrace 符號。
+# 而且同一張 unit 圖裡的相依也會跟著拿不到 `-C linker-plugin-lto`（不帶 bitcode），
+# 於是「只建 DLL」那次呼叫的相依指紋和「只建 exe」那次不同，全部重編。
+# 所以 COM 外殼拆到 `ht-tsf-dll`（crate-type 只寫 cdylib），程式本體留在
+# `ht-tsf` 的 rlib：兩者都不再是 `cdylib + rlib` 的 unit，DLL 現在真的吃到
+# thin LTO，x64 的 exe 與 DLL 也能在同一次 cargo 呼叫裡建完（installer/build.ps1）。
 [profile.release]
 strip = "symbols"
 lto = "thin"
