@@ -19,9 +19,15 @@ compare 印 Markdown 表頭加一行：n、兩邊 top1、改對／改壞、精�
 mde 印不一致 D 列時、雙尾精確 McNemar 在 alpha 下檢定力達到 power 的最小
 淨值（與 D 同奇偶）；沒有淨值達得到時印 `no net reaches the power`。
 
-統計定義照 BopoMola 的評估規格 §2.3–2.5 自行實作；測試時以本機參考 repo 的
-`tools/evalstats.py` 當對照 oracle（同輸入、同參數的 compare 輸出逐位元組相同），
-不匯入、也不複製它的程式碼。
+統計定義與程式結構衍生自 BopoMola 的 `tools/evalstats.py`（Apache-2.0，commit
+`b310201`，規格 `docs/spec/evaluation.md` §2.3–2.5）。本檔已修改：改名為
+`scripts/eval/stats.py`、`mde` 拆成 `mde`／`mde_power`／`_mcnemar_rejects`、
+`main` 改成 `stats:` 的 ValueError 錯誤路徑、docstring 與註解改寫成中文。
+依 Apache-2.0，散布時保留出處、授權全文與變更說明：見
+`legal/THIRD-PARTY-NOTICES.md`（L-35）與 `legal/licenses/Apache-2.0.txt`。
+
+測試時以上游（本檔的衍生來源）的 `evalstats.py` 當對照 oracle（同輸入、同參數的
+compare 輸出逐位元組相同），不匯入。
 
 只用 Python 標準函式庫。`mcnemar_exact`、`garwood_upper`、`mde`、
 `paired_bootstrap` 可給其他工具 import。

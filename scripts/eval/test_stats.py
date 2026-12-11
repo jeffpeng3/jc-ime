@@ -7,8 +7,8 @@
     python3 scripts/eval/test_stats.py
 
 對照測試需要本機的 BopoMola 參考 repo（預設 repo 上一層的 `ref/bopomola`，
-可用 `HT_BOPOMOLA_REF` 覆寫）；找不到就跳過。參考實作只當 oracle 呼叫，
-不匯入、也不複製它的程式碼。
+可用 `HT_BOPOMOLA_REF` 覆寫）；找不到就跳過。參考實作只當 oracle 呼叫；
+受測的 `stats.py` 是它的衍生作品，授權與變更見 `legal/THIRD-PARTY-NOTICES.md` L-35。
 """
 
 import importlib.util
@@ -337,10 +337,15 @@ class TestErrors(StatsCase):
 
 
 class TestAgainstReference(StatsCase):
-    """以本機 BopoMola 的 evalstats.py 當 oracle：同輸入、同參數，stdout 逐位元組相同。"""
+    """以本機 BopoMola 的 evalstats.py（stats.py 的衍生來源）當 oracle。
+
+    同輸入、同參數下 stdout 逐位元組相同。受測的 stats.py 是上游的衍生作品
+    （見 legal/THIRD-PARTY-NOTICES.md L-35）；這裡只把上游腳本當子程序呼叫，不 import。
+    """
 
     def setUp(self):
         super().setUp()
+        # 上游 evalstats.py，stats.py 的衍生來源（見 legal/THIRD-PARTY-NOTICES.md L-35）。
         self.ref = ref_repo() / "tools" / "evalstats.py"
         if not self.ref.is_file():
             self.skipTest(f"沒有 BopoMola 對照實作：{self.ref}（設 HT_BOPOMOLA_REF）")

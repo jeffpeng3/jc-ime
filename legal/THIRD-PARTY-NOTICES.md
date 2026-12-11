@@ -10,8 +10,10 @@ crate，那些不是資料，所以不混進這份由人工維護的清單。
 ## 獨立實作聲明
 
 本專案（HachiType）為獨立實作。除本檔與 [`licenses/`](licenses/) 明確標示的資料檔、模型與
-第三方檔案，以及起始自前身專案 0c-ime 的程式移植（同一著作權人，AGPL-3.0；該部分之後
-經過多輪重寫，現況可能與上游大幅不同）之外，程式碼未複製自任何第三方專案。
+第三方檔案，起始自前身專案 0c-ime 的程式移植（同一著作權人，AGPL-3.0；該部分之後
+經過多輪重寫，現況可能與上游大幅不同），以及 `scripts/eval/stats.py`（衍生自 BopoMola
+`tools/evalstats.py`，Apache-2.0，見第 20 節 L-35；已修改）之外，其餘程式碼皆由本專案
+自行撰寫。
 
 文件中引用的專案名稱、行為描述與規格，僅作為介面與行為的參考；對應的商標與著作權屬
 各專案所有者。本專案與各來源方沒有隸屬、贊助或背書關係，來源方也未參與本專案的模型
@@ -20,14 +22,15 @@ crate，那些不是資料，所以不混進這份由人工維護的清單。
 若發現任何未標註的來源，請開 issue 指正。
 
 HachiType is an independent implementation. Except for the data files, models, third-party files
-explicitly identified in this file and [`licenses/`](licenses/), and code originally ported from
+explicitly identified in this file and [`licenses/`](licenses/), code originally ported from
 the predecessor project 0c-ime (same copyright holder, AGPL-3.0; since rewritten in multiple
-rounds, the current state may differ substantially from upstream), no code was copied from any
-third-party project. Project names and behavior descriptions cited in the documentation are
-references for interface and behavior compatibility only; all trademarks and copyrights remain
-with their respective owners. HachiType has no affiliation with, sponsorship by, or endorsement from
-any source project, and no source project participated in this project's model training or output.
-Open an issue if you find an unattributed source.
+rounds, the current state may differ substantially from upstream), and `scripts/eval/stats.py`
+(derived from BopoMola's `tools/evalstats.py`, Apache-2.0, see section 20 / L-35; modified),
+all other code was written by this project. Project names and behavior descriptions cited
+in the documentation are references for interface and behavior compatibility only; all
+trademarks and copyrights remain with their respective owners. HachiType has no affiliation
+with, sponsorship by, or endorsement from any source project, and no source project participated
+in this project's model training or output. Open an issue if you find an unattributed source.
 
 ## 1. 本專案（L-00）
 
@@ -255,7 +258,7 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
 | [`licenses/CC-BY-4.0.txt`](licenses/CC-BY-4.0.txt) | CC-BY-4.0 全文 |
 | [`licenses/CC-BY-SA-4.0.txt`](licenses/CC-BY-SA-4.0.txt) | CC-BY-SA-4.0 全文 |
 | [`licenses/CC-BY-SA-3.0.txt`](licenses/CC-BY-SA-3.0.txt) | CC-BY-SA-3.0 全文（題庫用） |
-| [`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt) | OpenCC、GPUI Kit、GPUI 的 Apache-2.0 全文 |
+| [`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt) | OpenCC、GPUI Kit、GPUI、BopoMola（L-35）的 Apache-2.0 全文 |
 | [`licenses/MIT.txt`](licenses/MIT.txt) | 日文標點 MIT 全文 |
 | [`licenses/MIT-Funmula.txt`](licenses/MIT-Funmula.txt) | Funmula 注音模型 MIT 全文 |
 | [`licenses/ESDB-SCOWL-LICENSE.txt`](licenses/ESDB-SCOWL-LICENSE.txt) | ESDB／SCOWL 全文 |
@@ -267,10 +270,12 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
 
 這張表是「用了就要寫」的反查表：repo 內每個第三方痕跡都要能在這裡找到對應列。
 `程式碼` 欄只列 Cargo 依賴；行為與演算法是介面相容的參考，沒有貼上上游原始碼。
-唯一的大量程式碼來源是前身 0c-ime（同一著作權人，AGPL-3.0）：`ht-tsf` 的多個模組
+程式碼來源有兩個：一是前身 0c-ime（同一著作權人，AGPL-3.0）：`ht-tsf` 的多個模組
 **起始自** 0c `platforms/windows/tsf` 的移植（逐檔清單見下表），之後經過多輪重寫，
-現況可能與上游大幅不同。下表的移植清單只標示**起始來源**，不代表現況與上游相同；
-比較時以上游當時的 commit 為準（`main 8f443af`）。
+現況可能與上游大幅不同；二是 BopoMola `tools/evalstats.py` 的衍生程式
+`scripts/eval/stats.py`（Apache-2.0，見 L-35）。下表的移植清單只標示**起始來源**，
+不代表現況與上游相同；比較時以上游當時的 commit 為準（0c-ime 為 `main 8f443af`，
+BopoMola 為 `b310201`）。
 
 | 來源（帳本 ID） | 使用方式 | 具體部分（檔案／行為／演算法） | 授權 | 位置（repo／資料根） |
 |---|---|---|---|---|
@@ -300,6 +305,7 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
 | GPUI（L-27） | 程式碼（依賴） | `gpui-pre` 0.3.12（以 crate 名 `gpui` 引入，含 `gpui-pre-*`） | Apache-2.0 | 同上 |
 | BopoMola 合併詞庫層（L-28） | 資料＋行為 | 上游 `mcbpmf-data.txt`（175,802 列）的小麥基底差分、`sandhi-add.tsv` 3,021 列、`names-add.tsv` 8,554 列、`acg-add.tsv` 45,016 列、`it-add.tsv` 1,021 列、`beauty-add.tsv` 539 列；排除 `萌典補詞` 19,607 列（BY-ND）。合併結果：既有 271,170 詞條、輸入 595,231 列、合併後 650,649 詞條、新詞面 370,643、補讀音 1,811、丟棄 2,185；B+ 不照抄上游分數，改用自家 LM unigram 計分（墊高 356,812 條候選路徑）。行為：4 欄 TSV 格式轉換。另含 name-suggestion-index（BSD-3-Clause）與 Wikipedia／Wiktionary 貢獻者的資料；`colloq` 讀音依教育部《重編國語辭典修訂本》決定，辭典內容不散布（CC BY-ND） | 逐檔 CC-BY-SA-4.0／MIT／BSD-3-Clause／OGDL v1／CC0 | 資料根 `build-zh/`、`build-zh-bigram/`；`crates/ht-cli/src/bin/zh-lexmerge.rs`、`crates/ht-data/src/zh/merge.rs` |
 | BopoMola 評測 fixture（L-34） | 資料 | `eval/` 子集 9 檔、845 行，逐字複製，與上游 SHA-256 相同 | CC0 | `testdata/eval/bopomola/` |
+| BopoMola `tools/evalstats.py`（L-35） | 程式碼（衍生，已修改） | `scripts/eval/stats.py`：compare／mde、精確 McNemar、配對 bootstrap、Garwood 上界、叢集重抽；改名、`mde` 拆分、`main` 改成 ValueError 錯誤路徑、docstring 與註解中文化 | Apache-2.0 | `scripts/eval/stats.py` |
 | Mozkey（L-29） | 行為／想法 | rollback window 5 秒、跳過 3 次後降權 40、feedback 最短自動套用 7 字元、神經輸出的 6 條驗證（空輸出、無變化、`reading_len * 3 + 8` 長度、echo 重疊 4 字元、絵文字序列、截斷）、180 ms／60 ms 預算 | BSD-3-Clause | `crates/ht-core/src/personal/`、`session/neural.rs`、`crates/ht-cli/src/bin/jinen-gate.rs` |
 | vChewing／唯音（前身威注音）（L-30） | 行為／想法 | 符號選單的分頁概念；組字中加詞至少兩個字（與小麥注音相同的規則） | MulanPSL-2.0；核心引擎 LGPL-3.0 | `crates/ht-core/src/symbols.rs`、`session/misc.rs` |
 | RIME `rime-prelude`（L-31） | 行為／資料順序（待確認） | `symbols.yaml` 的分類與順序；注音分頁 42 個中 37 個出自 `/zy`、5 個聲調出自 `/sd`；編號分頁 62 個分散在 `/szq`、`/szh`、`/hzh`、`/lmd`、`/lm` 五類，不是照抄單一分類（數法見第 19 節） | LGPL-3.0 | `crates/ht-core/src/symbols.rs` |
@@ -363,3 +369,29 @@ B+ 的新詞不照抄 BopoMola 分數：以自家 LM unigram 計分，並用墊�
 6. **Unicode 15.0 漢字區段**：`crates/ht-core/src/zh/han.rs` 固定了 Unicode 15.0
    Script=Han 的區段頭尾。這是事實性區段，不是程式碼；但 Unicode 資料檔的授權
    （Unicode-3.0）通常要求保留著作權聲明，是否需要在 `licenses/` 補一份待確認。
+
+## 20. 評測配對統計工具（L-35，衍生程式碼）
+
+- 來源：<https://github.com/Nanako0129/BopoMola>，commit
+  `b310201fa2c3395e9a5d63eb7ac32b8faf3c872b`（2026-12-06）。
+- 上游檔案：`tools/evalstats.py`（219 行，Python 標準庫）；規格在
+  `docs/spec/evaluation.md` §2.3–2.5。
+- 作者：Nyanako（GitHub `Nanako0129`）。上游 `LICENSE` 是 Apache-2.0 標準全文，
+  沒有另外的 `NOTICE` 檔。
+- 衍生檔案：`scripts/eval/stats.py`（本 repo 的評測配對統計工具）。
+- 變更摘要（已修改，非原樣複製）：
+  - 改名：`tools/evalstats.py` → `scripts/eval/stats.py`，錯誤前綴
+    `evalstats:` → `stats:`。
+  - `mde` 拆分：把檢定力計算與拒絕區域抽成 `mde_power`、`_mcnemar_rejects`，
+    `mde` 只負責找最小淨值；`poisson_upper95` 改名 `garwood_upper`。
+  - `main` 改成 ValueError 路徑：資料與參數錯誤統一由 `main` 接住，印
+    `stats: …` 並以 1 結束；不再用 `argparse.error` 處理資料錯誤。
+  - docstring、註解與 CLI 說明改寫成中文；新增測試 `scripts/eval/test_stats.py`
+    （測試不是上游檔案，但會呼叫本機上游腳本當 oracle）。
+  - `compare` 的輸出格式與數值刻意保持與上游逐位元組相同，作為行為對照。
+- 授權：Apache-2.0；全文見 [`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt)
+  （與 OpenCC、GPUI Kit、GPUI 共用同一份，沒有重複放置）。
+- 散布條件：保留本節的出處、著作權與變更說明，並附 Apache-2.0 全文。本檔隨
+  repo 與安裝包散布；上游 repo 本身不隨本專案散布。
+- 授權相容性：Apache-2.0 可併入 GPLv3／AGPLv3；本專案整體仍是 AGPL-3.0-only，
+  `scripts/eval/stats.py` 的衍生部分同時受 Apache-2.0 條款約束。

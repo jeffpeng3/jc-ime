@@ -19,6 +19,7 @@
 | 日文標點模型 | 否 | 自 2026-11-20 起不再載入；權重留在資料目錄供回溯，manifest 未列為隨附。日文 reranker 已於 2026-12-11 整條移除 |
 | 注音選字／標點模型（Funmula） | **否** | 第三方模型，僅由使用者另外下載，本專案不轉散布 |
 | GPUI Kit／GPUI（設定程式 UI） | 是 | Apache-2.0，連進 `ht-settings-ui` 執行檔；附授權全文與聲明 |
+| `scripts/eval/stats.py`（評測統計工具） | 是 | 衍生自 BopoMola `tools/evalstats.py`（Apache-2.0，commit `b310201`）；已修改，附授權全文與聲明（L-35） |
 | `ht-testdata` 題庫 | 否 | 僅供內部評測，不隨產品散布 |
 
 ## 散布檔案 → 授權條目
@@ -34,6 +35,7 @@ repo 內的檔案相對於本 repo 根目錄。同一個資料包目錄的 `mani
 | `LICENSE` | L-00 |
 | `crates/**`、`scripts/**`、`docs/**`、`Cargo.toml`、`Cargo.lock`（下列第三方檔案除外） | L-00 |
 | `crates/ht-core/data/opencc/*.txt`、`crates/ht-core/data/opencc/LICENSE` | L-07 |
+| `scripts/eval/stats.py` | L-35（Apache-2.0；衍生自 BopoMola `tools/evalstats.py`，已修改） |
 | `crates/ht-core/data/big5/big5.bin` | L-32（PSF-2.0；全文待補，見待確認） |
 | `testdata/eval/bopomola/**` | L-34（CC0，逐字取自上游） |
 | `installer/languages/ChineseTraditional.isl` | L-33（只在建置時讀取，不隨安裝包散布） |
@@ -193,9 +195,11 @@ Public Domain，`ja/ajimee_200.json` 是 CC-BY-SA-3.0。若要隨產品散布題
 | L-32 | CPython 3.12 `big5` codec（<https://github.com/python/cpython/tree/3.12/Modules/cjkcodecs>） | 資料：產生 Big5 → Unicode 查表 | PSF-2.0（全文未附，待法務確認） | `big5.bin` 的 13,710 筆映射；其中 7 個碼位沿用 CP950 映射 | **是（`include_bytes!` 編進 `ht-core`）** | `crates/ht-core/data/big5/big5.bin`、`scripts/gen-big5-table.py` |
 | L-33 | Inno Setup 繁體中文翻譯檔（<https://github.com/jrsoftware/issrc>，GoneTone 維護，6.5.0+） | 建置資源 | Inno Setup license（待法務確認） | `setup.exe` 的繁中介面字串 | 否（只在建置時讀取，不隨安裝包散布） | `installer/languages/ChineseTraditional.isl` |
 | L-34 | BopoMola 評測 fixture（`Nanako0129/BopoMola` 的 `eval/` 子集） | 資料：逐字複製進 repo 的 9 個檔案、845 行 | CC0（上游 `LICENSES/data.md`：`eval/sets/{trap,daily}.txt`、`eval/dev/*.txt`、`eval/learn/cases.tsv`、`eval/probe/s2r-probe.txt` 都是 CC0） | 注音 baseline 的 dev／learn／probe／sets | 否（僅評測，不隨產品散布） | `testdata/eval/bopomola/` |
+| L-35 | BopoMola `tools/evalstats.py`（<https://github.com/Nanako0129/BopoMola>） | commit `b310201fa2c3395e9a5d63eb7ac32b8faf3c872b`（2026-12-06） | Apache-2.0 | 評測配對統計（compare／mde；衍生程式碼） | 是（衍生程式碼，已修改） | `scripts/eval/stats.py`；[`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt) |
 
 L-29～L-31 只在程式註解與行為對照中出現，沒有複製程式碼或資料；L-32 是實際編進執行檔的
-衍生查表，L-33 是建置資源，L-34 是 CC0 評測資料。逐項說明與待確認事項見
+衍生查表，L-33 是建置資源，L-34 是 CC0 評測資料，L-35 是衍生程式碼（已修改，見
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) 第 20 節）。逐項說明與待確認事項見
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) 第 17～19 節。
 
 

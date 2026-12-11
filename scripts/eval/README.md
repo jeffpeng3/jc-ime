@@ -221,12 +221,22 @@ python3 scripts/eval/stats.py mde --base before.rowstats --cand after.rowstats -
 
 ### 與 BopoMola 的關係
 
-統計定義照 BopoMola 的評估規格 `docs/spec/evaluation.md` §2.3–2.5 自行實作，**沒有
-複製**它的 `tools/evalstats.py`（該 repo 是 Apache-2.0，授權與本 repo 不同）。它的
-實作只在本機的測試裡當對照 oracle 呼叫：同一組 rowstats、同一組參數，兩邊
-`compare` 的 stdout 必須逐位元組相同（浮點值因此也完全一致）。測試需要本機參考
-repo（`HT_BOPOMOLA_REF`，預設 repo 上一層的 `ref/bopomola`）；找不到就跳過對照
-測試，其餘單元測試照跑。
+統計定義與程式結構**衍生自** BopoMola 的 `tools/evalstats.py`（Apache-2.0，commit
+`b310201`；規格 `docs/spec/evaluation.md` §2.3–2.5）。本 repo 的
+`scripts/eval/stats.py` 是它的衍生作品，已修改：改名為 `scripts/eval/stats.py`、
+`mde` 拆成 `mde`／`mde_power`／`_mcnemar_rejects`、`main` 改成 `stats:` 的
+ValueError 錯誤路徑、docstring 與註解改寫成中文。
+
+Apache-2.0 與本專案的 AGPL-3.0-only 相容（Apache-2.0 可併入 GPLv3／AGPLv3）。
+依 Apache-2.0 的條件，散布時保留出處、授權全文與變更說明：見
+`legal/THIRD-PARTY-NOTICES.md` 的 L-35 與 `legal/licenses/Apache-2.0.txt`
+（與 OpenCC、GPUI 共用同一份全文，沒有放第二份）。
+
+測試時把上游腳本當對照 oracle 呼叫：同一組 rowstats、同一組參數，兩邊 `compare`
+的 stdout 必須逐位元組相同（浮點值因此也完全一致）。上游只在本機被呼叫，不
+import、不隨 repo 散布。沒有 ref repo 時對照測試跳過；CI 上的守門靠**已知答案
+測試**（McNemar 已知值、Garwood 上界、MDE 暴力窮舉、固定 seed 重現），oracle
+逐位元組對照只在本機跑。
 
 ```sh
 python3 -m unittest discover -s scripts/eval -p 'test_*.py'
