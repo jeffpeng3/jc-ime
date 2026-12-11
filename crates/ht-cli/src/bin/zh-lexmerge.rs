@@ -342,6 +342,7 @@ fn run() -> Result<(), CliError> {
         options.pseudo_low,
         options.bigram_min_count,
         options.bigram_counts.as_deref(),
+        &options.bigram_exclude,
     )?;
     let lm_bytes = rebuilt_lm.bytes;
     let lm_out = options.out.join("lm.bin");
@@ -371,6 +372,8 @@ fn run() -> Result<(), CliError> {
         rebuilt_lm.no_uni,
         rebuilt_lm.pruned,
         counts_sha.as_deref(),
+        &options.bigram_exclude,
+        rebuilt_lm.excluded,
     )?;
 
     // 9. 衝突報告。
@@ -386,6 +389,8 @@ fn run() -> Result<(), CliError> {
         rebuilt_lm.no_uni,
         rebuilt_lm.pruned,
         counts_sha.as_deref(),
+        &options.bigram_exclude,
+        rebuilt_lm.excluded,
     )?;
 
     Ok(())
@@ -646,11 +651,13 @@ struct RebuiltLm {
     no_uni: usize,
     /// 被 min-count 砍掉的 bigram 數。
     pruned: usize,
+    /// 被 `--bigram-exclude` 實際砍掉的 bigram 數。
+    excluded: usize,
 }
 
 /// 重建 shadow lm.bin。抽出基底 LM 的 unigram 與 bigram，T1 新詞給偽計數、
 /// T2／T3 新詞寫佔位值（`pseudo_low`，0 表示不寫）；`bigram_min_count > 0`
-/// 時先用原始 pair 次數砍掉低頻 bigram。
+/// 時先用原始 pair 次數砍掉低頻 bigram；`bigram_exclude` 的 pair 一律砍掉。
 fn rebuild_lm(
     lm_path: &Path,
     entries: &[ht_data::zh::merge::MergedEntry],
@@ -658,6 +665,7 @@ fn rebuild_lm(
     pseudo_low: f64,
     bigram_min_count: u32,
     bigram_counts: Option<&Path>,
+    bigram_exclude: &[(String, String)],
 ) -> Result<RebuiltLm, CliError> {
     let bytes =
         std::fs::read(lm_path).map_err(|err| CliError::data(format!("{lm_path:?}：{err}")))?;
@@ -682,6 +690,7 @@ fn rebuild_lm(
     } else {
         0
     };
+    let excluded = exclude_bigrams(&mut bi, bigram_exclude);
 
     // 新詞面（不在既有詞面集合、非 ht）：T1→偽計數；T2/T3→佔位值（可設 0 關閉）。
     let mut new_surfaces: BTreeSet<&str> = BTreeSet::new();
@@ -730,7 +739,50 @@ fn rebuild_lm(
         low_added,
         no_uni,
         pruned,
+        excluded,
     })
+}
+
+/// 丟掉 `--bigram-exclude` 指定的 pair，回傳真的砍掉幾筆。
+///
+/// 只砍清單裡真的存在於基底 LM 的 pair；清單有、LM 沒有的不算。
+fn exclude_bigrams(bi: &mut HashMap<(String, String), f64>, exclude: &[(String, String)]) -> usize {
+    let mut removed = 0;
+    for (left, right) in exclude {
+        if bi.remove(&(left.clone(), right.clone())).is_some() {
+            removed += 1;
+        }
+    }
+    if !exclude.is_empty() {
+        eprintln!(
+            "bigram exclude：清單 {} 筆，實際砍掉 {removed} 筆。",
+            exclude.len()
+        );
+    }
+    removed
+}
+
+/// 解析 `--bigram-exclude`：`前詞=後詞[,前詞=後詞...]`。
+fn parse_exclude(text: &str) -> Result<Vec<(String, String)>, CliError> {
+    let mut out = Vec::new();
+    for item in text.split(',') {
+        let item = item.trim();
+        if item.is_empty() {
+            continue;
+        }
+        let Some((left, right)) = item.split_once('=') else {
+            return Err(CliError::Usage(format!(
+                "--bigram-exclude 的每一項都要是 前詞=後詞：{item}"
+            )));
+        };
+        if left.is_empty() || right.is_empty() || right.contains('=') {
+            return Err(CliError::Usage(format!(
+                "--bigram-exclude 的每一項都要是 前詞=後詞：{item}"
+            )));
+        }
+        out.push((left.to_string(), right.to_string()));
+    }
+    Ok(out)
 }
 
 /// 丟掉原始 pair 次數低於 `min_count` 的 bigram，回傳砍掉的筆數。
@@ -805,6 +857,8 @@ fn write_manifest(
     no_uni: usize,
     bigram_pruned: usize,
     bigram_counts_sha: Option<&str>,
+    bigram_exclude: &[(String, String)],
+    bigram_excluded: usize,
 ) -> Result<(), CliError> {
     // 沿用基底 pack（`lexicon/base/manifest.json`）的 0c-compile options，
     // 再加 merge／tier 註記。不讀 shipped `build-zh-bigram/`，讓 build 自足。
@@ -872,6 +926,12 @@ fn write_manifest(
         {
             obj.insert(key.clone(), value.clone());
         }
+        for (key, value) in bigram_exclude_options(bigram_exclude, bigram_excluded)
+            .as_object()
+            .expect("bigram_exclude_options 固定回傳物件")
+        {
+            obj.insert(key.clone(), value.clone());
+        }
         obj.insert("LedgerSha256".to_string(), serde_json::json!(ledger_sha));
     }
 
@@ -918,6 +978,8 @@ fn write_report(
     no_uni: usize,
     bigram_pruned: usize,
     bigram_counts_sha: Option<&str>,
+    bigram_exclude: &[(String, String)],
+    bigram_excluded: usize,
 ) -> Result<(), CliError> {
     let mut text = String::new();
     let counts = &result.report.counts;
@@ -952,6 +1014,7 @@ fn write_report(
         bigram_pruned,
         bigram_counts_sha,
     ));
+    text.push_str(&bigram_exclude_report(bigram_exclude, bigram_excluded));
 
     text.push_str(&format!(
         "\nBopoMola 合併報告（評分模式：{}）\n\
@@ -1087,6 +1150,34 @@ fn bigram_prune_report(min_count: u32, pruned: usize, counts_sha: Option<&str>) 
     )
 }
 
+/// bigram 排除寫進 manifest `options` 的鍵。
+fn bigram_exclude_options(exclude: &[(String, String)], excluded: usize) -> serde_json::Value {
+    let list: Vec<String> = exclude
+        .iter()
+        .map(|(left, right)| format!("{left}|{right}"))
+        .collect();
+    serde_json::json!({
+        "BigramExcluded": list,
+        "BigramExcludedDropped": excluded,
+    })
+}
+
+/// bigram 排除寫進 report.txt 的段落。
+fn bigram_exclude_report(exclude: &[(String, String)], excluded: usize) -> String {
+    let list: Vec<String> = exclude
+        .iter()
+        .map(|(left, right)| format!("{left}|{right}"))
+        .collect();
+    format!(
+        "\n== bigram 明確排除 ==\n  BigramExcluded：{}\n  BigramExcludedDropped：{excluded}\n",
+        if list.is_empty() {
+            "（無）".to_string()
+        } else {
+            list.join("、")
+        }
+    )
+}
+
 struct Options {
     bopomola: PathBuf,
     data: PathBuf,
@@ -1102,6 +1193,8 @@ struct Options {
     bigram_min_count: u32,
     /// bopomola 原始整數次數（`bopomola-counts.tsv`）；`--bigram-min-count > 0` 時必填。
     bigram_counts: Option<PathBuf>,
+    /// 明確排除的 bigram（前詞, 後詞）；空清單表示不排除。
+    bigram_exclude: Vec<(String, String)>,
 }
 
 impl Options {
@@ -1113,6 +1206,7 @@ impl Options {
         let mut pseudo_low = DEFAULT_PSEUDO_LOW;
         let mut bigram_min_count = 0u32;
         let mut bigram_counts: Option<PathBuf> = None;
+        let mut bigram_exclude: Vec<(String, String)> = Vec::new();
         let mut iter = args.into_iter();
         while let Some(arg) = iter.next() {
             match arg.as_str() {
@@ -1151,6 +1245,12 @@ impl Options {
                         .ok_or_else(|| CliError::Usage("--bigram-counts 需要一個值".into()))?;
                     bigram_counts = Some(PathBuf::from(v));
                 }
+                "--bigram-exclude" => {
+                    let v = iter
+                        .next()
+                        .ok_or_else(|| CliError::Usage("--bigram-exclude 需要一個值".into()))?;
+                    bigram_exclude.extend(parse_exclude(&v)?);
+                }
                 "--pseudo-low" => {
                     let v = iter
                         .next()
@@ -1184,6 +1284,7 @@ impl Options {
             pseudo_low,
             bigram_min_count,
             bigram_counts,
+            bigram_exclude,
         })
     }
 }
@@ -1235,8 +1336,8 @@ mod tests {
         std::fs::write(&counts, "甲\t乙\t3\n甲\t丙\t900\n").unwrap();
         let empty: BTreeSet<&str> = BTreeSet::new();
 
-        let without = rebuild_lm(&base, &[], &empty, 0.0, 0, None).unwrap();
-        let with = rebuild_lm(&base, &[], &empty, 0.0, 0, Some(&counts)).unwrap();
+        let without = rebuild_lm(&base, &[], &empty, 0.0, 0, None, &[]).unwrap();
+        let with = rebuild_lm(&base, &[], &empty, 0.0, 0, Some(&counts), &[]).unwrap();
         assert_eq!(without.bytes, with.bytes, "N=0 時有沒有 counts 都必須一樣");
         assert_eq!(without.pruned, 0);
         assert_eq!(with.pruned, 0);
@@ -1267,7 +1368,7 @@ mod tests {
         std::fs::write(&counts, "甲\t乙\t5\n甲\t丙\t1000\n").unwrap();
         let empty: BTreeSet<&str> = BTreeSet::new();
 
-        let built = rebuild_lm(&base, &[], &empty, 0.0, 50, Some(&counts)).unwrap();
+        let built = rebuild_lm(&base, &[], &empty, 0.0, 50, Some(&counts), &[]).unwrap();
         assert_eq!(built.pruned, 1, "只砍 甲→乙");
         let pairs = decode_bigrams(&built.bytes);
         assert!(!pairs.contains(&("甲".to_string(), "乙".to_string())));
@@ -1289,6 +1390,115 @@ mod tests {
         assert!(report.contains("BigramMinCount：100"), "{report}");
         assert!(report.contains("BigramPruned：7"), "{report}");
         assert!(report.contains("abc123"), "{report}");
+    }
+
+    #[test]
+    fn bigram_exclude_only_named_pair() {
+        let dir = temp_dir("exclude");
+        let base = dir.join("lm.bin");
+        std::fs::write(
+            &base,
+            build_tiny(
+                &[("甲", 0.01), ("乙", 0.001), ("丙", 0.002)],
+                &[("甲", "乙", 0.5), ("甲", "丙", 0.2)],
+            ),
+        )
+        .unwrap();
+        let empty: BTreeSet<&str> = BTreeSet::new();
+        let exclude = vec![("甲".to_string(), "乙".to_string())];
+
+        let built = rebuild_lm(&base, &[], &empty, 0.0, 0, None, &exclude).unwrap();
+        assert_eq!(built.pruned, 0);
+        assert_eq!(built.excluded, 1);
+        let pairs = decode_bigrams(&built.bytes);
+        assert!(!pairs.contains(&("甲".to_string(), "乙".to_string())));
+        assert!(pairs.contains(&("甲".to_string(), "丙".to_string())));
+
+        // 清單裡有、基底 LM 沒有的 pair 不算砍掉，輸出也不變。
+        let missing = vec![("乙".to_string(), "甲".to_string())];
+        let other = rebuild_lm(&base, &[], &empty, 0.0, 0, None, &missing).unwrap();
+        assert_eq!(other.excluded, 0);
+        assert_eq!(
+            other.bytes,
+            rebuild_lm(&base, &[], &empty, 0.0, 0, None, &[])
+                .unwrap()
+                .bytes
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn bigram_min_count_and_exclude_compose() {
+        let dir = temp_dir("compose");
+        let base = dir.join("lm.bin");
+        std::fs::write(
+            &base,
+            build_tiny(
+                &[("甲", 0.01), ("乙", 0.001), ("丙", 0.002), ("丁", 0.003)],
+                &[("甲", "乙", 0.5), ("甲", "丙", 0.2), ("甲", "丁", 0.1)],
+            ),
+        )
+        .unwrap();
+        let counts = dir.join("counts.tsv");
+        std::fs::write(&counts, "甲\t乙\t5\n甲\t丙\t1000\n甲\t丁\t1000\n").unwrap();
+        let empty: BTreeSet<&str> = BTreeSet::new();
+        let exclude = vec![("甲".to_string(), "丙".to_string())];
+
+        let built = rebuild_lm(&base, &[], &empty, 0.0, 50, Some(&counts), &exclude).unwrap();
+        assert_eq!(built.pruned, 1, "甲→乙 次數 5 < 50");
+        assert_eq!(built.excluded, 1, "甲→丙 在排除清單");
+        let pairs = decode_bigrams(&built.bytes);
+        assert!(!pairs.contains(&("甲".to_string(), "乙".to_string())));
+        assert!(!pairs.contains(&("甲".to_string(), "丙".to_string())));
+        assert!(pairs.contains(&("甲".to_string(), "丁".to_string())));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn bigram_exclude_empty_is_byte_identical() {
+        let dir = temp_dir("exclude-empty");
+        let base = dir.join("lm.bin");
+        std::fs::write(
+            &base,
+            build_tiny(&[("甲", 0.01), ("乙", 0.001)], &[("甲", "乙", 0.5)]),
+        )
+        .unwrap();
+        let empty: BTreeSet<&str> = BTreeSet::new();
+        let a = rebuild_lm(&base, &[], &empty, 0.0, 0, None, &[]).unwrap();
+        let b = rebuild_lm(&base, &[], &empty, 0.0, 0, None, &[]).unwrap();
+        assert_eq!(a.bytes, b.bytes);
+        assert_eq!(a.excluded, 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn bigram_exclude_is_recorded_in_manifest_and_report() {
+        let exclude = vec![
+            ("店".to_string(), "藝".to_string()),
+            ("電".to_string(), "億".to_string()),
+        ];
+        let options = bigram_exclude_options(&exclude, 2);
+        assert_eq!(options["BigramExcluded"][0], "店|藝");
+        assert_eq!(options["BigramExcluded"][1], "電|億");
+        assert_eq!(options["BigramExcludedDropped"], 2);
+        let report = bigram_exclude_report(&exclude, 2);
+        assert!(report.contains("店|藝"), "{report}");
+        assert!(report.contains("電|億"), "{report}");
+        assert!(report.contains("BigramExcludedDropped：2"), "{report}");
+    }
+
+    #[test]
+    fn bigram_exclude_parses_comma_list() {
+        assert_eq!(
+            parse_exclude("甲=乙, 丙=丁").unwrap(),
+            vec![
+                ("甲".to_string(), "乙".to_string()),
+                ("丙".to_string(), "丁".to_string())
+            ]
+        );
+        assert!(parse_exclude("甲").is_err());
+        assert!(parse_exclude("甲=").is_err());
+        assert_eq!(parse_exclude("").unwrap().len(), 0);
     }
 
     #[test]
