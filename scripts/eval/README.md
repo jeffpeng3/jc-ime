@@ -185,3 +185,60 @@ cargo run -p ht-cli -- bopomola --data /mnt/work/jc/hachitype-data/build-zh  # �
    讀音→句子對；CC BY-ND 3.0 TW（教育部），本機取得、不進版控，baseline 不評分。
 5. **神經重排未接入**：baseline 用純統計排序（`ZhConverter::new`，空的 PersonalStore），
    不接選字模型，確保可重現。
+
+## 顯著性比較：`scripts/eval/stats.py`
+
+`compare` 讀兩份 rowstats（格式見 `eval-lenient`：`列號\t對錯\t錯字數\t正解字數`），
+印 Markdown 表頭加一行；`mde` 算「在這個列數下，淨值要多大才分得出和 0 的差別」。
+
+```sh
+python3 scripts/eval/stats.py compare before.rowstats after.rowstats --label dev302-chat
+python3 scripts/eval/stats.py compare before.rowstats after.rowstats --net
+python3 scripts/eval/stats.py compare a.rowstats b.rowstats --ci 0.90 --cluster clusters.txt
+python3 scripts/eval/stats.py mde --discordant 38 --alpha 0.05 --power 0.8
+python3 scripts/eval/stats.py mde --base before.rowstats --cand after.rowstats --alpha 0.05
+```
+
+- `compare` 的欄位：n、兩邊 top1、改對（基準錯新對）／改壞（基準對新錯）、精確
+  McNemar p（只看改對與改壞，二項分布 1/2 雙尾）、兩邊 CER（Σ錯字數 ÷ Σ正解字數，
+  百分比），以及配對 bootstrap（預設 10000 次、seed 20261008）的 Δtop1（列）與
+  ΔCER（百分點）區間（新 − 基準）。
+- `--net` 多三欄：淨值＝改對 − 改壞、改壞率＝改壞 ÷ n、改壞數的 95% 精確 Poisson
+  單尾上界（Garwood：P(X ≤ 改壞數 | λ) = 0.05 的 λ）。小集合的改壞率只能當點估計，
+  所以同時報上界。
+- `--ci L` 改 bootstrap 區間水準（0.5–0.999，預設 0.95），表頭跟著寫。
+- `--cluster FILE` 每列一個叢集代號，bootstrap 以叢集為單位重抽（同一則訊息、
+  同一段發言的列一起抽），標籤加 `(clustered, M clusters)`；McNemar 不變。每列
+  各自一叢集時等於逐列 bootstrap。
+- `mde` 印雙尾精確 McNemar 在 α 下檢定力達到 power 的最小淨值（與 D 同奇偶；
+  D 列按 `Binomial(D, (D+淨值)/(2D))` 分兩邊）。沒有淨值達得到時印
+  `no net reaches the power`。給 `--base`／`--cand` 時 D 是對錯欄不同的列數。
+- 錯誤輸入（列數不同、列號不對齊、欄位非 ASCII 數字、對錯不是 0/1、兩邊正解字數
+  不同、正解字數總和 0、`--ci` 超出範圍、`--cluster` 代號數不符）在 stderr 印
+  `stats: …` 並以 1 結束。標籤裡的 `|` 會轉成 `\|`。
+
+同輸入、同參數的輸出逐位元組相同（固定 seed），可以直接貼進報告或 CI 比對。
+
+### 與 BopoMola 的關係
+
+統計定義與程式結構**衍生自** BopoMola 的 `tools/evalstats.py`（Apache-2.0，commit
+`b310201`；規格 `docs/spec/evaluation.md` §2.3–2.5）。本 repo 的
+`scripts/eval/stats.py` 是它的衍生作品，已修改：改名為 `scripts/eval/stats.py`、
+`mde` 拆成 `mde`／`mde_power`／`_mcnemar_rejects`、`main` 改成 `stats:` 的
+ValueError 錯誤路徑、docstring 與註解改寫成中文。
+
+Apache-2.0 與本專案的 AGPL-3.0-only 相容（Apache-2.0 可併入 GPLv3／AGPLv3）。
+依 Apache-2.0 的條件，散布時保留出處、授權全文與變更說明：見
+`legal/THIRD-PARTY-NOTICES.md` 的 L-35 與 `legal/licenses/Apache-2.0.txt`
+（與 OpenCC、GPUI 共用同一份全文，沒有放第二份）。
+
+測試時把上游腳本當對照 oracle 呼叫：同一組 rowstats、同一組參數，兩邊 `compare`
+的 stdout 必須逐位元組相同（浮點值因此也完全一致）。上游只在本機被呼叫，不
+import、不隨 repo 散布。沒有 ref repo 時對照測試跳過；CI 上的守門靠**已知答案
+測試**（McNemar 已知值、Garwood 上界、MDE 暴力窮舉、固定 seed 重現），oracle
+逐位元組對照只在本機跑。
+
+```sh
+python3 -m unittest discover -s scripts/eval -p 'test_*.py'
+python3 scripts/eval/test_stats.py
+```

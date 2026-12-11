@@ -179,9 +179,11 @@ Hugging Face 下載後記下 revision 與 SHA-256。每個檔案都要能對回�
 
 ## 致謝
 
-`HachiType` 是獨立實作。除下列明確標示的資料、模型與前身專案的程式移植外，程式碼沒有
-複製自其他專案；專案名稱與行為描述只作為介面與行為的參考。逐項授權、修改標示與待確認
-事項見 [`legal/THIRD-PARTY-NOTICES.md`](legal/THIRD-PARTY-NOTICES.md) 第 17～19 節。
+`HachiType` 是獨立實作。除下列明確標示的資料、模型、前身專案的程式移植，以及
+BopoMola `tools/evalstats.py` 的衍生程式（`scripts/eval/stats.py`，Apache-2.0，已修改）
+之外，其餘程式碼沒有複製自其他專案；專案名稱與行為描述只作為介面與行為的參考。逐項
+授權、修改標示與待確認事項見 [`legal/THIRD-PARTY-NOTICES.md`](legal/THIRD-PARTY-NOTICES.md)
+第 17～20 節。
 
 - **[0c-ime](https://github.com/0c-biggo/0c-ime)**（AGPL-3.0，同一著作權人）：本專案的
   前身。核心行為、注音與日文題庫、資料流程由它帶入；`ht-tsf` 的 service、候選窗、
@@ -207,6 +209,7 @@ Hugging Face 下載後記下 revision 與 SHA-256。每個檔案都要能對回�
   8,554 列、ACG 詞包 45,016 列、IT 詞包 1,021 列、美妝詞包 539 列；合併後 650,649
   詞條（原 271,170，新詞面 370,643），分數改用自家 LM 計分。repo 的
   `testdata/eval/bopomola/` 是它的 `eval/` 子集 9 檔 845 行，逐字相同（CC0）。
+  另有 `tools/evalstats.py` 的衍生程式（`scripts/eval/stats.py`，Apache-2.0，已修改）。
 - **全字庫 CNS11643**（政府資料開放授權條款第 1 版）：注音屬性與 CNS→Unicode 對照。
 - **CC-CEDICT**（CC-BY-SA-4.0）：注音詞條與拼音，未取釋義。
 - **中文維基百科**（CC-BY-SA-4.0）：文字衍生的詞頻與 n-gram，當語言模型 fallback。
@@ -223,7 +226,7 @@ Hugging Face 下載後記下 revision 與 SHA-256。每個檔案都要能對回�
 - **GPUI Kit** 與 **GPUI（Zed）**（Apache-2.0）：`ht-settings-ui` 的視窗、繪圖與 UI
   元件（`gpui-kit` 等 5 個 crate 0.10.0、`gpui-pre` 0.3.12）。
 - **Mozkey**（BSD-3-Clause）：日文學習與神經轉換的行為參考，包括 rollback window、
-  弱負向訊號、feedback 最短長度與模型輸出的驗證順序；沒有複製程式碼。
+  弱負向訊號、feedback 最短長度與模型輸出的驗證順序；未取用其程式碼。
 - **vChewing／唯音**（前身「威注音」，MulanPSL-2.0；核心 LGPL-3.0）：符號選單分頁與
   加詞至少兩個字的行為參考。
 - **RIME `rime-prelude`**（LGPL-3.0）：符號分類與順序的參考；注音 42 個中 37 個出自
