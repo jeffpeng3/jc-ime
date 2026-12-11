@@ -125,6 +125,13 @@ export HT_TESTDATA="${data_root}"
 echo "HT_TESTDATA=${HT_TESTDATA}"
 echo "跑全量測試：cargo nextest run --workspace --no-fail-fast $*"
 cd "${repo_root}"
-cargo nextest run --workspace --no-fail-fast "$@"
+if [[ -n ${NEXTEST_LOG:-} ]]; then
+    # 設 NEXTEST_LOG 時把整輪的人類可讀輸出留下來：後面的
+    # `check-real-data-tests.sh --from-log` 直接掃這份 log 驗「真實資料測試真的跑過」，
+    # 不必再開一輪 nextest（v0.4.2 的第二輪是 119 支、222 秒）。
+    cargo nextest run --workspace --no-fail-fast --color never "$@" 2>&1 | tee "${NEXTEST_LOG}"
+else
+    cargo nextest run --workspace --no-fail-fast "$@"
+fi
 
 echo "全量測試通過（資料根目錄：${data_root}）"

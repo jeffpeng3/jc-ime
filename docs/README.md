@@ -11,6 +11,7 @@
 | [`wrapper.md`](wrapper.md) | wrapper 作者規格，接引擎不用讀 Rust |
 | [`proto.md`](proto.md) | v3 協定規格（凍結） |
 | [`release.md`](release.md) | 版本規則、發佈流程、資料包與 release 檢查清單 |
+| [`ci.md`](ci.md) | CI job 版面、時間預算、每一步的理由與還沒做的選項 |
 
 ## 內部設計
 
