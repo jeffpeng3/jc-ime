@@ -65,23 +65,42 @@ cargo build --release -p ht-cli --features dev --bin zh-lexmerge
 
 ./target/release/zh-lexmerge \
   --data "$DATA" --out "$OUT/build-zh" \
-  --score-from-lm --pseudo-low 0
+  --score-from-lm --pseudo-low 1e-7 \
+  --bigram-exclude '藝=店'
 ```
 
 - `--score-from-lm`：B+ 模式，新詞分數以我們的 unigram 為準。
 - `--pseudo-low <0..=1>`：T2／T3 新詞的 unigram 佔位值。
-  - `0`＝不寫 T2／T3（引擎用 UNSEEN）。**出貨的 tier 政策①就是這個**。
-  - `1e-7`＝預設值；讓 T2／T3 詞面留在 LM 裡、落在候選截斷線內。
+  - `1e-7`＝預設值，也是**目前出貨**的值；讓 T2／T3 詞面留在 LM 裡、落在候選
+    截斷線內（345,519 個佔位詞）。
+  - `0`＝不寫 T2／T3（引擎用 UNSEEN）。這是 2026-12-11 之前的 tier 政策①，
+    已不再出貨（見下面的歷史錨點）。
+  - 兩者的實測差異（1151 題 lenient）：top1／top5／top10 與 CER 相同；
+    `1e-7` 的 val oracle 453、oov 7（`0` 是 452／8），全部 oracle 1132、oov 19
+    （`0` 是 1131／20）。原因是 UNSEEN（1e-8）換成 1e-7 時，內含**一個** T2／T3
+    字的候選成本固定降 2303＝`ln(10)×1000`，所以 `0 → 1e-7` 會讓這類複合詞各降
+    2303（ji3su3 的 `伲` 19624 → 17321 就是這個）。
+- `--bigram-exclude`：見 §3.1。目前固定排除 `藝=店` 一對，理由：
+  - `藝|店` 在 bopomola 只有 10 次，只支撐 `藝店` 這個雜訊複合詞。
+  - 在 `ㄧˋ ㄉㄧㄢˋ` 它把 `藝店` 推到 18451（第 5 名），把 `一店`（18853）擠到
+    第 6 名——5 格視窗看不到。
+  - 砍掉這一對後 `藝店` 變 21479（第 15），`一店` 回到第 5；`一店` 自己的成本
+    18853 **沒動**。
+  - 1151 題 lenient 的 tune／val 五項與 CER（0.034724）**逐題不變**：這個修正只
+    動 5 格視窗邊緣的名次。
 - 產物就位：`lm.bin` 放 `<out>-bigram/lm.bin`（與 `build-zh/` 同層），
-  `lexicon.bin`、`manifest.json` 留在 `<out>/`。
+  `lexicon.bin`、`manifest.json`、`report.txt` 留在 `<out>/`。
 
 核對點：
 
 ```
---pseudo-low 0     lm.bin  8e517a75b40b6c6b74bbf063adbde6749083057e1e3a47ba49f6c5ce46058bcd
-                   lm.bin 53,433,197 位元組；lexicon.bin 5956a7d7…（21,789,146 位元組）
---pseudo-low 1e-7  lm.bin  7df0177d4d6da57c1655d46b24ba1864bace4bfecbea0296431c7a5f51861561
-                   lm.bin 60,423,869 位元組（多了 345,519 個佔位詞）
+正式配方        lm.bin  ed41faf9459230c06cf8b244010429e51bb551ee4a85a09aedac3377a712609a
+                60,423,865 位元組、bigram 11,999,999（只少了 藝|店 一筆）
+                lexicon.bin 5956a7d7…（21,789,146 位元組，與沒有排除時相同）
+歷史（無排除）  --pseudo-low 0     lm.bin 8e517a75b40b6c6b74bbf063adbde6749083057e1e3a47ba49f6c5ce46058bcd
+                                  53,433,197 位元組
+                --pseudo-low 1e-7  lm.bin 7df0177d4d6da57c1655d46b24ba1864bace4bfecbea0296431c7a5f51861561
+                                  60,423,869 位元組（多了 345,519 個佔位詞）
 ```
 
 `manifest.json` 的 `counts.lm_words`＝LM 的 unigram 詞數、`counts.bigrams`＝
