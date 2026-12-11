@@ -47,6 +47,14 @@ use ht_data::zh::{Lexicon, Lm};
 /// 所有合成值在報告裡可追溯。
 const PSEUDO_COUNT: f64 = DEFAULT_PSEUDO_UNI;
 
+/// `PseudoUnigramPolicy` 字串：manifest 與 report.txt 共用同一份措辭。
+fn pseudo_policy(pseudo_added: usize, no_uni: usize) -> String {
+    format!(
+        "只給 T1 新詞（有真實頻率）偽計數 {PSEUDO_COUNT}；T2／T3 新詞不進 LM，\
+         引擎用 UNSEEN=1e-8。本次 T1 新詞 {pseudo_added}、T2／T3 不進 LM {no_uni}。"
+    )
+}
+
 /// overlay-add 要排除的標籤（CC BY-ND 3.0 TW，不可改作）。
 const OVERLAY_EXCLUDE: &[&str] = &["萌典補詞"];
 
@@ -326,7 +334,16 @@ fn run() -> Result<(), CliError> {
     )?;
 
     // 9. 衝突報告。
-    write_report(&options, &result, &path_clamps, &ledger, &tier_counts)?;
+    write_report(
+        &options,
+        &result,
+        &path_clamps,
+        &ledger,
+        &tier_counts,
+        lm_words,
+        pseudo_added,
+        no_uni,
+    )?;
 
     Ok(())
 }
@@ -691,10 +708,7 @@ fn write_manifest(
         obj.insert("PseudoUnigram".to_string(), serde_json::json!(PSEUDO_COUNT));
         obj.insert(
             "PseudoUnigramPolicy".to_string(),
-            serde_json::json!(format!(
-                "只給 T1 新詞（有真實頻率）偽計數 {PSEUDO_COUNT}；T2／T3 新詞不進 LM，\
-                 引擎用 UNSEEN=1e-8。本次 T1 新詞 {pseudo_added}、T2／T3 不進 LM {no_uni}。"
-            )),
+            serde_json::json!(pseudo_policy(pseudo_added, no_uni)),
         );
         obj.insert(
             "DisplaceEpsilon".to_string(),
@@ -752,6 +766,9 @@ fn write_report(
     path_clamps: &[PathClamp],
     ledger: &[ht_data::zh::ledger::LedgerRow],
     tier_counts: &[usize; 4],
+    lm_words: usize,
+    pseudo_added: usize,
+    no_uni: usize,
 ) -> Result<(), CliError> {
     let mut text = String::new();
     let counts = &result.report.counts;
@@ -767,12 +784,19 @@ fn write_report(
 
     // 各 tier 筆數。
     text.push_str(&format!(
-        "\n== 各 tier 筆數（flags bit 2–3）==\n  未分層：{}\n  T1：{}\n  T2：{}\n  T3：{}\n",
-        tier_counts[0], tier_counts[1], tier_counts[2], tier_counts[3]
+        "\n== 各 tier 筆數（flags bit 2–3）==\n  未分層：{}\n  T1：{}\n  T2：{}\n  T3：{}\n\
+         \n== LM tier 政策 ==\n  lm_words：{}\n  PseudoUnigram：{}\n  PseudoUnigramPolicy：{}\n",
+        tier_counts[0],
+        tier_counts[1],
+        tier_counts[2],
+        tier_counts[3],
+        lm_words,
+        PSEUDO_COUNT,
+        pseudo_policy(pseudo_added, no_uni),
     ));
 
     text.push_str(&format!(
-        "BopoMola 合併報告（評分模式：{}）\n\
+        "\nBopoMola 合併報告（評分模式：{}）\n\
          \n\
          既有詞條：{}\n\
          BopoMola 輸入：{}\n\
