@@ -322,6 +322,9 @@ pub enum Command {
     Bopomola {
         /// 評測集根目錄；未指定時用 repo 的 `testdata/eval/bopomola`。
         root: Option<PathBuf>,
+        /// 直接讀單一管線格式檔（`前文|句子|讀音`）；集合名稱＝檔名 stem。
+        /// 與 `--root`、`--write-split`、`--split`（非預設）互斥。
+        file: Option<PathBuf>,
         /// 注音二進位資料包目錄；未指定時依序找 `<資料根>/build-zh` 與 golden 固定詞庫。
         data: Option<PathBuf>,
         /// 取幾個候選；oracle 與平均候選排名用這個深度。
@@ -1004,6 +1007,7 @@ fn parse_corpus_diff(args: &[String]) -> Result<Command, CliError> {
 /// 解析 `bopomola` 子命令。
 fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
     let mut root = None;
+    let mut file = None;
     let mut data = None;
     let mut top = 32usize;
     let mut json = false;
@@ -1018,6 +1022,10 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
             "--root" => {
                 index += 1;
                 root = Some(PathBuf::from(value(args, index, "--root")?));
+            }
+            "--file" => {
+                index += 1;
+                file = Some(PathBuf::from(value(args, index, "--file")?));
             }
             "--data" => {
                 index += 1;
@@ -1060,8 +1068,27 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
         }
         index += 1;
     }
+    // --file 與 --root／--write-split／--split（非預設）互斥。
+    if file.is_some() {
+        if root.is_some() {
+            return Err(CliError::Usage(
+                "--file 與 --root 不能併用；--file 直接讀單一檔案".to_string(),
+            ));
+        }
+        if write_split.is_some() {
+            return Err(CliError::Usage(
+                "--file 與 --write-split 不能併用".to_string(),
+            ));
+        }
+        if split != Split::All {
+            return Err(CliError::Usage(
+                "--file 與 --split 不能併用；外部檔案不切分".to_string(),
+            ));
+        }
+    }
     Ok(Command::Bopomola {
         root,
+        file,
         data,
         top,
         json,
@@ -1453,6 +1480,7 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
         ),
         Command::Bopomola {
             root,
+            file,
             data,
             top,
             json,
@@ -1464,6 +1492,7 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
         } => crate::bopomola_cmd::run(
             &crate::bopomola_cmd::BopomolaOptions {
                 root: root.clone(),
+                file: file.clone(),
                 data: data.clone(),
                 top: *top,
                 json: *json,
@@ -1682,7 +1711,7 @@ pub fn usage() -> String {
          ht-cli mixed-split --keys <字串>... [--testdata <dir>] [--data <dir>] [--incremental] [--repeat 1] [--steps] [--json]\n  \
          ht-cli mixed-diff [--seed 1] [--count 20000] [--top 3] [--testdata <dir>] [--data <dir>] [--json] [--cases <file>]\n  \
          ht-cli corpus-diff [--source <dir>] [--limit 0] [--top 5] [--json] [--cases <file>]\n  \
-         ht-cli bopomola [--root <dir>] [--data <dir>] [--top 32] [--json] [--cases <file>] [--rowstats <file>] [--exact] [--split all|tune|holdout] [--write-split <dir>]\n  \
+         ht-cli bopomola [--root <dir>] [--file <tsv>] [--data <dir>] [--top 32] [--json] [--cases <file>] [--rowstats <file>] [--exact] [--split all|tune|holdout] [--write-split <dir>]\n  \
          ht-cli replay [--root <dir>] [--data-root <dir>] [--lm <lm.bin>] [--top 32] [--per-case <file>] [--rowstats <file>] [--json] [--exact] [--no-reuse] [--select-model on|off]\n  \
          ht-cli convert <reading> [--mode en] [--testdata <dir>] [--data <dir>] [--lm <lm.bin>] [--mu <0..1>] [--stats] [--n 5] [--select-model on|off] [--backend candle] [--user-data <dir>] [--pick <n>] [--json]\n  \
          ht-cli tokenize ja [--testdata <dir>] [--vocab <model>] [--text <字串>]... [--diff] [--json]\n  \
@@ -2206,6 +2235,7 @@ mod tests {
             .unwrap(),
             Command::Bopomola {
                 root: None,
+                file: None,
                 data: None,
                 top: 32,
                 json: false,
@@ -2221,6 +2251,7 @@ mod tests {
             parse(&args(&["bopomola"])).unwrap(),
             Command::Bopomola {
                 root: None,
+                file: None,
                 data: None,
                 top: 32,
                 json: false,
@@ -2239,6 +2270,7 @@ mod tests {
             parse(&args(&["bopomola", "--split", "holdout"])).unwrap(),
             Command::Bopomola {
                 root: None,
+                file: None,
                 data: None,
                 top: 32,
                 json: false,
@@ -2253,6 +2285,7 @@ mod tests {
             parse(&args(&["bopomola", "--split", "tune"])).unwrap(),
             Command::Bopomola {
                 root: None,
+                file: None,
                 data: None,
                 top: 32,
                 json: false,
@@ -2267,6 +2300,7 @@ mod tests {
             parse(&args(&["bopomola", "--write-split", "/tmp/split"])).unwrap(),
             Command::Bopomola {
                 root: None,
+                file: None,
                 data: None,
                 top: 32,
                 json: false,
@@ -2281,6 +2315,89 @@ mod tests {
         assert!(parse(&args(&["bopomola", "--split", "dev"])).is_err());
         assert!(parse(&args(&["bopomola", "--split"])).is_err());
         assert!(parse(&args(&["bopomola", "--write-split"])).is_err());
+    }
+
+    #[test]
+    fn parses_bopomola_file() {
+        // --file 讀單一檔案；集合名稱由執行時從檔名 stem 取。
+        assert_eq!(
+            parse(&args(&["bopomola", "--file", "/tmp/fresh.tsv"])).unwrap(),
+            Command::Bopomola {
+                root: None,
+                file: Some(PathBuf::from("/tmp/fresh.tsv")),
+                data: None,
+                top: 32,
+                json: false,
+                cases: None,
+                rowstats: None,
+                exact: false,
+                split: Split::All,
+                write_split: None,
+            }
+        );
+        // --file 可與 --cases／--rowstats／--json／--exact 併用。
+        assert_eq!(
+            parse(&args(&[
+                "bopomola",
+                "--file",
+                "/tmp/f.tsv",
+                "--cases",
+                "/tmp/c.json",
+                "--rowstats",
+                "/tmp/r.tsv",
+                "--json",
+                "--exact",
+            ]))
+            .unwrap(),
+            Command::Bopomola {
+                root: None,
+                file: Some(PathBuf::from("/tmp/f.tsv")),
+                data: None,
+                top: 32,
+                json: true,
+                cases: Some(PathBuf::from("/tmp/c.json")),
+                rowstats: Some(PathBuf::from("/tmp/r.tsv")),
+                exact: true,
+                split: Split::All,
+                write_split: None,
+            }
+        );
+        // --file 與 --root／--write-split／--split（非預設）互斥。
+        assert!(parse(&args(&[
+            "bopomola",
+            "--file",
+            "/tmp/f.tsv",
+            "--root",
+            "/tmp"
+        ]))
+        .is_err());
+        assert!(parse(&args(&[
+            "bopomola",
+            "--file",
+            "/tmp/f.tsv",
+            "--write-split",
+            "/tmp/s"
+        ]))
+        .is_err());
+        assert!(parse(&args(&[
+            "bopomola",
+            "--file",
+            "/tmp/f.tsv",
+            "--split",
+            "holdout"
+        ]))
+        .is_err());
+        // --split all 是預設，不與 --file 互斥。
+        assert!(parse(&args(&[
+            "bopomola",
+            "--file",
+            "/tmp/f.tsv",
+            "--split",
+            "all"
+        ]))
+        .is_ok());
+        // --file 缺值是錯誤。
+        assert!(parse(&args(&["bopomola", "--file"])).is_err());
     }
 
     #[test]
