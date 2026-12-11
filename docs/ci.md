@@ -122,28 +122,38 @@ crate 重編（本機重現 361 個 crate、75 秒）。`check` 走 meta profile
 
 ## `--from-log` 的契約
 
-`verify-data-bundle-tests.sh` 與 `check-real-data-tests.sh` 之間只有兩件事約定：
+`verify-data-bundle-tests.sh` 與 `check-real-data-tests.sh` 之間有兩件事約定：
 
 1. **輸出格式**：`cargo nextest run --color never`，stdout＋stderr 同一份。每一條
-   測試會有一行 `PASS [ 1.2s] ( 34/1305) <binary-id> <test-name>`（`FAIL`／
-   `LEAK`／`TIMEOUT`／`SIGSEGV`／`SLOW` 同格式）。腳本會先剝掉 ANSI。
-2. **哪一批算「本輪該跑」**：期望集合是
-   `真實資料測試（-E binary(/_data/) + binary(/real_)）` ∩ `本輪範圍`。
-   `本輪範圍` 是拿測試步驟的參數（例如 `--partition slice:1/2`）去列**不帶 `-E`**
-   的 `nextest list`。
+   測試會有一行 `PASS [ 1.2s] ( 34/1320) <binary-id> <test-name>`（失敗狀態
+   `FAIL`／`TIMEOUT`／`ABORT`／`SIGSEGV` 同格式，`LEAK` 也同格式）。腳本會先
+   剝掉 ANSI；重試的行（`TRY 2 PASS [...]`）也認得。
+2. **參數必須與 Test 步一字不差**：`check-real-data-tests.sh` 收的
+   `--features dev --partition slice:N/2` 要與
+   `verify-data-bundle-tests.sh` 那一輪完全相同。期望集合是
+   `真實資料測試（-E binary(/_data/) + binary(/real_)）` ∩ `本輪範圍`，而
+   `本輪範圍` 是拿**同一組參數**去列**不帶 `-E`** 的 `nextest list`。
 
-第 2 點是實際踩過的坑：nextest 的 `slice` partition 是對「這次篩選之後的集合」
-再切。測試步驟沒有 `-E`（它要跑全量），所以切的是 2609 支那一份；若把
-`--partition` 交給帶 `-E` 的 list，切的是 119 支那份子集，兩邊選到的**不是同一
-批**。實測 `slice:1/2` 兩份清單交集只有 52 條、兩邊各有 7～8 條只在其中一邊，
-照舊寫法 CI 會假紅 8 條。`nextest list` 與 `nextest run` 在同一組參數下選到的
-測試相同（`-p ht-data --partition slice:1/2` 實測 list 50 對 run 50，逐條一致），
-所以「拿同一組參數列一次」是可靠的。
+第 2 點的兩個坑都是實際踩過的：
 
-失敗方向是安全側：清單為 0、log 空的、少任何一條結果行都紅；nextest 改人類輸出
-格式時也會紅（不會默默通過），那時改 `check-real-data-tests.sh` 的 regex 即可。
-另外它驗的是「有結果行」，不是「PASS」——測試失敗的 `FAIL` 行也算有跑過，但整輪
-的 exit code 由 `verify-data-bundle-tests.sh` 的 `pipefail` 傳遞，測試失敗仍然紅。
+- **不能把 `--partition` 交給帶 `-E` 的 list。** nextest 的 `slice` partition 是
+  對「這次篩選之後的集合」再切：測試步驟沒有 `-E`（它跑全量），帶 `-E` 的 list
+  切的是 119 支那份子集，兩邊選到的不是同一批。
+- **不能漏掉 `--features dev`。** 測試步驟的集合是 2640 支（帶 dev），只列
+  2609 支會讓 slice 的索引整體偏移；實測真的跑 `slice:1/2` 與 `slice:2/2`
+  （各 1320 支），漏了 dev 的那份清單 59 條**全部**變成「沒執行證據」、兩邊都紅。
+
+`nextest list` 與 `nextest run` 在同一組參數下選到的測試相同
+（`-p ht-data --partition slice:1/2` 實測 list 50 對 run 50，逐條一致），所以
+「拿同一組參數列一次」是可靠的。
+
+**只驗證「有執行且成功」，不防偽造。** 期望的每一條都必須留下 `PASS` 行：
+`FAIL`／`TIMEOUT`／`ABORT`／`SIGSEGV` 會指名是哪一條、判紅；`LEAK` 視為已通過
+（nextest 預設不因此失敗），但印 `::warning::`。清單為 0、log 空的、少任何一條
+證據也都紅；nextest 改人類輸出格式時同樣紅（不會默默通過），那時改
+`check-real-data-tests.sh` 的 regex 即可。有人手動把幾百行 `PASS` 貼進 log 這種
+情況擋不了，也不在守門範圍內——它防的是「測試被過濾掉／跳過」與「測試失敗了卻
+沒人看」，不是防造假。
 
 不想用 `--from-log` 時（本機）就是原本的行為：自己跑 `-E` 那 119 支，`list` 與
 `run` 都帶同一組參數。
@@ -176,24 +186,36 @@ actionlint .github/workflows/ci.yml
 `actionlint` 目前只剩 `ci.yml:52` 既有的 `SC2129`（`check-tag` 的多行 redirect），
 那是允許的；出現其他警告就是這次改壞了。
 
-`--from-log` 的正反例（`HT_TESTDATA` 指到資料根目錄、`HT_REQUIRE_DATA=1`）：
+`--from-log` 的正反例（`HT_TESTDATA` 指到資料根目錄、`HT_REQUIRE_DATA=1`）。
+**參數要與 Test 步一字不差**，下面是 `--features dev`＋partition 的形狀：
 
 ```sh
-# 產生一份真的跑過 119 支的輸出
+# 產生一份真的跑過 119 支的輸出（本機版；CI 是全 workspace）
 cargo nextest run --workspace --no-fail-fast --color never \
     -E 'binary(/_data/) + binary(/real_/)' > /tmp/probe.log 2>&1
 
 bash scripts/check-real-data-tests.sh --from-log /tmp/probe.log          # 119/119，exit 0
-bash scripts/check-real-data-tests.sh --from-log /tmp/probe.log \
-    --partition slice:1/2                                                # 59 條，exit 0
-bash scripts/check-real-data-tests.sh --from-log /tmp/probe.log \
-    --partition slice:2/2                                                # 60 條，exit 0
 : > /tmp/empty.log
 bash scripts/check-real-data-tests.sh --from-log /tmp/empty.log          # exit 1
 ```
 
-刪掉輸出裡的任一條 `PASS` 行就會指名缺哪一條並 exit 1；把 `slice:1/2` 的 log
-交給 `slice:2/2` 也會紅（60 條全缺）。
+真的要驗 slice 就要連 `--features dev` 一起跑（未帶 dev 會讓 slice 索引錯位，
+兩邊都紅）：
+
+```sh
+for s in 1 2; do
+  cargo nextest run --workspace --no-fail-fast --color never --features dev \
+      --partition slice:$s/2 2>&1 | tee /tmp/slice$s.log
+  bash scripts/check-real-data-tests.sh --from-log /tmp/slice$s.log \
+      --features dev --partition slice:$s/2
+done
+# 2026-12-12 本機實測（1320＋1320＝2640 支）：
+#   slice:1/2 → 清單 60 條、60 條 PASS，exit 0
+#   slice:2/2 → 清單 59 條、59 條 PASS，exit 0（60＋59＝119）
+```
+
+刪掉輸出裡的任一條 `PASS` 行、或把一條改成 `FAIL`，都會指名該測試並 exit 1；
+把 `slice:1/2` 的 log 交給 `slice:2/2` 也會紅。
 
 ## 還沒做的選項
 

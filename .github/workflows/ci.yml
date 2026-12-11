@@ -422,17 +422,20 @@ jobs:
           --features dev --partition slice:${{ matrix.slice }}/2
       # 全量綠不代表真實資料測試真的跑過：缺資料或過濾條件錯誤時可能 0 條。
       # 這裡不重跑測試，只比對「檔名含 `_data`／`real_` 的測試」是否都在上一輪
-      # 的輸出裡留下結果行；清單為 0 或有一條沒出現就紅。清單是本輪範圍內的
-      # 真實資料測試：`--partition` 是對「測試步驟實際選到的集合」切（測試步驟
-      # 沒有 `-E`），腳本自己把它跟 `-E` 清單取交集，兩邊對齊才不會把另一邊
-      # 的測試算成沒跑（實作說明見 scripts/check-real-data-tests.sh 檔頭）。
+      # 的輸出裡留下 PASS 行；清單為 0、有一條沒出現、或出現失敗狀態都紅。
+      # 參數必須與上面的 Test 步**完全一致**（`--features dev` 與
+      # `--partition`）：腳本用它列「本輪實際會跑的測試」（測試步驟沒有 `-E`，
+      # 集合是全 workspace 2640 支），再跟 `-E` 清單取交集。少一個
+      # `--features dev` 就會拿 2609 支的索引空間去切，兩邊的 slice 整體錯位、
+      # 每一條都變成「沒執行證據」（實作說明見
+      # scripts/check-real-data-tests.sh 檔頭）。
       - name: 真實資料測試不得為 0
         env:
           HT_REQUIRE_DATA: "1"
         run: >-
           bash scripts/check-real-data-tests.sh
           --from-log "${RUNNER_TEMP}/nextest-full.log"
-          --partition slice:${{ matrix.slice }}/2
+          --features dev --partition slice:${{ matrix.slice }}/2
       # 注音 golden 是產品驗收門檻：passed 必須等於案例數，案例數也必須是 45。
       # 目前 golden 內容已 45/45，這步應維持綠；內容或載具改壞就讓 CI 紅。
       # 跟 windows 1/2 一樣只在一邊跑，避免同一件事做兩次。
