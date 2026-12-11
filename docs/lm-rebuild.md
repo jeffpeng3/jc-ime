@@ -102,9 +102,30 @@ bigram 數；`options.PseudoUnigramT2T3`／`options.PseudoUnigramPolicy` 會記�
 - `--bigram-min-count <N>`：預設 `0`（不砍，輸出與不加旗標逐位元組相同）。
 - 次數來源是 BopoMola 的整數 pair 次數（`前詞\t後詞\t整數次數`）。
 - **只砍有列在次數檔、且次數 < N 的 bigram**；沒有列出的 pair（chewing-v4
-  獨有）保留——那份檔案沒有牠們的次數，不能當成 0 次砍掉。
+  獨有）保留——那份檔案沒有它們的次數，不能當成 0 次砍掉。
 - N 與實際砍掉的筆數會寫進 `manifest.options.BigramMinCount`／
   `BigramPruned`／`BigramCountsSha256` 與 `report.txt`。
+
+### 3.1 明確排除單一 pair（外科手術版）
+
+```sh
+./target/release/zh-lexmerge --data "$DATA" --out "$OUT/build-zh" \
+  --score-from-lm --pseudo-low 1e-7 \
+  --bigram-exclude '藝=店'
+```
+
+- `--bigram-exclude 前詞=後詞[,...]`：可重複（等於累加），也可用逗號一次給多對；
+  預設空清單（不排除）。空字串視為空清單，所以 `N=0` 且清單空時輸出與不給旗標
+  逐位元組相同。
+- 只砍清單裡**真的存在於基底 LM** 的 pair；清單有、LM 沒有的那幾筆不算（不報錯，
+  只是不計入砍掉的筆數）。
+- 清單與實際砍掉的筆數寫進 `manifest.options.BigramExcluded`（`前詞|後詞` 陣列）／
+  `BigramExcludedDropped`，`report.txt` 也有 `== bigram 明確排除 ==` 一段。
+- 與 `--bigram-min-count` 可同時使用：先 min-count 砍、再排除清單，兩者都作用在
+  同一份基底 bigram 上。
+- 核對點：`--pseudo-low 1e-7 --bigram-exclude '藝=店'` 的 `lm.bin` 是
+  `ed41faf9459230c06cf8b244010429e51bb551ee4a85a09aedac3377a712609a`（60,423,865
+  位元組，bigram 11,999,999）。
 
 ## 4. 從零驗證
 
