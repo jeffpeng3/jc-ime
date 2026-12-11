@@ -12,11 +12,13 @@
 #
 # 行為（重跑會覆寫成同樣內容）：
 #   1 把 repo 內 tracked 的 testdata/eval/bopomola/ 複製到 out（rsync）
-#   2 用 scripts/eval/bopomola-readings.py 產生 generated/*.readings 到 out
-#   3 從 BopoMola 參考 repo 複製 sw/sensitive-reading.txt 與
+#   2 複製版控內的切分清單 split/holdout.txt 到 out；out 若已有本機的
+#     split/holdout-nd.txt 就保留、不覆寫（BY-ND 只在本機）
+#   3 用 scripts/eval/bopomola-readings.py 產生 generated/*.readings 到 out
+#   4 從 BopoMola 參考 repo 複製 sw/sensitive-reading.txt 與
 #     probe/colloq-probe-words.tsv（已 gitignore 的上游檔）
-#   4 印出每個集合的題數與總計；總計必須等於 1151，否則以非 0 結束
-#   5 寫 MANIFEST（題數、產生時間、來源 commit）
+#   5 印出每個集合的題數與總計；總計必須等於 1151，否則以非 0 結束
+#   6 寫 MANIFEST（題數、產生時間、來源 commit）
 #
 # 參考 repo／小麥詞庫不存在時直接報錯，不靜默跳過（跳過正是分母漂移的來源）。
 # 路徑可用 HT_BOPOMOLA_REF 覆寫參考 repo（預設是 repo 上一層的 ref/bopomola，
@@ -113,6 +115,19 @@ mkdir -p "$OUT"
 	cd "$REPO/testdata/eval/bopomola"
 	git ls-files -z -- . | rsync -a --from0 --files-from=- . "$OUT/"
 ) || fail "複製 tracked 評測檔到 $OUT 失敗"
+
+# 2 切分清單：CC0 清單（tracked）明示複製；BY-ND 清單只在本機，存在就保留。
+SPLIT_PUBLIC=$REPO/testdata/eval/bopomola/split/holdout.txt
+[ -f "$SPLIT_PUBLIC" ] || fail "缺少版控內的切分清單 $SPLIT_PUBLIC"
+mkdir -p "$OUT/split"
+cp "$SPLIT_PUBLIC" "$OUT/split/holdout.txt" ||
+	fail "複製 $SPLIT_PUBLIC 到 $OUT/split/holdout.txt 失敗"
+echo "prepare-root: split/holdout.txt：已複製（CC0，進版控）"
+if [ -f "$OUT/split/holdout-nd.txt" ]; then
+	echo "prepare-root: split/holdout-nd.txt：已存在，保留（本機 BY-ND，不覆寫）"
+else
+	echo "prepare-root: split/holdout-nd.txt：不存在（本機 BY-ND 清單，未建立；需要時跑 scripts/eval/split.sh）"
+fi
 
 # 2 產生 generated/*.readings（trap／daily 讀 repo 的 sets，moedict 讀 ref）。
 python3 "$REPO/scripts/eval/bopomola-readings.py" \
