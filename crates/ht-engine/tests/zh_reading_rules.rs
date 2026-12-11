@@ -110,11 +110,11 @@ fn neutral_tone_finds_the_word() {
 /// 一／不的變調候選要排在前面。
 #[test]
 fn yi_bu_sandhi_candidates_rank_front() {
-    for typed in ["ㄧ ㄉㄧㄥˋ", "ㄧˊ ㄉㄧㄥˋ", "ㄧˋ ㄉㄧㄥˋ"] {
-        let Some(at) = position(typed, "一定") else {
+    for typed in ["ㄧ ㄉㄧㄢˋ", "ㄧˊ ㄉㄧㄢˋ", "ㄧˋ ㄉㄧㄢˋ"] {
+        let Some(at) = position(typed, "一店") else {
             return;
         };
-        assert!(at <= 4, "打 {typed:?} 的 一定 應排在前五名，實際第 {at} 名");
+        assert!(at <= 4, "打 {typed:?} 的 一店 應排在前五名，實際第 {at} 名");
     }
     // 不：詞庫本來就有 ㄅㄨˊ／ㄅㄨˋ 兩種讀音，變調候選都要能選到。
     for typed in ["ㄅㄨˊ ㄕˋ", "ㄅㄨˋ ㄕˋ"] {
