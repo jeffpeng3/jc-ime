@@ -54,6 +54,10 @@ const PSEUDO_COUNT: f64 = DEFAULT_PSEUDO_UNI;
 /// 1e-6 低一個數量級，排序仍由 prw／bigram 主導。
 const DEFAULT_PSEUDO_LOW: f64 = 1.0e-7;
 
+/// `BigramPrunePolicy` 字串：manifest 與 report.txt 共用。
+const BIGRAM_PRUNE_POLICY: &str = "min-count：只砍 bopomola-counts.tsv 有列出、且原始次數 \
+< BigramMinCount 的 bigram；沒有列出的 pair（chewing-v4 獨有）保留；0 表示不砍。";
+
 /// `PseudoUnigramPolicy` 字串：manifest 與 report.txt 共用同一份措辭。
 fn pseudo_policy(pseudo_low: f64, pseudo_added: usize, low_added: usize, no_uni: usize) -> String {
     if pseudo_low > 0.0 {
@@ -320,12 +324,24 @@ fn run() -> Result<(), CliError> {
     eprintln!("shadow lexicon.bin：{} 位元組。", lexicon_bytes.len());
 
     // 6. 重建 shadow lm.bin：抽出基底 unigram／bigram，T1 新詞偽計數，
-    //    T2/T3 新詞佔位（`--pseudo-low`，0 表示不寫）。
+    //    T2/T3 新詞佔位（`--pseudo-low`，0 表示不寫），可選低頻 bigram 剪枝。
+    let counts_sha = if options.bigram_min_count > 0 {
+        let path = options.bigram_counts.as_ref().ok_or_else(|| {
+            CliError::Usage("--bigram-min-count > 0 時必須給 --bigram-counts".into())
+        })?;
+        let bytes =
+            std::fs::read(path).map_err(|err| CliError::data(format!("{path:?}：{err}")))?;
+        Some(ht_data::zh::format::sha256_hex(&bytes))
+    } else {
+        None
+    };
     let rebuilt_lm = rebuild_lm(
         &lm_path,
         &result.entries,
         &existing_surfaces,
         options.pseudo_low,
+        options.bigram_min_count,
+        options.bigram_counts.as_deref(),
     )?;
     let lm_bytes = rebuilt_lm.bytes;
     let lm_out = options.out.join("lm.bin");
@@ -353,6 +369,8 @@ fn run() -> Result<(), CliError> {
         rebuilt_lm.t1_added,
         rebuilt_lm.low_added,
         rebuilt_lm.no_uni,
+        rebuilt_lm.pruned,
+        counts_sha.as_deref(),
     )?;
 
     // 9. 衝突報告。
@@ -366,6 +384,8 @@ fn run() -> Result<(), CliError> {
         rebuilt_lm.t1_added,
         rebuilt_lm.low_added,
         rebuilt_lm.no_uni,
+        rebuilt_lm.pruned,
+        counts_sha.as_deref(),
     )?;
 
     Ok(())
@@ -624,15 +644,20 @@ struct RebuiltLm {
     t1_added: usize,
     low_added: usize,
     no_uni: usize,
+    /// 被 min-count 砍掉的 bigram 數。
+    pruned: usize,
 }
 
 /// 重建 shadow lm.bin。抽出基底 LM 的 unigram 與 bigram，T1 新詞給偽計數、
-/// T2／T3 新詞寫佔位值（`pseudo_low`，0 表示不寫）。
+/// T2／T3 新詞寫佔位值（`pseudo_low`，0 表示不寫）；`bigram_min_count > 0`
+/// 時先用原始 pair 次數砍掉低頻 bigram。
 fn rebuild_lm(
     lm_path: &Path,
     entries: &[ht_data::zh::merge::MergedEntry],
     existing_surfaces: &BTreeSet<&str>,
     pseudo_low: f64,
+    bigram_min_count: u32,
+    bigram_counts: Option<&Path>,
 ) -> Result<RebuiltLm, CliError> {
     let bytes =
         std::fs::read(lm_path).map_err(|err| CliError::data(format!("{lm_path:?}：{err}")))?;
@@ -649,6 +674,14 @@ fn rebuild_lm(
         bi.insert((left.to_string(), right.to_string()), prob);
     });
     eprintln!("基底 LM：{} 詞、{} bigram。", uni.len(), bi.len());
+    let pruned = if bigram_min_count > 0 {
+        let counts = bigram_counts.ok_or_else(|| {
+            CliError::Usage("--bigram-min-count > 0 時必須給 --bigram-counts".into())
+        })?;
+        prune_bigrams(&mut bi, &uni, bigram_min_count, counts)?
+    } else {
+        0
+    };
 
     // 新詞面（不在既有詞面集合、非 ht）：T1→偽計數；T2/T3→佔位值（可設 0 關閉）。
     let mut new_surfaces: BTreeSet<&str> = BTreeSet::new();
@@ -696,7 +729,62 @@ fn rebuild_lm(
         t1_added: added,
         low_added,
         no_uni,
+        pruned,
     })
+}
+
+/// 丟掉原始 pair 次數低於 `min_count` 的 bigram，回傳砍掉的筆數。
+///
+/// 次數來源是 `bopomola-counts.tsv`（`前詞\t後詞\t整數次數`）。**只砍檔案裡\
+/// 有列出、且次數 < `min_count` 的 pair**；沒有列出的 pair（chewing-v4 獨有）
+/// 保留——那份檔案沒有牠們的次數，砍掉等於擅自刪掉另一個來源的證據。
+fn prune_bigrams(
+    bi: &mut HashMap<(String, String), f64>,
+    uni: &HashMap<String, f64>,
+    min_count: u32,
+    counts_path: &Path,
+) -> Result<usize, CliError> {
+    use std::io::{BufRead, BufReader};
+
+    let index: HashMap<&str, u32> = uni
+        .keys()
+        .enumerate()
+        .map(|(i, word)| (word.as_str(), i as u32))
+        .collect();
+    let file = std::fs::File::open(counts_path)
+        .map_err(|err| CliError::data(format!("{counts_path:?}：{err}")))?;
+    // 同一組 pair 可能分好幾行（不同來源合併前），先加總再判斷。
+    let mut counts: HashMap<(u32, u32), u32> = HashMap::new();
+    for line in BufReader::new(file).lines() {
+        let line = line.map_err(|err| CliError::data(format!("{counts_path:?}：{err}")))?;
+        if line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split('\t');
+        let (Some(prev), Some(next), Some(count)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let (Some(&left), Some(&right)) = (index.get(prev), index.get(next)) else {
+            continue;
+        };
+        let count: u32 = match count.parse() {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        *counts.entry((left, right)).or_default() += count;
+    }
+
+    let before = bi.len();
+    bi.retain(
+        |(left, right), _| match (index.get(left.as_str()), index.get(right.as_str())) {
+            (Some(&l), Some(&r)) => counts.get(&(l, r)).is_none_or(|count| *count >= min_count),
+            _ => true,
+        },
+    );
+    let pruned = before - bi.len();
+    eprintln!("bigram min-count：< {min_count} 砍掉 {pruned} 筆（次數來源 {counts_path:?}）。");
+    Ok(pruned)
 }
 
 /// 寫 manifest.json：除了 size／SHA-256／counts，還記錄 tier 規則（TierSource）、
@@ -715,6 +803,8 @@ fn write_manifest(
     pseudo_added: usize,
     low_added: usize,
     no_uni: usize,
+    bigram_pruned: usize,
+    bigram_counts_sha: Option<&str>,
 ) -> Result<(), CliError> {
     // 沿用基底 pack（`lexicon/base/manifest.json`）的 0c-compile options，
     // 再加 merge／tier 註記。不讀 shipped `build-zh-bigram/`，讓 build 自足。
@@ -775,6 +865,13 @@ fn write_manifest(
             }),
         );
         obj.insert("NoUnigramWords".to_string(), serde_json::json!(no_uni));
+        for (key, value) in
+            bigram_prune_options(options.bigram_min_count, bigram_pruned, bigram_counts_sha)
+                .as_object()
+                .expect("bigram_prune_options 固定回傳物件")
+        {
+            obj.insert(key.clone(), value.clone());
+        }
         obj.insert("LedgerSha256".to_string(), serde_json::json!(ledger_sha));
     }
 
@@ -819,6 +916,8 @@ fn write_report(
     pseudo_added: usize,
     low_added: usize,
     no_uni: usize,
+    bigram_pruned: usize,
+    bigram_counts_sha: Option<&str>,
 ) -> Result<(), CliError> {
     let mut text = String::new();
     let counts = &result.report.counts;
@@ -847,6 +946,11 @@ fn write_report(
         low_added,
         no_uni,
         pseudo_policy(options.pseudo_low, pseudo_added, low_added, no_uni),
+    ));
+    text.push_str(&bigram_prune_report(
+        options.bigram_min_count,
+        bigram_pruned,
+        bigram_counts_sha,
     ));
 
     text.push_str(&format!(
@@ -956,6 +1060,33 @@ fn write_report(
     Ok(())
 }
 
+/// bigram 剪枝寫進 manifest `options` 的鍵。
+fn bigram_prune_options(
+    min_count: u32,
+    pruned: usize,
+    counts_sha: Option<&str>,
+) -> serde_json::Value {
+    let mut obj = serde_json::json!({
+        "BigramMinCount": min_count,
+        "BigramPruned": pruned,
+        "BigramPrunePolicy": BIGRAM_PRUNE_POLICY,
+    });
+    if let Some(sha) = counts_sha {
+        obj["BigramCountsSha256"] = serde_json::json!(sha);
+    }
+    obj
+}
+
+/// bigram 剪枝寫進 report.txt 的段落。
+fn bigram_prune_report(min_count: u32, pruned: usize, counts_sha: Option<&str>) -> String {
+    format!(
+        "\n== bigram min-count 剪枝 ==\n  BigramMinCount：{min_count}\n  BigramPruned：{pruned}\n  \
+         BigramCountsSha256：{}\n  BigramPrunePolicy：{}\n",
+        counts_sha.unwrap_or("（未剪枝）"),
+        BIGRAM_PRUNE_POLICY,
+    )
+}
+
 struct Options {
     bopomola: PathBuf,
     data: PathBuf,
@@ -967,6 +1098,10 @@ struct Options {
     /// 預設 1e-7：明顯低於 T1 的 1e-6，但仍是 LM 裡存在的值，避免候選
     /// 因 UNSEEN 落在第 32 名之後而整批被截掉。
     pseudo_low: f64,
+    /// 丟掉原始 pair 次數低於此值的 bigram；`0` 表示不砍。
+    bigram_min_count: u32,
+    /// bopomola 原始整數次數（`bopomola-counts.tsv`）；`--bigram-min-count > 0` 時必填。
+    bigram_counts: Option<PathBuf>,
 }
 
 impl Options {
@@ -976,6 +1111,8 @@ impl Options {
         let mut out: Option<PathBuf> = None;
         let mut score_from_lm = false;
         let mut pseudo_low = DEFAULT_PSEUDO_LOW;
+        let mut bigram_min_count = 0u32;
+        let mut bigram_counts: Option<PathBuf> = None;
         let mut iter = args.into_iter();
         while let Some(arg) = iter.next() {
             match arg.as_str() {
@@ -1000,6 +1137,20 @@ impl Options {
                 "--score-from-lm" => {
                     score_from_lm = true;
                 }
+                "--bigram-min-count" => {
+                    let v = iter
+                        .next()
+                        .ok_or_else(|| CliError::Usage("--bigram-min-count 需要一個值".into()))?;
+                    bigram_min_count = v.parse().map_err(|_| {
+                        CliError::Usage(format!("--bigram-min-count 不是非負整數：{v}"))
+                    })?;
+                }
+                "--bigram-counts" => {
+                    let v = iter
+                        .next()
+                        .ok_or_else(|| CliError::Usage("--bigram-counts 需要一個值".into()))?;
+                    bigram_counts = Some(PathBuf::from(v));
+                }
                 "--pseudo-low" => {
                     let v = iter
                         .next()
@@ -1019,6 +1170,11 @@ impl Options {
                 }
             }
         }
+        if bigram_min_count > 0 && bigram_counts.is_none() {
+            return Err(CliError::Usage(
+                "--bigram-min-count > 0 時必須給 --bigram-counts".into(),
+            ));
+        }
         let out = out.unwrap_or_else(|| data.join("build-zh-tier"));
         Ok(Options {
             bopomola,
@@ -1026,6 +1182,124 @@ impl Options {
             out,
             score_from_lm,
             pseudo_low,
+            bigram_min_count,
+            bigram_counts,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("zh-lexmerge-{name}-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn build_tiny(uni: &[(&str, f64)], bi: &[(&str, &str, f64)]) -> Vec<u8> {
+        let uni: HashMap<String, f64> = uni.iter().map(|(w, p)| ((*w).to_string(), *p)).collect();
+        let bi: HashMap<(String, String), f64> = bi
+            .iter()
+            .map(|(a, b, p)| (((*a).to_string(), (*b).to_string()), *p))
+            .collect();
+        Compact::build(&uni, &bi).unwrap().encode()
+    }
+
+    fn decode_bigrams(bytes: &[u8]) -> Vec<(String, String)> {
+        let compact = Compact::decode(bytes).unwrap();
+        let mut out = Vec::new();
+        compact.each_bigram(|left, right, _| out.push((left.to_string(), right.to_string())));
+        out
+    }
+
+    #[test]
+    fn bigram_min_count_zero_is_byte_identical() {
+        let dir = temp_dir("mincount0");
+        let base = dir.join("lm.bin");
+        std::fs::write(
+            &base,
+            build_tiny(
+                &[("甲", 0.01), ("乙", 0.001), ("丙", 0.002)],
+                &[("甲", "乙", 0.5), ("甲", "丙", 0.2)],
+            ),
+        )
+        .unwrap();
+        let counts = dir.join("counts.tsv");
+        std::fs::write(&counts, "甲\t乙\t3\n甲\t丙\t900\n").unwrap();
+        let empty: BTreeSet<&str> = BTreeSet::new();
+
+        let without = rebuild_lm(&base, &[], &empty, 0.0, 0, None).unwrap();
+        let with = rebuild_lm(&base, &[], &empty, 0.0, 0, Some(&counts)).unwrap();
+        assert_eq!(without.bytes, with.bytes, "N=0 時有沒有 counts 都必須一樣");
+        assert_eq!(without.pruned, 0);
+        assert_eq!(with.pruned, 0);
+        assert_eq!(decode_bigrams(&without.bytes).len(), 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn bigram_min_count_prunes_low_count_pairs_only() {
+        let dir = temp_dir("mincount");
+        let base = dir.join("lm.bin");
+        std::fs::write(
+            &base,
+            build_tiny(
+                &[
+                    ("甲", 0.01),
+                    ("乙", 0.001),
+                    ("丙", 0.002),
+                    ("丁", 0.003),
+                    ("戊", 0.004),
+                ],
+                &[("甲", "乙", 0.5), ("甲", "丙", 0.2), ("丁", "戊", 0.1)],
+            ),
+        )
+        .unwrap();
+        let counts = dir.join("counts.tsv");
+        // 甲→乙 只有 5 次；甲→丙 1000 次；丁→戊 沒列出（chewing 獨有）。
+        std::fs::write(&counts, "甲\t乙\t5\n甲\t丙\t1000\n").unwrap();
+        let empty: BTreeSet<&str> = BTreeSet::new();
+
+        let built = rebuild_lm(&base, &[], &empty, 0.0, 50, Some(&counts)).unwrap();
+        assert_eq!(built.pruned, 1, "只砍 甲→乙");
+        let pairs = decode_bigrams(&built.bytes);
+        assert!(!pairs.contains(&("甲".to_string(), "乙".to_string())));
+        assert!(pairs.contains(&("甲".to_string(), "丙".to_string())));
+        assert!(
+            pairs.contains(&("丁".to_string(), "戊".to_string())),
+            "counts 沒列出的 pair 要保留"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn bigram_prune_is_recorded_in_manifest_and_report() {
+        let options = bigram_prune_options(100, 7, Some("abc123"));
+        assert_eq!(options["BigramMinCount"], 100);
+        assert_eq!(options["BigramPruned"], 7);
+        assert_eq!(options["BigramCountsSha256"], "abc123");
+        let report = bigram_prune_report(100, 7, Some("abc123"));
+        assert!(report.contains("BigramMinCount：100"), "{report}");
+        assert!(report.contains("BigramPruned：7"), "{report}");
+        assert!(report.contains("abc123"), "{report}");
+    }
+
+    #[test]
+    fn bigram_min_count_requires_counts_file() {
+        assert!(Options::parse(vec!["--bigram-min-count".into(), "50".into()]).is_err());
+        assert!(Options::parse(vec![
+            "--bigram-min-count".into(),
+            "50".into(),
+            "--bigram-counts".into(),
+            "/tmp/x.tsv".into(),
+        ])
+        .is_ok());
     }
 }
