@@ -4,6 +4,30 @@
 `[workspace.package] version`；release workflow 會抓 `## <version>` 段落放進
 GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.md` 可回溯。
 
+## 0.4.2 - 2026-12-12
+
+### 變更（破壞性）
+
+- 注音基底語言模型換成 BC13_max12：`bopomola=1`、`chewing-v4=3`、`BigramMax=12M`，
+  並排除 `藝|店` bigram。同一批資料重算後，lenient 判準 top-1 從 875 提到 914，
+  CER 從 4.00% 降到 3.47%。
+- 資料模型加入來源帳本與 tier（T1/T2/T3）：lexicon 記下每筆來源與 tier；T2／T3
+  新詞只寫佔位 unigram（預設 `1e-7`），不建 bigram，避免低信心來源影響排序。
+- 移除日文神經重排整條線（含 `candle-quant` 開發工具、rerank 模型與權重載入）；
+  日文候選改走統計路徑。
+
+### 改善
+
+- 評測新增 lenient 判準、rowstats 與 CER；`scripts/eval/stats.py` 提供配對統計
+  （衍生自 BopoMola，Apache-2.0，已標示出處）。
+
+### 內部
+
+- `ht-tsf` 拆出純 cdylib 的 `ht-tsf-dll`；x64 的 5 支執行檔與 `ht-tsf.dll` 合併成
+  一次 cargo 呼叫，`ci.yml` 補 i686 `ht-tsf-dll` 的型別檢查。
+- 開發機絕對路徑歸零；刪除逐檔「起始自 0c」樣板註解。
+- 文件：新增 `docs/lm-rebuild.md`（可重建配方）、更新 `docs/port/*`。
+
 ## 0.4.1 - 2026-12-10
 
 0.4.0 的程式與測試在 Linux 全數通過，但 Windows 的安裝器自訂動作測試有一條
