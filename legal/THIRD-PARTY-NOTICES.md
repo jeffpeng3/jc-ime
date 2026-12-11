@@ -312,7 +312,7 @@ BopoMola 為 `b310201`）。
 | RIME `rime-prelude`（L-31） | 行為／資料順序（待確認） | `symbols.yaml` 的分類與順序；注音分頁 42 個中 37 個出自 `/zy`、5 個聲調出自 `/sd`；編號分頁 62 個分散在 `/szq`、`/szh`、`/hzh`、`/lmd`、`/lm` 五類，不是照抄單一分類（數法見第 19 節） | LGPL-3.0 | `crates/ht-core/src/symbols.rs` |
 | CPython 3.12 `big5` codec（L-32） | 資料 | `big5.bin` 13,710 筆映射；其中 7 個碼位（`0xA15A`、`0xA1C3`、`0xA1C5`、`0xA1FE`、`0xA240`、`0xA2CC`、`0xA2CE`）沿用 CP950 | PSF-2.0（全文未附，待確認） | `crates/ht-core/data/big5/big5.bin`、`crates/ht-core/src/big5.rs`、`scripts/gen-big5-table.py` |
 | Inno Setup 繁中翻譯檔（L-33） | 建置資源 | `ChineseTraditional.isl` 的介面字串（GoneTone，6.5.0+） | Inno Setup license（待確認） | `installer/languages/ChineseTraditional.isl` |
-| Microsoft 注音 | 行為 | 反引號前導、`` `u ``／`` `b `` 碼位查詢、`Ctrl+` 標點；只做行為相容，沒有複製程式碼或資料 | 無開源授權（行為不受著作權保護的部分） | `crates/ht-core/src/engine/prefix.rs`、`session/input_style.rs` |
+| Microsoft 注音 | 行為 | 反引號前導、`` `u ``／`` `b `` 碼位查詢、`Ctrl+` 標點；只做行為相容，未取用程式碼或資料 | 無開源授權（行為不受著作權保護的部分） | `crates/ht-core/src/engine/prefix.rs`、`session/input_style.rs` |
 | Rust crates | 程式碼（依賴） | `Cargo.lock` 的 600 多個散布 crate | 逐 crate 見 `RUST-THIRD-PARTY-NOTICES.md` | `Cargo.lock` |
 
 ## 18. 僅行為參考、未隨附的專案
@@ -360,7 +360,7 @@ BopoMola 為 `b310201`）。
    `setup.exe`，但檔案本身不隨安裝包散布。Inno Setup 的授權是否要求在建置產物中署名，
    待確認。
 4. **微軟注音行為**：`crates/ht-core/src/engine/prefix.rs` 與 `session/input_style.rs`
-   對照微軟注音的前導字元與標點行為。行為本身不受著作權保護，沒有複製程式碼；列在
+   對照微軟注音的前導字元與標點行為。行為本身不受著作權保護，未取用程式碼；列在
    第 17 節是為了完整，不需要授權檔。
 5. **0c-ime 移植**：`crates/ht-tsf/` 多個檔案**起始自** 0c `platforms/windows/tsf` 的
    移植（`service.rs`、`candidate.rs`、`edit.rs`、`uielement.rs`、`keys.rs`、`session.rs`、

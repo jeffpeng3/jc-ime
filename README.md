@@ -226,7 +226,7 @@ BopoMola `tools/evalstats.py` 的衍生程式（`scripts/eval/stats.py`，Apache
 - **GPUI Kit** 與 **GPUI（Zed）**（Apache-2.0）：`ht-settings-ui` 的視窗、繪圖與 UI
   元件（`gpui-kit` 等 5 個 crate 0.10.0、`gpui-pre` 0.3.12）。
 - **Mozkey**（BSD-3-Clause）：日文學習與神經轉換的行為參考，包括 rollback window、
-  弱負向訊號、feedback 最短長度與模型輸出的驗證順序；沒有複製程式碼。
+  弱負向訊號、feedback 最短長度與模型輸出的驗證順序；未取用其程式碼。
 - **vChewing／唯音**（前身「威注音」，MulanPSL-2.0；核心 LGPL-3.0）：符號選單分頁與
   加詞至少兩個字的行為參考。
 - **RIME `rime-prelude`**（LGPL-3.0）：符號分類與順序的參考；注音 42 個中 37 個出自

@@ -197,7 +197,7 @@ Public Domain，`ja/ajimee_200.json` 是 CC-BY-SA-3.0。若要隨產品散布題
 | L-34 | BopoMola 評測 fixture（`Nanako0129/BopoMola` 的 `eval/` 子集） | 資料：逐字複製進 repo 的 9 個檔案、845 行 | CC0（上游 `LICENSES/data.md`：`eval/sets/{trap,daily}.txt`、`eval/dev/*.txt`、`eval/learn/cases.tsv`、`eval/probe/s2r-probe.txt` 都是 CC0） | 注音 baseline 的 dev／learn／probe／sets | 否（僅評測，不隨產品散布） | `testdata/eval/bopomola/` |
 | L-35 | BopoMola `tools/evalstats.py`（<https://github.com/Nanako0129/BopoMola>） | commit `b310201fa2c3395e9a5d63eb7ac32b8faf3c872b`（2026-12-06） | Apache-2.0 | 評測配對統計（compare／mde；衍生程式碼） | 是（衍生程式碼，已修改） | `scripts/eval/stats.py`；[`licenses/Apache-2.0.txt`](licenses/Apache-2.0.txt) |
 
-L-29～L-31 只在程式註解與行為對照中出現，沒有複製程式碼或資料；L-32 是實際編進執行檔的
+L-29～L-31 只在程式註解與行為對照中出現，未取用程式碼或資料；L-32 是實際編進執行檔的
 衍生查表，L-33 是建置資源，L-34 是 CC0 評測資料，L-35 是衍生程式碼（已修改，見
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) 第 20 節）。逐項說明與待確認事項見
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) 第 17～19 節。
