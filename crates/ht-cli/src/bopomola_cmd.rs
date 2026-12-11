@@ -62,7 +62,7 @@ pub struct BopomolaOptions {
 
 /// 一個評測集的載入方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Loader {
+pub(crate) enum Loader {
     /// 管線格式 `前文|句子[|讀音]`。
     Pipe,
     /// 學習回歸 `learn/cases.tsv`（Tab 分隔 5 欄）。
@@ -70,20 +70,20 @@ enum Loader {
 }
 
 /// 一個評測集的規格。
-struct SetSpec {
+pub(crate) struct SetSpec {
     /// 顯示名稱。
-    name: &'static str,
+    pub(crate) name: &'static str,
     /// 相對根目錄的路徑。
-    rel: &'static str,
+    pub(crate) rel: &'static str,
     /// 載入方式。
-    loader: Loader,
+    pub(crate) loader: Loader,
     /// `true`＝已收進 repo 的 CC0 檔，缺少時報錯；`false`＝本機快取，缺少時跳過。
-    required: bool,
+    pub(crate) required: bool,
 }
 
 /// 要評的集合。`dev`／`probe/s2r-probe`／`learn` 是已收進 repo 的 CC0 檔（缺少報錯）；
 /// `sw/sensitive-reading` 與 `trap`／`daily`／`moedict` 是本機取得／快取（缺少跳過並提示）。
-const SETS: &[SetSpec] = &[
+pub(crate) const SETS: &[SetSpec] = &[
     SetSpec {
         name: "dev/user-typing",
         rel: "dev/user-typing.txt",
@@ -243,7 +243,7 @@ impl SetResult {
 
 /// 一列的判準：預設寬鬆對照，`--exact` 時精確比對。
 #[derive(Clone, Copy)]
-enum Judge<'a> {
+pub(crate) enum Judge<'a> {
     /// 候選與正解原字串相等。
     Exact,
     /// 候選與正解各套一次寬鬆對照再比。
@@ -252,7 +252,7 @@ enum Judge<'a> {
 
 impl Judge<'_> {
     /// 正解在判準下的正規化結果；每個候選都跟它比。
-    fn want(&self, reference: &str) -> String {
+    pub(crate) fn want(&self, reference: &str) -> String {
         match self {
             Self::Exact => reference.to_string(),
             Self::Lenient(lenient) => lenient.apply(reference),
@@ -260,7 +260,7 @@ impl Judge<'_> {
     }
 
     /// 候選是否符合正規化後的正解。
-    fn matches(&self, candidate: &str, want: &str) -> bool {
+    pub(crate) fn matches(&self, candidate: &str, want: &str) -> bool {
         match self {
             Self::Exact => candidate == want,
             Self::Lenient(lenient) => lenient.apply(candidate) == want,
@@ -270,7 +270,7 @@ impl Judge<'_> {
 
 /// 寬鬆對照表的路徑：`HT_VARIANTS`（空字串等於沒設）優先，否則
 /// `<共用資料根>/ref/bopomola/eval/variants.tsv`。
-fn resolve_variants_path(env: Option<OsString>) -> Result<PathBuf, CliError> {
+pub(crate) fn resolve_variants_path(env: Option<OsString>) -> Result<PathBuf, CliError> {
     if let Some(value) = env.filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(value));
     }
@@ -293,9 +293,9 @@ fn ratio(numerator: usize, denominator: usize) -> f64 {
     }
 }
 
-/// 跑完所有集合，輸出每集分數與總表。
-pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliError> {
-    let root = match &options.root {
+/// 解析評測集根目錄；未指定時用 repo 的 `testdata/eval/bopomola`。
+pub(crate) fn resolve_root(root: &Option<PathBuf>) -> Result<PathBuf, CliError> {
+    match root {
         Some(path) => {
             if !path.is_dir() {
                 return Err(CliError::data(format!(
@@ -303,20 +303,55 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
                     path.display()
                 )));
             }
-            path.clone()
+            Ok(path.clone())
         }
         None => {
             let repo = ht_testdata::repo_testdata().join("eval").join("bopomola");
             if repo.is_dir() {
-                repo
+                Ok(repo)
             } else {
-                return Err(CliError::data(format!(
+                Err(CliError::data(format!(
                     "找不到 BopoMola 評測集根目錄：{}（可用 --root 指定）",
                     repo.display()
-                )));
+                )))
             }
         }
+    }
+}
+
+/// 載入一個集合的列；本機快取缺少時回傳 `None`（`required` 的集合缺少時報錯）。
+pub(crate) fn load_rows(
+    root: &std::path::Path,
+    spec: &SetSpec,
+) -> Result<Option<Vec<ht_eval::BopomolaRow>>, CliError> {
+    let path = root.join(spec.rel);
+    if !path.is_file() {
+        if spec.required {
+            return Err(CliError::data(format!(
+                "缺少已收進 repo 的 {}：{}",
+                spec.name,
+                path.display()
+            )));
+        }
+        eprintln!(
+            "提示：{name} 的資料檔 {path} 不存在，跳過；產生／取得方式見 scripts/eval/README.md",
+            name = spec.name,
+            path = path.display()
+        );
+        return Ok(None);
+    }
+    let rows = match spec.loader {
+        Loader::Pipe => ht_eval::load_pipe(&path, spec.name)
+            .map_err(|err| CliError::eval(format!("讀取 {} 失敗：{err}", path.display())))?,
+        Loader::Learn => ht_eval::load_learn(&path, spec.name)
+            .map_err(|err| CliError::eval(format!("讀取 {} 失敗：{err}", path.display())))?,
     };
+    Ok(Some(rows))
+}
+
+/// 跑完所有集合，輸出每集分數與總表。
+pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliError> {
+    let root = resolve_root(&options.root)?;
 
     // 引擎資料：優先用資料根目錄的 build-zh（完整詞庫＋bigram LM），退回 golden 固定詞庫。
     let testdata = data::testdata_dir(None)?;
@@ -386,29 +421,8 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
             rowstats: &mut rowstats,
         };
         for spec in SETS {
-            let path = root.join(spec.rel);
-            if !path.is_file() {
-                if spec.required {
-                    return Err(CliError::data(format!(
-                        "缺少已收進 repo 的 {}：{}",
-                        spec.name,
-                        path.display()
-                    )));
-                }
-                eprintln!(
-                    "提示：{name} 的資料檔 {path} 不存在，跳過；產生／取得方式見 scripts/eval/README.md",
-                    name = spec.name,
-                    path = path.display()
-                );
+            let Some(rows) = load_rows(&root, spec)? else {
                 continue;
-            }
-            let rows = match spec.loader {
-                Loader::Pipe => ht_eval::load_pipe(&path, spec.name).map_err(|err| {
-                    CliError::eval(format!("讀取 {} 失敗：{err}", path.display()))
-                })?,
-                Loader::Learn => ht_eval::load_learn(&path, spec.name).map_err(|err| {
-                    CliError::eval(format!("讀取 {} 失敗：{err}", path.display()))
-                })?,
             };
             scorer.set = spec.name;
             let mut result = measure(&converter, &rows, options.top, &mut scorer);
