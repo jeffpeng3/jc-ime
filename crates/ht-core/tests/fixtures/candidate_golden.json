@@ -76,12 +76,12 @@
           "cost": 16057
         },
         {
-          "surface": "擬",
-          "cost": 17436
+          "surface": "伲",
+          "cost": 17321
         },
         {
-          "surface": "伲",
-          "cost": 19624
+          "surface": "擬",
+          "cost": 17436
         },
         {
           "surface": "祢",
@@ -135,20 +135,20 @@
         {
           "index": 3,
           "selected": "我",
-          "immediate": "擬",
-          "after_select": "我",
-          "commit_text": "我",
-          "after_commit": "",
-          "left": "擬我"
-        },
-        {
-          "index": 4,
-          "selected": "我",
           "immediate": "伲",
           "after_select": "我",
           "commit_text": "我",
           "after_commit": "",
           "left": "伲我"
+        },
+        {
+          "index": 4,
+          "selected": "我",
+          "immediate": "擬",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "擬我"
         },
         {
           "index": 5,
@@ -646,12 +646,12 @@
           "cost": 16057
         },
         {
-          "surface": "擬",
-          "cost": 17436
+          "surface": "伲",
+          "cost": 17321
         },
         {
-          "surface": "伲",
-          "cost": 19624
+          "surface": "擬",
+          "cost": 17436
         },
         {
           "surface": "祢",
@@ -705,20 +705,20 @@
         {
           "index": 3,
           "selected": "我",
-          "immediate": "擬",
-          "after_select": "我",
-          "commit_text": "我",
-          "after_commit": "",
-          "left": "擬我"
-        },
-        {
-          "index": 4,
-          "selected": "我",
           "immediate": "伲",
           "after_select": "我",
           "commit_text": "我",
           "after_commit": "",
           "left": "伲我"
+        },
+        {
+          "index": 4,
+          "selected": "我",
+          "immediate": "擬",
+          "after_select": "我",
+          "commit_text": "我",
+          "after_commit": "",
+          "left": "擬我"
         },
         {
           "index": 5,
@@ -3003,16 +3003,16 @@
           "cost": 37090
         },
         {
+          "surface": "這個座法不太好",
+          "cost": 38366
+        },
+        {
           "surface": "這個坐法不太好",
           "cost": 39269
         },
         {
           "surface": "這個做法不態好",
           "cost": 40467
-        },
-        {
-          "surface": "這個座法不太好",
-          "cost": 40669
         },
         {
           "surface": "這個做髮不太好",
@@ -3072,6 +3072,15 @@
         {
           "index": 5,
           "selected": "",
+          "immediate": "這個座法不太好",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "這個座法不太好"
+        },
+        {
+          "index": 6,
+          "selected": "",
           "immediate": "這個坐法不太好",
           "after_select": "",
           "commit_text": "",
@@ -3079,22 +3088,13 @@
           "left": "這個坐法不太好"
         },
         {
-          "index": 6,
+          "index": 7,
           "selected": "",
           "immediate": "這個做法不態好",
           "after_select": "",
           "commit_text": "",
           "after_commit": "",
           "left": "這個做法不態好"
-        },
-        {
-          "index": 7,
-          "selected": "",
-          "immediate": "這個座法不太好",
-          "after_select": "",
-          "commit_text": "",
-          "after_commit": "",
-          "left": "這個座法不太好"
         },
         {
           "index": 8,
@@ -3845,12 +3845,12 @@
           "cost": 37989
         },
         {
-          "surface": "高熊",
-          "cost": 39846
+          "surface": "髙雄",
+          "cost": 39688
         },
         {
-          "surface": "髙雄",
-          "cost": 41991
+          "surface": "高熊",
+          "cost": 39846
         },
         {
           "surface": "以前我助再高雄",
@@ -3861,12 +3861,12 @@
           "cost": 42693
         },
         {
-          "surface": "膏雄",
-          "cost": 45878
+          "surface": "以前我住再髙雄",
+          "cost": 45819
         },
         {
-          "surface": "糕雄",
-          "cost": 45882
+          "surface": "膏雄",
+          "cost": 45878
         }
       ],
       "picks": [
@@ -3909,20 +3909,20 @@
         {
           "index": 4,
           "selected": "以前我住在",
-          "immediate": "高熊",
-          "after_select": "以前我住在",
-          "commit_text": "以前我住在",
-          "after_commit": "",
-          "left": "高熊以前我住在"
-        },
-        {
-          "index": 5,
-          "selected": "以前我住在",
           "immediate": "髙雄",
           "after_select": "以前我住在",
           "commit_text": "以前我住在",
           "after_commit": "",
           "left": "髙雄以前我住在"
+        },
+        {
+          "index": 5,
+          "selected": "以前我住在",
+          "immediate": "高熊",
+          "after_select": "以前我住在",
+          "commit_text": "以前我住在",
+          "after_commit": "",
+          "left": "高熊以前我住在"
         },
         {
           "index": 6,
@@ -3944,21 +3944,21 @@
         },
         {
           "index": 8,
+          "selected": "",
+          "immediate": "以前我住再髙雄",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "以前我住再髙雄"
+        },
+        {
+          "index": 9,
           "selected": "以前我住在",
           "immediate": "膏雄",
           "after_select": "以前我住在",
           "commit_text": "以前我住在",
           "after_commit": "",
           "left": "膏雄以前我住在"
-        },
-        {
-          "index": 9,
-          "selected": "以前我住在",
-          "immediate": "糕雄",
-          "after_select": "以前我住在",
-          "commit_text": "以前我住在",
-          "after_commit": "",
-          "left": "糕雄以前我住在"
         }
       ]
     },
@@ -6826,7 +6826,7 @@
         },
         {
           "surface": "呵水",
-          "cost": 36718
+          "cost": 34415
         },
         {
           "surface": "每天都要計得喝水",
@@ -6841,6 +6841,10 @@
           "cost": 40959
         },
         {
+          "surface": "每天都要紀德喝水",
+          "cost": 41054
+        },
+        {
           "surface": "每天都要記德喝水",
           "cost": 41063
         },
@@ -6851,10 +6855,6 @@
         {
           "surface": "訶水",
           "cost": 41814
-        },
-        {
-          "surface": "喝氵",
-          "cost": 42933
         }
       ],
       "picks": [
@@ -6915,6 +6915,15 @@
         {
           "index": 6,
           "selected": "",
+          "immediate": "每天都要紀德喝水",
+          "after_select": "",
+          "commit_text": "",
+          "after_commit": "",
+          "left": "每天都要紀德喝水"
+        },
+        {
+          "index": 7,
+          "selected": "",
           "immediate": "每天都要記德喝水",
           "after_select": "",
           "commit_text": "",
@@ -6922,7 +6931,7 @@
           "left": "每天都要記德喝水"
         },
         {
-          "index": 7,
+          "index": 8,
           "selected": "",
           "immediate": "每天都要季德喝水",
           "after_select": "",
@@ -6931,22 +6940,13 @@
           "left": "每天都要季德喝水"
         },
         {
-          "index": 8,
+          "index": 9,
           "selected": "每天都要記得",
           "immediate": "訶水",
           "after_select": "每天都要記得",
           "commit_text": "每天都要記得",
           "after_commit": "",
           "left": "訶水每天都要記得"
-        },
-        {
-          "index": 9,
-          "selected": "每天都要記得",
-          "immediate": "喝氵",
-          "after_select": "每天都要記得",
-          "commit_text": "每天都要記得",
-          "after_commit": "",
-          "left": "喝氵每天都要記得"
         }
       ]
     },
