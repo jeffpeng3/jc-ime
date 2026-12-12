@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "config": {
     "mode": "mixed",
     "max_candidates": 10,
@@ -1972,7 +1972,12 @@
           "after_commit": "",
           "left": "過闃我等一下再"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-01",
@@ -2247,7 +2252,12 @@
           "after_commit": "",
           "left": "在哪裏你現在"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-02",
@@ -2543,7 +2553,12 @@
           "after_commit": "",
           "left": "他說的很有道里"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-03",
@@ -2818,7 +2833,12 @@
           "after_commit": "",
           "left": "走過徠慢慢的"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": 3,
+        "in_top10": true,
+        "in_top32": true
+      }
     },
     {
       "id": "bopomola-04",
@@ -3114,7 +3134,12 @@
           "after_commit": "",
           "left": "㚼這個做法不太"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-05",
@@ -3396,7 +3421,12 @@
           "after_commit": "",
           "left": "莓作業寫完了"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-06",
@@ -3664,7 +3694,12 @@
           "after_commit": "",
           "left": "我已經螭過了"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-07",
@@ -3960,7 +3995,12 @@
           "after_commit": "",
           "left": "膏雄以前我住在"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-08",
@@ -4263,7 +4303,12 @@
           "after_commit": "",
           "left": "査你要喝咖啡還是"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-09",
@@ -4594,7 +4639,12 @@
           "after_commit": "",
           "left": "那家餐廳很南定位"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-10",
@@ -4883,7 +4933,12 @@
           "after_commit": "",
           "left": "便一哪一個比較"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-11",
@@ -5172,7 +5227,12 @@
           "after_commit": "",
           "left": "明天會夏雨媽"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-12",
@@ -5468,7 +5528,12 @@
           "after_commit": "",
           "left": "笆我們搭捷運去"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-13",
@@ -5722,7 +5787,12 @@
           "after_commit": "",
           "left": "關綺來把門"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-14",
@@ -6011,7 +6081,12 @@
           "after_commit": "",
           "left": "打店化他一直在"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-15",
@@ -6279,7 +6354,12 @@
           "after_commit": "",
           "left": "再等我武分鐘"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": 3,
+        "in_top10": true,
+        "in_top32": true
+      }
     },
     {
       "id": "bopomola-16",
@@ -6624,7 +6704,12 @@
           "after_commit": "",
           "left": "上頒你昨天怎麼沒來"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-17",
@@ -6948,7 +7033,12 @@
           "after_commit": "",
           "left": "訶水每天都要記得"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-18",
@@ -7251,7 +7341,12 @@
           "after_commit": "",
           "left": "溎這件衣服有點"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     },
     {
       "id": "bopomola-19",
@@ -7610,7 +7705,12 @@
           "after_commit": "",
           "left": "佳班老闆說今天不用"
         }
-      ]
+      ],
+      "oracle": {
+        "rank": null,
+        "in_top10": false,
+        "in_top32": false
+      }
     }
   ]
 }

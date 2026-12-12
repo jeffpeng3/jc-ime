@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use ht_core::Mode;
 
-use crate::bopomola_cmd::Split;
+use crate::bopomola_cmd::{JudgeVersion, Split};
 
 /// 日文評測的左文來源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -337,6 +337,10 @@ pub enum Command {
         rowstats: Option<PathBuf>,
         /// 用精確比對（改動前的行為）；預設寬鬆對照。
         exact: bool,
+        /// 判準版本：`v1`（預設）／`v2`（寬鬆對照＋合法寫法表）。
+        judge: JudgeVersion,
+        /// 逐列可接受答案的目錄（`accept/*.tsv`）；預設不讀。
+        accept: Option<PathBuf>,
         /// 切分：`all`（預設）／`tune`／`holdout`。
         split: Split,
         /// 產生切分清單到這個目錄，而不是評測。
@@ -1014,6 +1018,8 @@ fn parse_bench(args: &[String]) -> Result<Command, CliError> {
     let mut cases = None;
     let mut rowstats = None;
     let mut exact = false;
+    let mut judge = JudgeVersion::V1;
+    let mut accept = None;
     let mut split = Split::All;
     let mut write_split = None;
     let mut index = 0usize;
@@ -1051,6 +1057,16 @@ fn parse_bench(args: &[String]) -> Result<Command, CliError> {
                 rowstats = Some(PathBuf::from(value(args, index, "--rowstats")?));
             }
             "--exact" => exact = true,
+            "--judge" => {
+                index += 1;
+                let text = value(args, index, "--judge")?;
+                judge = JudgeVersion::parse(text)
+                    .ok_or_else(|| CliError::Usage(format!("--judge 必須是 v1 或 v2：{text}")))?;
+            }
+            "--accept" => {
+                index += 1;
+                accept = Some(PathBuf::from(value(args, index, "--accept")?));
+            }
             "--split" => {
                 index += 1;
                 let text = value(args, index, "--split")?;
@@ -1095,6 +1111,8 @@ fn parse_bench(args: &[String]) -> Result<Command, CliError> {
         cases,
         rowstats,
         exact,
+        judge,
+        accept,
         split,
         write_split,
     })
@@ -1487,6 +1505,8 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
             cases,
             rowstats,
             exact,
+            judge,
+            accept,
             split,
             write_split,
         } => crate::bopomola_cmd::run(
@@ -1499,6 +1519,8 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
                 cases: cases.clone(),
                 rowstats: rowstats.clone(),
                 exact: *exact,
+                judge: *judge,
+                accept: accept.clone(),
                 split: *split,
                 write_split: write_split.clone(),
             },
@@ -1711,7 +1733,7 @@ pub fn usage() -> String {
          ht-cli mixed-split --keys <字串>... [--testdata <dir>] [--data <dir>] [--incremental] [--repeat 1] [--steps] [--json]\n  \
          ht-cli mixed-diff [--seed 1] [--count 20000] [--top 3] [--testdata <dir>] [--data <dir>] [--json] [--cases <file>]\n  \
          ht-cli corpus-diff [--source <dir>] [--limit 0] [--top 5] [--json] [--cases <file>]\n  \
-         ht-cli bench [--root <dir>] [--file <tsv>] [--data <dir>] [--top 32] [--json] [--cases <file>] [--rowstats <file>] [--exact] [--split all|tune|holdout] [--write-split <dir>]\n  \
+         ht-cli bench [--root <dir>] [--file <tsv>] [--data <dir>] [--top 32] [--json] [--cases <file>] [--rowstats <file>] [--exact] [--judge v1|v2] [--accept <dir>] [--split all|tune|holdout] [--write-split <dir>]\n  \
          ht-cli replay [--root <dir>] [--data-root <dir>] [--lm <lm.bin>] [--top 32] [--per-case <file>] [--rowstats <file>] [--json] [--exact] [--no-reuse] [--select-model on|off]\n  \
          ht-cli convert <reading> [--mode en] [--testdata <dir>] [--data <dir>] [--lm <lm.bin>] [--mu <0..1>] [--stats] [--n 5] [--select-model on|off] [--backend candle] [--user-data <dir>] [--pick <n>] [--json]\n  \
          ht-cli tokenize ja [--testdata <dir>] [--vocab <model>] [--text <字串>]... [--diff] [--json]\n  \
@@ -2249,6 +2271,8 @@ mod tests {
                 cases: None,
                 rowstats: Some(PathBuf::from("/tmp/rows.tsv")),
                 exact: true,
+                judge: JudgeVersion::V1,
+                accept: None,
                 split: Split::All,
                 write_split: None,
             }
@@ -2265,6 +2289,8 @@ mod tests {
                 cases: None,
                 rowstats: None,
                 exact: false,
+                judge: JudgeVersion::V1,
+                accept: None,
                 split: Split::All,
                 write_split: None,
             }
@@ -2284,6 +2310,8 @@ mod tests {
                 cases: None,
                 rowstats: None,
                 exact: false,
+                judge: JudgeVersion::V1,
+                accept: None,
                 split: Split::Holdout,
                 write_split: None,
             }
@@ -2299,6 +2327,8 @@ mod tests {
                 cases: None,
                 rowstats: None,
                 exact: false,
+                judge: JudgeVersion::V1,
+                accept: None,
                 split: Split::Tune,
                 write_split: None,
             }
@@ -2314,6 +2344,8 @@ mod tests {
                 cases: None,
                 rowstats: None,
                 exact: false,
+                judge: JudgeVersion::V1,
+                accept: None,
                 split: Split::All,
                 write_split: Some(PathBuf::from("/tmp/split")),
             }
@@ -2338,6 +2370,8 @@ mod tests {
                 cases: None,
                 rowstats: None,
                 exact: false,
+                judge: JudgeVersion::V1,
+                accept: None,
                 split: Split::All,
                 write_split: None,
             }
@@ -2365,6 +2399,8 @@ mod tests {
                 cases: Some(PathBuf::from("/tmp/c.json")),
                 rowstats: Some(PathBuf::from("/tmp/r.tsv")),
                 exact: true,
+                judge: JudgeVersion::V1,
+                accept: None,
                 split: Split::All,
                 write_split: None,
             }
@@ -2391,6 +2427,38 @@ mod tests {
         assert!(parse(&args(&["bench", "--file", "/tmp/f.tsv", "--split", "all"])).is_ok());
         // --file 缺值是錯誤。
         assert!(parse(&args(&["bench", "--file"])).is_err());
+    }
+
+    #[test]
+    fn parses_bench_judge_and_accept() {
+        assert_eq!(
+            parse(&args(&[
+                "bench",
+                "--judge",
+                "v2",
+                "--accept",
+                "/tmp/accept"
+            ]))
+            .unwrap(),
+            Command::Bench {
+                root: None,
+                file: None,
+                data: None,
+                top: 32,
+                json: false,
+                cases: None,
+                rowstats: None,
+                exact: false,
+                judge: JudgeVersion::V2,
+                accept: Some(PathBuf::from("/tmp/accept")),
+                split: Split::All,
+                write_split: None,
+            }
+        );
+        // 只收 v1／v2，其他一律當使用錯誤。
+        assert!(parse(&args(&["bench", "--judge", "v3"])).is_err());
+        assert!(parse(&args(&["bench", "--judge"])).is_err());
+        assert!(parse(&args(&["bench", "--accept"])).is_err());
     }
 
     #[test]

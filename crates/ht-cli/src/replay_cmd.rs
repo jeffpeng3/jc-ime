@@ -224,8 +224,8 @@ pub(crate) fn play(
 ) -> Result<CaseOutcome, String> {
     let reading_keys = type_reading(session, reading)?;
     let display = session.preedit();
-    let want = judge.want(gold);
-    let top1_ok = judge.matches(&display, &want);
+    let want = judge.want(gold, reading);
+    let top1_ok = judge.matches(&display, &want, reading);
     let picks = if top1_ok {
         0
     } else {
@@ -236,7 +236,7 @@ pub(crate) fn play(
         && !session
             .candidates()
             .iter()
-            .any(|candidate| judge.matches(&candidate.surface, &want));
+            .any(|candidate| judge.matches(&candidate.surface, &want, reading));
     Ok(CaseOutcome {
         picks,
         keystrokes: reading_keys + picks,
@@ -318,11 +318,11 @@ pub fn run(options: &ReplayOptions, out: &mut dyn Write) -> Result<(), CliError>
     let mut rowstats: Vec<(bool, String, String)> = Vec::new();
 
     for spec in SETS {
-        let Some(rows) = load_rows(&root, spec)? else {
+        let Some(loaded) = load_rows(&root, spec)? else {
             continue;
         };
         let mut stats = Stats::default();
-        for row in &rows {
+        for row in &loaded.rows {
             let Some(reading) = row.reading.as_deref() else {
                 continue;
             };

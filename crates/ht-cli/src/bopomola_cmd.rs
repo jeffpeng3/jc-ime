@@ -23,6 +23,11 @@
 //! `<共用資料根>/ref/bopomola/eval/variants.tsv`（由 `ht_testdata::shared_root`
 //! 推出）。`--exact` 不讀表，評分回到改動前的精確比對。
 //!
+//! `--judge v2` 在寬鬆對照（L1）之後再套合法寫法表（L2，`forms.tsv`，路徑讀
+//! `HT_FORMS`，預設 `<共用資料根>/ref/bopomola/eval/forms.tsv`）。`--accept <dir>`
+//! 讀 `accept/*.tsv` 的逐列可接受答案（L3）：候選只要等於那一列任何一個可接受
+//! 句子就算對。不給這兩個旗標時判準與輸出與加旗標前逐位元組相同。
+//!
 //! 硬性限制：
 //! * `--data <詞庫>` 只給 `build-zh` 這類 unigram-only 詞庫時，會接上同層的
 //!   `<詞庫>-bigram/lm.bin`（產品的 shipped 組合）；`build-zh-merged` 這種
@@ -110,6 +115,40 @@ const SPLIT_PUBLIC_FILE: &str = "holdout.txt";
 /// CC BY-ND 集合的切分清單檔名（只留本機）。
 const SPLIT_ND_FILE: &str = "holdout-nd.txt";
 
+/// 判準版本：`v1` 是寬鬆對照（預設），`v2` 加上合法寫法表。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum JudgeVersion {
+    /// 寬鬆對照（單字對照＋異體字表）；預設值。
+    #[default]
+    V1,
+    /// 寬鬆對照＋合法寫法表（L2）；`--accept` 再疊 L3。
+    V2,
+}
+
+impl JudgeVersion {
+    /// 解析 `--judge` 的值；大小寫敏感。
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "v1" => Some(Self::V1),
+            "v2" => Some(Self::V2),
+            _ => None,
+        }
+    }
+
+    /// 命令列字串。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::V1 => "v1",
+            Self::V2 => "v2",
+        }
+    }
+
+    /// 是否需要讀合法寫法表。
+    fn needs_forms(self) -> bool {
+        self == Self::V2
+    }
+}
+
 /// baseline 量測選項。
 pub struct BopomolaOptions {
     /// 評測集根目錄；未指定時用 `<repo>/testdata/eval/bopomola`。
@@ -133,6 +172,10 @@ pub struct BopomolaOptions {
     pub rowstats: Option<PathBuf>,
     /// 用精確比對（改動前的行為）；不加時預設寬鬆對照。
     pub exact: bool,
+    /// 判準版本：`v1`（預設）／`v2`。
+    pub judge: JudgeVersion,
+    /// 逐列可接受答案的目錄（`accept/*.tsv`）；未指定時不讀。
+    pub accept: Option<PathBuf>,
     /// 切分：`all`（預設）／`tune`／`holdout`。
     pub split: Split,
     /// 產生切分清單到這個目錄，而不是評測；只需要 `--root`。
@@ -272,6 +315,10 @@ struct SetResult {
     errors: u64,
     /// 正解字數總和（rowstats 的正解字數欄）。
     gold_len: u64,
+    /// 有可接受答案的列數（只有 `--accept` 才非 0）。
+    accept_rows: usize,
+    /// 只靠可接受答案才算對的 top-1 數。
+    accept_top1: usize,
 }
 
 /// 逐題評測明細；`--cases` 用，記錄完整候選清單與正解排名。
@@ -334,47 +381,67 @@ impl SetResult {
     }
 }
 
-/// 一列的判準：預設寬鬆對照，`--exact` 時精確比對。
+/// 一列的判準：預設寬鬆對照，`--exact` 時精確比對，`--judge v2` 再加 forms。
 #[derive(Clone, Copy)]
 pub(crate) enum Judge<'a> {
     /// 候選與正解原字串相等。
     Exact,
     /// 候選與正解各套一次寬鬆對照再比。
     Lenient(&'a ht_eval::Lenient),
+    /// 寬鬆對照之後再套合法寫法表（判準 v2 的 L2）。
+    LenientForms(&'a ht_eval::Lenient, &'a ht_eval::Forms),
 }
 
 impl Judge<'_> {
-    /// 正解在判準下的正規化結果；每個候選都跟它比。
-    pub(crate) fn want(&self, reference: &str) -> String {
+    /// 在判準下的正規化結果；每個候選與可接受答案都跟它比。
+    ///
+    /// `reading` 是這一列的讀音：forms 的單字對要看該位置的讀音。
+    pub(crate) fn normalize(&self, text: &str, reading: &str) -> String {
         match self {
-            Self::Exact => reference.to_string(),
-            Self::Lenient(lenient) => lenient.apply(reference),
+            Self::Exact => text.to_string(),
+            Self::Lenient(lenient) => lenient.apply(text),
+            Self::LenientForms(lenient, forms) => forms.apply(&lenient.apply(text), reading),
         }
     }
 
+    /// 正解在判準下的正規化結果。
+    pub(crate) fn want(&self, reference: &str, reading: &str) -> String {
+        self.normalize(reference, reading)
+    }
+
     /// 候選是否符合正規化後的正解。
-    pub(crate) fn matches(&self, candidate: &str, want: &str) -> bool {
-        match self {
-            Self::Exact => candidate == want,
-            Self::Lenient(lenient) => lenient.apply(candidate) == want,
-        }
+    pub(crate) fn matches(&self, candidate: &str, want: &str, reading: &str) -> bool {
+        self.normalize(candidate, reading) == want
     }
 }
 
 /// 寬鬆對照表的路徑：`HT_VARIANTS`（空字串等於沒設）優先，否則
 /// `<共用資料根>/ref/bopomola/eval/variants.tsv`。
 pub(crate) fn resolve_variants_path(env: Option<OsString>) -> Result<PathBuf, CliError> {
+    resolve_eval_table_path(env, "variants.tsv", "HT_VARIANTS")
+}
+
+/// 合法寫法表的路徑：`HT_FORMS`（空字串等於沒設）優先，否則
+/// `<共用資料根>/ref/bopomola/eval/forms.tsv`。
+pub(crate) fn resolve_forms_path(env: Option<OsString>) -> Result<PathBuf, CliError> {
+    resolve_eval_table_path(env, "forms.tsv", "HT_FORMS")
+}
+
+/// BopoMola 評測表的共用路徑解析：環境變數優先，否則由共用資料根推出。
+fn resolve_eval_table_path(
+    env: Option<OsString>,
+    file: &str,
+    variable: &str,
+) -> Result<PathBuf, CliError> {
     if let Some(value) = env.filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(value));
     }
     let root = ht_testdata::shared_root().ok_or_else(|| {
-        CliError::eval("找不到共用資料根，無法定位 variants.tsv；請設定 HT_VARIANTS".to_string())
+        CliError::eval(format!(
+            "找不到共用資料根，無法定位 {file}；請設定 {variable}"
+        ))
     })?;
-    Ok(root
-        .join("ref")
-        .join("bopomola")
-        .join("eval")
-        .join("variants.tsv"))
+    Ok(root.join("ref").join("bopomola").join("eval").join(file))
 }
 
 /// 比例；分母 0 回傳 0。
@@ -562,10 +629,10 @@ fn write_split_lists(dir: &Path, root: &Path, out: &mut dyn Write) -> Result<(),
     let mut nd = Vec::new();
     let mut table = Vec::new();
     for spec in SETS {
-        let Some(rows) = load_rows(root, spec)? else {
+        let Some(loaded) = load_rows(root, spec)? else {
             continue;
         };
-        let ids: Vec<String> = rows.into_iter().map(|row| row.id).collect();
+        let ids: Vec<String> = loaded.rows.into_iter().map(|row| row.id).collect();
         let holdout = select_holdout(&ids);
         table.push((spec.name, ids.len(), holdout.len(), spec.public_ids));
         if spec.public_ids {
@@ -665,11 +732,19 @@ pub(crate) fn resolve_root(root: &Option<PathBuf>) -> Result<PathBuf, CliError> 
     }
 }
 
+/// 一個集合載入後的列，以及（只有管線格式有的）每列原文。
+pub(crate) struct SetRows {
+    /// 已補識別碼的列。
+    pub(crate) rows: Vec<ht_eval::BopomolaRow>,
+    /// 每列原文（不含換行），順序與 `rows` 相同；`learn` 格式沒有。
+    pub(crate) lines: Option<Vec<String>>,
+}
+
 /// 載入一個集合的列；本機快取缺少時回傳 `None`（`required` 的集合缺少時報錯）。
 pub(crate) fn load_rows(
     root: &std::path::Path,
     spec: &SetSpec,
-) -> Result<Option<Vec<ht_eval::BopomolaRow>>, CliError> {
+) -> Result<Option<SetRows>, CliError> {
     let path = root.join(spec.rel);
     if !path.is_file() {
         if spec.required {
@@ -686,13 +761,23 @@ pub(crate) fn load_rows(
         );
         return Ok(None);
     }
-    let rows = match spec.loader {
-        Loader::Pipe => ht_eval::load_pipe(&path, spec.name)
-            .map_err(|err| CliError::eval(format!("讀取 {} 失敗：{err}", path.display())))?,
-        Loader::Learn => ht_eval::load_learn(&path, spec.name)
-            .map_err(|err| CliError::eval(format!("讀取 {} 失敗：{err}", path.display())))?,
+    let loaded = match spec.loader {
+        Loader::Pipe => {
+            let pairs = ht_eval::load_pipe_with_lines(&path, spec.name)
+                .map_err(|err| CliError::eval(format!("讀取 {} 失敗：{err}", path.display())))?;
+            let (rows, lines): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+            SetRows {
+                rows,
+                lines: Some(lines),
+            }
+        }
+        Loader::Learn => SetRows {
+            rows: ht_eval::load_learn(&path, spec.name)
+                .map_err(|err| CliError::eval(format!("讀取 {} 失敗：{err}", path.display())))?,
+            lines: None,
+        },
     };
-    Ok(Some(rows))
+    Ok(Some(loaded))
 }
 
 /// 讀取 `--file` 的單一管線格式檔（`前文|句子|讀音`），回傳（集合名稱、列）。
@@ -754,6 +839,116 @@ fn load_file_set(path: &std::path::Path) -> Result<(String, Vec<ht_eval::Bopomol
     Ok((name, rows))
 }
 
+/// 一個集合的逐列可接受答案檔（`accept/<集合>.tsv`）。
+struct AcceptSet {
+    /// 對應的集合名稱（[`SETS`] 的 `name`）。
+    set: &'static str,
+    /// 檔案路徑（錯誤訊息用）。
+    path: PathBuf,
+    /// 解析後的行。
+    entries: Vec<ht_eval::AcceptEntry>,
+}
+
+/// 讀 `--accept <dir>` 下的 `*.tsv`；`*.doubt.tsv` 是另一種格式，略過。
+///
+/// 檔名（去掉 `.tsv`）對應 [`SETS`] 名稱的最後一段：`user-typing.tsv` 對到
+/// `dev/user-typing`。對不上任何集合的檔案（例如 dev302）不在這次評測範圍，
+/// 忽略並在 stderr 提示；檔名對不上不是錯誤，因為各集合的檔可以並存。
+fn load_accept_sets(dir: &Path) -> Result<Vec<AcceptSet>, CliError> {
+    if !dir.is_dir() {
+        return Err(CliError::data(format!(
+            "找不到可接受答案目錄：{}",
+            dir.display()
+        )));
+    }
+    let read = std::fs::read_dir(dir)
+        .map_err(|err| CliError::data(format!("讀取 {} 失敗：{err}", dir.display())))?;
+    let mut files = Vec::new();
+    for entry in read {
+        let entry =
+            entry.map_err(|err| CliError::data(format!("讀取 {} 失敗：{err}", dir.display())))?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("tsv") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if stem.ends_with(".doubt") {
+            continue;
+        }
+        files.push((stem.to_string(), path));
+    }
+    files.sort();
+    let mut sets = Vec::new();
+    for (stem, path) in files {
+        let Some(spec) = SETS
+            .iter()
+            .find(|spec| spec.name.rsplit('/').next() == Some(stem.as_str()))
+        else {
+            eprintln!(
+                "提示：可接受答案 {} 不對應任何已定義集合，忽略",
+                path.display()
+            );
+            continue;
+        };
+        let entries = ht_eval::load_accept(&path).map_err(|err| {
+            CliError::eval(format!("讀取可接受答案 {} 失敗：{err}", path.display()))
+        })?;
+        sets.push(AcceptSet {
+            set: spec.name,
+            path,
+            entries,
+        });
+    }
+    Ok(sets)
+}
+
+/// 核對一個集合的可接受答案：列號要在題庫裡，原文 SHA-256 要對得上。
+///
+/// 回傳 `id → 可接受句子`（同一列多句）。題庫改過（列號或內容變了）就報錯，
+/// 不讓舊的清單悄悄套在新題庫上。
+fn accept_for_set(
+    set: &AcceptSet,
+    rows: &[ht_eval::BopomolaRow],
+    lines: Option<&[String]>,
+) -> Result<std::collections::HashMap<String, Vec<String>>, CliError> {
+    let Some(lines) = lines else {
+        return Err(CliError::eval(format!(
+            "可接受答案 {} 只能套在管線格式集合；{} 的格式不支援",
+            set.path.display(),
+            set.set
+        )));
+    };
+    let mut by_id: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    for entry in &set.entries {
+        if entry.row == 0 || entry.row > rows.len() {
+            return Err(CliError::data(format!(
+                "可接受答案 {} 第 {} 列不存在於集合 {}（共 {} 列）",
+                set.path.display(),
+                entry.row,
+                set.set,
+                rows.len()
+            )));
+        }
+        let line = &lines[entry.row - 1];
+        let sha = ht_eval::sha256_hex(line.as_bytes());
+        if sha != entry.sha256 {
+            return Err(CliError::data(format!(
+                "可接受答案 {} 第 {} 列的 SHA-256 與題庫不符（題庫改過？）",
+                set.path.display(),
+                entry.row
+            )));
+        }
+        by_id
+            .entry(rows[entry.row - 1].id.clone())
+            .or_default()
+            .push(entry.sentence.clone());
+    }
+    Ok(by_id)
+}
+
 /// 跑完所有集合，輸出每集分數與總表。
 pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliError> {
     // --file：讀單一外部檔案；與 --root／--write-split／--split（非預設）互斥。
@@ -780,6 +975,18 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
     } else {
         Some(resolve_root(&options.root)?)
     };
+
+    // 判準版本：`--exact` 是改動前的精確比對，不能和 v2 併用。
+    if options.exact && options.judge.needs_forms() {
+        return Err(CliError::Usage(
+            "--exact 與 --judge v2 不能併用；v2 建立在寬鬆對照之上".to_string(),
+        ));
+    }
+    if options.write_split.is_some() && (options.judge.needs_forms() || options.accept.is_some()) {
+        return Err(CliError::Usage(
+            "--write-split 只產生切分清單，不適用 --judge／--accept".to_string(),
+        ));
+    }
 
     // 產生切分清單時只需要題庫，不載入引擎資料。（--file 已保證沒有 write_split）
     if let Some(dir) = &options.write_split {
@@ -840,18 +1047,44 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
             .map_err(|err| CliError::eval(format!("載入寬鬆對照表失敗：{err}")))?;
         Some((path, table))
     };
-    let judge = match &lenient {
-        Some((_, table)) => Judge::Lenient(table),
-        None => Judge::Exact,
+    // `--judge v2`：在 L1 之後再讀合法寫法表；缺檔或壞行直接報錯，不退回 v1。
+    let forms = if options.judge.needs_forms() {
+        let path = resolve_forms_path(std::env::var_os("HT_FORMS"))?;
+        let table = ht_eval::Forms::load(&path)
+            .map_err(|err| CliError::eval(format!("載入合法寫法表失敗：{err}")))?;
+        Some((path, table))
+    } else {
+        None
     };
-    let judge_label = match &lenient {
-        Some((path, table)) => format!(
+    let judge = match (&lenient, &forms) {
+        (Some((_, lenient)), Some((_, forms))) => Judge::LenientForms(lenient, forms),
+        (Some((_, lenient)), None) => Judge::Lenient(lenient),
+        (None, _) => Judge::Exact,
+    };
+    let judge_label = match (&lenient, &forms) {
+        (Some((path, table)), Some((forms_path, forms))) => format!(
+            "判準 v2＝寬鬆對照（{}，{} 組異體對）＋合法寫法表（{}，{} 詞對、{} 單字對；HT_VARIANTS／HT_FORMS 可覆寫）",
+            path.display(),
+            table.len(),
+            forms_path.display(),
+            forms.word_pairs(),
+            forms.char_pairs()
+        ),
+        (Some((path, table)), None) => format!(
             "寬鬆對照（{}，{} 組異體對；HT_VARIANTS 可覆寫）",
             path.display(),
             table.len()
         ),
-        None => "精確比對（--exact）".to_string(),
+        (None, _) => "精確比對（--exact）".to_string(),
     };
+
+    // 逐列可接受答案（L3）：--accept 給目錄才讀；對應的集合才生效。
+    let accept_sets = match &options.accept {
+        Some(dir) => load_accept_sets(dir)?,
+        None => Vec::new(),
+    };
+    let mut accept_entries = 0usize;
+    let mut accept_rows = 0usize;
 
     let mut results = Vec::new();
     let mut details = Vec::new();
@@ -859,6 +1092,11 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
 
     if let Some(path) = &options.file {
         // `--file`：單一外部檔案；集合名稱＝檔名 stem。
+        if !accept_sets.is_empty() {
+            return Err(CliError::Usage(
+                "--file 與 --accept 不能併用；可接受答案檔依集合命名".to_string(),
+            ));
+        }
         let (name, rows) = load_file_set(path)?;
         let mut scorer = Scorer {
             judge,
@@ -881,10 +1119,22 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
             rowstats: &mut rowstats,
         };
         for spec in SETS {
-            let Some(mut rows) = load_rows(&root, spec)? else {
+            let Some(loaded) = load_rows(&root, spec)? else {
                 continue;
             };
+            let SetRows { mut rows, lines } = loaded;
             loaded_sets.insert(spec.name);
+            if let Some(set) = accept_sets.iter().find(|set| set.set == spec.name) {
+                // 先驗證再切分：列號與 SHA-256 都對整份題庫，不受 --split 影響。
+                let by_id = accept_for_set(set, &rows, lines.as_deref())?;
+                accept_entries += set.entries.len();
+                accept_rows += by_id.len();
+                for row in &mut rows {
+                    if let Some(sentences) = by_id.get(&row.id) {
+                        row.accept = sentences.clone();
+                    }
+                }
+            }
             if let Some(holdout) = &holdout {
                 if !spec.public_ids && splits.as_ref().is_some_and(|lists| lists.nd.is_none()) {
                     return Err(CliError::data(format!(
@@ -923,25 +1173,25 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
         write_cases(path, &details)?;
     }
 
+    // 只看有給 --accept 時才多印可接受答案的摘要，預設輸出逐位元組不變。
+    let accept_summary = options
+        .accept
+        .as_ref()
+        .map(|_| (accept_entries, accept_rows));
+
+    let meta = ReportMeta {
+        top: options.top,
+        source: &source,
+        judge: &judge_label,
+        judge_version: options.judge,
+        exact: options.exact,
+        accept: accept_summary,
+        split: options.split,
+    };
     if options.json {
-        write_json(
-            &results,
-            options.top,
-            &source,
-            &judge_label,
-            options.exact,
-            options.split,
-            out,
-        )?;
+        write_json(&results, &meta, out)?;
     } else {
-        write_table(
-            &results,
-            options.top,
-            &source,
-            &judge_label,
-            options.split,
-            out,
-        )?;
+        write_table(&results, &meta, out)?;
     }
     Ok(())
 }
@@ -973,15 +1223,33 @@ impl Scorer<'_, '_> {
         ranked: &[(String, i32)],
     ) {
         result.n += 1;
-        let want = self.judge.want(&case.reference);
-        let found = ranked
+        let reading = case.reading.as_str();
+        let want = self.judge.want(&case.reference, reading);
+        // L3：候選等於任何一個可接受句子也算對；可接受句子照同一個判準正規化。
+        let accepted: Vec<String> = case
+            .accept
             .iter()
-            .position(|(surface, _)| self.judge.matches(surface, &want));
+            .map(|sentence| self.judge.want(sentence, reading))
+            .collect();
+        let matches = |surface: &str| {
+            self.judge.matches(surface, &want, reading)
+                || accepted
+                    .iter()
+                    .any(|alternative| self.judge.matches(surface, alternative, reading))
+        };
+        let found = ranked.iter().position(|(surface, _)| matches(surface));
         let first = ranked
             .first()
             .map(|(surface, _)| surface.clone())
             .unwrap_or_default();
         let ok = found == Some(0);
+        let gold_at_top1 = self.judge.matches(&first, &want, reading);
+        if !case.accept.is_empty() {
+            result.accept_rows += 1;
+        }
+        if ok && !gold_at_top1 {
+            result.accept_top1 += 1;
+        }
         let (errors, gold_len) = ht_eval::row_stats(&first, &case.reference, ok);
         result.errors += u64::from(errors);
         result.gold_len += u64::from(gold_len);
@@ -1004,18 +1272,10 @@ impl Scorer<'_, '_> {
         if ok {
             result.top1 += 1;
         }
-        if ranked
-            .iter()
-            .take(5)
-            .any(|(surface, _)| self.judge.matches(surface, &want))
-        {
+        if ranked.iter().take(5).any(|(surface, _)| matches(surface)) {
             result.top5 += 1;
         }
-        if ranked
-            .iter()
-            .take(10)
-            .any(|(surface, _)| self.judge.matches(surface, &want))
-        {
+        if ranked.iter().take(10).any(|(surface, _)| matches(surface)) {
             result.top10 += 1;
         }
         match found {
@@ -1084,17 +1344,43 @@ fn write_cases(path: &std::path::Path, details: &[CaseDetail]) -> Result<(), Cli
     Ok(())
 }
 
+/// 輸出共用的表頭資訊。
+struct ReportMeta<'a> {
+    /// oracle 深度（`--top`）。
+    top: usize,
+    /// 引擎資料來源說明。
+    source: &'a str,
+    /// 判準說明。
+    judge: &'a str,
+    /// 判準版本；只有 v2 會多印 `judge_version`。
+    judge_version: JudgeVersion,
+    /// 是否用精確比對（JSON 的 `exact` 欄位）。
+    exact: bool,
+    /// 可接受答案的（句數、列數）；沒給 `--accept` 時是 `None`。
+    accept: Option<(usize, usize)>,
+    /// 切分。
+    split: Split,
+}
+
 /// 輸出表格。
 fn write_table(
     results: &[SetResult],
-    top: usize,
-    source: &str,
-    judge: &str,
-    split: Split,
+    meta: &ReportMeta<'_>,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
+    let ReportMeta {
+        top,
+        source,
+        judge,
+        accept,
+        split,
+        ..
+    } = *meta;
     writeln!(out, "BopoMola 評測集 baseline（引擎資料：{source}）")?;
     writeln!(out, "判準：{judge}")?;
+    if let Some((entries, rows)) = accept {
+        writeln!(out, "可接受答案：{rows} 列、{entries} 句（命中任一即算對）")?;
+    }
     if split.filters() {
         let n: usize = results.iter().map(|result| result.n).sum();
         writeln!(out, "split: {} (n={n})", split.as_str())?;
@@ -1136,6 +1422,17 @@ fn write_table(
         total.skipped += result.skipped;
         total.errors += result.errors;
         total.gold_len += result.gold_len;
+        total.accept_rows += result.accept_rows;
+        total.accept_top1 += result.accept_top1;
+    }
+    if let Some((_, rows)) = accept {
+        if rows > 0 {
+            writeln!(
+                out,
+                "只靠可接受答案才算對的 top-1：{} 題（{} 列有可接受答案）",
+                total.accept_top1, rows
+            )?;
+        }
     }
     writeln!(out)?;
     writeln!(
@@ -1159,19 +1456,27 @@ fn write_table(
 }
 
 /// 輸出 JSON。
+///
+/// `judge_version`、`accept` 只在非預設判準時出現；預設（v1、沒有 accept）的
+/// 欄位與輸出跟加旗標前逐位元組相同。
 fn write_json(
     results: &[SetResult],
-    top: usize,
-    source: &str,
-    judge: &str,
-    exact: bool,
-    split: Split,
+    meta: &ReportMeta<'_>,
     out: &mut dyn Write,
 ) -> Result<(), CliError> {
+    let ReportMeta {
+        top,
+        source,
+        judge,
+        judge_version,
+        exact,
+        accept,
+        split,
+    } = *meta;
     let mut total = SetResult::default();
     let mut sets = Vec::new();
     for result in results {
-        sets.push(serde_json::json!({
+        let mut value = serde_json::json!({
             "name": result.name,
             "n": result.n,
             "skipped": result.skipped,
@@ -1189,7 +1494,14 @@ fn write_json(
             "errors": result.errors,
             "gold_len": result.gold_len,
             "cer": result.cer_rate(),
-        }));
+        });
+        if accept.is_some() {
+            value["accepted"] = serde_json::json!({
+                "rows": result.accept_rows,
+                "top1": result.accept_top1,
+            });
+        }
+        sets.push(value);
         total.n += result.n;
         total.top1 += result.top1;
         total.top5 += result.top5;
@@ -1201,6 +1513,8 @@ fn write_json(
         total.skipped += result.skipped;
         total.errors += result.errors;
         total.gold_len += result.gold_len;
+        total.accept_rows += result.accept_rows;
+        total.accept_top1 += result.accept_top1;
     }
     let mut json = serde_json::json!({
         "source": source,
@@ -1221,6 +1535,16 @@ fn write_json(
             "cer": total.cer_rate(),
         },
     });
+    if judge_version.needs_forms() {
+        json["judge_version"] = serde_json::json!(judge_version.as_str());
+    }
+    if let Some((entries, rows)) = accept {
+        json["accept"] = serde_json::json!({
+            "entries": entries,
+            "rows": rows,
+            "top1": total.accept_top1,
+        });
+    }
     if split.filters() {
         json["split"] = serde_json::json!({
             "name": split.as_str(),
@@ -1396,12 +1720,21 @@ mod tests {
         ht_eval::Lenient::parse(std::path::Path::new("variants-test.tsv"), text).unwrap()
     }
 
+    fn forms(text: &str) -> ht_eval::Forms {
+        ht_eval::Forms::parse(std::path::Path::new("forms-test.tsv"), text).unwrap()
+    }
+
     fn row(sentence: &str) -> ht_eval::BopomolaRow {
+        row_with(sentence, "ㄊㄚ")
+    }
+
+    fn row_with(sentence: &str, reading: &str) -> ht_eval::BopomolaRow {
         ht_eval::BopomolaRow {
             id: "t/1".to_string(),
             context: String::new(),
             sentence: sentence.to_string(),
-            reading: Some("ㄊㄚ".to_string()),
+            reading: Some(reading.to_string()),
+            accept: Vec::new(),
         }
     }
 
@@ -1411,7 +1744,15 @@ mod tests {
         candidates: &[&str],
         judge: &Judge<'_>,
     ) -> (SetResult, Vec<(bool, String, String)>) {
-        let row = row(gold);
+        score_row(&row(gold), candidates, judge)
+    }
+
+    /// 用指定的列計分（讀音與可接受答案照列上的值）。
+    fn score_row(
+        row: &ht_eval::BopomolaRow,
+        candidates: &[&str],
+        judge: &Judge<'_>,
+    ) -> (SetResult, Vec<(bool, String, String)>) {
         let case = row.to_eval_case().unwrap();
         let ranked: Vec<(String, i32)> = candidates
             .iter()
@@ -1427,7 +1768,7 @@ mod tests {
             details: &mut details,
             rowstats: &mut rowstats,
         };
-        scorer.score(&mut result, &row, &case, &ranked);
+        scorer.score(&mut result, row, &case, &ranked);
         (result, rowstats)
     }
 
@@ -1512,23 +1853,24 @@ mod tests {
             gold_len: 4,
             ..SetResult::default()
         };
+        let meta = ReportMeta {
+            top: 32,
+            source: "src",
+            judge: "判準甲",
+            judge_version: JudgeVersion::V1,
+            exact: false,
+            accept: None,
+            split: Split::All,
+        };
         let mut table = Vec::new();
-        write_table(
-            std::slice::from_ref(&result),
-            32,
-            "src",
-            "判準甲",
-            Split::All,
-            &mut table,
-        )
-        .unwrap();
+        write_table(std::slice::from_ref(&result), &meta, &mut table).unwrap();
         let table = String::from_utf8(table).unwrap();
         assert!(table.contains("判準：判準甲"), "{table}");
         assert!(table.contains("50.0%"), "{table}");
         assert!(table.contains("50.00%"), "CER 2÷4：{table}");
 
         let mut json = Vec::new();
-        write_json(&[result], 32, "src", "判準甲", false, Split::All, &mut json).unwrap();
+        write_json(&[result], &meta, &mut json).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
         assert_eq!(value["judge"], "判準甲");
         assert_eq!(value["exact"], false);
@@ -1634,6 +1976,7 @@ mod tests {
                 context: String::new(),
                 sentence: "句子".to_string(),
                 reading: Some("ㄨㄛˇ".to_string()),
+                accept: Vec::new(),
             })
             .collect();
         let holdout: std::collections::HashSet<String> = ["probe/s2r-probe/2", "probe/s2r-probe/7"]
@@ -1666,29 +2009,39 @@ mod tests {
             top1: 5,
             ..SetResult::default()
         };
+        let meta_all = ReportMeta {
+            top: 32,
+            source: "src",
+            judge: "判準甲",
+            judge_version: JudgeVersion::V1,
+            exact: false,
+            accept: None,
+            split: Split::All,
+        };
         let mut all_table = Vec::new();
-        write_table(
-            std::slice::from_ref(&result),
-            32,
-            "src",
-            "判準甲",
-            Split::All,
-            &mut all_table,
-        )
-        .unwrap();
+        write_table(std::slice::from_ref(&result), &meta_all, &mut all_table).unwrap();
         let all_table = String::from_utf8(all_table).unwrap();
         assert!(
             !all_table.contains("split:"),
             "拆分 all 的輸出必須與舊版相同：{all_table}"
         );
 
+        let meta_holdout = ReportMeta {
+            split: Split::Holdout,
+            ..ReportMeta {
+                top: 32,
+                source: "src",
+                judge: "判準甲",
+                judge_version: JudgeVersion::V1,
+                exact: false,
+                accept: None,
+                split: Split::All,
+            }
+        };
         let mut holdout_table = Vec::new();
         write_table(
             std::slice::from_ref(&result),
-            32,
-            "src",
-            "判準甲",
-            Split::Holdout,
+            &meta_holdout,
             &mut holdout_table,
         )
         .unwrap();
@@ -1699,30 +2052,24 @@ mod tests {
         );
 
         let mut all_json = Vec::new();
-        write_json(
-            std::slice::from_ref(&result),
-            32,
-            "src",
-            "判準甲",
-            false,
-            Split::All,
-            &mut all_json,
-        )
-        .unwrap();
+        write_json(std::slice::from_ref(&result), &meta_all, &mut all_json).unwrap();
         let all_value: serde_json::Value = serde_json::from_slice(&all_json).unwrap();
         assert!(all_value.get("split").is_none(), "all 不應多出 split 欄位");
 
+        let meta_tune = ReportMeta {
+            split: Split::Tune,
+            ..ReportMeta {
+                top: 32,
+                source: "src",
+                judge: "判準甲",
+                judge_version: JudgeVersion::V1,
+                exact: false,
+                accept: None,
+                split: Split::All,
+            }
+        };
         let mut tune_json = Vec::new();
-        write_json(
-            std::slice::from_ref(&result),
-            32,
-            "src",
-            "判準甲",
-            false,
-            Split::Tune,
-            &mut tune_json,
-        )
-        .unwrap();
+        write_json(std::slice::from_ref(&result), &meta_tune, &mut tune_json).unwrap();
         let tune_value: serde_json::Value = serde_json::from_slice(&tune_json).unwrap();
         assert_eq!(tune_value["split"]["name"], "tune");
         assert_eq!(tune_value["split"]["n"], 10);
@@ -1841,5 +2188,207 @@ mod tests {
         let err = load_file_set(&path).unwrap_err();
         assert!(err.to_string().contains("沒有可評分的列"), "{err}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn judge_v2_forms_turn_wrong_into_right() {
+        let lenient = table("");
+        let v1 = Judge::Lenient(&lenient);
+        let forms = forms("word\t姐姐\t姊姊\n");
+        let v2 = Judge::LenientForms(&lenient, &forms);
+        // v1 只看異體字：「姊姊」與「姐姐」不同。
+        let (result, _) = score("姐姐", &["姊姊"], &v1);
+        assert_eq!(result.top1, 0);
+        // v2 多一層合法寫法表之後算對。
+        let (result, rowstats) = score("姐姐", &["姊姊"], &v2);
+        assert_eq!(result.top1, 1);
+        assert_eq!(result.oracle, 1);
+        assert!(rowstats[0].0);
+    }
+
+    #[test]
+    fn judge_v2_applies_lenient_before_forms() {
+        // forms 的詞對寫法含 L1（異體字表）之後的字；先套 L1 才比得到。
+        let lenient = table("子丑\t子寅\n");
+        let forms = forms("word\t子寅\t乙丙\n");
+        let v2 = Judge::LenientForms(&lenient, &forms);
+        let (result, _) = score("子丑", &["乙丙"], &v2);
+        assert_eq!(result.top1, 1);
+        // 沒有異體字表時同一組候選不算對（順序可觀察）。
+        let (result, _) = score("子丑", &["乙丙"], &Judge::LenientForms(&table(""), &forms));
+        assert_eq!(result.top1, 0);
+    }
+
+    #[test]
+    fn judge_v2_char_rule_uses_the_row_reading() {
+        let forms = forms("char\t万\t萬\tㄨㄢˋ\n");
+        let v2 = Judge::LenientForms(&table(""), &forms);
+        // 讀音符合才換。
+        let (result, _) = score_row(&row_with("万好", "ㄨㄢˋ ㄏㄠˇ"), &["萬好"], &v2);
+        assert_eq!(result.top1, 1);
+        // 讀音不符不換。
+        let (result, _) = score_row(&row_with("万好", "ㄇㄢˋ ㄏㄠˇ"), &["萬好"], &v2);
+        assert_eq!(result.top1, 0);
+    }
+
+    #[test]
+    fn accept_counts_any_listed_answer() {
+        let lenient = table("");
+        let judge = Judge::Lenient(&lenient);
+        let mut row = row("慢慢的走過來");
+        row.accept = vec!["慢慢地走過來".to_string()];
+        // 候選等於可接受答案、不等於正解：算對，且記在 accept 欄位。
+        let (result, _) = score_row(&row, &["慢慢地走過來"], &judge);
+        assert_eq!(result.top1, 1);
+        assert_eq!(result.accept_rows, 1);
+        assert_eq!(result.accept_top1, 1);
+        // 沒有可接受答案時同一候選算錯。
+        let plain = row_with("慢慢的走過來", "ㄊㄚ");
+        let (result, _) = score_row(&plain, &["慢慢地走過來"], &judge);
+        assert_eq!(result.top1, 0);
+        assert_eq!(result.accept_rows, 0);
+        assert_eq!(result.accept_top1, 0);
+    }
+
+    #[test]
+    fn accept_answer_is_normalized_by_the_judge() {
+        // L3：候選與可接受答案各差一個 L1 的字也算對。
+        let lenient = table("");
+        let judge = Judge::Lenient(&lenient);
+        let mut row = row("她很好");
+        row.accept = vec!["妳很好".to_string()];
+        let (result, _) = score_row(&row, &["你很好"], &judge);
+        assert_eq!(result.top1, 1, "候選經 L1 後等於可接受答案");
+        assert_eq!(result.accept_top1, 1);
+        assert_eq!(result.accept_rows, 1);
+    }
+
+    fn accept_row(id: &str, sentence: &str) -> ht_eval::BopomolaRow {
+        ht_eval::BopomolaRow {
+            id: id.to_string(),
+            context: String::new(),
+            sentence: sentence.to_string(),
+            reading: Some("ㄊㄚ".to_string()),
+            accept: Vec::new(),
+        }
+    }
+
+    fn accept_entry(row: usize, sha: &str, sentence: &str) -> ht_eval::AcceptEntry {
+        ht_eval::AcceptEntry {
+            row,
+            sha256: sha.to_string(),
+            sentence: sentence.to_string(),
+            basis: "依據".to_string(),
+        }
+    }
+
+    #[test]
+    fn accept_file_must_match_the_loaded_rows() {
+        let rows = vec![accept_row("t/1", "甲"), accept_row("t/2", "乙")];
+        let lines = vec!["|甲|ㄊㄚ".to_string(), "|乙|ㄊㄚ".to_string()];
+        let sha = ht_eval::sha256_hex(lines[1].as_bytes());
+        let set = AcceptSet {
+            set: "t",
+            path: PathBuf::from("accept/t.tsv"),
+            entries: vec![accept_entry(2, &sha, "乙乙")],
+        };
+        let by_id = accept_for_set(&set, &rows, Some(&lines)).unwrap();
+        assert_eq!(by_id.get("t/2"), Some(&vec!["乙乙".to_string()]));
+
+        // 列號不存在。
+        let bad = AcceptSet {
+            set: "t",
+            path: PathBuf::from("accept/t.tsv"),
+            entries: vec![accept_entry(3, &sha, "乙乙")],
+        };
+        let err = accept_for_set(&bad, &rows, Some(&lines)).unwrap_err();
+        assert!(err.to_string().contains("第 3 列"), "{err}");
+
+        // 列 SHA-256 不符（題庫改過）。
+        let bad = AcceptSet {
+            set: "t",
+            path: PathBuf::from("accept/t.tsv"),
+            entries: vec![accept_entry(1, &sha, "甲甲")],
+        };
+        let err = accept_for_set(&bad, &rows, Some(&lines)).unwrap_err();
+        assert!(err.to_string().contains("SHA-256"), "{err}");
+
+        // 沒有原文（learn 格式）不能套可接受答案。
+        let err = accept_for_set(&set, &rows, None).unwrap_err();
+        assert!(err.to_string().contains("管線格式"), "{err}");
+    }
+
+    #[test]
+    fn accept_dir_maps_files_to_sets_and_skips_doubt() {
+        let dir = temp_dir("accept-dir");
+        let sha = "a".repeat(64);
+        std::fs::write(
+            dir.join("user-typing.tsv"),
+            format!("1\t{sha}\t句子\t依據\n"),
+        )
+        .unwrap();
+        // 不對應任何集合的檔（dev302）忽略。
+        std::fs::write(dir.join("dev302.tsv"), format!("1\t{sha}\t句子\t依據\n")).unwrap();
+        // doubt 檔是另一個格式，略過。
+        std::fs::write(dir.join("user-typing.doubt.tsv"), "1\t").unwrap();
+        let sets = load_accept_sets(&dir).unwrap();
+        assert_eq!(sets.len(), 1, "只有 user-typing 對得上集合");
+        assert_eq!(sets[0].set, "dev/user-typing");
+        assert_eq!(sets[0].entries.len(), 1);
+        // 目錄不存在是錯誤。
+        assert!(load_accept_sets(&dir.join("nope")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn json_accept_fields_appear_only_with_accept() {
+        let result = SetResult {
+            name: "t".to_string(),
+            n: 1,
+            top1: 1,
+            accept_rows: 1,
+            accept_top1: 1,
+            ..SetResult::default()
+        };
+        let meta = ReportMeta {
+            top: 32,
+            source: "src",
+            judge: "判準乙",
+            judge_version: JudgeVersion::V2,
+            exact: false,
+            accept: None,
+            split: Split::All,
+        };
+        let mut plain = Vec::new();
+        write_json(std::slice::from_ref(&result), &meta, &mut plain).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+        assert!(value.get("accept").is_none(), "沒給 --accept 不應多欄位");
+        assert_eq!(value["judge_version"], "v2");
+        assert!(value["sets"][0].get("accepted").is_none());
+
+        let meta = ReportMeta {
+            accept: Some((1, 1)),
+            judge_version: JudgeVersion::V1,
+            ..meta
+        };
+        let mut with_accept = Vec::new();
+        write_json(std::slice::from_ref(&result), &meta, &mut with_accept).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&with_accept).unwrap();
+        assert_eq!(value["accept"]["entries"], 1);
+        assert_eq!(value["accept"]["rows"], 1);
+        assert_eq!(value["accept"]["top1"], 1);
+        assert_eq!(value["sets"][0]["accepted"]["top1"], 1);
+        assert_eq!(value["sets"][0]["accepted"]["rows"], 1);
+        assert!(value.get("judge_version").is_none(), "v1 不應多欄位");
+    }
+
+    #[test]
+    fn judge_version_parse_is_case_sensitive() {
+        assert_eq!(JudgeVersion::parse("v1"), Some(JudgeVersion::V1));
+        assert_eq!(JudgeVersion::parse("v2"), Some(JudgeVersion::V2));
+        assert_eq!(JudgeVersion::parse("V2"), None);
+        assert_eq!(JudgeVersion::parse(""), None);
+        assert_eq!(JudgeVersion::V1.as_str(), "v1");
+        assert_eq!(JudgeVersion::V2.as_str(), "v2");
     }
 }
