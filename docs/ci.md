@@ -7,8 +7,9 @@ run `48832513483`（attempt 1）與 0.4.1 的 `48649325411`；量測方法與逐
 
 ## 版面
 
-push main 時除 `check-tag` 之外全部同時起步，`install-smoke` 等 `build-windows`，
-`publish` 再等全部（含 `linux-lint`）。
+push main 時除 `check-tag` 之外全部同時起步；`build-windows-x64`／`build-windows-x86`
+平行編譯，`build-windows` 收兩邊 artifact 做 Inno 打包，`install-smoke` 等打包
+job，`publish` 再等全部（含 `linux-lint`）。
 
 | Job | 做什麼 | 需要資料包 | `rust-cache` key |
 |---|---|---|---|
@@ -17,9 +18,11 @@ push main 時除 `check-tag` 之外全部同時起步，`install-smoke` 等 `bui
 | `linux (core) 1/2`／`2/2` | 解開資料包 → 全量 nextest（`--features dev --partition slice:N/2`）→ 掃 log 驗真實資料測試 → golden／doctest／partition 覆蓋驗證（只在 1/2）→ 清理舊快取（只在 1/2） | 是 | `ci-linux`（只 1/2 存檔） |
 | `windows-msvc-1`／`2` | 同 `linux` 的 nextest 切半（Windows target），1/2 另跑 Doctest 與覆蓋驗證 | 是 | `ci-windows` |
 | `test-windows` | 沒有資料包時仍編得過、跑得動：`cargo test --workspace`、Windows 專屬 clippy、i686 型別檢查、installer 獨立 workspace | 否 | `test-windows` |
-| `build-windows` | 出貨 setup.exe（x64＋i686、Inno） | 是 | `release-windows` |
+| `build-windows-x64` | 只編譯 x64 五支 exe、x64 `ht_tsf.dll` 與 `ht-tip-register`，上傳 `target/installer-input/x64` | 否 | `release-windows-x64` |
+| `build-windows-x86` | 只編譯 i686 `ht_tsf.dll`，上傳 `target/installer-input/x86` | 否 | `release-windows-x86` |
+| `build-windows`（打包） | 下載兩邊 artifact → 組 payload、簽章、Inno → `windows-setup-<version>` | 是 | — |
 | `build-linux` | 出貨 tar.gz | 否 | `release-linux` |
-| `install-smoke` | 安裝、doctor、反安裝 | — | — |
+| `install-smoke` | 安裝、doctor、反安裝；`needs: [check-tag, build-windows]` | — | — |
 | `publish` | `needs: [check-tag, linux, linux-lint, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]` | — | — |
 
 `linux` 是矩陣 job（`matrix.slice: [1, 2]`），`needs: linux` 的 `test-compat` 會等
@@ -48,6 +51,30 @@ push main 時除 `check-tag` 之外全部同時起步，`install-smoke` 等 `bui
    runner 切半。
 
 ## 為什麼這樣切
+
+### `build-windows` 拆成 x64／x86／打包三段
+
+原本一個 job 的 21m06 停在 `install-smoke` 前面：`rust-cache` 還原 59 秒、資料包
+下載 113 秒、x64 編譯 9m54、x86 編譯 2m49、payload 與 Inno 約 1 分鐘、最後
+`rust-cache` 存檔 183 秒。x64 與 x86 其實互不相依，資料包也只有最後的 payload
+需要；拆開後：
+
+- `build-windows-x64`：只跑 `installer/build.ps1 -Stage X64`，產物含五支 exe、
+  x64 `ht_tsf.dll` 與 `ht-tip-register.exe`，複製到
+  `target/installer-input/x64` 後上傳。這個 job 不碰資料包，也不需要 Inno。
+- `build-windows-x86`：只跑 `-Stage X86`，產物是 i686 `ht_tsf.dll`，上傳到
+  `target/installer-input/x86`。與 x64 平行。
+- `build-windows`：沿用原名稱，`needs: [check-tag, build-windows-x64,
+  build-windows-x86]`；下載兩邊 artifact、還原資料包、跑 `-Stage Package` 組
+  payload、簽章與 ISCC。`install-smoke` 與 `publish` 的 `needs` 不必改名。
+
+`-Stage X64`／`X86` 只信任本次 `cargo build`，會在 job 內用 mtime 擋掉 rust-cache
+還原的舊檔，並把 SHA-256 清單寫進 `sha256sums.txt`；`-Stage Package` 跨 job
+不比較 mtime，改驗那份清單。不給 `-Stage` 時預設 `All`，行為與拆分前的一條龍
+完全相同，本機與 `release.yml` 照舊。
+
+預期關鍵路徑約 14 分鐘：x64 9m54＋存檔 183 秒＋打包約 1m ≈ 13m57；
+x86 與 x64 平行，不再另加。實際秒數要等下一次 Windows CI run 才會有真數字。
 
 ### `linux-lint`：不需要資料包的驗證不要排在測試前面
 
@@ -94,8 +121,9 @@ clippy（meta profile）與 release dev 產物，`linux` 產的是 test profile 
 
 原本是 `cargo build --release --workspace --features dev`。那一步的價值只有一個：
 **「release profile 帶 `dev` feature 時仍能編」**。它不連結出貨物、不上傳、不打包，
-產物沒有任何後續消費者（`build-windows`／`build-linux` 是獨立 job、獨立 target、
-不帶 feature）。真正跑起來由同一輪 nextest 的 `--features dev` 覆蓋——那是 debug
+產物沒有任何後續消費者（`build-windows-x64`／`build-windows-x86`／`build-linux`
+是獨立 job、獨立 target、不帶 feature）。真正跑起來由同一輪 nextest 的
+`--features dev` 覆蓋——那是 debug
 profile 的執行檔，`eval_ja_parity` 會 spawn `ja-eval` 子行程。
 
 改成 `cargo check --release --workspace --features dev` 後，省下的是**連結**：
@@ -108,7 +136,7 @@ profile 的執行檔，`eval_ja_parity` 會 spawn `ja-eval` 子行程。
 - dev bin 不進任何出貨物：`required-features = ["dev"]` 擋住預設建置，
   `crates/ht-cli/tests/bin_features.rs` 用 `cargo metadata` 鎖住這份分界，
   `installer/build.ps1` 的 `$shippedBins` 是安裝包白名單。
-- 出貨物的 release 連結仍由 `build-windows`（x64／i686）與 `build-linux` 驗，
+- 出貨物的 release 連結仍由 `build-windows-x64`／`build-windows-x86` 與 `build-linux` 驗，
   那才是使用者拿到的檔案。
 - 殘留風險：只會在「dev feature＋release＋LTO」下才現形的連結錯誤（例如
   link-time symbol 或 LTO 相關的 duplicate definition）要等有人真的
@@ -167,11 +195,15 @@ crate 重編（本機重現 361 個 crate、75 秒）。`check` 走 meta profile
 | `ci.yml` | `windows-msvc-1`／`2` | `ci-windows` | `true` |
 | `ci.yml` | `test-windows` | `test-windows` | `true` |
 | `ci.yml` | `build-linux` | `release-linux` | `false` |
-| `ci.yml` | `build-windows` | `release-windows` | `false` |
+| `ci.yml` | `build-windows-x64` | `release-windows-x64` | `false` |
+| `ci.yml` | `build-windows-x86` | `release-windows-x86` | `false` |
 
-repo 上限 10 GB，每個 job 的快取 1～3 GB。0.4.2 每個 job 都換 key，收尾上傳合計
-535 秒 runner 時間（linux 55s、windows 1/2 119s、test-windows 178s、
-build-windows 183s；最後那 183 秒卡在 `install-smoke` 前面）。
+repo 上限 10 GB，每個 job 的快取 1～3 GB。拆分前 0.4.2 每個 job 都換 key，收尾上傳
+合計 535 秒 runner 時間（linux 55s、windows 1/2 119s、test-windows 178s、
+build-windows 183s；最後那 183 秒卡在 `install-smoke` 前面）。拆分後 x64／x86
+各有自己的 key，不再把兩個 target 目錄塞進同一份 `release-windows`。兩邊各自
+存檔：x86 的存檔與 x64 編譯重疊，不額外增加關鍵路徑；x64 的存檔仍排在打包之前，
+是預估時間裡最大的固定成本。資料包快取仍由打包 job 負責存。
 接近上限時先關 `ci-windows` 的 `cache-all-crates`，再不夠才動 `ci-linux`；
 `linux-lint` 是最新的一份，也是唯一產 release dev／clippy 產物的 job。
 
@@ -181,10 +213,13 @@ build-windows 183s；最後那 183 秒卡在 `install-smoke` 前面）。
 python3 -c "import yaml;yaml.safe_load(open('.github/workflows/ci.yml'))"
 bash -n scripts/verify-data-bundle-tests.sh scripts/check-real-data-tests.sh
 actionlint .github/workflows/ci.yml
+pwsh -NoProfile -Command '$e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path installer/build.ps1), [ref]$null, [ref]$e); if ($e) { $e; exit 1 }'
 ```
 
 `actionlint` 目前只剩 `ci.yml:52` 既有的 `SC2129`（`check-tag` 的多行 redirect），
-那是允許的；出現其他警告就是這次改壞了。
+那是允許的；出現其他警告就是這次改壞了。Windows 的實際編譯、ISCC、簽章與
+安裝只能在 CI 或 Windows 本機驗；Linux 能驗的是 YAML、actionlint、
+`installer/validate-linux.sh` 與 PowerShell parser。
 
 `--from-log` 的正反例（`HT_TESTDATA` 指到資料根目錄、`HT_REQUIRE_DATA=1`）。
 **參數要與 Test 步一字不差**，下面是 `--features dev`＋partition 的形狀：
@@ -223,7 +258,6 @@ done
 
 | 選項 | 內容 | 預期 | 風險 |
 |---|---|---|---|
-| build-windows 拆 x64／x86 | x64 與 x86 各一個 job 平行，第三個 job 收 artifact 做 Inno；存快取只放 x64、`install-smoke` 改等打包 job | 21m06 → 約 12m | 兩個 target 目錄各自一份快取；`installer/build.ps1` 要改成兩段呼叫 |
 | `test-windows` 去掉全量 `cargo test` | Windows 的 nextest 已由 `windows-msvc-1/2` 跑完；保留 Windows 專屬 clippy、i686、installer | 省 Windows runner 4 分鐘，不影響總時長 | 失去「沒有資料包仍跑得動」的獨立訊號，可改成只跑 Windows 專屬 crate |
 | sccache | 放在 `build-windows`／`linux-lint` | 日常 PR 有幫助 | 旗標變動時仍全 miss，不能取代 `cargo check` |
 | 8 核 larger runner | 測試牆鐘約 1214/2 ≈ 610s | 與 partition 相同效果、沒有不平衡 | 公開 repo 也計費，約 $0.32／次 |
