@@ -10,9 +10,13 @@
 #   xwin
 #     用 cargo xwin 交叉建置 x64 的 ht_tsf.dll 與 ht-engine.exe，連兩次比對
 #     SHA-256。需要 cargo-xwin 與 xwin 的 CRT／SDK 快取（cargo xwin build
-#     第一次會自己抓）。本機沒有 link.exe，這裡驗的是 rust-lld；CI 走 MSVC
-#     link.exe，兩者都吃 /Brepro 與 /DEBUG:NONE（見 .cargo/config.toml），
-#     但輸出的位元組不會相同，不要拿本機的 SHA 去比 CI 的。
+#     第一次會自己抓；i686 另外要
+#     cargo xwin cache xwin --xwin-arch x86,x86_64,aarch64）。
+#     本機沒有 link.exe，這裡驗的是 rust-lld 收 /Brepro 與 /DEBUG:NONE；
+#     CI 走 MSVC link.exe，這兩個旗標在 link.exe 沒有本機可驗證（/Brepro
+#     是未公開旗標），而且兩支連結器的輸出位元組不會相同——不要拿本機的
+#     SHA 去比 CI 的。link.exe 若拒收 /Brepro，build-windows 會紅，
+#     處理步驟見 docs/release.md「可重現建置」。
 #
 # 兩次建置之間會 touch 自家 crate 的 .rs（只改 mtime、不改內容），逼 cargo
 # 重編；第三方相依不動，一趟約一分鐘。建置一律用 MBX_DISABLE=1，避免 mbx

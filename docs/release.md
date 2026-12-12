@@ -585,9 +585,24 @@ v0.4.2 發版後用 `gh run rerun --job` 重跑 `build-windows`，同一個 comm
 
 ### 已驗證的結果（本機 Linux＋cargo xwin）
 
-本機沒有 MSVC 的 `link.exe`，PE 是用 `cargo xwin`（rust-lld）驗的。`/Brepro` 與
-`/DEBUG:NONE` 兩支連結器都吃，但 rust-lld 與 link.exe 的輸出位元組不會相同，
-**不要**拿本機的 SHA 去比 CI 的 SHA；要驗的是「同一支連結器連兩次是否相同」。
+本機沒有 MSVC 的 `link.exe`，PE 是用 `cargo xwin`（rust-lld）驗的：「連兩次
+建置逐位元組相同」只在本機的 rust-lld 上證明過。rust-lld 與 link.exe 的輸出
+位元組不會相同，**不要**拿本機的 SHA 去比 CI 的 SHA。
+
+兩個旗標的可移植性不對等：
+
+- `/DEBUG:NONE` 有官方文件（[`/DEBUG`](https://learn.microsoft.com/cpp/build/reference/debug-generate-debug-info)，
+  「The /DEBUG:NONE option doesn't generate a PDB」）。
+- `/Brepro` 是微軟**未公開**的旗標：業界常用（Chromium、LLVM 文件、多個開放
+  原始碼專案都這樣做），但沒有官方保證，也不是每一版 link.exe 都收。
+- 本機只能證明 rust-lld 收這兩個旗標。**若 CI 的 link.exe 拒收 `/Brepro`
+  （典型是 `LNK1117: invalid option` 或 unknown／unrecognized option），
+  `build-windows` 會在連結階段直接紅**，不會靜默產出錯的產物；`build.ps1`
+  遇到含 `LNK1117` 或 `/Brepro` 的失敗訊息會額外印一段提示。
+- 出事時的處理：看 job log 的 linker 訊息，把 `.cargo/config.toml` 兩個
+  windows-msvc target 的 `-C link-arg=/Brepro` 拿掉、保留 `/DEBUG:NONE`。
+  可重現性會退回到「PE `TimeDateStamp` 會變」——同一 commit 重跑仍有幾 bytes
+  差異（實測 12 bytes），其餘來源（PDB GUID、tar metadata）都已固定。
 
 | 產物 | 第一次 SHA-256 | 第二次 SHA-256 | 結果 |
 |---|---|---|---|

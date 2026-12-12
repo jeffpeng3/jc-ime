@@ -14,10 +14,14 @@ rustflags = ["-C", "target-feature=+fp16"]
 # - `+crt-static`：TSF DLL 會被 explorer 與任意程式載入，不能依賴
 #   vcruntime140.dll。
 # - `/Brepro`：PE 的 TimeDateStamp 從「連結當下時間」改成內容雜湊，同一份
-#   輸入得到同一個值。link.exe 與 rust-lld（cargo xwin）都吃。
-# - `/DEBUG:NONE`：不產生 PDB。rustc 對 msvc target 會自己加 `/DEBUG`，
-#   PDB 的 CodeView 記錄（RSDS 的 GUID）每次連結都不同，會留在 exe／dll
-#   裡讓產物不可重現；`strip = "symbols"` 只剝符號，擋不住它。副作用是
+#   輸入得到同一個值。這是微軟未公開的旗標，業界常用但沒有官方保證；本機
+#   只能用 rust-lld（cargo xwin）驗。若 CI 的 link.exe 拒收它（LNK1117／
+#   unknown option），build-windows 會在連結階段紅。處理步驟見
+#   docs/release.md「可重現建置」：拿掉這兩個 target 的 -C link-arg=/Brepro、
+#   保留 /DEBUG:NONE，代價是 TimeDateStamp 會變。
+# - `/DEBUG:NONE`：不產生 PDB（有官方文件）。rustc 對 msvc target 會自己加
+#   `/DEBUG`，PDB 的 CodeView 記錄（RSDS 的 GUID）每次連結都不同，會留在
+#   exe／dll 裡讓產物不可重現；`strip = "symbols"` 只剝符號，擋不住它。副作用是
 #   Windows 測試失敗時沒有 PDB 可以查行號，panic 的位置（file:line）仍會
 #   編進程式、照常印出。
 # 驗證方式見 docs/release.md「可重現建置」與 scripts/check-repro.sh。
