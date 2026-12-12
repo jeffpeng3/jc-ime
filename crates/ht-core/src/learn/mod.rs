@@ -63,6 +63,7 @@ pub mod store;
 pub mod writer;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::candidate::{LanguageId, LearnEvent, LearningHint};
 use crate::personal::PersonalStore;
@@ -76,6 +77,18 @@ pub use crate::engine::{LangScript, Provenance, Unit};
 ///
 /// 一次送出算一次選取，與 [`crate::personal::Store::note_language`] 的預設權重相同。
 pub const COMMIT_WEIGHT: u32 = 1;
+
+/// `prepare()` 的防禦性時間上限。
+///
+/// 正常輸入的 `prepare` 是數百微秒級；這個上限只擋病態情況（例如 store 被
+/// 異常放大），超過就回 [`LearningHint::none()`]，行為與「沒有 hint」相同：
+/// 候選照系統成本排序。
+///
+/// **它不縮短當次延遲**：[`LearningEngine::timed_prepare`] 先跑完 `hint::prepare`
+/// 才量 elapsed，超時只是丟棄結果並把 `none()` 放進快取；當次呼叫已經付掉
+/// 完整成本。價值在「同一個 revision／keys 的後續呼叫不再重付」：快取命中
+/// 就是空的 hint，直到學習資料 revision 改變。不要把它當成防卡鍵。
+pub const PREPARE_BUDGET: Duration = Duration::from_millis(5);
 
 /// `observe()` 的結果。
 ///
@@ -112,15 +125,73 @@ pub struct LearningEngine {
     pending: Pending,
     journal: Journal,
     cache: HintCache,
+    /// 因超過 [`PREPARE_BUDGET`] 而丟棄的 hint 次數（防禦性上限）。
+    prepare_timeouts: u64,
     /// `prepare()` 被呼叫的次數；只給測試證明「紀錄沒變就不 prepare」。
     #[cfg(test)]
     prepare_calls: usize,
+    /// 測試注入的慢 store 延遲；正式路徑沒有這個欄位。
+    #[cfg(test)]
+    prepare_delay: Option<Duration>,
+    /// 測試可覆寫的預算；`None` 用 [`PREPARE_BUDGET`]。
+    #[cfg(test)]
+    prepare_budget: Option<Duration>,
 }
 
 impl LearningEngine {
     /// 建立引擎；不收任何個人資料。
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 這次呼叫 `prepare` 適用的時間上限。
+    fn prepare_budget(&self) -> Duration {
+        #[cfg(test)]
+        {
+            self.prepare_budget.unwrap_or(PREPARE_BUDGET)
+        }
+        #[cfg(not(test))]
+        {
+            PREPARE_BUDGET
+        }
+    }
+
+    /// 跑一次 `hint::prepare`，超過預算就丟棄並回 `none()`。
+    ///
+    /// 計時順序是「先跑完、再量」：超時**不會縮短這次呼叫**，只是丟掉結果
+    /// 並讓呼叫端把它快取成 `none()`；同一個 revision／keys 之後不必再付。
+    /// 正常輸入不會命中；命中時結果與「沒有 hint」逐欄相同，只在
+    /// [`LearningEngine::prepare_timeouts`] 留一筆計數。
+    fn timed_prepare(
+        &mut self,
+        store: &PersonalStore,
+        language: LanguageId,
+        keys: &str,
+        left: &str,
+        revision: u64,
+    ) -> LearningHint {
+        #[cfg(test)]
+        let test_delay = self.prepare_delay;
+        let started = Instant::now();
+        let hint = hint::prepare(
+            store,
+            self.pending.records(),
+            language,
+            keys,
+            left,
+            revision,
+        );
+        // 測試注入的慢 store 算在預算內。
+        #[cfg(test)]
+        if let Some(delay) = test_delay {
+            std::thread::sleep(delay);
+        }
+        let elapsed = started.elapsed();
+        if elapsed > self.prepare_budget() {
+            self.prepare_timeouts = self.prepare_timeouts.saturating_add(1);
+            return LearningHint::none();
+        }
+        hint
     }
 
     /// 每鍵一次：借一份個人資料，給語言、按鍵緩衝、左文（已送出的 `committed`
@@ -150,14 +221,7 @@ impl LearningEngine {
         if let Some(hit) = self.cache.get(&key) {
             return hit;
         }
-        let hint = Arc::new(hint::prepare(
-            store,
-            self.pending.records(),
-            language,
-            keys,
-            left,
-            revision,
-        ));
+        let hint = Arc::new(self.timed_prepare(store, language, keys, left, revision));
         self.cache.insert(key, Arc::clone(&hint));
         hint
     }
@@ -170,14 +234,7 @@ impl LearningEngine {
         keys: &str,
         left: &str,
     ) -> Arc<LearningHint> {
-        Arc::new(hint::prepare(
-            store,
-            self.pending.records(),
-            language,
-            keys,
-            left,
-            store.revision(),
-        ))
+        Arc::new(self.timed_prepare(store, language, keys, left, store.revision()))
     }
 
     /// keys／left 變了、學習資料沒變：只重折 boost，不重建 rank 表。
@@ -322,6 +379,11 @@ impl LearningEngine {
     pub(crate) fn prepare_calls(&self) -> usize {
         self.prepare_calls
     }
+
+    /// 因超過 [`PREPARE_BUDGET`] 而丟棄的 hint 次數。
+    pub fn prepare_timeouts(&self) -> u64 {
+        self.prepare_timeouts
+    }
 }
 
 #[cfg(test)]
@@ -383,6 +445,42 @@ mod tests {
         assert_eq!(first.revision, store.revision());
         assert_eq!(first.surface("我"), hint::BOOST_UNIT);
         assert_eq!(first.context("去"), hint::BOOST_UNIT);
+    }
+
+    /// 防禦性上限：慢的 store 超過預算就丟棄 hint，結果等於「沒有 hint」，
+    /// 且計數加一；同一份資料的正常速度路徑不受影響。
+    #[test]
+    fn slow_prepare_is_skipped_and_equals_no_hint() {
+        let mut store = PersonalStore::new();
+        let mut engine = LearningEngine::new();
+        engine.observe(
+            &mut store,
+            committed(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"),
+        );
+        // 注入 20ms 的慢 store；預設預算是 5ms，必定命中。
+        engine.prepare_delay = Some(Duration::from_millis(20));
+        let skipped = engine.prepare(&store, LanguageId::Zh, "wo3", "去");
+        assert_eq!(
+            *skipped,
+            LearningHint::none(),
+            "跳過的結果必須與沒有 hint 逐欄相同"
+        );
+        assert_eq!(skipped.surface("我"), 0);
+        assert_eq!(skipped.context("去"), 0);
+        assert_eq!(skipped.revision, 0);
+        assert_eq!(engine.prepare_timeouts(), 1, "跳過要計數");
+
+        // 同一份資料、不注入延遲：正常路徑照常產生 boost，不會被誤擋。
+        let mut fast_store = PersonalStore::new();
+        let mut fast = LearningEngine::new();
+        fast.observe(
+            &mut fast_store,
+            committed(1, LanguageId::Zh, "ㄨㄛˇ", "去", "我"),
+        );
+        let hint = fast.prepare(&fast_store, LanguageId::Zh, "wo3", "去");
+        assert_eq!(hint.surface("我"), hint::BOOST_UNIT);
+        assert_eq!(hint.context("去"), hint::BOOST_UNIT);
+        assert_eq!(fast.prepare_timeouts(), 0, "正常速度不該計數");
     }
 
     /// 驗收 2：LRU 命中與關掉快取結果相同，淘汰之後也一樣。

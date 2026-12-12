@@ -217,9 +217,7 @@ impl Session {
             ));
         }
         segments.sort_by_key(|segment| segment.span.start);
-        let cursor = crate::output::rune_offset(&text, self.ja_byte().min(text.len()))
-            .min(crate::output::rune_len(&text));
-        self.composition.replace_segments(text, cursor, segments);
+        self.composition.replace_segments(text, segments);
         self.sync_ja_users();
     }
 
@@ -305,8 +303,7 @@ impl Session {
             ));
         }
         pieces.sort_by_key(|segment| segment.span.start);
-        let cursor = crate::output::rune_len(&text);
-        self.composition.replace_segments(text, cursor, pieces);
+        self.composition.replace_segments(text, pieces);
     }
 
     /// 把控制器內部剛標記的使用者片段抄回 `Composition`。

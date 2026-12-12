@@ -167,6 +167,11 @@ CI 的 `linux` nextest 與 `test-compat` 都設 `HT_REQUIRE_DATA=1`，所以缺�
 `--testdata` 仍可覆寫。`ht_testdata::golden_path` 先找 repo 的 `testdata/`，
 沒有才退回外部資料根的 `ht-testdata/`。
 
+45 題是**注音** golden，不要套到日文：日文 golden 是另一份
+`crates/ht-core/tests/fixtures/ja-golden.json`，共 749 筆 = `modern_500` 500 筆 +
+`hard_cases` 35 筆 + `ajimee_200` 200 筆 + `decode.rs` 固定讀音 14 筆。
+兩份題庫的門檻與檔案都不同。
+
 **規則：測試期望必須進版控，不得只存在資料包。** 會改變 golden 行為的
 修改，要跟 `testdata/golden/` 的 `cases.json` 與 `expected/*.jsonl` 一起
 commit；只重新上傳資料包不算完成。
@@ -339,8 +344,11 @@ CPU time**：unix 走 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，Windows 走
   release 生效，debug gate 不受影響。
 - 時間斷言只在 release 生效的測試，debug 建置只驗正確性；驗收數字以 release
   為準。
-- `ht-engine` 的 IPC／子行程測試（`hardening`、`socket`、`client`、`prewarm`）
-  量的是 wall：round-trip 本質是 wall，這些測試不在 CPU time 遷移範圍。
+- `ht-engine` 的 IPC／子行程測試（`hardening`、`socket`、`client`）量的是
+  wall：round-trip 本質是 wall，這些測試不在 CPU time 遷移範圍。`prewarm`
+  量程序 CPU time：release 門檻是載入 4s、預熱 2s，可用
+  `HT_PREWARM_LOAD_SECS`／`HT_PREWARM_WARM_SECS` 覆寫；debug 不量載入成本
+  （對產品沒有意義），只留 wall 卡死保險。正式驗收用 release。
 
 ## 對應規則
 
@@ -432,7 +440,8 @@ nextest 漏跑、多跑或行為不同，不能只看兩邊都綠就放過。
   agent 同時跑重測試不會再讓時間斷言偽失敗，不需要為測試正確性排隊；
   `flock /tmp/opencode/cargo-test.lock` 自 2026-12-07 起不再是 gate 的一環。
   綁固定資源的測試用 per-process 唯一路徑（pid＋時間戳），不留需要序列化的
-  測試。仍存在的 wall 斷言只有 `prewarm`（門檻寬）；被平行負載拖慢時重跑即可。
+  測試。`prewarm` 的 release 門檻是 CPU time（可用環境變數調），debug 不量
+  載入成本、wall 只當卡死保險；被平行負載拖慢時重跑即可。
 - `test-windows` 仍用 `cargo test`；`windows (msvc)` gate 已切 nextest。
 
 ## 測試
