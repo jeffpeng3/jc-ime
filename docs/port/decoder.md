@@ -15,8 +15,9 @@
 
 代價：到／道、鍵／件這類同音選擇在看不見整句的視窗裡決定；一旦釘住，
 後續按鍵不會用更多上下文重解它。句長 > 6 音節時分歧只可能在長句出現。
-`docs/port/testing.md`「視窗解碼與 stateless n-best」記錄了 3 題評測分歧
-（`dev/user-reported/120`、`dev/homophones/56`、`dev/homophones/57`）。
+`docs/port/testing.md`「視窗解碼與 stateless n-best」記錄了評測分歧
+（`dev/user-reported/120`、`dev/homophones/56`；`dev/homophones/57` 是注音
+lane 被 `go`／ㄕㄟ 的原型詞碰撞重置，已於 2026-12-12 修正）。
 
 **不要**調大 `ZH_WINDOW_SYLLABLES` 或關掉視窗：那等於逐鍵整句解碼，全部
 長句的打字延遲一起回退。

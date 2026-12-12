@@ -209,6 +209,10 @@ top1）。以下的機制分析與釘住記錄保留作為歷史與回退依據�
 | dev/homophones/56 | ㄨㄛˇ ㄨㄣˋ ㄉㄠˋ ㄌㄜ˙ ㄗㄨㄟˋ ㄒㄧㄣ ㄉㄜ˙ ㄒㄧㄠ ㄒㄧˊ | 我問到了最新的消息 | 我問道了最新的消息 |
 | dev/homophones/57 | ㄌㄠˇ ㄕ ㄨㄣˋ ㄉㄠˋ ㄕㄟˊ ㄓ ㄉㄠˋ ㄉㄚˊ ㄢˋ | 老師問道誰知道答案 | 老師問到誰知道答案 |
 
+57 的 Session 顯示不是視窗解碼分歧，而是無聲調音節（ㄕ）延伸成 `ㄕㄟ` 時，
+按鍵 `go` 撞到英文原型詞而使整個注音 lane 交回混打（`syllables` 清空）；
+2026-12-12 修正後，視窗解碼本身就等於正解，三題都改由 Session 層驗證。
+
 測試各驗兩件事：(a) stateless n-best top1＝正解（整句解碼是對的）；(b) Session
 的 `preedit()`＝釘住值（與正解不同是預期）。用 `HT_TESTDATA` 的資料根，缺資料
 依「缺資料與 golden gate」的 pattern 跳過；zh-select 模型關閉（與 `replay`／
@@ -238,8 +242,8 @@ attic LM（`1beed99d`，pre-BC13）下這 3 題不分歧，BC13_max12 LM 重建�
 不進 learning、commit 路徑永不套用。開啟＋同步 flush 後，`preedit()` 等於
 stateless `nbest`（3 題都對）。`known_stateless_vs_session_divergence.rs` 已從
 「釘住分歧」改成驗「兩條路徑一致」：核心解碼層（`redecode_full`）對 3 題都等於
-正解；Session 層（`type_reading`＋`zh_settle_flush()`）對 120／56 驗 `preedit`
-等於正解。
+正解；Session 層（`type_reading`＋`zh_settle_flush()`）對 3 題都驗 `preedit`
+等於正解（57 的注音 lane 修正後，關閉 settle 的視窗結果也已等於正解）。
 
 **但窗與整句在未套用時仍可能不同**：打字中（未停頓、未 flush）顯示仍是視窗
 解碼結果；只有 settle／下一鍵之前才套用整句重解。`canary_without_redecode_*`

@@ -357,7 +357,7 @@ impl Session {
     /// `ZhInput` 只留暫存注音；收成音節後立刻清空它的內部清單，避免兩份狀態
     /// 各記一次。回傳是否真的完成了一個音節。
     pub(super) fn complete_pending(&mut self) -> bool {
-        if self.zh.pending().is_empty() {
+        if !self.zh.awaiting_tone() {
             return false;
         }
         match self.zh.press(Key::new(KeyCode::Space, None, false)) {
@@ -420,7 +420,7 @@ impl Session {
         // 外殼可能把空白送成字元而不是 `KeyCode::Space`；兩條路徑要走同一套
         // 空白處理（注音 lane 的字面空白、混打的字面空格）。注音還沒完成時
         // 空白仍是一聲鍵，照原路徑交給注音狀態機。
-        if ch == ' ' && !(self.in_zh_lane() && !self.zh_pending_keys.is_empty()) {
+        if ch == ' ' && !(self.in_zh_lane() && self.zh.awaiting_tone()) {
             self.space();
             return;
         }
@@ -914,7 +914,11 @@ impl Session {
         }
         let mut keys = self.zh_pending_keys.clone();
         keys.push(ch);
-        if crate::mixed::prototype().has(&keys) {
+        // 已經有完成的注音音節時，接得上的注音音節不能讓給英文原型詞：
+        // `ㄕㄟ` 的按鍵是 `go`，英文原型詞也有 `go`；若在這裡交回混打，
+        // 整段注音 lane 會被清掉（`老師問道誰知道答案` 打完就散成原始按鍵）。
+        // 組字開頭（尚未完成任何音節）仍照原規則讓 `go` 走日文推斷／混打。
+        if crate::mixed::prototype().has(&keys) && self.syllables.is_empty() {
             return false;
         }
         // 同一類別重打（`j1u` 的第二個介音）在注音狀態機是「取代上一個
