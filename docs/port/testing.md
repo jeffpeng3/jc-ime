@@ -344,8 +344,11 @@ CPU time**：unix 走 `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`，Windows 走
   release 生效，debug gate 不受影響。
 - 時間斷言只在 release 生效的測試，debug 建置只驗正確性；驗收數字以 release
   為準。
-- `ht-engine` 的 IPC／子行程測試（`hardening`、`socket`、`client`、`prewarm`）
-  量的是 wall：round-trip 本質是 wall，這些測試不在 CPU time 遷移範圍。
+- `ht-engine` 的 IPC／子行程測試（`hardening`、`socket`、`client`）量的是
+  wall：round-trip 本質是 wall，這些測試不在 CPU time 遷移範圍。`prewarm`
+  量程序 CPU time：release 門檻是載入 4s、預熱 2s，可用
+  `HT_PREWARM_LOAD_SECS`／`HT_PREWARM_WARM_SECS` 覆寫；debug 不量載入成本
+  （對產品沒有意義），只留 wall 卡死保險。正式驗收用 release。
 
 ## 對應規則
 
@@ -437,7 +440,8 @@ nextest 漏跑、多跑或行為不同，不能只看兩邊都綠就放過。
   agent 同時跑重測試不會再讓時間斷言偽失敗，不需要為測試正確性排隊；
   `flock /tmp/opencode/cargo-test.lock` 自 2026-12-07 起不再是 gate 的一環。
   綁固定資源的測試用 per-process 唯一路徑（pid＋時間戳），不留需要序列化的
-  測試。仍存在的 wall 斷言只有 `prewarm`（門檻寬）；被平行負載拖慢時重跑即可。
+  測試。`prewarm` 的 release 門檻是 CPU time（可用環境變數調），debug 不量
+  載入成本、wall 只當卡死保險；被平行負載拖慢時重跑即可。
 - `test-windows` 仍用 `cargo test`；`windows (msvc)` gate 已切 nextest。
 
 ## 測試

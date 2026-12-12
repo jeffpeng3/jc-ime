@@ -82,8 +82,12 @@ pub const COMMIT_WEIGHT: u32 = 1;
 ///
 /// 正常輸入的 `prepare` 是數百微秒級；這個上限只擋病態情況（例如 store 被
 /// 異常放大），超過就回 [`LearningHint::none()`]，行為與「沒有 hint」相同：
-/// 候選照系統成本排序，不會因為慢查詢卡住按下一個鍵。預設刻意放寬到 5ms，
-/// 正常輸入不會命中。
+/// 候選照系統成本排序。
+///
+/// **它不縮短當次延遲**：[`LearningEngine::timed_prepare`] 先跑完 `hint::prepare`
+/// 才量 elapsed，超時只是丟棄結果並把 `none()` 放進快取；當次呼叫已經付掉
+/// 完整成本。價值在「同一個 revision／keys 的後續呼叫不再重付」：快取命中
+/// 就是空的 hint，直到學習資料 revision 改變。不要把它當成防卡鍵。
 pub const PREPARE_BUDGET: Duration = Duration::from_millis(5);
 
 /// `observe()` 的結果。
@@ -154,8 +158,10 @@ impl LearningEngine {
 
     /// 跑一次 `hint::prepare`，超過預算就丟棄並回 `none()`。
     ///
-    /// 這是呼叫端的防禦性上限：正常輸入不會命中；命中時結果與「沒有 hint」
-    /// 逐欄相同，只在 [`LearningEngine::prepare_timeouts`] 留一筆計數。
+    /// 計時順序是「先跑完、再量」：超時**不會縮短這次呼叫**，只是丟掉結果
+    /// 並讓呼叫端把它快取成 `none()`；同一個 revision／keys 之後不必再付。
+    /// 正常輸入不會命中；命中時結果與「沒有 hint」逐欄相同，只在
+    /// [`LearningEngine::prepare_timeouts`] 留一筆計數。
     fn timed_prepare(
         &mut self,
         store: &PersonalStore,
