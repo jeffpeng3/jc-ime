@@ -32,6 +32,7 @@ pub mod neural;
 pub(crate) mod segments;
 pub mod symbols;
 pub(crate) mod units;
+mod zh_settle;
 
 pub use cand_pool::{candidate_parallel_stats, CandidateParallelStats};
 pub use input_style::{
@@ -46,7 +47,12 @@ pub use neural::{
 };
 pub use segments::tone_mark_keys;
 pub use units::{DisplayUnit, DisplayUnitMeta};
+pub use zh_settle::{
+    redecode_full, SettleRequest, SettleResult, ZhSettleConfig, ZhSettleStats, SETTLE_BUDGET,
+    SETTLE_CAP_MAX, SETTLE_CAP_MIN, SETTLE_CAP_START,
+};
 
+use self::zh_settle::ZhSettle;
 use key_policy::KeyOutcome;
 
 use crate::candidate::{Candidate, CandidateSource, LearningHint};
@@ -212,6 +218,11 @@ pub struct SessionConfig {
     pub style: InputStyle,
     /// 日文片段假名切換鍵；預設 F7。
     pub ja_toggle_key: KeyCode,
+    /// 注音 settle 整句重解設定；預設啟用。
+    ///
+    /// `HT_SETTLE_REDECODE=off` 或 [`ZhSettleConfig::enabled`] = false 關閉；
+    /// 關閉時行為與沒有這套機制逐位元相同。
+    pub zh_settle: ZhSettleConfig,
 }
 
 /// 固定替身重排設定。
@@ -255,6 +266,7 @@ impl Default for SessionConfig {
             document_context: true,
             style: InputStyle::default(),
             ja_toggle_key: KeyCode::F(7),
+            zh_settle: ZhSettleConfig::default(),
         }
     }
 }
@@ -788,6 +800,10 @@ pub struct Session {
     /// 引擎從 `InputContext::epoch` 蓋 `StateToken` 的章，不自己遞增；
     /// 不進 `Snapshot`（不是 wire 資料，golden 比對不破）。
     pub(super) epoch: u64,
+    /// 注音 settle 整句重解的執行期狀態；`config.zh_settle.enabled` 時建立。
+    ///
+    /// 關閉時為 `None`，行為與沒有這套機制逐位元相同。不進 `Snapshot`。
+    pub(super) zh_settle: Option<ZhSettle>,
     /// 測試專用：注音視窗快取命中／未命中次數。
     #[cfg(test)]
     pub(super) zh_window_hits: usize,
@@ -944,6 +960,13 @@ impl Session {
         } else {
             None
         };
+        // 注音 settle 整句重解：啟用時建立執行期狀態（執行緒延遲建立）；
+        // 關閉時為 `None`，行為與沒有這套機制相同。
+        let zh_settle = if config.zh_settle.enabled {
+            Some(ZhSettle::new(&config.zh_settle))
+        } else {
+            None
+        };
         let mut engines = EngineRegistry::new();
         // 路由用註冊表：三個語言引擎只服務 `interest()` 的快速路徑判斷
         // （O(1) lane 旗標），不接詞典與解碼器；production 的候選組裝由
@@ -1038,6 +1061,7 @@ impl Session {
             zh_rank_epoch: 0,
             zh_manual_learned: false,
             epoch: 0,
+            zh_settle,
             #[cfg(test)]
             zh_window_hits: 0,
             #[cfg(test)]
@@ -1212,9 +1236,15 @@ impl Session {
     /// [`Session::press`] 的本體；Caps Lock 轉小寫、Shift 補大小寫後分派。
     fn press_key(&mut self, mut key: Key) -> Snapshot {
         self.key_consumed = true;
+        // 下一鍵之前：先把上一個 settle 已完成的重解結果套用（防護與 epoch
+        // 檢查在 `apply_settle_result` 內）。這一步在 `bump_epoch` 之前，結果
+        // 的 epoch 才對得上；同步執行器（測試）沒有背景結果，這裡是 no-op。
+        self.zh_settle_apply_pending();
         // §5：epoch 在 press() 入口遞增；不論走哪條分支（提前 return、
         // 具名鍵、no-op 鍵）每鍵都恰好 +1。引擎從 ctx 蓋章，不自己遞增。
         self.bump_epoch();
+        // 記錄這次輸入的時刻；settle 判定（停頓多久）從這裡起算。
+        self.zh_settle_note_input();
         // grace 只留給送出日文後的第一個小寫 ASCII 字母。其他按鍵在這裡
         // 就清掉，包含 `segments_press()` 會直接吃掉的孤立聲調鍵與空白；
         // 不能等到 `press_char()`，否則 `4`、方向鍵、Enter 會讓 grace 殘留。

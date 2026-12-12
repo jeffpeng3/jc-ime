@@ -49,6 +49,11 @@ name = "zh-lexmerge"
 path = "src/bin/zh-lexmerge.rs"
 required-features = ["dev"]
 
+[[bin]]
+name = "settle-eval"
+path = "src/bin/settle-eval.rs"
+required-features = ["dev"]
+
 # 這條整合測試要起 ja-eval 子行程（CARGO_BIN_EXE_ja-eval），沒有 dev
 # feature 時 bin 不存在，測試 target 也一起標 required-features。
 [[test]]

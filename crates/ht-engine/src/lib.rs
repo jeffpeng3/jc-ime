@@ -1332,6 +1332,11 @@ fn apply_request(session: &mut Session, request: Request, policy: Apply) -> Resp
             applied_state(session.literal(&text), policy)
         }
         Request::Idle { .. } => {
+            // 注音 settle 整句重解：停頓計時器到期時送背景重解，並收已完成的
+            // 結果套用。「下一鍵之前套用」由 `press` 入口的 `apply_pending` 收。
+            // 未停頓（距上次輸入 < idle_threshold）或防護成立時不動。
+            session.zh_settle_idle();
+            session.zh_settle_apply_pending();
             let before = session.snapshot();
             let after = session.ja_live_idle();
             // 重繪失敗（模型失敗、逾時、沒有結果）不得清空非空組字。
