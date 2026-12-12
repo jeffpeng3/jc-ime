@@ -96,15 +96,50 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+function Write-BreproHint {
+    param([string]$Output)
+    if ($Output -notmatch 'LNK1117' -and $Output -notmatch '(?i)/Brepro') {
+        return
+    }
+    Write-Host ''
+    Write-Host '!! 連結失敗訊息含有 LNK1117 或 /Brepro。'
+    Write-Host '!! /Brepro 是微軟未公開的旗標，不是每一版 link.exe 都收；若錯誤是'
+    Write-Host '!! 「未知選項」（LNK1117／unknown option／unrecognized option），表示'
+    Write-Host '!! 這台機器的 link.exe 不吃它。處理步驟見 docs/release.md 的'
+    Write-Host '!! 「可重現建置」：移除 .cargo/config.toml 兩個 windows-msvc target 的'
+    Write-Host '!! -C link-arg=/Brepro，保留 /DEBUG:NONE；代價是 PE 的 TimeDateStamp'
+    Write-Host '!! 回到連結當下時間，同一個 commit 重跑會有幾 bytes 的差異。'
+    Write-Host '!! 其他連結錯誤（找不到 lib、符號未定義）與 /Brepro 無關，照一般方式修。'
+    Write-Host ''
+}
+
 function Invoke-Checked {
     param(
         [Parameter(Mandatory)][string]$Label,
-        [Parameter(Mandatory)][scriptblock]$Action
+        [Parameter(Mandatory)][scriptblock]$Action,
+        # cargo／link.exe 的 stderr 要留下來判斷（例如 link.exe 的 LNK1117）。
+        # 只有原生工具帶這個開關：PowerShell cmdlet 的錯誤仍要在
+        # $ErrorActionPreference = 'Stop' 下直接中止。
+        [switch]$CaptureStderr
     )
     Write-Host "==> $Label"
-    & $Action
+    $output = @()
+    if ($CaptureStderr) {
+        $previous = $ErrorActionPreference
+        # 'Stop' 會把原生指令的 stderr 當成終止錯誤，暫時放寬才拿得到
+        # link.exe 的訊息；輸出仍逐行印回 log。
+        $ErrorActionPreference = 'Continue'
+        try {
+            & $Action 2>&1 | Tee-Object -Variable output | ForEach-Object { Write-Host $_ }
+        } finally {
+            $ErrorActionPreference = $previous
+        }
+    } else {
+        & $Action
+    }
     $exitCode = Get-Variable LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue
     if ($null -ne $exitCode -and $exitCode -ne 0) {
+        if ($CaptureStderr) { Write-BreproHint ($output | Out-String) }
         throw "$Label 失敗（結束碼 $exitCode）"
     }
 }
@@ -212,7 +247,7 @@ $buildStartedAt = (Get-Date).ToUniversalTime()
 # 乾淨的 runner 上必定找不到 target\<triple>\<profile>（RC1 在 build.ps1:107 失敗）。
 # 這一步同時建出 5 支出貨 exe 與 x64 的 ht_tsf.dll（--lib 挑 ht-tsf-dll 的 cdylib）。
 if ($doBuildX64) {
-    Invoke-Checked '建置 workspace 程式' {
+    Invoke-Checked '建置 workspace 程式' -CaptureStderr {
         & cargo @cargoX64Args
     }
 }
@@ -221,14 +256,14 @@ if ($doBuildX64) {
 # 舊版 Office 等 32 位元程式就看不到輸入法。引擎、CLI 與設定程式只有 x64 版。
 # 兩支 DLL 與執行檔用同一組 release profile，理由見檔頭。
 if ($doBuildX86) {
-    Invoke-Checked '建置 x86 ht-tsf' {
+    Invoke-Checked '建置 x86 ht-tsf' -CaptureStderr {
         & cargo @cargoTsfX86Args
     }
 }
 
 # ht-tip-register 只跟著 x64 job 走；Package job 直接收它的產物。
 if ($doBuildX64) {
-    Invoke-Checked '建置 ht-tip-register' {
+    Invoke-Checked '建置 ht-tip-register' -CaptureStderr {
         & cargo @cargoHelperArgs
     }
 }
