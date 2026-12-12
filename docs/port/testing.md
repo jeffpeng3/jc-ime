@@ -171,11 +171,13 @@ CI 的 `linux` nextest 與 `test-compat` 都設 `HT_REQUIRE_DATA=1`，所以缺�
 修改，要跟 `testdata/golden/` 的 `cases.json` 與 `expected/*.jsonl` 一起
 commit；只重新上傳資料包不算完成。
 
-## 視窗解碼與 stateless n-best 的既知分歧（釘住）
+## 視窗解碼與 stateless n-best 的既知分歧（已由 settle 重解修正）
 
 `ht-cli bopomola`（stateless）與 `ht-cli replay`（引擎實際路徑）在 1151 題
-評測中有 3 題 top-1 不同。這是既知、已釘住的分歧；釘住它的測試是
-`crates/ht-engine/tests/known_stateless_vs_session_divergence.rs`。
+評測中曾有 3 題 top-1 不同。這 3 題的分歧已由 **settle 整句重解**（zh-settle，
+2026-12-12）修正；測試 `crates/ht-engine/tests/known_stateless_vs_session_divergence.rs`
+現在驗「兩條路徑一致」（開啟＋同步 flush 時 Session `preedit` 等於 stateless
+top1）。以下的機制分析與釘住記錄保留作為歷史與回退依據。
 
 ### 機制：視窗解碼 vs 整句解碼
 
@@ -223,13 +225,26 @@ attic LM（`1beed99d`，pre-BC13）下這 3 題不分歧，BC13_max12 LM 重建�
 - stateless 是評測路徑，使用者看到的一直是 Session 路徑。Session 輸出仍是合法
   解碼（一件／問道／問到都是真實詞），代價是整句上下文下的最佳解。
 
-### 若要做準度
+### 已由 settle 重解修正（zh-settle，2026-12-12）
 
-正解是 **settle/commit 時整句重解一次**：打字中維持視窗解碼（低延遲），輸入
-完成（無未完成注音、游標在結尾、短 idle）時做一次性整句重解更新顯示。只增加
-「完成時」一次 O(n) 解碼，不回退逐鍵延遲。這屬延遲／準度的產品決策，要另開
-任務評估。**不要**調大 `ZH_WINDOW_SYLLABLES` 或關掉視窗：那等於逐鍵整句解碼，
-全部長句的打字延遲一起回退。
+這 3 題的分歧已由 **settle 整句重解**（`crates/ht-core/src/session/zh_settle.rs`）
+修正：打字中維持視窗解碼（低延遲）；**settle（停頓）**與**下一鍵之前**把最後
+一個 user unit 之後的範圍用整句 bigram 上下文重解一次，結果全是 `Auto` owner、
+不進 learning、commit 路徑永不套用。開啟＋同步 flush 後，`preedit()` 等於
+stateless `nbest`（3 題都對）。`known_stateless_vs_session_divergence.rs` 已從
+「釘住分歧」改成驗「兩條路徑一致」：核心解碼層（`redecode_full`）對 3 題都等於
+正解；Session 層（`type_reading`＋`zh_settle_flush()`）對 120／56 驗 `preedit`
+等於正解。
+
+**但窗與整句在未套用時仍可能不同**：打字中（未停頓、未 flush）顯示仍是視窗
+解碼結果；只有 settle／下一鍵之前才套用整句重解。`canary_without_redecode_*`
+驗證關閉（`HT_SETTLE_REDECODE=off` 或 `enabled=false`）時 `preedit` 回到視窗
+結果（與正解不同），證明非同步重解真的有作用。
+
+設計、參數（預算 200ms、cap 64/16/96、±4、降 2 升 3、探測 +3、Δ=0、100ms
+合併、1 running＋1 queued）、防護與自適應 cap 見 `docs/port/decoder.md`
+「注音 settle 整句重解」一節。**不要**調大 `ZH_WINDOW_SYLLABLES` 或關掉視窗：
+那等於逐鍵整句解碼，全部長句的打字延遲一起回退。
 
 ## 用法
 

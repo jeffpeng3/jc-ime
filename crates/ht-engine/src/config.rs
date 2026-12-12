@@ -270,6 +270,14 @@ pub fn session_config(mut base: SessionConfig, effective: &EffectiveSettings) ->
     base.style.emoji_shortcut = effective.emoji_shortcut.clone();
     base.style.shift_symbol_halfwidth = effective.shift_symbol_halfwidth;
     base.style.rules = effective.rules.clone();
+    // 逃生口：`HT_SETTLE_REDECODE=off` 關閉注音 settle 整句重解；關閉時行為
+    // 與沒有這套機制逐位元相同。
+    if std::env::var("HT_SETTLE_REDECODE")
+        .map(|value| value == "off")
+        .unwrap_or(false)
+    {
+        base.zh_settle.enabled = false;
+    }
     base
 }
 
