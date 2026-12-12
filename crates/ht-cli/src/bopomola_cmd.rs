@@ -114,6 +114,12 @@ const SPLIT_ND_FILE: &str = "holdout-nd.txt";
 pub struct BopomolaOptions {
     /// 評測集根目錄；未指定時用 `<repo>/testdata/eval/bopomola`。
     pub root: Option<PathBuf>,
+    /// 直接讀單一管線格式檔（`前文|句子|讀音`）；集合名稱＝檔名 stem。
+    /// 與 `root`、`write_split`、`split`（非預設）互斥；未指定時跑 [`SETS`] 的固定集合。
+    ///
+    /// 與 `--root` 不同：`--file` 要求每列都有句子與讀音（3 欄），缺欄或
+    /// 欄位數不對的列是**錯誤**（不靜默跳過），避免評測分母無聲漂移。
+    pub file: Option<PathBuf>,
     /// 注音二進位資料包目錄；未指定時依序找 `<資料根>/build-zh` 與 golden 固定詞庫。
     /// 同層有 `<目錄>-bigram/lm.bin` 時會接上它（見 [`data::load_zh_bin_pack`]）。
     pub data: Option<PathBuf>,
@@ -689,18 +695,101 @@ pub(crate) fn load_rows(
     Ok(Some(rows))
 }
 
+/// 讀取 `--file` 的單一管線格式檔（`前文|句子|讀音`），回傳（集合名稱、列）。
+///
+/// 集合名稱是檔名 stem（`fresh.tsv` → `fresh`）。`#` 註解與空行略過；其餘每列
+/// 必須是 3 欄且句子、讀音非空——缺欄、欄位數不對、句子或讀音是空的都是
+/// **錯誤**（帶檔名與行號），不靜默跳過，避免評測分母無聲漂移。
+fn load_file_set(path: &std::path::Path) -> Result<(String, Vec<ht_eval::BopomolaRow>), CliError> {
+    if !path.is_file() {
+        return Err(CliError::data(format!(
+            "找不到 --file 指定的檔案：{}",
+            path.display()
+        )));
+    }
+    let name = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(str::to_string)
+        .ok_or_else(|| CliError::data(format!("無法從檔名取集合名稱：{}", path.display())))?;
+    let raw = std::fs::read_to_string(path)
+        .map_err(|err| CliError::data(format!("讀取 {} 失敗：{err}", path.display())))?;
+    let mut rows = Vec::new();
+    for (index, line) in raw.lines().enumerate() {
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let lineno = index + 1;
+        let Some(mut row) = ht_eval::BopomolaRow::parse_pipe(line) else {
+            return Err(CliError::eval(format!(
+                "{} 第 {} 行不是合法的「前文|句子|讀音」（欄位數不對）：{line:?}",
+                path.display(),
+                lineno
+            )));
+        };
+        if row.sentence.is_empty() {
+            return Err(CliError::eval(format!(
+                "{} 第 {} 行句子是空的：{line:?}",
+                path.display(),
+                lineno
+            )));
+        }
+        match &row.reading {
+            Some(reading) if !reading.trim().is_empty() => {}
+            _ => {
+                return Err(CliError::eval(format!(
+                    "{} 第 {} 行缺讀音欄（需要 前文|句子|讀音 三欄）：{line:?}",
+                    path.display(),
+                    lineno
+                )));
+            }
+        }
+        row = row.with_id(&name, rows.len());
+        rows.push(row);
+    }
+    if rows.is_empty() {
+        return Err(CliError::eval(format!("{} 沒有可評分的列", path.display())));
+    }
+    Ok((name, rows))
+}
+
 /// 跑完所有集合，輸出每集分數與總表。
 pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliError> {
-    let root = resolve_root(&options.root)?;
+    // --file：讀單一外部檔案；與 --root／--write-split／--split（非預設）互斥。
+    if options.file.is_some() {
+        if options.root.is_some() {
+            return Err(CliError::Usage(
+                "--file 與 --root 不能併用；--file 直接讀單一檔案".to_string(),
+            ));
+        }
+        if options.write_split.is_some() {
+            return Err(CliError::Usage(
+                "--file 與 --write-split 不能併用".to_string(),
+            ));
+        }
+        if options.split.filters() {
+            return Err(CliError::Usage(
+                "--file 與 --split 不能併用；外部檔案不切分".to_string(),
+            ));
+        }
+    }
+    // --file 時不需要評測集根目錄；無 --file 時照原順序解析（行為不變）。
+    let root = if options.file.is_some() {
+        None
+    } else {
+        Some(resolve_root(&options.root)?)
+    };
 
-    // 產生切分清單時只需要題庫，不載入引擎資料。
+    // 產生切分清單時只需要題庫，不載入引擎資料。（--file 已保證沒有 write_split）
     if let Some(dir) = &options.write_split {
-        return write_split_lists(dir, &root, out);
+        let root = root.as_ref().unwrap();
+        return write_split_lists(dir, root, out);
     }
 
-    // 切分清單：只有 tune／holdout 才讀；all 完全不碰檔案。
+    // 切分清單：只有 tune／holdout 才讀；all 完全不碰檔案。（--file 的 split 恆為 all）
     let splits = if options.split.filters() {
-        Some(load_split_lists(&root)?)
+        Some(load_split_lists(root.as_ref().unwrap())?)
     } else {
         None
     };
@@ -767,7 +856,23 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
     let mut results = Vec::new();
     let mut details = Vec::new();
     let mut rowstats: Vec<(bool, String, String)> = Vec::new();
-    {
+
+    if let Some(path) = &options.file {
+        // `--file`：單一外部檔案；集合名稱＝檔名 stem。
+        let (name, rows) = load_file_set(path)?;
+        let mut scorer = Scorer {
+            judge,
+            set: &name,
+            collect: options.cases.is_some(),
+            details: &mut details,
+            rowstats: &mut rowstats,
+        };
+        let mut result = measure(&converter, &rows, options.top, &mut scorer);
+        // `scorer.set` 借著 `name`；用 clone 賦值，不搬移 `name`。
+        result.name = name.clone();
+        results.push(result);
+    } else {
+        let root = root.unwrap();
         let mut scorer = Scorer {
             judge,
             set: "",
@@ -1645,5 +1750,96 @@ mod tests {
             ),
             None => assert!(resolve_variants_path(None).is_err()),
         }
+    }
+
+    /// `--file` 測試用暫時目錄（唯一標籤避免同程序內互相碰撞）。
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("ht-cli-bopomola-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn file_set_reads_pipe_and_names_after_stem() {
+        let dir = temp_dir("ft-ok");
+        // 3 欄 前文|句子|讀音；# 註解與空行略過；id 從 1 起編。
+        let path = dir.join("fresh-2026-12.tsv");
+        std::fs::write(
+            &path,
+            "# 註解列\n\n|有關近日媒體報導|ㄧㄡˇ ㄍㄨㄢ ㄐㄧㄣˋ\n上下文|下稱健保署|ㄒㄧㄚˋ ㄔㄥ ㄐㄧㄢˋ ㄅㄠˇ ㄕㄨˇ\n",
+        )
+        .unwrap();
+        let (name, rows) = load_file_set(&path).unwrap();
+        assert_eq!(name, "fresh-2026-12", "集合名稱＝檔名 stem");
+        assert_eq!(rows.len(), 2, "註解與空行略過");
+        assert_eq!(rows[0].context, "");
+        assert_eq!(rows[0].sentence, "有關近日媒體報導");
+        assert_eq!(rows[0].reading.as_deref(), Some("ㄧㄡˇ ㄍㄨㄢ ㄐㄧㄣˋ"));
+        assert_eq!(rows[0].id, "fresh-2026-12/1");
+        assert_eq!(rows[1].context, "上下文");
+        assert_eq!(rows[1].id, "fresh-2026-12/2");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn file_set_stem_handles_dots() {
+        let dir = temp_dir("ft-dot");
+        let path = dir.join("my.set.name.tsv");
+        std::fs::write(&path, "|句子|ㄐㄨˋ\n").unwrap();
+        let (name, _) = load_file_set(&path).unwrap();
+        assert_eq!(name, "my.set.name", "stem 保留中間的點");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn file_set_rejects_bad_lines() {
+        let dir = temp_dir("ft-bad");
+        // 缺讀音欄（2 欄）。
+        let path = dir.join("missing-reading.tsv");
+        std::fs::write(&path, "|句子\n").unwrap();
+        let err = load_file_set(&path).unwrap_err();
+        assert!(err.to_string().contains("缺讀音欄"), "{err}");
+        // 讀音欄是空的。
+        let path = dir.join("empty-reading.tsv");
+        std::fs::write(&path, "|句子|\n").unwrap();
+        let err = load_file_set(&path).unwrap_err();
+        assert!(err.to_string().contains("缺讀音欄"), "{err}");
+        // 少於 2 欄（沒有 |）。
+        let path = dir.join("fewer.tsv");
+        std::fs::write(&path, "句子\n").unwrap();
+        let err = load_file_set(&path).unwrap_err();
+        assert!(err.to_string().contains("欄位數不對"), "{err}");
+        // 多於 3 欄。
+        let path = dir.join("more.tsv");
+        std::fs::write(&path, "a|b|c|d\n").unwrap();
+        let err = load_file_set(&path).unwrap_err();
+        assert!(err.to_string().contains("欄位數不對"), "{err}");
+        // 句子是空的。
+        let path = dir.join("empty-sentence.tsv");
+        std::fs::write(&path, "||ㄐㄨˋ\n").unwrap();
+        let err = load_file_set(&path).unwrap_err();
+        assert!(err.to_string().contains("句子是空的"), "{err}");
+        // 錯誤訊息含行號。
+        let path = dir.join("lineno.tsv");
+        std::fs::write(&path, "|好|ㄏㄠˇ\n|壞\n").unwrap();
+        let err = load_file_set(&path).unwrap_err();
+        assert!(err.to_string().contains("第 2 行"), "{err}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn file_set_missing_file_and_empty() {
+        let dir = temp_dir("ft-empty");
+        // 檔案不存在。
+        let err = load_file_set(&dir.join("nope.tsv")).unwrap_err();
+        assert!(err.to_string().contains("找不到"), "{err}");
+        // 只有註解與空行 → 沒有可評分的列。
+        let path = dir.join("only-comments.tsv");
+        std::fs::write(&path, "# 只有註解\n\n").unwrap();
+        let err = load_file_set(&path).unwrap_err();
+        assert!(err.to_string().contains("沒有可評分的列"), "{err}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
