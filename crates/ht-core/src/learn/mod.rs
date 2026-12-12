@@ -16,7 +16,7 @@
 //!   與 P8a 逐位元相同；有學習紀錄時 boost 開始影響同群組內的順序；
 //! * `CrossLanguage` 暫時留在 [`crate::personal`]。
 //!
-//! 所以 production 行為零變化：`candidate_golden` 與 `bopomola` 的結果
+//! 所以 production 行為零變化：`candidate_golden` 與 `bench` 的結果
 //! 都與接線前相同。
 //!
 //! # 組成

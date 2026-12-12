@@ -173,7 +173,7 @@ commit；只重新上傳資料包不算完成。
 
 ## 視窗解碼與 stateless n-best 的既知分歧（已由 settle 重解修正）
 
-`ht-cli bopomola`（stateless）與 `ht-cli replay`（引擎實際路徑）在 1151 題
+`ht-cli bench`（stateless）與 `ht-cli replay`（引擎實際路徑）在 1151 題
 評測中曾有 3 題 top-1 不同。這 3 題的分歧已由 **settle 整句重解**（zh-settle，
 2026-12-12）修正；測試 `crates/ht-engine/tests/known_stateless_vs_session_divergence.rs`
 現在驗「兩條路徑一致」（開啟＋同步 flush 時 Session `preedit` 等於 stateless
@@ -207,7 +207,7 @@ top1）。以下的機制分析與釘住記錄保留作為歷史與回退依據�
 測試各驗兩件事：(a) stateless n-best top1＝正解（整句解碼是對的）；(b) Session
 的 `preedit()`＝釘住值（與正解不同是預期）。用 `HT_TESTDATA` 的資料根，缺資料
 依「缺資料與 golden gate」的 pattern 跳過；zh-select 模型關閉（與 `replay`／
-`bopomola` 同，釘住值不依賴模型檔）。
+`bench` 同，釘住值不依賴模型檔）。
 
 釘住值基於 lm `ed41faf9`（2026-12-12）。歷史：視窗機制早於 v0.4.0；最舊的
 attic LM（`1beed99d`，pre-BC13）下這 3 題不分歧，BC13_max12 LM 重建（`13cf78a`）

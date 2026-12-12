@@ -5,7 +5,7 @@
 # `sw/sensitive-reading.txt`、`probe/colloq-probe-words.tsv` 三份本機快取。它們
 # 不進版控（授權見 scripts/eval/README.md），只存在於當初那個 worktree；換一個
 # worktree 跑就會掉集（n=731），分母漂移讓「有沒有退步」不可比。共用根讓所有
-# worktree 都能用同一份資料跑 `ht-cli bopomola --root <root>`。
+# worktree 都能用同一份資料跑 `ht-cli bench --root <root>`。
 #
 # 用法：
 #   scripts/eval/prepare-root.sh [--out <repo 上一層>/eval/bopomola]
@@ -254,6 +254,6 @@ then
 fi
 
 echo "prepare-root: 跑 baseline："
-echo "  cargo run --release -p ht-cli -- bopomola --root $OUT --data <build-zh-merged-b> --top 32"
+echo "  cargo run --release -p ht-cli -- bench --root $OUT --data <build-zh-merged-b> --top 32"
 echo "prepare-root: 產生／核對 tune／holdout 切分："
 echo "  scripts/eval/split.sh --root $OUT"

@@ -13,7 +13,7 @@
 //!    既知副作用影響。
 //! 2. **Session 整合**：120／56 用 `type_reading`＋`zh_settle_flush()`，
 //!    `preedit()` 等於正解。57 的 `type_reading` 會把 `syllables` 清空
-//!    （既知 IME 副作用，與本任務無關；`replay`／`bopomola` 讀 `preedit`
+//!    （既知 IME 副作用，與本任務無關；`replay`／`bench` 讀 `preedit`
 //!    不受影響），所以 57 只驗核心解碼層。
 //!
 //! canary：`enabled=false`（或拿掉 flush）時，120／56 的 `preedit` 回到視窗
@@ -65,7 +65,7 @@ const CASES: &[Case] = &[
 /// 補聲調）。這些題只驗核心解碼層，不驗 Session+flush。
 const TYPE_READING_QUIRK: &[&str] = &["dev/homophones/57"];
 
-/// stateless 整句解碼的 top1；重現 `ht-cli bopomola` 的
+/// stateless 整句解碼的 top1；重現 `ht-cli bench` 的
 /// `ZhConverter::nbest(reading, 32)` 呼叫列（同詞典／ctx／LM／beam／評分器，
 /// `crates/ht-cli/src/converter.rs`）。
 fn stateless_top1(data: &ht_engine::loader::EngineData, reading: &str) -> Option<String> {
@@ -155,7 +155,7 @@ fn settle_redecode_matches_stateless() {
     };
     // 資料根的 `models/` 會被 `load_engine_data` 裝上 zh-select，而
     // `Decoder::nbest` 內部會呼叫 `rerank_nbest` 重排。評測路徑
-    // （`replay`／`bopomola`）為可重現都關掉模型；這裡一併關。
+    // （`replay`／`bench`）為可重現都關掉模型；這裡一併關。
     ht_engine::loader::disable_select_model();
 
     for case in CASES {

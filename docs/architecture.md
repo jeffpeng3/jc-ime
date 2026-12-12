@@ -61,7 +61,7 @@ workspace 目前 20 個成員：`ht-core`、`ht-testdata`、`ht-data`、`ht-infe
 | `ht-engine` | 每條連線的請求迴圈、握手、資料與模型載入、把按鍵交給 `Session`、個人學習檔載入與 flush | 轉換邏輯 |
 | `ht-eval` | 題庫 loader、top-1／top-10／邊界／延遲指標、`Report`、gate | 引擎與資料載入 |
 | `ht-testdata` | 測試資料路徑解析；缺資料本機跳過、CI 嚴格模式失敗 | 正式執行期資料 |
-| `ht-cli` | 評測、轉換、bench 的開發入口 | 產品執行期 |
+| `ht-cli` | 評測（`bench`）、轉換、延遲量測（`bench-perf`）的開發入口 | 產品執行期 |
 | `ht-englishpack` | 英文詞表建置與打包 | 執行期轉換 |
 | `ht-settings` | 設定與模型包的資料模型、驗證、原子寫檔 | UI |
 | `ht-transport` | local socket client（Windows named pipe、AF_UNIX：Linux abstract namespace／macOS `/tmp/` 路徑）、握手、逾時與重連、pipe 名稱規則 | 平台外殼 |

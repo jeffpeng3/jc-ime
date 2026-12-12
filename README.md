@@ -45,7 +45,7 @@ TSF 前端完成，x64 的 Inno Setup `setup.exe` 可安裝；M6 的設定程式
 | `ht-engine-launcher` | 登入自動啟動的無視窗啟動器，轉交命令列給 `ht-engine.exe` |
 | `ht-eval` | 題庫讀取、top-1／top-10／邊界／延遲指標、`Report` 與 gate |
 | `ht-testdata` | 測試資料定位（`HT_TESTDATA`、`require_data!`） |
-| `ht-cli` | `eval`、`convert`、`bench`、`tokenize ja`、`data` 是出貨 bin；`ja-eval`、`jinen-eval`、`jinen-gate`、`ja-cost`、`zh-calibrate`、`zh-lexmerge`、`candle-zh-check` 是 dev 工具（`--features dev` 才建） |
+| `ht-cli` | `eval`、`convert`、`bench`、`bench-perf`、`tokenize ja`、`data` 是出貨 bin；`ja-eval`、`jinen-eval`、`jinen-gate`、`ja-cost`、`zh-calibrate`、`zh-lexmerge`、`candle-zh-check` 是 dev 工具（`--features dev` 才建） |
 | `ht-jadic` | Mozc `dictionary_oss` 匯入，產出 pack v2 與 manifest；`ht-jadic` bin 是 dev 工具（`--features dev` 才建） |
 | `ht-englishpack` | 英文詞表建置與打包；`ht-englishpack` bin 是 dev 工具（`--features dev` 才建） |
 | `ht-settings` | 設定與模型包的資料模型、驗證、原子寫檔 |
