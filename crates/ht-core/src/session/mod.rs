@@ -2849,6 +2849,18 @@ mod tests {
             forgotten.candidates[0].surface, "景",
             "忘記的井要移出第一群"
         );
+        // I-8：忘記只寫該語言自己的 tombstone，legacy 全域表不再寫。
+        assert!(
+            s.personal().tombstones.is_empty(),
+            "ShiftDelete 忘記不寫 legacy 全域 tombstone"
+        );
+        assert!(
+            s.personal()
+                .language_tombstones
+                .get(crate::personal::LanguageId::Zh.as_str())
+                .is_some_and(|words| words.contains("井")),
+            "ShiftDelete 忘記寫進 zh 的 tombstone 表"
+        );
     }
 
     /// P8b：Session 的忘記只寫該語言自己的 tombstone（I-8），legacy 全域

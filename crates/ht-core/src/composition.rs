@@ -185,7 +185,6 @@ impl UserMark {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Composition {
     text: String,
-    cursor: usize,
     segments: Vec<CompSegment>,
     users: Vec<UserMark>,
 }
@@ -199,11 +198,6 @@ impl Composition {
     /// 目前顯示字串。
     pub fn text(&self) -> &str {
         &self.text
-    }
-
-    /// 游標位置（rune）。
-    pub fn cursor(&self) -> usize {
-        self.cursor
     }
 
     /// 目前片段。
@@ -224,7 +218,6 @@ impl Composition {
     /// 清空組字。
     pub fn clear(&mut self) {
         self.text.clear();
-        self.cursor = 0;
         self.segments.clear();
         self.users.clear();
     }
@@ -253,7 +246,6 @@ impl Composition {
         let end = start + crate::output::rune_len(text);
         segment.span = start..end;
         self.segments.push(segment);
-        self.cursor = end;
     }
 
     /// 在 rune 位置 `at` 插入一個 `Auto` 語言片段。
@@ -319,9 +311,6 @@ impl Composition {
             .unwrap_or(self.segments.len());
         segment.span = at..at + added;
         self.segments.insert(index, segment);
-        if self.cursor >= at {
-            self.cursor += added;
-        }
     }
 
     /// 刪除 rune 範圍 `range` 的文字與片段，回傳被刪掉的字串。
@@ -362,17 +351,8 @@ impl Composition {
             }
         }
         self.segments = kept;
-        self.cursor = self
-            .cursor
-            .saturating_sub(width)
-            .min(crate::output::rune_len(&self.text));
         self.prune_marks();
         removed
-    }
-
-    /// 移動游標到 rune 位置 `to`。
-    pub fn move_cursor(&mut self, to: usize) {
-        self.cursor = to.min(crate::output::rune_len(&self.text));
     }
 
     /// 把 `range` 覆蓋的片段標成 `User`。
@@ -562,18 +542,16 @@ impl Composition {
     ///
     /// 這是每次轉換後唯一的寫回點：標記的讀音在新片段裡的同一段單位位置
     /// 還完全相同才保留，否則丟棄（編輯過的片段退回 `Auto`）。
-    pub fn replace_segments(&mut self, text: String, cursor: usize, segments: Vec<CompSegment>) {
+    pub fn replace_segments(&mut self, text: String, segments: Vec<CompSegment>) {
         self.text = text;
-        self.cursor = cursor.min(crate::output::rune_len(&self.text));
         self.segments = segments;
         self.rematch_marks();
     }
 
     /// 只換掉尾端未完成注音的顯示片段；已完成片段與所有權不動。
     ///
-    /// `cursor` 是新的 rune 游標；超過長度時夾在結尾。讀音與片段沒變時
-    /// 逐鍵重建不必重跑 `replace_segments` 與所有權比對。
-    pub(crate) fn replace_zh_pending_tail(&mut self, pending: &str, cursor: usize) {
+    /// 讀音與片段沒變時逐鍵重建不必重跑 `replace_segments` 與所有權比對。
+    pub(crate) fn replace_zh_pending_tail(&mut self, pending: &str) {
         let rune_len = crate::output::rune_len(&self.text);
         let tail = self
             .segments
@@ -604,7 +582,6 @@ impl Composition {
             ));
         }
         self.text = text;
-        self.cursor = cursor.min(prefix + pending_len);
     }
 
     /// 回傳目前所有連續的 `Auto` 區段。
@@ -957,12 +934,6 @@ impl Composition {
             segments.insert(insert_at + offset, segment);
         }
         self.segments = segments;
-        if self.cursor >= run.span.end {
-            self.cursor = self.cursor.saturating_add_signed(delta);
-        } else if self.cursor > run.span.start {
-            self.cursor = run.span.start + new_chars;
-        }
-        self.cursor = self.cursor.min(crate::output::rune_len(&self.text));
         self.rematch_marks();
         Ok(())
     }
@@ -1215,7 +1186,7 @@ mod tests {
             CompSegment::new(1..2, "ㄅㄟˇ", 1, Lang::Zh, Owner::Auto),
             CompSegment::new(2..3, "ㄏㄠˋ", 1, Lang::Zh, Owner::Auto),
         ];
-        c.replace_segments("台北號".to_string(), 3, segments);
+        c.replace_segments("台北號".to_string(), segments);
         assert_eq!(c.segments()[0].owner, Owner::User);
         assert_eq!(c.segments()[1].owner, Owner::User);
         assert_eq!(c.segments()[2].owner, Owner::Auto);
@@ -1231,7 +1202,7 @@ mod tests {
             CompSegment::new(0..1, "ㄊㄞˊ", 1, Lang::Zh, Owner::Auto),
             CompSegment::new(1..2, "ㄅㄟ", 1, Lang::Zh, Owner::Auto),
         ];
-        c.replace_segments("台北".to_string(), 2, segments);
+        c.replace_segments("台北".to_string(), segments);
         assert!(c.user_marks().is_empty(), "讀音變了就要退回 Auto");
         assert!(c
             .segments()
@@ -1350,9 +1321,7 @@ mod tests {
         assert_eq!(c.text(), "台，北好");
         assert_eq!(c.segments()[1].span, 1..2);
         assert_eq!(c.segments()[2].span, 2..3);
-        c.move_cursor(2);
         c.delete_range(1..2);
         assert_eq!(c.text(), "台北好");
-        assert_eq!(c.cursor(), 1);
     }
 }

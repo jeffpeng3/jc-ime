@@ -740,7 +740,7 @@ impl Session {
     }
 
     /// 把模型推導出的顯示固定成 User 片段，前後 unit 不再被重轉。
-    fn freeze_ja_display(&mut self, display: &str, cursor_rune: usize) {
+    fn freeze_ja_display(&mut self, display: &str, _cursor_rune: usize) {
         let mut segments = Vec::with_capacity(self.ja_units.units.len());
         let mut at = 0usize;
         for unit in &self.ja_units.units {
@@ -778,7 +778,7 @@ impl Session {
             .collect();
         self.composition.clear();
         self.composition
-            .replace_segments(display.to_string(), cursor_rune, segments);
+            .replace_segments(display.to_string(), segments);
         if !reading.is_empty() {
             self.composition.mark_user_units(
                 crate::lang::Lang::Ja,

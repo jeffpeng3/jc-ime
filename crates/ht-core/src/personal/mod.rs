@@ -1521,6 +1521,12 @@ impl PushUnique for Vec<String> {
 }
 
 /// 個人化模型：系統詞庫、語言模型與學習資料的合成。
+///
+/// **revision 假設**：本型別的學習寫入直接改 [`Model::store`]，不會呼叫
+/// [`Store::touch`]，所以 `Store::revision` 不會跟著遞增。production 的
+/// `Session` 直接持有 [`PersonalStore`]，不經過 `Model`；hint 的 revision
+/// 快取只認得 `Session::personal` 的寫入，因此不會漏掉這裡的變更。若之後有
+/// 路徑讓 Session 讀 `Model`，必須先在該路徑補 revision 遞增。
 pub struct Model {
     /// 個人資料。
     pub store: Store,
@@ -2306,5 +2312,21 @@ mod tests {
         assert!(store.tombstones.is_empty());
         assert!(store.language_tombstones.is_empty());
         assert!(!store.forgotten(LanguageId::Zh, "甲"));
+    }
+
+    /// `Model` 的學習寫入不 bump revision；Session 直接持有 `PersonalStore`，
+    /// 不讀 `Model`，所以 hint 的 revision 快取不會漏資料。這條測試釘住這個
+    /// 假設：哪天 Session 改走 `Model`，這裡會紅，提醒先補 revision 遞增。
+    #[test]
+    fn model_writes_do_not_bump_store_revision() {
+        let mut model = Model::new(Box::new(NoLexicon), Box::new(NoLm));
+        let before = model.store.revision();
+        model.store.uni.insert("我".to_string(), 1.0);
+        model.forget("井");
+        assert_eq!(
+            model.store.revision(),
+            before,
+            "Model 寫入不遞增 revision；Session 不讀 Model 才安全"
+        );
     }
 }

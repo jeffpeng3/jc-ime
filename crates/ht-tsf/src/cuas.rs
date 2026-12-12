@@ -188,7 +188,7 @@ mod tests {
         unsafe { SetKeyboardState(&saved).unwrap() };
         assert!(ctrl_space, "Ctrl+Space 是輸入法開關");
         assert!(!plain_s, "沒有修飾鍵的 S 不是熱鍵");
-        if std::env::var("ZUIN_TEST_IME_HOTKEYS").as_deref() == Ok("1") {
+        if std::env::var("HT_TEST_IME_HOTKEYS").as_deref() == Ok("1") {
             assert!(
                 !registered.is_empty(),
                 "繁中 Windows 至少登記一筆輸入法熱鍵（Ctrl+Shift+0 的 0x104）"

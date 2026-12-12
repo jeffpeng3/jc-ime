@@ -167,6 +167,11 @@ CI 的 `linux` nextest 與 `test-compat` 都設 `HT_REQUIRE_DATA=1`，所以缺�
 `--testdata` 仍可覆寫。`ht_testdata::golden_path` 先找 repo 的 `testdata/`，
 沒有才退回外部資料根的 `ht-testdata/`。
 
+45 題是**注音** golden，不要套到日文：日文 golden 是另一份
+`crates/ht-core/tests/fixtures/ja-golden.json`，共 749 筆 = `modern_500` 500 筆 +
+`hard_cases` 35 筆 + `ajimee_200` 200 筆 + `decode.rs` 固定讀音 14 筆。
+兩份題庫的門檻與檔案都不同。
+
 **規則：測試期望必須進版控，不得只存在資料包。** 會改變 golden 行為的
 修改，要跟 `testdata/golden/` 的 `cases.json` 與 `expected/*.jsonl` 一起
 commit；只重新上傳資料包不算完成。

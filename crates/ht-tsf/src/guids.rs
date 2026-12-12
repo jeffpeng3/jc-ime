@@ -1,11 +1,6 @@
 //! Zuin 的 COM 識別碼。改了 CLSID 等於換一個輸入法，安裝程式與註冊都要一起改。
 use windows_core::GUID;
 
-/// text service 的 CLSID（InprocServer32）。
-pub const CLSID_ZUIN: GUID = GUID::from_u128(0x138c35d0_7f08_4cef_ba90_c34c16301528);
-/// 唯一的語言 profile：zh-TW 底下的 Mixed；
-/// profile 只是 Windows 的註冊身分，不是引擎的輸入語言（P2-40）。
-pub const GUID_PROFILE: GUID = GUID::from_u128(0xef62f743_9855_4c94_a658_1f0f98b7b840);
 /// 組字區的顯示屬性（底線）。
 pub const GUID_DISPLAY_ATTR_INPUT: GUID = GUID::from_u128(0xa6ca2572_a961_4492_975f_29a4ebb7c312);
 

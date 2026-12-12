@@ -7,8 +7,15 @@
 //! 預熱成本的斷言量**程序 CPU time**（共用 helper `ht_testdata::cpu::process`）：
 //! CPU 是成本門檻、wall 是卡死保險。wall-clock 在高負載下會被排程拉長：
 //! 2026-12-08 整機平行負載時這支測試以 wall 6.46s 偽失敗，計算本身沒有變慢；
-//! CPU time 才反映預熱真正花掉的計算成本。wall 只留 20s 當「卡死」保險，
-//! 不當成本門檻。
+//! CPU time 才反映預熱真正花掉的計算成本。wall 只留 20s（debug 60s）當「卡死」
+//! 保險，不當成本門檻。
+//!
+//! 門檻拆成兩段：release 是載入資料 < 4s、預熱 < 2s（CPU time）。原本只量
+//! 預熱 5s，載入完全沒有門檻；分開量才知道變慢的是讀檔還是預熱，兩者成本
+//! 來源不同（IO／解析 vs 模型與詞典預熱）。2026-12-12 本機實測載入 CPU
+//! 3.08s，所以載入留 4s；預熱 CPU 72ms，2s 已比原本的 5s 收緊。debug 解析
+//! 慢一個數量級（實測載入 23.4s），debug 的門檻只當卡死保險，正式驗收用
+//! release。
 
 use std::time::{Duration, Instant};
 
@@ -37,7 +44,16 @@ fn prewarm_warms_first_key_and_keeps_select_model() {
         ht_testdata::report_missing("缺少測試資料：HT_TESTDATA");
         return;
     };
+    let load_cpu_started = cpu::process::now();
+    let load_wall_started = Instant::now();
     let data = load_engine_data(&root).expect("載入資料");
+    let load_wall = load_wall_started.elapsed();
+    let load_cpu = cpu::process::elapsed(&load_cpu_started);
+    println!(
+        "載入資料 wall={:.1}ms CPU={:.1}ms",
+        load_wall.as_secs_f64() * 1000.0,
+        load_cpu.as_secs_f64() * 1000.0
+    );
     let mut config = data.session_config(Mode::Mixed);
     // 對齊引擎 `EffectiveSettings` 的預設候選數；候選越多，select 第一次
     // 推論越接近實機。
@@ -59,15 +75,37 @@ fn prewarm_warms_first_key_and_keeps_select_model() {
     );
     assert!(stats.decode.as_nanos() > 0, "第一次解碼要有耗時");
     assert!(stats.lexicon.as_nanos() > 0, "詞典掃描要有耗時");
-    // CPU 是成本門檻（5s 保留，2026-12-08 前用 wall 5s，整機負載下 6.46s
-    // 偽失敗）：預熱的計算成本不受排程影響。wall 20s 只當「卡死」保險。
+    // 兩段門檻：release 是載入 4s、預熱 2s；debug 只當卡死保險。載入原本
+    // 沒有門檻；release 實測 3.08s、預熱 72ms，debug 實測載入 23.4s、預熱
+    // 0.56s。wall 是排程保險，不當成本門檻。
+    let (load_cpu_budget, prewarm_cpu_budget, wall_budget) = if cfg!(debug_assertions) {
+        (
+            Duration::from_secs(30),
+            Duration::from_secs(5),
+            Duration::from_secs(60),
+        )
+    } else {
+        (
+            Duration::from_secs(4),
+            Duration::from_secs(2),
+            Duration::from_secs(20),
+        )
+    };
     assert!(
-        cpu_time < Duration::from_secs(5),
-        "預熱計算成本過高：CPU {cpu_time:?}（wall {wall:?}）超過 5s"
+        load_cpu < load_cpu_budget,
+        "載入資料計算成本過高：CPU {load_cpu:?}（wall {load_wall:?}）超過 {load_cpu_budget:?}"
     );
     assert!(
-        wall < Duration::from_secs(20),
-        "預熱卡死保險：wall {wall:?}（CPU {cpu_time:?}）超過 20s"
+        load_wall < wall_budget,
+        "載入資料卡死保險：wall {load_wall:?}（CPU {load_cpu:?}）超過 {wall_budget:?}"
+    );
+    assert!(
+        cpu_time < prewarm_cpu_budget,
+        "預熱計算成本過高：CPU {cpu_time:?}（wall {wall:?}）超過 {prewarm_cpu_budget:?}"
+    );
+    assert!(
+        wall < wall_budget,
+        "預熱卡死保險：wall {wall:?}（CPU {cpu_time:?}）超過 {wall_budget:?}"
     );
     if had_model {
         assert!(
