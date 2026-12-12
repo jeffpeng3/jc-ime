@@ -57,7 +57,7 @@
 | `ht-windows` | 跨平台 local socket client、握手、逾時與重連、pipe 名稱解析；Unix 也走同一份 `LocalSocket` | `ht-proto`、`interprocess`、`windows-sys` | `ht-engine`、`ht-tsf-smoke` | lib，隨 engine／doctor |
 | `ht-linux` | Unix socket client 佔位，所有入口回 `Unsupported` | `ht-proto` | 無 | 否 |
 | `ht-mac` | Unix socket／launchd client 佔位，所有入口回 `Unsupported` | `ht-proto` | 無 | 否 |
-| `ht-cli` | 開發入口：`eval`、`convert`、`bench`、`tokenize ja`、`data`，另有多個開發 bin | `ht-core`、`ht-data`、`ht-engine`、`ht-eval`、`ht-model`、`ht-testdata` | 無 | `ht-cli.exe`；其他 bin 不進安裝包 |
+| `ht-cli` | 開發入口：`eval`、`convert`、`bench`、`bench-perf`、`tokenize ja`、`data`，另有多個開發 bin | `ht-core`、`ht-data`、`ht-engine`、`ht-eval`、`ht-model`、`ht-testdata` | 無 | `ht-cli.exe`；其他 bin 不進安裝包 |
 | `ht-jadic` | Mozc `dictionary_oss` 匯入、pack v2 與 manifest 寫出 | `serde`、`serde_json`、`sha2` | 無 | 否 |
 | `ht-englishpack` | ESDB／SCOWL 與產品詞表轉成 `0cEN` 資料包 | `ht-core` | 無 | 否 |
 | `ht-settings` | 設定與模型包的資料模型、驗證、原子寫檔；不含 UI | `ht-core`（只用 inputstyle）、`sha2` | `ht-engine`、`ht-settings-ui` | lib，隨 engine／settings-ui |
@@ -544,7 +544,7 @@ zh-select 與 ja-rerank，改成 trait 注入會動到 `Session` 初始化與
 1. 先確認產品需求。若 `ht-cli.exe` 不是產品，從 installer 移除，保留
    `ht-cli` 為開發工具，建置期的 manifest／verify 改用 `cargo run -p ht-cli`。
 2. 若必須出貨，將 `ja-eval`、`ja-cost`、`jinen-eval`、`jinen-gate`、
-   `zh-calibrate`、`candle-zh-check` 與 `eval`／`convert`／`bench` 搬到
+   `zh-calibrate`、`candle-zh-check` 與 `eval`／`convert`／`bench`／`bench-perf` 搬到
    `ht-dev`，`ht-cli` 只留 `data` 子命令。
 3. `ht-testdata` 移到 `ht-dev` 或 dev-dependency；`ht-eval` 跟著搬到 `ht-dev`。
 4. 更新 installer 的 `--bin` 清單與 CI，重新產生授權清單。

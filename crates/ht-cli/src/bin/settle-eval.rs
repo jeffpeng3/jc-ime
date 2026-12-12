@@ -33,7 +33,7 @@
 //!
 //! 評測集根目錄預設 `/mnt/work/jc/eval/bopomola`（含全部 1151 題；`--root` 可
 //! 覆寫）。引擎資料根預設由 `HT_TESTDATA`／`ht_cli::data` 推導（與 `replay` 同）。
-//! 判準用寬鬆對照（`variants.tsv`，與 `bopomola`／`replay` 同）；找不到表時退回
+//! 判準用寬鬆對照（`variants.tsv`，與 `bench`／`replay` 同）；找不到表時退回
 //! 精確比對，並在輸出標明。
 
 use std::io::Write;
@@ -142,7 +142,7 @@ struct Case {
     gold: String,
 }
 
-/// 從評測集根目錄載入所有有讀音的列（id＝`<set>/<列號>`，與 bopomola 同）。
+/// 從評測集根目錄載入所有有讀音的列（id＝`<set>/<列號>`，與 bench 同）。
 fn load_cases(root: &Path) -> Vec<Case> {
     let mut cases = Vec::new();
     for spec in SETS {
@@ -171,7 +171,7 @@ fn load_cases(root: &Path) -> Vec<Case> {
 }
 
 /// stateless 整句解碼的 top1：`(顯示字, 成本, top1−top2 信心邊距)`。重現
-/// `ht-cli bopomola`／`replay` 的 `ZhConverter::nbest` 呼叫列（同詞典／ctx／LM／
+/// `ht-cli bench`／`replay` 的 `ZhConverter::nbest` 呼叫列（同詞典／ctx／LM／
 /// `DEFAULT_BEAM`／評分器）。邊距＝top2.cost − top1.cost（正＝top1 明確較好；
 /// 無 top2 時給 `i32::MAX`）；這是同一個 nbest 內部可比的信心量。
 fn stateless_top1(data: &EngineData, reading: &str) -> Option<(String, i32, i32)> {
@@ -226,7 +226,7 @@ fn type_reading(session: &mut Session, reading: &str, interval_ms: u64) {
 
 /// 判準：寬鬆對照（variants.tsv）或精確比對。
 enum Judge {
-    /// 用 BopoMola 異體字表寬鬆比對（與 `bopomola`／`replay` 同）。
+    /// 用 BopoMola 異體字表寬鬆比對（與 `bench`／`replay` 同）。
     Lenient(Lenient),
     /// 精確比對（找不到異體字表時）。
     Exact,
@@ -795,7 +795,7 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
-    // 評測為可重現都關掉 zh-select 神經重排（與 replay／bopomola 同）。
+    // 評測為可重現都關掉 zh-select 神經重排（與 replay／bench 同）。
     ht_engine::loader::disable_select_model();
 
     let mut cases = load_cases(&corpus_root);

@@ -1,7 +1,7 @@
 //! `replay` 子命令：走引擎實際路徑（`load_engine_data` → `Session::press`）
 //! 重播 BopoMola 評測集，量使用者負擔指標。
 //!
-//! 與 `bopomola` 的差別：`bopomola` 把每個讀音丟給 stateless 的
+//! 與 `bench` 的差別：`bench` 把每個讀音丟給 stateless 的
 //! [`crate::converter::ZhConverter`]，只看 `nbest` 的候選排名；這裡逐步按下
 //! 讀音鍵，逐題讀 `Session::preedit()` 的第一名顯示，量「要選幾次字」與
 //! 「省下多少按鍵」。

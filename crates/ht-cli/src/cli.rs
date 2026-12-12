@@ -231,8 +231,8 @@ pub enum Command {
         /// 輸出 JSON。
         json: bool,
     },
-    /// 對檔案中的每行讀音做轉換並計時。
-    Bench {
+    /// 對檔案中的每行讀音做轉換並計時（`bench-perf`）。
+    BenchPerf {
         /// 每行一個讀音。
         file: PathBuf,
         /// `ht-testdata` 目錄。
@@ -318,8 +318,8 @@ pub enum Command {
         /// 把不一致案例寫成 JSON 檔。
         cases: Option<PathBuf>,
     },
-    /// 跑 BopoMola 評測集，量 ht 的 baseline。
-    Bopomola {
+    /// 跑 BopoMola 評測集，量 ht 的 baseline（`bench`）。
+    Bench {
         /// 評測集根目錄；未指定時用 repo 的 `testdata/eval/bopomola`。
         root: Option<PathBuf>,
         /// 直接讀單一管線格式檔（`前文|句子|讀音`）；集合名稱＝檔名 stem。
@@ -388,11 +388,11 @@ pub fn parse(args: &[String]) -> Result<Command, CliError> {
         "convert" => parse_convert(&args[1..]),
         "tokenize" => parse_tokenize(&args[1..]),
         "bench" => parse_bench(&args[1..]),
+        "bench-perf" => parse_bench_perf(&args[1..]),
         "data" => parse_data(&args[1..]),
         "mixed-split" => parse_mixed_split(&args[1..]),
         "mixed-diff" => parse_mixed_diff(&args[1..]),
         "corpus-diff" => parse_corpus_diff(&args[1..]),
-        "bopomola" => parse_bopomola(&args[1..]),
         "replay" => parse_replay(&args[1..]),
         "command" => {
             let action = args.get(1).ok_or_else(|| {
@@ -1004,8 +1004,8 @@ fn parse_corpus_diff(args: &[String]) -> Result<Command, CliError> {
     })
 }
 
-/// 解析 `bopomola` 子命令。
-fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
+/// 解析 `bench` 子命令（BopoMola 評測集）。
+fn parse_bench(args: &[String]) -> Result<Command, CliError> {
     let mut root = None;
     let mut file = None;
     let mut data = None;
@@ -1063,7 +1063,7 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
                 write_split = Some(PathBuf::from(value(args, index, "--write-split")?));
             }
             other => {
-                return Err(CliError::Usage(format!("bopomola 不認得的參數 {other}")));
+                return Err(CliError::Usage(format!("bench 不認得的參數 {other}")));
             }
         }
         index += 1;
@@ -1086,7 +1086,7 @@ fn parse_bopomola(args: &[String]) -> Result<Command, CliError> {
             ));
         }
     }
-    Ok(Command::Bopomola {
+    Ok(Command::Bench {
         root,
         file,
         data,
@@ -1278,7 +1278,7 @@ fn parse_tokenize(args: &[String]) -> Result<Command, CliError> {
     })
 }
 
-fn parse_bench(args: &[String]) -> Result<Command, CliError> {
+fn parse_bench_perf(args: &[String]) -> Result<Command, CliError> {
     let mut file = None;
     let mut testdata = None;
     let mut data = None;
@@ -1306,19 +1306,19 @@ fn parse_bench(args: &[String]) -> Result<Command, CliError> {
             }
             "--json" => json = true,
             other if other.starts_with("--") => {
-                return Err(CliError::Usage(format!("bench 不認得的參數 {other}")));
+                return Err(CliError::Usage(format!("bench-perf 不認得的參數 {other}")));
             }
             other => {
                 if file.is_some() {
-                    return Err(CliError::Usage("bench 只接受一個檔案".to_string()));
+                    return Err(CliError::Usage("bench-perf 只接受一個檔案".to_string()));
                 }
                 file = Some(PathBuf::from(other));
             }
         }
         index += 1;
     }
-    let file = file.ok_or_else(|| CliError::Usage("bench 需要一個檔案".to_string()))?;
-    Ok(Command::Bench {
+    let file = file.ok_or_else(|| CliError::Usage("bench-perf 需要一個檔案".to_string()))?;
+    Ok(Command::BenchPerf {
         file,
         testdata,
         data,
@@ -1478,7 +1478,7 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
             },
             out,
         ),
-        Command::Bopomola {
+        Command::Bench {
             root,
             file,
             data,
@@ -1670,7 +1670,7 @@ pub fn run_command(command: &Command, out: &mut dyn Write) -> Result<(), CliErro
             },
             out,
         ),
-        Command::Bench {
+        Command::BenchPerf {
             file,
             testdata,
             data,
@@ -1711,11 +1711,11 @@ pub fn usage() -> String {
          ht-cli mixed-split --keys <字串>... [--testdata <dir>] [--data <dir>] [--incremental] [--repeat 1] [--steps] [--json]\n  \
          ht-cli mixed-diff [--seed 1] [--count 20000] [--top 3] [--testdata <dir>] [--data <dir>] [--json] [--cases <file>]\n  \
          ht-cli corpus-diff [--source <dir>] [--limit 0] [--top 5] [--json] [--cases <file>]\n  \
-         ht-cli bopomola [--root <dir>] [--file <tsv>] [--data <dir>] [--top 32] [--json] [--cases <file>] [--rowstats <file>] [--exact] [--split all|tune|holdout] [--write-split <dir>]\n  \
+         ht-cli bench [--root <dir>] [--file <tsv>] [--data <dir>] [--top 32] [--json] [--cases <file>] [--rowstats <file>] [--exact] [--split all|tune|holdout] [--write-split <dir>]\n  \
          ht-cli replay [--root <dir>] [--data-root <dir>] [--lm <lm.bin>] [--top 32] [--per-case <file>] [--rowstats <file>] [--json] [--exact] [--no-reuse] [--select-model on|off]\n  \
          ht-cli convert <reading> [--mode en] [--testdata <dir>] [--data <dir>] [--lm <lm.bin>] [--mu <0..1>] [--stats] [--n 5] [--select-model on|off] [--backend candle] [--user-data <dir>] [--pick <n>] [--json]\n  \
          ht-cli tokenize ja [--testdata <dir>] [--vocab <model>] [--text <字串>]... [--diff] [--json]\n  \
-         ht-cli bench <file> [--testdata <dir>] [--data <dir>] [--repeat 20] [--json]\n\
+         ht-cli bench-perf <file> [--testdata <dir>] [--data <dir>] [--repeat 20] [--json]\n\
          ht-cli command <symbol_menu|emoji_palette>\n\n\
          ht-cli data manifest <root> [--out <manifest.json>] [--version <標籤>]\n  \
          ht-cli data verify <root> [--manifest <manifest.json>] [--json]\n  \
@@ -1740,10 +1740,10 @@ pub fn usage() -> String {
          data verify 逐檔檢查存在、大小與 SHA-256；缺少隨附檔或內容不符會回傳非零。\n\
          data status 只查下載項（shipped: false），列出已存在、缺少或雜湊不符。\n\
          資料包完整隨安裝包散布，沒有下載子命令。缺少下載項不影響引擎啟動，只會降級。\n\
-         bopomola 預設用寬鬆對照（單字對照＋variants.tsv 最長匹配）；--exact 回到精確比對。\n\
-         bopomola 的 variants.tsv 路徑讀 HT_VARIANTS，沒設用 <共用資料根>/ref/bopomola/eval/variants.tsv。\n\
-         bopomola --rowstats <file> 輸出每列 列號<TAB>對錯<TAB>錯字數<TAB>正解字數（只有數字、tab、換行）。\n\
-         bopomola --split tune|holdout 用 split/ 的固定切分清單過濾（預設 all，輸出與舊版相同）；\n\
+         bench 預設用寬鬆對照（單字對照＋variants.tsv 最長匹配）；--exact 回到精確比對。\n\
+         bench 的 variants.tsv 路徑讀 HT_VARIANTS，沒設用 <共用資料根>/ref/bopomola/eval/variants.tsv。\n\
+         bench --rowstats <file> 輸出每列 列號<TAB>對錯<TAB>錯字數<TAB>正解字數（只有數字、tab、換行）。\n\
+         bench --split tune|holdout 用 split/ 的固定切分清單過濾（預設 all，輸出與舊版相同）；\n\
          調參只看 tune，宣稱改善用 --split holdout。--write-split <dir> 產生清單（seed=20261212）。\n\
          replay 走引擎實際路徑（load_engine_data → Session::press）；picks＝第一名顯示與正解不同的字數，\
          kyss＝1−Σ(讀音鍵＋選字鍵)÷Σ(讀音鍵＋正解字數)，OOV＝正解不在前 --top 名候選。\n\
@@ -2122,10 +2122,23 @@ mod tests {
     }
 
     #[test]
+    fn rejects_renamed_subcommand_names() {
+        // 舊名 `bopomola` 已移除，改叫 `bench`。
+        assert!(parse(&args(&["bopomola"])).is_err());
+        assert!(parse(&args(&["bench", "--testdata", "/tmp"])).is_err());
+        // `bench --repeat` 是舊 `bench`（延遲量測）的旗標，現在叫 `bench-perf`。
+        assert!(parse(&args(&["bench", "--repeat", "20"])).is_err());
+        assert!(parse(&args(&["bench", "/tmp/readings.txt"])).is_err());
+        // 新名字都要能用。
+        assert!(parse(&args(&["bench"])).is_ok());
+        assert!(parse(&args(&["bench-perf", "/tmp/readings.txt"])).is_ok());
+    }
+
+    #[test]
     fn rejects_missing_values() {
         assert!(parse(&args(&["convert"])).is_err());
         assert!(parse(&args(&["eval", "zh-golden", "--testdata"])).is_err());
-        assert!(parse(&args(&["bench"])).is_err());
+        assert!(parse(&args(&["bench-perf"])).is_err());
         assert!(parse(&args(&["eval", "nope"])).is_err());
     }
 
@@ -2224,16 +2237,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_bopomola_rowstats_and_exact() {
+    fn parses_bench_rowstats_and_exact() {
         assert_eq!(
-            parse(&args(&[
-                "bopomola",
-                "--rowstats",
-                "/tmp/rows.tsv",
-                "--exact",
-            ]))
-            .unwrap(),
-            Command::Bopomola {
+            parse(&args(&["bench", "--rowstats", "/tmp/rows.tsv", "--exact",])).unwrap(),
+            Command::Bench {
                 root: None,
                 file: None,
                 data: None,
@@ -2248,8 +2255,8 @@ mod tests {
         );
         // 預設是寬鬆對照。
         assert_eq!(
-            parse(&args(&["bopomola"])).unwrap(),
-            Command::Bopomola {
+            parse(&args(&["bench"])).unwrap(),
+            Command::Bench {
                 root: None,
                 file: None,
                 data: None,
@@ -2265,10 +2272,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_bopomola_split_and_write_split() {
+    fn parses_bench_split_and_write_split() {
         assert_eq!(
-            parse(&args(&["bopomola", "--split", "holdout"])).unwrap(),
-            Command::Bopomola {
+            parse(&args(&["bench", "--split", "holdout"])).unwrap(),
+            Command::Bench {
                 root: None,
                 file: None,
                 data: None,
@@ -2282,8 +2289,8 @@ mod tests {
             }
         );
         assert_eq!(
-            parse(&args(&["bopomola", "--split", "tune"])).unwrap(),
-            Command::Bopomola {
+            parse(&args(&["bench", "--split", "tune"])).unwrap(),
+            Command::Bench {
                 root: None,
                 file: None,
                 data: None,
@@ -2297,8 +2304,8 @@ mod tests {
             }
         );
         assert_eq!(
-            parse(&args(&["bopomola", "--write-split", "/tmp/split"])).unwrap(),
-            Command::Bopomola {
+            parse(&args(&["bench", "--write-split", "/tmp/split"])).unwrap(),
+            Command::Bench {
                 root: None,
                 file: None,
                 data: None,
@@ -2312,17 +2319,17 @@ mod tests {
             }
         );
         // 只收三個值，其他一律當使用錯誤。
-        assert!(parse(&args(&["bopomola", "--split", "dev"])).is_err());
-        assert!(parse(&args(&["bopomola", "--split"])).is_err());
-        assert!(parse(&args(&["bopomola", "--write-split"])).is_err());
+        assert!(parse(&args(&["bench", "--split", "dev"])).is_err());
+        assert!(parse(&args(&["bench", "--split"])).is_err());
+        assert!(parse(&args(&["bench", "--write-split"])).is_err());
     }
 
     #[test]
-    fn parses_bopomola_file() {
+    fn parses_bench_file() {
         // --file 讀單一檔案；集合名稱由執行時從檔名 stem 取。
         assert_eq!(
-            parse(&args(&["bopomola", "--file", "/tmp/fresh.tsv"])).unwrap(),
-            Command::Bopomola {
+            parse(&args(&["bench", "--file", "/tmp/fresh.tsv"])).unwrap(),
+            Command::Bench {
                 root: None,
                 file: Some(PathBuf::from("/tmp/fresh.tsv")),
                 data: None,
@@ -2338,7 +2345,7 @@ mod tests {
         // --file 可與 --cases／--rowstats／--json／--exact 併用。
         assert_eq!(
             parse(&args(&[
-                "bopomola",
+                "bench",
                 "--file",
                 "/tmp/f.tsv",
                 "--cases",
@@ -2349,7 +2356,7 @@ mod tests {
                 "--exact",
             ]))
             .unwrap(),
-            Command::Bopomola {
+            Command::Bench {
                 root: None,
                 file: Some(PathBuf::from("/tmp/f.tsv")),
                 data: None,
@@ -2363,16 +2370,9 @@ mod tests {
             }
         );
         // --file 與 --root／--write-split／--split（非預設）互斥。
+        assert!(parse(&args(&["bench", "--file", "/tmp/f.tsv", "--root", "/tmp"])).is_err());
         assert!(parse(&args(&[
-            "bopomola",
-            "--file",
-            "/tmp/f.tsv",
-            "--root",
-            "/tmp"
-        ]))
-        .is_err());
-        assert!(parse(&args(&[
-            "bopomola",
+            "bench",
             "--file",
             "/tmp/f.tsv",
             "--write-split",
@@ -2380,7 +2380,7 @@ mod tests {
         ]))
         .is_err());
         assert!(parse(&args(&[
-            "bopomola",
+            "bench",
             "--file",
             "/tmp/f.tsv",
             "--split",
@@ -2388,16 +2388,45 @@ mod tests {
         ]))
         .is_err());
         // --split all 是預設，不與 --file 互斥。
-        assert!(parse(&args(&[
-            "bopomola",
-            "--file",
-            "/tmp/f.tsv",
-            "--split",
-            "all"
-        ]))
-        .is_ok());
+        assert!(parse(&args(&["bench", "--file", "/tmp/f.tsv", "--split", "all"])).is_ok());
         // --file 缺值是錯誤。
-        assert!(parse(&args(&["bopomola", "--file"])).is_err());
+        assert!(parse(&args(&["bench", "--file"])).is_err());
+    }
+
+    #[test]
+    fn parses_bench_perf_defaults_and_flags() {
+        assert_eq!(
+            parse(&args(&["bench-perf", "/tmp/readings.txt"])).unwrap(),
+            Command::BenchPerf {
+                file: PathBuf::from("/tmp/readings.txt"),
+                testdata: None,
+                data: None,
+                repeat: 20,
+                json: false,
+            }
+        );
+        assert_eq!(
+            parse(&args(&[
+                "bench-perf",
+                "/tmp/readings.txt",
+                "--data",
+                "/tmp/pack",
+                "--repeat",
+                "3",
+                "--json",
+            ]))
+            .unwrap(),
+            Command::BenchPerf {
+                file: PathBuf::from("/tmp/readings.txt"),
+                testdata: None,
+                data: Some(PathBuf::from("/tmp/pack")),
+                repeat: 3,
+                json: true,
+            }
+        );
+        assert!(parse(&args(&["bench-perf", "/tmp/r.txt", "--repeat", "0"])).is_err());
+        assert!(parse(&args(&["bench-perf", "--bogus"])).is_err());
+        assert!(parse(&args(&["bench-perf", "/tmp/a", "/tmp/b"])).is_err());
     }
 
     #[test]

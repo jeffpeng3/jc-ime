@@ -26,7 +26,7 @@
 `crates/ht-core/src/session/zh_settle.rs`。打字中維持視窗解碼；**settle
 （停頓 ≥ `idle_threshold`）**與**下一鍵之前**把「最後一個 user unit 之後」
 的範圍用整句 bigram 上下文重解一次（`redecode_full`：`Lattice::build` ＋
-`Decoder::nbest`，與 `ht-cli bopomola` 的 stateless 路徑同參數），結果直接
+`Decoder::nbest`，與 `ht-cli bench` 的 stateless 路徑同參數），結果直接
 套用成 composition（`apply_settle_result`）。
 
 ### 觸發時機

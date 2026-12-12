@@ -79,7 +79,7 @@ cp "$REF/eval/sw/sensitive-reading.txt"     testdata/eval/bopomola/sw/
 cp "$REF/eval/probe/colloq-probe-words.tsv" testdata/eval/bopomola/probe/
 ```
 
-`sw/sensitive-reading.txt` 存在時 `ht-cli bopomola` 會評分它（11 列）；缺少時該集
+`sw/sensitive-reading.txt` 存在時 `ht-cli bench` 會評分它（11 列）；缺少時該集
 跳過並提示（與 `trap`／`daily`／`moedict` 相同）。`colloq-probe-words.tsv` 是詞表，
 不評分，拷貝供未來探針參考。
 
@@ -111,7 +111,7 @@ probe/colloq-probe-words.tsv    # 口語詞表（CC BY-ND）
 ```
 
 它們原本只存在於當初產生它們的那個 worktree；乾淨 checkout 直接跑
-`cargo run -p ht-cli -- bopomola` 會少掉 trap／daily／moedict／sw，變成
+`cargo run -p ht-cli -- bench` 會少掉 trap／daily／moedict／sw，變成
 **n=731**。分母不一致，任何「有沒有退步」的比較都不可靠。
 
 所以評測資料根一律放在 **worktree 外**的共用目錄，用 `scripts/eval/prepare-root.sh`
@@ -141,7 +141,7 @@ scripts/eval/prepare-root.sh --out /tmp/eval-root-test  # 或指定目錄
 
 ```sh
 scripts/eval/prepare-root.sh
-cargo run --release -p ht-cli -- bopomola \
+cargo run --release -p ht-cli -- bench \
   --root /mnt/work/jc/eval/bopomola \
   --data /mnt/work/jc/hachitype-data/build-zh-merged-b --top 32
 ```
@@ -214,10 +214,10 @@ CI 比對不依賴它執行，但切分可重現性要靠這份檔。
 ### 怎麼跑
 
 ```sh
-ht-cli bopomola --root <root> --split tune      # 調參：只看這一邊
-ht-cli bopomola --root <root> --split holdout   # 驗收：只跑一次
-ht-cli bopomola --root <root> --split all       # 全部；與不給 --split 相同
-ht-cli bopomola --root <root>                    # 預設 all，輸出與舊版逐位元組相同
+ht-cli bench --root <root> --split tune      # 調參：只看這一邊
+ht-cli bench --root <root> --split holdout   # 驗收：只跑一次
+ht-cli bench --root <root> --split all       # 全部；與不給 --split 相同
+ht-cli bench --root <root>                    # 預設 all，輸出與舊版逐位元組相同
 ```
 
 表格摘要會多一行 `split: holdout (n=231)`；JSON 只在 `tune`／`holdout` 時多
@@ -256,14 +256,14 @@ scripts/eval/holdout.sh --root <root> --out /tmp/after --before /tmp/before --la
 ## 怎麼跑 baseline
 
 ```sh
-cargo run -p ht-cli -- bopomola            # 表格輸出（預設寬鬆對照）
-cargo run -p ht-cli -- bopomola --exact    # 改動前的精確比對
-cargo run -p ht-cli -- bopomola --json     # JSON 輸出
-cargo run -p ht-cli -- bopomola --top 32   # oracle@N 的深度（預設 32）
-cargo run -p ht-cli -- bopomola --split tune      # 調參：只看 tune 切分
-cargo run -p ht-cli -- bopomola --split holdout   # 驗收：holdout 切分
-cargo run -p ht-cli -- bopomola --rowstats /tmp/bopomola.rowstats  # 逐列統計
-cargo run -p ht-cli -- bopomola --data /mnt/work/jc/hachitype-data/build-zh  # 指定資料包
+cargo run -p ht-cli -- bench            # 表格輸出（預設寬鬆對照）
+cargo run -p ht-cli -- bench --exact    # 改動前的精確比對
+cargo run -p ht-cli -- bench --json     # JSON 輸出
+cargo run -p ht-cli -- bench --top 32   # oracle@N 的深度（預設 32）
+cargo run -p ht-cli -- bench --split tune      # 調參：只看 tune 切分
+cargo run -p ht-cli -- bench --split holdout   # 驗收：holdout 切分
+cargo run -p ht-cli -- bench --rowstats /tmp/bopomola.rowstats  # 逐列統計
+cargo run -p ht-cli -- bench --data /mnt/work/jc/hachitype-data/build-zh  # 指定資料包
 ```
 
 引擎資料預設用資料根目錄的 `build-zh`（完整詞庫）＋`build-zh-bigram/lm.bin`；缺少時
@@ -287,7 +287,7 @@ cargo run -p ht-cli -- bopomola --data /mnt/work/jc/hachitype-data/build-zh  # �
 
 ## 使用者負擔指標：`ht-cli replay`
 
-`bopomola` 是 stateless：一個讀音丟進 `ZhConverter::nbest`，只看候選排名。
+`bench` 是 stateless：一個讀音丟進 `ZhConverter::nbest`，只看候選排名。
 `replay` 走引擎實際路徑：`load_engine_data` → `EngineData::session_config`
 → 逐音節 `Session::press`，看使用者實際看到的第一名顯示。量的是「要選幾次字」
 與「省下多少鍵」。
@@ -327,7 +327,7 @@ zh-select 預設關閉；`--select-model on` 才開。
    每個字打完整讀音＋選第一個候選一次；整句解碼省下的就是每字那次選字鍵。
 7. `top1_ok`：第一名顯示在判準下等於正解。
 8. `oov`：`top1_ok` 為假，且正解不在最後一次的候選清單（深度 `--top`，預設 32）
-   裡。這是 oracle@N 的相反，和 `bopomola` 的 OOV 同義；候選清單是引擎最後顯示的
+   裡。這是 oracle@N 的相反，和 `bench` 的 OOV 同義；候選清單是引擎最後顯示的
    那一份（含整句候選與尾端詞候選）。
 9. `picks_per100 = Σpicks ÷ Σgold_len × 100`。
 
@@ -381,7 +381,7 @@ BopoMola 的 replay 指標（`docs/spec/evaluation.md` §4.6）：
 | moedict | 300 | 3.85 | 0.2314 | 79.7% | 9.7% | 3.85% |
 | **總計** | **1151** | **3.50** | **0.2332** | **79.1%** | **10.9%** | **3.50%** |
 
-同一份資料下 `bopomola`（stateless）的 top-1 是 79.4%，`replay` 是 79.1%；差 3 列
+同一份資料下 `bench`（stateless）的 top-1 是 79.4%，`replay` 是 79.1%；差 3 列
 （`dev/user-reported/120`、`dev/homophones/56`、`dev/homophones/57`）；前兩列是
 顯示錯、正解對（「一件」→「一鍵」、「問道」→「問到」），第三列是顯示「問到」、
 正解「問道」。這是引擎整句路徑與
@@ -414,7 +414,7 @@ stateless `nbest` 的既有差異（候選剪枝／即時顯示路徑），不�
   `zh_reading_rules` 的候選深度一致）量時，目前 0、舊 1。用預設 oracle 深度 32
   量時兩邊都是 0，因為第 6 名仍在 32 名內。
 - 這個 LM 對照在 1151 題上沒改動任何一列的第一名；若要量「回到前五」，需要一個
-  真的含該詞的列，或另加 rank-aware 的指標（平均排名／oracle@N；`bopomola`
+  真的含該詞的列，或另加 rank-aware 的指標（平均排名／oracle@N；`bench`
   已經有）。
 
 ### 這個指標不涵蓋什麼
@@ -426,10 +426,10 @@ stateless `nbest` 的既有差異（候選剪枝／即時顯示路徑），不�
   一次修好兩個字時仍記 2 次。
 - **學習與前文**：不重播 `learn/cases.tsv` 的學習模擬，也不把 `前文|` 餵進
   `Session`（`Session` 沒有公開的左文注入；`committed` 只能靠送出累積）。baseline
-  與 `bopomola` 一樣是零前文。
+  與 `bench` 一樣是零前文。
 - **標點**：語料的讀音欄沒有標點；`sets/trap.txt`、`sets/daily.txt` 各 1 列的正解
   有標點，`gold_len` 與 picks 都去掉它，top1 仍照原字串比，可能因此算錯（已知 2 列）。
-- **神經重排**：zh-select 預設關閉（與 `bopomola` 相同），所以不是 App 的完整
+- **神經重排**：zh-select 預設關閉（與 `bench` 相同），所以不是 App 的完整
   出貨排序；`--select-model on` 可開，但模型與執行環境要一致才可比。
 
 ## 寬鬆對照（lenient）
@@ -451,7 +451,7 @@ stateless `nbest` 的既有差異（候選剪枝／即時顯示路徑），不�
 
 ## 逐列統計（rowstats）
 
-`ht-cli bopomola --rowstats FILE` 輸出每列一行
+`ht-cli bench --rowstats FILE` 輸出每列一行
 `列號<TAB>對錯<TAB>錯字數<TAB>正解字數`：
 
 - 列號從 1 起，跨所有評測集連續編號（跳過的列不計）。
