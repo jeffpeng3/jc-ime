@@ -4,6 +4,19 @@
 `[workspace.package] version`；release workflow 會抓 `## <version>` 段落放進
 GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.md` 可回溯。
 
+## 0.4.4 - 2026-12-12
+
+0.4.3 的 tag 已推但未發布：`build-windows` 的「可重現性檢查（setup.exe 編兩次）」
+紅。功能同 0.4.3，只差這條 CI 修正。
+
+### 修正
+
+- CI：可重現性檢查傳給 ISCC 的 `/DPayloadDir` 改用絕對路徑。原本是相對路徑
+  `target\installer\payload`，Inno 以 `.iss` 所在目錄解析成不存在的
+  `installer\target\installer\payload`，第二次編譯失敗；第一次編譯走
+  `build.ps1` 的絕對路徑，所以安裝包本身沒問題。這步現在也會印出 payload 與
+  `.iss` 的絕對路徑，方便下次診斷。
+
 ## 0.4.3 - 2026-12-12
 
 ### 變更（破壞性）

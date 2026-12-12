@@ -1522,7 +1522,23 @@ jobs:
           $ErrorActionPreference = 'Stop'
 
           $first = Join-Path 'target\installer' "hachitype-$env:RELEASE_VERSION-x64-setup.exe"
-          $payload = Join-Path 'target\installer' 'payload'
+          # ISCC 會以 .iss 所在目錄（installer\）解析 /DPayloadDir 的相對路徑，
+          # 傳相對值會變成 installer\target\installer\payload（0.4.3 失敗的原因）。
+          # 一律先組成 repo 根目錄下的絕對路徑，與 build.ps1 的 $TargetRoot 一致。
+          $repoRoot = if ([string]::IsNullOrWhiteSpace($env:GITHUB_WORKSPACE)) {
+            (Get-Location).Path
+          } else {
+            $env:GITHUB_WORKSPACE
+          }
+          $payload = Join-Path $repoRoot 'target\installer\payload'
+          $iss = Join-Path $repoRoot 'installer\hachitype.iss'
+          Write-Host "ISCC /DPayloadDir=$payload"
+          Write-Host "ISCC .iss=$iss"
+          foreach ($path in @($payload, $iss)) {
+            if (-not (Test-Path $path)) {
+              throw "找不到 $path（可重現性檢查的第二次編譯）"
+            }
+          }
           $secondDir = Join-Path $env:RUNNER_TEMP 'setup-repro'
           New-Item -ItemType Directory -Path $secondDir -Force | Out-Null
 
@@ -1531,7 +1547,7 @@ jobs:
             "/DIsoVersion=$env:ISO_VERSION" `
             "/DPayloadDir=$payload" `
             "/O$secondDir" `
-            'installer\hachitype.iss'
+            $iss
           if ($LASTEXITCODE -ne 0) {
             throw "ISCC 第二次編譯失敗（exit $LASTEXITCODE）"
           }
