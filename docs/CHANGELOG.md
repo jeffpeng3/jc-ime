@@ -4,6 +4,30 @@
 `[workspace.package] version`；release workflow 會抓 `## <version>` 段落放進
 GitHub Release。較舊的版本留在 git 歷史，`git log -- docs/CHANGELOG.md` 可回溯。
 
+## 0.4.3 - 2026-12-12
+
+### 變更（破壞性）
+
+- 評測子命令改名：`bopomola` → `bench`，原本的 `bench` 改成 `bench-perf`。
+- 注音 settle 改為整句重解（預設啟用）：停頓或下一個按鍵時用目前的輸入重解整句，
+  已 commit 的文字不動、手選不覆寫；套用率 100%、誤換 0。
+- 無聲調音節（ㄕ、ㄓ 等一聲字）與空白修正：空白不再送出注音組字，長句不再被
+  英文原型詞打斷（1151/1151）。
+
+### 改善
+
+- 評測：`--judge v2`（forms 同義寫法）、`--accept` 逐列可接受答案、candidate_golden
+  oracle；v2 top-1 由 914 提到 916。
+- 外部盲測：Project Key fair-eval 1,629 句 top-1 86.00%／CER 1.92%（lenient 判準）。
+
+### 內部
+
+- 可重現建置：PE 加 `/Brepro` 與 `/DEBUG:NONE`；Linux tar 由 `scripts/pack-release.sh`
+  固定 metadata。
+- CI：build-windows 拆 x64／x86／打包三個 job；`linux-lint` 獨立並與測試平行；
+  linux 測試切兩半；預期發版 run 由 41 分鐘降到約 14 分鐘。
+- 清理：CLSID 修正、死欄位、hint 上限、prewarm 門檻可用環境變數覆寫、by-nd 查核。
+
 ## 0.4.2 - 2026-12-12
 
 ### 變更（破壞性）
