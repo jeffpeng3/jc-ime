@@ -1400,6 +1400,50 @@ jobs:
           # 印出實際大小，方便之後比較體積變化（strip／LTO、payload 增減）。
           Get-Item $setup | Select-Object Name, Length | Format-Table -AutoSize
 
+      # 可重現性檢查：payload 內的 exe/dll 已由 /Brepro 與 /DEBUG:NONE 固定
+      # 位元組（見 .cargo/config.toml），這裡再跑一次 ISCC，確認 Inno 自己也
+      # 逐位元組穩定。ISCC 的輸出行為沒有在 CI 以外的環境驗證過，所以先以
+      # warning 記錄差異、不擋發版；確認穩定後再把 warning 改成 throw。
+      #
+      # 簽章後 setup.exe 一定不同（Authenticode 的時間戳記每次都不一樣），
+      # 所以 signed=true 時跳過，不能把簽章差異誤判成可重現性問題。
+      - name: 可重現性檢查（setup.exe 編兩次）
+        if: steps.signing.outputs.signed != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $first = Join-Path 'target\installer' "hachitype-$env:RELEASE_VERSION-x64-setup.exe"
+          $payload = Join-Path 'target\installer' 'payload'
+          $secondDir = Join-Path $env:RUNNER_TEMP 'setup-repro'
+          New-Item -ItemType Directory -Path $secondDir -Force | Out-Null
+
+          & ISCC.exe `
+            "/DMyAppVersion=$env:RELEASE_VERSION" `
+            "/DIsoVersion=$env:ISO_VERSION" `
+            "/DPayloadDir=$payload" `
+            "/O$secondDir" `
+            'installer\hachitype.iss'
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC 第二次編譯失敗（exit $LASTEXITCODE）"
+          }
+
+          $second = Join-Path $secondDir "hachitype-$env:RELEASE_VERSION-x64-setup.exe"
+          if (-not (Test-Path $second)) {
+            throw "第二次編譯找不到 setup.exe：$second"
+          }
+
+          $firstItem = Get-Item $first
+          $secondItem = Get-Item $second
+          $firstHash = (Get-FileHash -Algorithm SHA256 $first).Hash.ToLowerInvariant()
+          $secondHash = (Get-FileHash -Algorithm SHA256 $second).Hash.ToLowerInvariant()
+          if ($firstHash -eq $secondHash) {
+            Write-Host "可重現：setup.exe 兩次編譯逐位元組相同（$firstHash）"
+          } else {
+            Write-Host ("::warning::setup.exe 兩次編譯不同：$firstHash（$($firstItem.Length) bytes）" +
+              " vs $secondHash（$($secondItem.Length) bytes）")
+          }
+
       - name: 上傳 Windows artifact
         uses: actions/upload-artifact@v6
         with:
@@ -2017,34 +2061,12 @@ jobs:
       - name: 建置 Linux 執行檔
         run: cargo build --release -p ht-engine -p ht-cli -p ht-settings-ui --bin ht-engine --bin ht-cli --bin ht-settings-ui
 
+      # 打包走 scripts/pack-release.sh：固定 mtime（SOURCE_DATE_EPOCH，預設 0）、
+      # owner/group、排序與 gzip -n，同一 commit 重跑得到同一個 SHA-256。
+      # 這裡不自己寫 tar 參數，CI 與本機才不會各有一套。
       - name: 打包 tar.gz
         shell: bash
-        run: |
-          set -euo pipefail
-
-          version="${RELEASE_VERSION}"
-          pkg="hachitype-${version}-linux-x86_64"
-          stage="target/release-package/${pkg}"
-
-          rm -rf "target/release-package/${pkg}"
-          mkdir -p "${stage}/bin" "${stage}/docs"
-
-          install -m 0755 target/release/ht-engine "${stage}/bin/ht-engine"
-          install -m 0755 target/release/ht-cli "${stage}/bin/ht-cli"
-          install -m 0755 target/release/ht-settings-ui "${stage}/bin/ht-settings-ui"
-
-          cp LICENSE NOTICE "${stage}/"
-          cp -R legal "${stage}/legal"
-          cp docs/install.md "${stage}/docs/install.md"
-
-          tar -C target/release-package -czf "target/release-package/${pkg}.tar.gz" "${pkg}"
-          (
-            cd target/release-package
-            sha256sum "${pkg}.tar.gz" > "${pkg}.tar.gz.sha256"
-          )
-
-          echo "產出：target/release-package/${pkg}.tar.gz"
-          cat "target/release-package/${pkg}.tar.gz.sha256"
+        run: scripts/pack-release.sh "${RELEASE_VERSION}" target/release-package
 
       - name: 上傳 Linux artifact
         uses: actions/upload-artifact@v6

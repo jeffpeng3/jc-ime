@@ -367,34 +367,11 @@ jobs:
       - name: 建置 Linux 執行檔
         run: cargo build --release -p ht-engine -p ht-cli -p ht-settings-ui --bin ht-engine --bin ht-cli --bin ht-settings-ui
 
+      # 打包走 scripts/pack-release.sh：固定 mtime（SOURCE_DATE_EPOCH，預設 0）、
+      # owner/group、排序與 gzip -n，同一 commit 重跑得到同一個 SHA-256。
       - name: 打包 tar.gz
         shell: bash
-        run: |
-          set -euo pipefail
-
-          version="${RELEASE_VERSION}"
-          pkg="hachitype-${version}-linux-x86_64"
-          stage="target/release-package/${pkg}"
-
-          rm -rf "target/release-package/${pkg}"
-          mkdir -p "${stage}/bin" "${stage}/docs"
-
-          install -m 0755 target/release/ht-engine "${stage}/bin/ht-engine"
-          install -m 0755 target/release/ht-cli "${stage}/bin/ht-cli"
-          install -m 0755 target/release/ht-settings-ui "${stage}/bin/ht-settings-ui"
-
-          cp LICENSE NOTICE "${stage}/"
-          cp -R legal "${stage}/legal"
-          cp docs/install.md "${stage}/docs/install.md"
-
-          tar -C target/release-package -czf "target/release-package/${pkg}.tar.gz" "${pkg}"
-          (
-            cd target/release-package
-            sha256sum "${pkg}.tar.gz" > "${pkg}.tar.gz.sha256"
-          )
-
-          echo "產出：target/release-package/${pkg}.tar.gz"
-          cat "target/release-package/${pkg}.tar.gz.sha256"
+        run: scripts/pack-release.sh "${RELEASE_VERSION}" target/release-package
 
       - name: 上傳 Linux artifact
         uses: actions/upload-artifact@v6

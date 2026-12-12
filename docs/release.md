@@ -572,6 +572,88 @@ tar.gz 旁附 `.sha256`。Linux 版沒有 Fcitx5／IBus 整合，`ht-settings-ui
 需要 X11／Wayland、libxkbcommon 與 fontconfig；發佈前在乾淨的桌面環境跑一次
 `ldd` 或實際開窗確認。
 
+## 可重現建置（同一 commit 重跑）
+
+v0.4.2 發版後用 `gh run rerun --job` 重跑 `build-windows`，同一個 commit 的
+四個資產 SHA-256 全部改變。原因是三個獨立的時間戳來源，不是原始碼差異：
+
+| 產物 | 差異來源 | 修法 |
+|---|---|---|
+| `ht-tsf.dll`／`ht-engine.exe` 等 PE | MSVC `link.exe` 把連結當下時間寫進 PE 的 `TimeDateStamp`；PDB 的 CodeView 記錄（RSDS 的 GUID）也每次不同 | `/Brepro`（時間戳改成內容雜湊）＋`/DEBUG:NONE`（不產生 PDB、不留 GUID） |
+| `hachitype-<v>-linux-x86_64.tar.gz` | `tar -czf` 把 staging 目錄的當下 mtime、建置機的 uid/gid 寫進標頭，gzip 又寫入自己的時間戳；項目順序依檔案系統 | `scripts/pack-release.sh`：`--sort=name`、`--mtime=@SOURCE_DATE_EPOCH`、owner/group 0、`gzip -n` |
+| `hachitype-<v>-x64-setup.exe` | 取決於 payload 與 Inno 本身 | payload 已可重現；Inno 自己的輸出入 CI 每次跑兩次 ISCC 比對（見下） |
+
+### 已驗證的結果（本機 Linux＋cargo xwin）
+
+本機沒有 MSVC 的 `link.exe`，PE 是用 `cargo xwin`（rust-lld）驗的：「連兩次
+建置逐位元組相同」只在本機的 rust-lld 上證明過。rust-lld 與 link.exe 的輸出
+位元組不會相同，**不要**拿本機的 SHA 去比 CI 的 SHA。
+
+兩個旗標的可移植性不對等：
+
+- `/DEBUG:NONE` 有官方文件（[`/DEBUG`](https://learn.microsoft.com/cpp/build/reference/debug-generate-debug-info)，
+  「The /DEBUG:NONE option doesn't generate a PDB」）。
+- `/Brepro` 是微軟**未公開**的旗標：業界常用（Chromium、LLVM 文件、多個開放
+  原始碼專案都這樣做），但沒有官方保證，也不是每一版 link.exe 都收。
+- 本機只能證明 rust-lld 收這兩個旗標。**若 CI 的 link.exe 拒收 `/Brepro`
+  （典型是 `LNK1117: invalid option` 或 unknown／unrecognized option），
+  `build-windows` 會在連結階段直接紅**，不會靜默產出錯的產物；`build.ps1`
+  遇到含 `LNK1117` 或 `/Brepro` 的失敗訊息會額外印一段提示。
+- 出事時的處理：看 job log 的 linker 訊息，把 `.cargo/config.toml` 兩個
+  windows-msvc target 的 `-C link-arg=/Brepro` 拿掉、保留 `/DEBUG:NONE`。
+  可重現性會退回到「PE `TimeDateStamp` 會變」——同一 commit 重跑仍有幾 bytes
+  差異（實測 12 bytes），其餘來源（PDB GUID、tar metadata）都已固定。
+
+| 產物 | 第一次 SHA-256 | 第二次 SHA-256 | 結果 |
+|---|---|---|---|
+| `ht_tsf.dll`（x64，cargo xwin） | `1c7d256f1a8cbd4773ed5b9a46da23514655ebcd899a8a96a12c3ec64919efee` | 同左 | 相同 |
+| `ht-engine.exe`（x64，cargo xwin） | `ba9462098c2dfb414ae8e0d8e2546f050a5764269559c2a9dce2f670db45920e` | 同左 | 相同 |
+| `ht_tsf.dll`（x86，cargo xwin） | `cf066c68437eb7a1c6c45377d5e583de0b2c9bdad949e5c99a47ce4a303b6be2` | 同左 | 相同 |
+| `hachitype-0.4.2-linux-x86_64.tar.gz` | `3832bd95da8843ed2706797fa8217961b0285ae66f876974f423cf48d505685f` | 同左 | 相同 |
+
+x64 的驗證包含「清空 `target/x86_64-pc-windows-msvc` 後冷建置」，輸出與暖快取
+的兩次建置相同。修改前同一組指令連兩次的 PE 差 12 bytes（PE 時間戳、debug
+directory 的 `TimeDateStamp`、RSDS GUID 的低位），只加 `/Brepro` 時反而差
+20 bytes（GUID 每次仍不同，`/Brepro` 把內容雜湊寫進時間戳與 REPRO 記錄，GUID
+一變這些雜湊也跟著變），兩個旗標一起才歸零。Linux 的 tar.gz 在修改前整份壓縮
+流都不同（deflate 狀態從第一個差異擴散），解開後的 tar 差 73 bytes。
+
+### 前提與限制
+
+- **建置目錄要一樣。** 原始碼的絕對路徑會編進 `ht-engine`／`ht-cli`（panic
+  位置，例如 `<repo>/crates/ht-core`）；換一個 checkout 目錄建置，輸出就會不同。
+  CI 的 runner 路徑固定（Linux `/home/runner/work/hachitype/hachitype`、
+  Windows `D:\a\hachitype\hachitype`），重跑不受影響。要跨目錄重現得再加
+  `--remap-path-prefix`，目前沒做。
+- **本機用 mbx 建置的產物與 plain cargo 不一定相同。** 實測同一份原始碼、同一條
+  `cargo build` 指令（三支出貨 bin 一起建），經 mbx（mise 的 rustc wrapper＋跨
+  checkout 共用的編譯快取）與 `MBX_DISABLE=1` 建出來的 `ht-settings-ui` SHA-256
+  不同（`f8fc1c64…` vs `0b8540…`），`ht-engine`／`ht-cli` 相同。共用快取可能回
+  傳別的工作目錄建好的產物，而原始碼的絕對路徑會進二進位檔；CI 沒有 mbx，所以
+  驗可重現性一律用 `scripts/check-repro.sh`——它設 `MBX_DISABLE=1`，與 CI 的
+  plain cargo 對齊，也照 CI 的同一條 `-p … --bin …` 指令建置（cargo 的 feature
+  聯集會隨選到的 package 改變，單獨 `-p ht-engine` 建出來的位元組就不一樣）。
+- **簽章過的 setup.exe 不可能重現。** `SIGNING_PFX_BASE64` 有設時
+  `build.ps1` 會用 signtool 加 Authenticode 簽章，RFC3161 時間戳記每次都不
+  一樣；這是簽章的本質，不是建置問題。要驗 setup.exe 本身的重現性請用
+  `-SkipSign`。
+- **`SOURCE_DATE_EPOCH`**：`scripts/pack-release.sh` 與 `scripts/data-bundle.sh`
+  都吃，預設 `0`（1970-01-01 UTC）。CI 沒另外設定，所以 tar 內所有檔案時間
+  都是 0；要改成 tag 的 commit 時間就在呼叫前 `export SOURCE_DATE_EPOCH=$(git
+  log -1 --format=%ct v<version>)`，同一版重跑仍會一樣。
+
+### 驗證指令
+
+```sh
+scripts/check-repro.sh linux         # 三支 Linux bin 建兩次＋pack-release 兩次
+scripts/check-repro.sh xwin          # x64 ht_tsf.dll／ht-engine.exe 建兩次（rust-lld）
+```
+
+兩支都會在兩次建置之間 `touch` 自家 crate 的 `.rs` 逼重編，最後印出 PASS 或
+兩邊的 SHA-256。`build-windows` 另外在 `setup.exe` 產出後再跑一次 ISCC 比對：
+相同就印「可重現」，不同就用 `::warning::` 記下兩邊 SHA 與大小（先不擋發版；
+確認 Inno 穩定後再改成失敗），已簽章時跳過。
+
 ## Release 說明
 
 `publish` 呼叫 `scripts/release-notes.sh` 產生並附上完整的 Release 說明，不再在
