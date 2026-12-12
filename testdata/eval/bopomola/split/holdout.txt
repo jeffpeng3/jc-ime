@@ -1,5 +1,5 @@
 # BopoMola holdout 切分；seed=20261212，每集合取 20%（四捨五入）。
-# 由 `ht-cli bopomola --write-split` 產生，勿手改；用法見 scripts/eval/README.md。
+# 由 `ht-cli bench --write-split` 產生，勿手改；用法見 scripts/eval/README.md。
 daily/1
 daily/2
 daily/3

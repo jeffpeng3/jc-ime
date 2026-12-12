@@ -3,14 +3,15 @@
 `ci.yml` 是唯一入口。push main 時 `check-tag` 與一組測試／建置 job 同時起步：
 `linux-lint`（fmt、clippy、dev 工具的型別檢查、Windows target 型別檢查、授權
 清單、品牌）、拆成兩半的 `linux` 測試（`1/2`／`2/2`）、`test-windows`、拆成
-兩半的 `windows-msvc-1`／`windows-msvc-2`，以及 build-windows／build-linux。
-job 版面、時間預算與每一步的理由見 [`ci.md`](ci.md)。build 只 `needs: check-tag`，
-不等測試；`publish` 等 `check-tag`、`linux`、`linux-lint`、四個測試、兩個 build
-與 `install-smoke` 都成功才建立 GitHub Release。帶版本標籤的 push 會在
-`build-windows` 產出 setup.exe 後跑 `install-smoke`（見〈Windows CI 驗證〉），
-安裝或反安裝失敗就不發版。
+兩半的 `windows-msvc-1`／`windows-msvc-2`，以及併行的 `build-windows-x64`／
+`build-windows-x86` 與 `build-linux`。x64／x86 只編譯，`build-windows` 收兩邊
+artifact 做 Inno 打包。job 版面、時間預算與每一步的理由見 [`ci.md`](ci.md)。
+build 只 `needs: check-tag`，不等測試；`publish` 等 `check-tag`、`linux`、
+`linux-lint`、四個測試、打包 job 與 `install-smoke` 都成功才建立 GitHub Release。
+帶版本標籤的 push 會在 `build-windows` 產出 setup.exe 後跑 `install-smoke`
+（見〈Windows CI 驗證〉），安裝或反安裝失敗就不發版。
 沒有版本標籤的 push 也會建 setup.exe 並跑 install-smoke，只是不發版：安裝器
-自己就是最常壞的地方，等發版才發現的代價遠高於每次多花六分鐘 runner。
+自己就是最常壞的地方，等發版才發現的代價遠高於每次多花幾分鐘 runner。
 `workflow_dispatch` 沒有額外 input，行為與 push main 相同但不發版。
 所有發版 job 的 ref 都是 `refs/heads/main`。
 
@@ -25,10 +26,10 @@ tag 到達 runner 有 race，只靠 `git tag --points-at HEAD` 會漏掉（run 4
 
 | 觸發 | 行為 | 建立 GitHub Release |
 |---|---|---|
-| push main（帶 annotated `v<version>` 標籤） | `check-tag` + 測試 + build 同時起步 → `install-smoke` → `publish` | 是 |
-| push main（無版本標籤） | `check-tag` + 測試 + `build-windows` → `install-smoke` | 否 |
+| push main（帶 annotated `v<version>` 標籤） | `check-tag` + 測試 + `build-windows-x64`／`build-windows-x86` 同時起步 → `build-windows` 打包 → `install-smoke` → `publish` | 是 |
+| push main（無版本標籤） | `check-tag` + 測試 + `build-windows-x64`／`build-windows-x86` → `build-windows` → `install-smoke` | 否 |
 | pull request | `check-tag` + 測試（PR 分支的快取是冷的，建置留給 push） | 否 |
-| Actions → CI → Run workflow | `check-tag` + 測試 + `build-windows` → `install-smoke` | 否 |
+| Actions → CI → Run workflow | `check-tag` + 測試 + `build-windows-x64`／`build-windows-x86` → `build-windows` → `install-smoke` | 否 |
 | Actions → Release → Run workflow | `verify` → `windows` → `linux`（只產 artifact） | 否 |
 
 `git push --follow-tags origin main` 把 commit 連同 annotated tag 一起推上 main，
@@ -279,12 +280,19 @@ signtool verify /pa /v hachitype-<version>-x64-setup.exe
 | `linux`（測試 1/2、2/2） | 下載資料包 → 全量 nextest（`--features dev --partition slice:N/2`）→ 掃 `NEXTEST_LOG` 驗真實資料測試 → 注音 golden／Doctest／partition 覆蓋驗證（只在 1/2）→ 清理快取（只在 1/2）；見 [`ci.md`](ci.md) |
 | `windows-msvc-1`／`windows-msvc-2`（測試） | 兩個平行 job，各跑 `cargo nextest run --workspace --no-fail-fast --partition slice:1/2`／`slice:2/2`；建置與資料包步驟相同，1/2 另外跑 Doctest 與 partition 覆蓋驗證，2/2 只還原快取（見〈Windows 測試拆分〉） |
 | `test-windows`（測試） | 所有 push／PR；`cargo test --workspace --exclude ht-settings-ui` → Windows 專屬 crate 的 clippy → i686 型別檢查 → `installer/ht-tip-register` 測試 |
-| `build-windows` | `needs: check-tag`，與測試同時起步；下載資料包並驗 SHA → `verify-bundle.py` → Inno Setup 6 → `installer/build.ps1 -IsoVersion <x.y.z>`（腳本補上 rc 序號）→ setup.exe、checksum、`data-manifest.json`，輸出 `signed`；每次 push main 與 `workflow_dispatch` 都跑 |
-| `install-smoke` | `needs: [check-tag, build-windows]`，條件同 `build-windows`；下載 setup.exe → 靜默安裝 → 跑 `post-install-doctor.ps1` → 斷言 TSF profile 機碼與語言清單 → `unins000.exe` 反安裝 → 斷言清乾淨 |
+| `build-windows-x64` | `needs: check-tag`，與測試同時起步；`installer/build.ps1 -Stage X64` 只編譯五支 exe、x64 `ht_tsf.dll` 與 `ht-tip-register`，產物放 `target/installer-input/x64`（含 `sha256sums.txt`）後上傳；不碰資料包 |
+| `build-windows-x86` | `needs: check-tag`，與 x64 平行；`-Stage X86` 只編譯 i686 `ht_tsf.dll`，上傳 `target/installer-input/x86` |
+| `build-windows`（打包） | `needs: [check-tag, build-windows-x64, build-windows-x86]`；下載兩邊 artifact → 資料包並驗 SHA → `verify-bundle.py` → Inno Setup 6 → `installer/build.ps1 -Stage Package -IsoVersion <x.y.z>`（驗 `sha256sums.txt`、腳本補 rc 序號）→ setup.exe、checksum、`data-manifest.json`，輸出 `signed`；每次 push main 與 `workflow_dispatch` 都跑 |
+| `install-smoke` | `needs: [check-tag, build-windows]`，條件同打包 job；下載 setup.exe → 靜默安裝 → 跑 `post-install-doctor.ps1` → 斷言 TSF profile 機碼與語言清單 → `unins000.exe` 反安裝 → 斷言清乾淨 |
 | `build-linux` | `needs: check-tag`，與測試同時起步；GPUI 系統依賴 → `cargo build --release -p ht-engine -p ht-cli -p ht-settings-ui` → tar.gz 與 checksum → 清理快取 |
 | `publish` | `needs: [check-tag, linux, linux-lint, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]`；全部成功才下載兩個 artifact、建立或更新 GitHub Release，不查 CI run |
 
-Windows 建置必須指定 target（`--target x86_64-pc-windows-msvc`），否則 `build.ps1` 的 payload 路徑會不符。執行檔與兩支 TSF DLL 都用 `--release`，產物在 `target/<triple>/release`（x86 DLL 在 `target/i686-pc-windows-msvc/release`）。`build.ps1` 找不到目錄就直接失敗。
+Windows 建置必須指定 target（`--target x86_64-pc-windows-msvc`），否則 `build.ps1`
+的 payload 路徑會不符。執行檔與兩支 TSF DLL 都用 `--release`，產物在
+`target/<triple>/release`（x86 DLL 在 `target/i686-pc-windows-msvc/release`）。
+`build.ps1` 找不到目錄就直接失敗。CI 的 `-Stage X64`／`X86` 只編譯並把產物
+集中到 `target/installer-input`；不給 `-Stage` 時是 `All`，仍是原本的一條龍，
+本機與 `release.yml` 不用改。
 
 `Cargo.toml` 的 `[profile.release]` 開 `strip = "symbols"`、`lto = "thin"`，`codegen-units` 維持預設 16，panic 維持預設 `unwind`：TSF DLL 用 `catch_unwind` 攔下 COM 邊界的 panic 回 HRESULT，不能改成 abort，單一 profile 也不用在 Windows 多編一份依賴圖。執行檔不被宿主載入，`ht-engine`、`ht-cli`、`ht-engine-launcher`、`ht-tsf-smoke` 在 `main` 裝 `ht_platform::install_panic_hook`：panic 時印一行 log 後 `abort()`，結束碼 SIGABRT（134），stderr 不印 backtrace；`ht-tsf` 不裝（見 `crates/ht-platform/src/panic_hook.rs` 的模組註解）。注意 cargo 對 `cdylib + rlib` 的 unit 在 windows-msvc 不會傳 `-C lto=thin`，同圖的相依也跟著拿不到 bitcode；COM 外殼因此拆到 `ht-tsf-dll`（只產 cdylib），`ht-tsf` 只留 rlib，DLL 現在真的吃到 thin LTO，x64 的 exe 與 DLL 也在同一次 `cargo build` 建完。`installer/ht-tip-register` 是獨立 workspace，`[profile.release]` 寫在它自己的 `Cargo.toml`。
 
@@ -294,7 +302,7 @@ Windows 的 Python 輸出必須是 UTF-8。Windows job 設 `PYTHONUTF8=1`，`bui
 
 build job 不跑 `cargo fmt`、clippy、test；那些由 `ci.yml` 在日常 push／PR 負責。`verify` 當初的 `cargo test --workspace --release` 已移除：CI 在 push main 時跑過同一批測試，release profile 重跑只是多花 8～9 分鐘。
 
-`publish` 直接宣告 `needs: [check-tag, linux, linux-lint, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]`：check-tag 失敗、任一測試或 lint 失敗、安裝或反安裝失敗，或沒有版本標籤時都不會發版。`build-windows`／`build-linux` 只 `needs: check-tag`，與測試同時起步；`install-smoke` 等 setup.exe 產出後才跑。`release.yml` 已移除 `workflow_call`，`workflow_dispatch` 只產 artifact，供手動測試 build。
+`publish` 直接宣告 `needs: [check-tag, linux, linux-lint, windows-msvc-1, windows-msvc-2, test-windows, build-windows, build-linux, install-smoke]`：check-tag 失敗、任一測試或 lint 失敗、安裝或反安裝失敗，或沒有版本標籤時都不會發版。`build-windows-x64`／`build-windows-x86`／`build-linux` 只 `needs: check-tag`，與測試同時起步；`build-windows` 等兩邊編譯完才打包，`install-smoke` 再等 setup.exe 產出。`release.yml` 已移除 `workflow_call`，`workflow_dispatch` 只產 artifact，供手動測試 build。
 
 ### Windows 測試拆分（nextest slice partition）
 
@@ -349,17 +357,17 @@ Windows 的程式有 66 處 `#[cfg(windows)]`，Linux 的 `cargo test` 完全看
 2. `cargo clippy -p ht-tsf -p ht-tsf-dll -p ht-transport -p ht-tsf-register -p ht-tsf-smoke -p ht-cli --all-targets -- -D warnings`。
    Linux 的 `--workspace` clippy 只編得到非 Windows 分支，這一步才檢查 Windows 專屬程式。
 3. `cargo check -p ht-tsf -p ht-tsf-dll -p ht-tsf-register -p ht-tsf-smoke --all-targets --target i686-pc-windows-msvc`。
-   32 位元 TSF DLL 的型別檢查；不連結，實際 DLL 由 `build-windows` 建置。
+   32 位元 TSF DLL 的型別檢查；不連結，實際 DLL 由 `build-windows-x86` 建置。
 4. `cargo test --manifest-path installer/ht-tip-register/Cargo.toml --all-targets`。
    `installer/ht-tip-register` 有自己的 `[workspace]`，不在 `--workspace` 裡。
 
-快取用 `shared-key: test-windows`，與 `ci-windows`／`release-windows` 分開：
+快取用 `shared-key: test-windows`，與 `ci-windows`／`release-windows-*` 分開：
 這支 job 會建 i686 產物，混用會讓另外兩個 job 還原到不對的 target 目錄。
 
 ### `install-smoke`
 
 在每次 push main 與 `workflow_dispatch` 時跑
-（`needs: [check-tag, build-windows]`，條件與 `build-windows` 相同），拿
+（`needs: [check-tag, build-windows]`，條件與打包 job 相同），拿
 `windows-setup-<version>` artifact 做一次真的安裝：
 
 1. `setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=%TEMP%\install.log`，
@@ -423,7 +431,9 @@ release 與 CI 都用 `Swatinem/rust-cache@v2`。
 | `ci.yml` | `windows-msvc-1`／`windows-msvc-2`（測試） | `ci-windows` | `true` |
 | `ci.yml` | `test-windows`（Windows 測試） | `test-windows` | `true` |
 | `ci.yml` | `build-linux` | `release-linux` | `false` |
-| `ci.yml` | `build-windows` | `release-windows` | `false` |
+| `ci.yml` | `build-windows-x64` | `release-windows-x64` | `false` |
+| `ci.yml` | `build-windows-x86` | `release-windows-x86` | `false` |
+| `ci.yml` | `build-windows`（打包） | — | — |
 | `release.yml`（手動測試） | `linux` | `release-linux` | `false` |
 | `release.yml`（手動測試） | `windows` | `release-windows` | `false` |
 
@@ -521,9 +531,10 @@ release 改由 `ci.yml` 在 `push main` 時呼叫後，ref 固定是 `refs/heads
    `--follow-tags` 只推 annotated tag，所以必須用 `-a`；lightweight tag 不會被推上去，
    `check-tag` 也看不到它。tag 比 commit 晚到 runner 時，`check-tag` 會主動 fetch
    並重試三次。
-3. `ci.yml` 的 `check-tag` 抓到 tag 後，`build-windows`／`build-linux` 與三個測試
-   同時起步；`build-windows` 完成後跑 `install-smoke`；`publish` 等三個測試、
-   兩個 build 與安裝 smoke 都成功。build 與 publish 都跑在 main scope。
+3. `ci.yml` 的 `check-tag` 抓到 tag 後，`build-windows-x64`／`build-windows-x86`／
+   `build-linux` 與三個測試同時起步；兩邊編譯完成後 `build-windows` 打包，
+   再跑 `install-smoke`；`publish` 等三個測試、打包與安裝 smoke 都成功。build
+   與 publish 都跑在 main scope。
 4. 檢查 `publish` 建立或更新的 Release assets、說明與 checksum。
 
 `workflow_dispatch` 不會建立 GitHub Release；`release.yml` 已移除 `publish` job 與
@@ -571,6 +582,88 @@ hachitype-<version>-linux-x86_64/
 tar.gz 旁附 `.sha256`。Linux 版沒有 Fcitx5／IBus 整合，`ht-settings-ui` 執行時
 需要 X11／Wayland、libxkbcommon 與 fontconfig；發佈前在乾淨的桌面環境跑一次
 `ldd` 或實際開窗確認。
+
+## 可重現建置（同一 commit 重跑）
+
+v0.4.2 發版後用 `gh run rerun --job` 重跑 `build-windows`，同一個 commit 的
+四個資產 SHA-256 全部改變。原因是三個獨立的時間戳來源，不是原始碼差異：
+
+| 產物 | 差異來源 | 修法 |
+|---|---|---|
+| `ht-tsf.dll`／`ht-engine.exe` 等 PE | MSVC `link.exe` 把連結當下時間寫進 PE 的 `TimeDateStamp`；PDB 的 CodeView 記錄（RSDS 的 GUID）也每次不同 | `/Brepro`（時間戳改成內容雜湊）＋`/DEBUG:NONE`（不產生 PDB、不留 GUID） |
+| `hachitype-<v>-linux-x86_64.tar.gz` | `tar -czf` 把 staging 目錄的當下 mtime、建置機的 uid/gid 寫進標頭，gzip 又寫入自己的時間戳；項目順序依檔案系統 | `scripts/pack-release.sh`：`--sort=name`、`--mtime=@SOURCE_DATE_EPOCH`、owner/group 0、`gzip -n` |
+| `hachitype-<v>-x64-setup.exe` | 取決於 payload 與 Inno 本身 | payload 已可重現；Inno 自己的輸出入 CI 每次跑兩次 ISCC 比對（見下） |
+
+### 已驗證的結果（本機 Linux＋cargo xwin）
+
+本機沒有 MSVC 的 `link.exe`，PE 是用 `cargo xwin`（rust-lld）驗的：「連兩次
+建置逐位元組相同」只在本機的 rust-lld 上證明過。rust-lld 與 link.exe 的輸出
+位元組不會相同，**不要**拿本機的 SHA 去比 CI 的 SHA。
+
+兩個旗標的可移植性不對等：
+
+- `/DEBUG:NONE` 有官方文件（[`/DEBUG`](https://learn.microsoft.com/cpp/build/reference/debug-generate-debug-info)，
+  「The /DEBUG:NONE option doesn't generate a PDB」）。
+- `/Brepro` 是微軟**未公開**的旗標：業界常用（Chromium、LLVM 文件、多個開放
+  原始碼專案都這樣做），但沒有官方保證，也不是每一版 link.exe 都收。
+- 本機只能證明 rust-lld 收這兩個旗標。**若 CI 的 link.exe 拒收 `/Brepro`
+  （典型是 `LNK1117: invalid option` 或 unknown／unrecognized option），
+  `build-windows` 會在連結階段直接紅**，不會靜默產出錯的產物；`build.ps1`
+  遇到含 `LNK1117` 或 `/Brepro` 的失敗訊息會額外印一段提示。
+- 出事時的處理：看 job log 的 linker 訊息，把 `.cargo/config.toml` 兩個
+  windows-msvc target 的 `-C link-arg=/Brepro` 拿掉、保留 `/DEBUG:NONE`。
+  可重現性會退回到「PE `TimeDateStamp` 會變」——同一 commit 重跑仍有幾 bytes
+  差異（實測 12 bytes），其餘來源（PDB GUID、tar metadata）都已固定。
+
+| 產物 | 第一次 SHA-256 | 第二次 SHA-256 | 結果 |
+|---|---|---|---|
+| `ht_tsf.dll`（x64，cargo xwin） | `1c7d256f1a8cbd4773ed5b9a46da23514655ebcd899a8a96a12c3ec64919efee` | 同左 | 相同 |
+| `ht-engine.exe`（x64，cargo xwin） | `ba9462098c2dfb414ae8e0d8e2546f050a5764269559c2a9dce2f670db45920e` | 同左 | 相同 |
+| `ht_tsf.dll`（x86，cargo xwin） | `cf066c68437eb7a1c6c45377d5e583de0b2c9bdad949e5c99a47ce4a303b6be2` | 同左 | 相同 |
+| `hachitype-0.4.2-linux-x86_64.tar.gz` | `3832bd95da8843ed2706797fa8217961b0285ae66f876974f423cf48d505685f` | 同左 | 相同 |
+
+x64 的驗證包含「清空 `target/x86_64-pc-windows-msvc` 後冷建置」，輸出與暖快取
+的兩次建置相同。修改前同一組指令連兩次的 PE 差 12 bytes（PE 時間戳、debug
+directory 的 `TimeDateStamp`、RSDS GUID 的低位），只加 `/Brepro` 時反而差
+20 bytes（GUID 每次仍不同，`/Brepro` 把內容雜湊寫進時間戳與 REPRO 記錄，GUID
+一變這些雜湊也跟著變），兩個旗標一起才歸零。Linux 的 tar.gz 在修改前整份壓縮
+流都不同（deflate 狀態從第一個差異擴散），解開後的 tar 差 73 bytes。
+
+### 前提與限制
+
+- **建置目錄要一樣。** 原始碼的絕對路徑會編進 `ht-engine`／`ht-cli`（panic
+  位置，例如 `<repo>/crates/ht-core`）；換一個 checkout 目錄建置，輸出就會不同。
+  CI 的 runner 路徑固定（Linux `/home/runner/work/hachitype/hachitype`、
+  Windows `D:\a\hachitype\hachitype`），重跑不受影響。要跨目錄重現得再加
+  `--remap-path-prefix`，目前沒做。
+- **本機用 mbx 建置的產物與 plain cargo 不一定相同。** 實測同一份原始碼、同一條
+  `cargo build` 指令（三支出貨 bin 一起建），經 mbx（mise 的 rustc wrapper＋跨
+  checkout 共用的編譯快取）與 `MBX_DISABLE=1` 建出來的 `ht-settings-ui` SHA-256
+  不同（`f8fc1c64…` vs `0b8540…`），`ht-engine`／`ht-cli` 相同。共用快取可能回
+  傳別的工作目錄建好的產物，而原始碼的絕對路徑會進二進位檔；CI 沒有 mbx，所以
+  驗可重現性一律用 `scripts/check-repro.sh`——它設 `MBX_DISABLE=1`，與 CI 的
+  plain cargo 對齊，也照 CI 的同一條 `-p … --bin …` 指令建置（cargo 的 feature
+  聯集會隨選到的 package 改變，單獨 `-p ht-engine` 建出來的位元組就不一樣）。
+- **簽章過的 setup.exe 不可能重現。** `SIGNING_PFX_BASE64` 有設時
+  `build.ps1` 會用 signtool 加 Authenticode 簽章，RFC3161 時間戳記每次都不
+  一樣；這是簽章的本質，不是建置問題。要驗 setup.exe 本身的重現性請用
+  `-SkipSign`。
+- **`SOURCE_DATE_EPOCH`**：`scripts/pack-release.sh` 與 `scripts/data-bundle.sh`
+  都吃，預設 `0`（1970-01-01 UTC）。CI 沒另外設定，所以 tar 內所有檔案時間
+  都是 0；要改成 tag 的 commit 時間就在呼叫前 `export SOURCE_DATE_EPOCH=$(git
+  log -1 --format=%ct v<version>)`，同一版重跑仍會一樣。
+
+### 驗證指令
+
+```sh
+scripts/check-repro.sh linux         # 三支 Linux bin 建兩次＋pack-release 兩次
+scripts/check-repro.sh xwin          # x64 ht_tsf.dll／ht-engine.exe 建兩次（rust-lld）
+```
+
+兩支都會在兩次建置之間 `touch` 自家 crate 的 `.rs` 逼重編，最後印出 PASS 或
+兩邊的 SHA-256。`build-windows` 另外在 `setup.exe` 產出後再跑一次 ISCC 比對：
+相同就印「可重現」，不同就用 `::warning::` 記下兩邊 SHA 與大小（先不擋發版；
+確認 Inno 穩定後再改成失敗），已簽章時跳過。
 
 ## Release 說明
 

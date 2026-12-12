@@ -39,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows_core::{implement, w, AsImpl, Interface, Ref, BSTR, GUID, PCWSTR};
 
-use crate::guids::{CLSID_ZUIN, DESCRIPTION};
+use crate::guids::{CLSID_HT_TSF, DESCRIPTION};
 use crate::indicator::{
     indicator_text, items, tooltip_text, MenuItem, ID_RECHECK, ID_SETTINGS, ID_SIMPLIFIED,
 };
@@ -366,7 +366,9 @@ impl ITfLangBarItem_Impl for LangBarButton_Impl {
                 return Err(E_POINTER.into());
             }
             let mut info = TF_LANGBARITEMINFO {
-                clsidService: CLSID_ZUIN,
+                // clsidService 必須是現行文字服務的 CLSID；舊 0c 的
+                // `138c35d0…` 已不再註冊，填錯會讓語言列項目找不到服務。
+                clsidService: CLSID_HT_TSF,
                 guidItem: GUID_LBI_INPUTMODE,
                 dwStyle: TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY,
                 ulSort: 0,

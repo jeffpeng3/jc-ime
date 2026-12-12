@@ -140,9 +140,9 @@ mkdir -p "$OUT"
 
 run_cli() {
 	if [ -n "$CLI" ]; then
-		"$CLI" bopomola "$@"
+		"$CLI" bench "$@"
 	else
-		cargo run --quiet --manifest-path "$REPO/Cargo.toml" -p ht-cli -- bopomola "$@"
+		cargo run --quiet --manifest-path "$REPO/Cargo.toml" -p ht-cli -- bench "$@"
 	fi
 }
 

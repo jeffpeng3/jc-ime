@@ -3787,9 +3787,7 @@ impl Session {
                 .with_keys(keys),
             );
         }
-        let cursor = crate::output::rune_len(&text);
-        self.composition
-            .replace_segments(text.clone(), cursor, pieces);
+        self.composition.replace_segments(text.clone(), pieces);
         self.base = text;
         self.segments = segments;
     }

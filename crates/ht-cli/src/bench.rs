@@ -1,4 +1,4 @@
-//! `bench` 子命令：對檔案中每行讀音重複轉換並統計延遲。
+//! `bench-perf` 子命令：對檔案中每行讀音重複轉換並統計延遲。
 //!
 //! 只量轉換本身，不含資料載入；每次都取 5-best，與 `convert` 相同。
 
@@ -12,7 +12,7 @@ use serde_json::json;
 use crate::cli::CliError;
 use crate::data;
 
-/// 執行 bench。
+/// 執行 bench-perf。
 pub fn run(
     testdata: Option<PathBuf>,
     data_dir: Option<PathBuf>,

@@ -3160,6 +3160,12 @@ impl Session {
             return None;
         }
         let current = if self.in_zh_lane() {
+            // 注音 lane 的「已釘住字面」不是顯示覆寫路徑：套用候選時 `base`
+            // 已經由 pinned units 推導，`user_override_display` 會因
+            // `base.starts_with(pinned)` 直接回 None；commit 後 syllables=0，
+            // 這裡的 keys 為空也一定回 None。保留這個分支是為了讓 keys 守衛
+            // 與 ja／ascii 一致：只有按鍵流仍包含這組 keys 時才可能命中，
+            // 不在事後重建時把已送出的字面再插一次。
             self.zh_keys_for_range(0, self.syllables.len())
         } else if self.in_ja_lane() {
             self.ja_run_keys.clone()
@@ -3215,7 +3221,7 @@ impl Session {
         }
         self.composition.clear();
         self.composition
-            .replace_segments(format!("{display}{tail}"), display_runes, segments);
+            .replace_segments(format!("{display}{tail}"), segments);
         self.composition
             .mark_user_units(Lang::Ja, 0, reading.chars().count(), &reading, display);
     }
@@ -3711,8 +3717,7 @@ impl Session {
             ));
         }
         if self.pending_cursor.is_none() && at_end {
-            self.composition
-                .replace_zh_pending_tail(&self.pending, usize::MAX);
+            self.composition.replace_zh_pending_tail(&self.pending);
         } else {
             self.sync_composition_zh(&state.key.readings, &state.segments);
         }

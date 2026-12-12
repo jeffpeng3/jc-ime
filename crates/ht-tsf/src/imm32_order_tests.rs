@@ -2,11 +2,12 @@
 //! WM_IME_COMPOSITION 的結果字串，排在程式自己的按鍵訊息之後：TestKeyDown 先送出英文單字再把空白交給程式，
 //! 程式先打出空白（TranslateMessage 的 WM_CHAR）、之後才收到單字（.14 的訊息紀錄）；方向鍵先移動插入點，單字插到別處。
 //! 以 edit.rs 的假文件當系統相容層的文字儲存，App 照這個順序模擬程式看到的文字：交給程式的鍵先作用，
-//! 這一鍵期間送出的結果字串之後才插入。需要英文自動補字開著的測試引擎：ZUIN_TEST_ENGLISH_PIPE 或
-//! ZUIN_TEST_CAPS_LOWER_PIPE（#112，同樣開著英文自動補字）；都沒設就略過。
+//! 這一鍵期間送出的結果字串之後才插入。需要英文自動補字開著的測試引擎：HT_TEST_ENGLISH_PIPE 或
+//! HT_TEST_CAPS_LOWER_PIPE（#112，同樣開著英文自動補字）；都沒設就略過。這些 `HT_TEST_*`
+//! 是人工 harness 的 opt-in 開關：值是另外啟動的引擎 pipe 名稱，沒設就跳過，不影響一般測試。
 //!
 //! #262：同一個順序讓組字中的 Ctrl 組合鍵（Ctrl+A、Ctrl+S、Ctrl+Home）比組字先作用：外殼在 A 的 TestKeyDown 才送出
-//! 組字，程式先全選／存檔、之後才收到組字。注音組字的測試用一般的 ZUIN_TEST_PIPE。
+//! 組字，程式先全選／存檔、之後才收到組字。注音組字的測試用一般的 HT_TEST_PIPE。
 use super::support::{host, Doc, Sync};
 use super::*;
 use crate::cuas::{Complete, Cuas};
@@ -22,8 +23,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows_core::w;
 
 fn engine() -> Option<String> {
-    std::env::var("ZUIN_TEST_ENGLISH_PIPE")
-        .or_else(|_| std::env::var("ZUIN_TEST_CAPS_LOWER_PIPE"))
+    std::env::var("HT_TEST_ENGLISH_PIPE")
+        .or_else(|_| std::env::var("HT_TEST_CAPS_LOWER_PIPE"))
         .ok()
 }
 
@@ -523,12 +524,12 @@ fn open(_pipe: &str, static_flags: u32) -> Host {
     new_host(service, doc, ctx, static_flags)
 }
 
-/// 注音模式（預設）、文件原本是「前」的宿主（#262），用一般的 ZUIN_TEST_PIPE。
+/// 注音模式（預設）、文件原本是「前」的宿主（#262），用一般的 HT_TEST_PIPE。
 fn open_zhuyin(static_flags: u32) -> Option<Host> {
-    open_zhuyin_on("ZUIN_TEST_PIPE", static_flags)
+    open_zhuyin_on("HT_TEST_PIPE", static_flags)
 }
 
-/// 同上，引擎的管道名稱取自指定的環境變數（#192 的 ZUIN_TEST_HOTKEY_PIPE 是設定開著簡體字快捷鍵的獨立引擎）。
+/// 同上，引擎的管道名稱取自指定的環境變數（#192 的 HT_TEST_HOTKEY_PIPE 是設定開著簡體字快捷鍵的獨立引擎）。
 fn open_zhuyin_on(env: &str, static_flags: u32) -> Option<Host> {
     let _pipe = std::env::var(env).ok()?;
     let (doc, ctx) = host(Sync::Run);
@@ -856,8 +857,8 @@ fn assert_ctrl_shortcut_follows_text(h: &mut Host, vk: u32, composed: &str, tag:
 #[test]
 fn imm32_mixed_english_composition_follows_the_shortcut_rules() {
     // #66：中英混打（中文模式）的組字含英文字母，仍是一般組字：單按 Ctrl 不送出，Ctrl+S 經相容層送出整段，
-    // 重排在字之後。需要 ZUIN_TEST_MIXED_PIPE（設定開著 mixed_input 的獨立引擎）；沒設就略過。
-    let Some(mut h) = open_zhuyin_on("ZUIN_TEST_MIXED_PIPE", TS_SS_TRANSITORY) else {
+    // 重排在字之後。需要 HT_TEST_MIXED_PIPE（設定開著 mixed_input 的獨立引擎）；沒設就略過。
+    let Some(mut h) = open_zhuyin_on("HT_TEST_MIXED_PIPE", TS_SS_TRANSITORY) else {
         return;
     };
     plain_keyboard();
@@ -1244,8 +1245,8 @@ fn imm32_system_and_ime_keys_are_not_reposted() {
 #[test]
 fn imm32_simplified_hotkey_still_toggles() {
     // #192：設定開著時 Ctrl+Shift+F11 吃下切換簡體字、不送出組字，也不重排（#66 在這之後才判斷）。
-    // 需要 ZUIN_TEST_HOTKEY_PIPE（設定開著簡體字快捷鍵的獨立引擎）；沒設就略過。
-    let Ok(pipe) = std::env::var("ZUIN_TEST_HOTKEY_PIPE") else {
+    // 需要 HT_TEST_HOTKEY_PIPE（設定開著簡體字快捷鍵的獨立引擎）；沒設就略過。
+    let Ok(pipe) = std::env::var("HT_TEST_HOTKEY_PIPE") else {
         return;
     };
     // 這個測試真的切換引擎全域的「輸出簡體字」：與同一引擎的其他測試互斥，失敗時也把設定切回繁體。
@@ -1261,7 +1262,7 @@ fn imm32_simplified_hotkey_still_toggles() {
     }
     let _ = pipe;
     let _restore = RestoreTraditional;
-    let Some(mut h) = open_zhuyin_on("ZUIN_TEST_HOTKEY_PIPE", TS_SS_TRANSITORY) else {
+    let Some(mut h) = open_zhuyin_on("HT_TEST_HOTKEY_PIPE", TS_SS_TRANSITORY) else {
         return;
     };
     let word = composing_in_default_host(&mut h);

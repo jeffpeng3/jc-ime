@@ -2090,12 +2090,8 @@ impl ZhEngine {
             ));
         }
         segments.sort_by_key(|segment| segment.span.start);
-        // `Composition.cursor` production 從不讀；顯示游標是 `Session::cursor()`
-        // 的責任。注音路徑不再用一份複製的 `composed_text`／`cursor_byte` 鏈維護
-        // 它（那條鏈只餵這個死欄位，已移除）；與 `sync_composition_mixed` 一致，
-        // 游標交在組字結尾。
-        let cursor = crate::output::rune_len(&text);
-        composition.replace_segments(text, cursor, segments);
+        // 顯示游標是 `Session::cursor()` 的責任；`Composition` 不再保存游標。
+        composition.replace_segments(text, segments);
     }
 }
 

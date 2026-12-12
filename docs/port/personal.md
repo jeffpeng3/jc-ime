@@ -61,3 +61,15 @@ JSON、snake_case、`format = 1`。讀到較新的格式回 `PersonalError::Newe
 `Store` 只依賴 `LexiconSource`、`SystemLm`、`EnglishLexicon` 等 trait；詞庫與
 語言模型由呼叫端注入，個人化不自己開檔。`Undo` 保存操作前後整份 `Store` 快照，
 復原時逐項比對。
+
+## hint 的防禦性時間上限
+
+`LearningEngine::prepare` 在呼叫 `hint::prepare` 後量一次 elapsed；超過
+`PREPARE_BUDGET`（預設 5ms）就把結果換成 `LearningHint::none()`，並遞增
+`prepare_timeouts()`。正常輸入是數百微秒級，不應命中。
+
+這個上限**不會縮短當次延遲**：它先跑完才知道超時，丟掉的只是結果；當次呼叫
+已經付掉完整成本。它的價值是「同一個 store revision／keys 的後續呼叫不再
+重付」：`none()` 會進 hint 快取，直到學習資料 revision 改變。不要把它當成
+防卡鍵或 timeout 預算；它只是病態 store 的防禦性丟棄，並留下計數供診斷。
+

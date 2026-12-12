@@ -46,7 +46,7 @@
 //! * `split/holdout-nd.txt`：`moedict`／`sw` 這些 CC BY-ND 集合的 id，只在本機、
 //!   不進版控（與 `variants.tsv` 同原則）。
 //!
-//! 用 `ht-cli bopomola --write-split <dir>` 產生清單；流程見
+//! 用 `ht-cli bench --write-split <dir>` 產生清單；流程見
 //! `scripts/eval/README.md` 與 `scripts/eval/holdout.sh`。
 
 use std::collections::HashSet;
@@ -446,7 +446,7 @@ fn render_split_file(ids: &[String]) -> String {
     sorted.sort();
     let mut text = format!(
         "# BopoMola holdout 切分；seed={HOLDOUT_SEED}，每集合取 {HOLDOUT_PERCENT}%（四捨五入）。\n\
-         # 由 `ht-cli bopomola --write-split` 產生，勿手改；用法見 scripts/eval/README.md。\n"
+         # 由 `ht-cli bench --write-split` 產生，勿手改；用法見 scripts/eval/README.md。\n"
     );
     for id in sorted {
         text.push_str(&id);
@@ -499,7 +499,7 @@ fn load_split_lists(root: &Path) -> Result<SplitLists, CliError> {
     let public_path = root.join(SPLIT_DIR).join(SPLIT_PUBLIC_FILE);
     if !public_path.is_file() {
         return Err(CliError::data(format!(
-            "找不到切分清單 {}；先跑 `ht-cli bopomola --root <root> --write-split <root>/split`",
+            "找不到切分清單 {}；先跑 `ht-cli bench --root <root> --write-split <root>/split`",
             public_path.display()
         )));
     }
@@ -888,7 +888,7 @@ pub fn run(options: &BopomolaOptions, out: &mut dyn Write) -> Result<(), CliErro
             if let Some(holdout) = &holdout {
                 if !spec.public_ids && splits.as_ref().is_some_and(|lists| lists.nd.is_none()) {
                     return Err(CliError::data(format!(
-                        "{} 是 CC BY-ND 集合，但缺少 {}；跑 `ht-cli bopomola --root <root> --write-split <root>/split`",
+                        "{} 是 CC BY-ND 集合，但缺少 {}；跑 `ht-cli bench --root <root> --write-split <root>/split`",
                         spec.name,
                         root.join(SPLIT_DIR).join(SPLIT_ND_FILE).display()
                     )));

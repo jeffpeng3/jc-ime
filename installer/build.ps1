@@ -8,6 +8,14 @@
     暫存 payload（程式、資料、授權文件）→ check-payload.py → 選用簽章 →
     ISCC 編 installer/hachitype.iss。
 
+    預設（-Stage All）維持一條龍：本機與 release.yml 都照舊。CI 的
+    build-windows 拆成三個 job 時分別呼叫 -Stage X64（編譯 x64 與
+    ht-tip-register）、-Stage X86（只編譯 i686 ht_tsf.dll）與 -Stage Package
+    （從前兩個 job 上傳的 target/installer-input 收產物，做 payload、簽章與
+    Inno 打包）。X64／X86 只把本次建置的產物複製到
+    target/installer-input/<arch>/ 並寫 sha256sums.txt；Package 先驗那份
+    清單再組 payload，跨 job 不再用 mtime 判斷新鮮度。
+
     執行檔與兩支 TSF DLL 都用 `--release` 建置（panic = unwind）。DLL 用
     `catch_unwind` 攔下 COM 邊界的 panic 回 HRESULT，不能 abort；執行檔不被
     宿主載入，`main` 裝的 panic hook 印一行 log 後 `abort()`，panic 時直接
@@ -32,6 +40,12 @@
 .PARAMETER DataRoot
     資料根目錄，內含 build-zh、english、packs、models 與選用的 manifest.json。
     預設讀環境變數 HT_DATA_ROOT。搭配 -Manifest 時只需保留 shipped: true 的檔案。
+
+.PARAMETER Stage
+    All（預設，行為與舊版完全相同）、X64（只編譯 x64 與 ht-tip-register）、
+    X86（只編譯 i686 ht_tsf.dll）、Package（不編譯，收 target/installer-input
+    的產物做 payload、簽章與 setup.exe）。X64／X86 會把產物複製到
+    target/installer-input/<arch>/，供 CI 上傳給 Package job。
 
 .PARAMETER Certificate
     簽章用的 PFX 路徑。預設讀 HT_SIGN_CERT；沒給就輸出未簽章的 setup.exe。
@@ -73,21 +87,59 @@ param(
     [string]$Manifest = $env:HT_DATA_MANIFEST,
     [string]$IsoVersion = $env:HT_ISO_VERSION,
     [string]$Iscc = $env:HT_ISCC,
-    [switch]$SkipSign
+    [switch]$SkipSign,
+    # 放在最後，避免新增參數改變舊呼叫者的位置參數對應。
+    [ValidateSet('All', 'X64', 'X86', 'Package')]
+    [string]$Stage = 'All'
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+function Write-BreproHint {
+    param([string]$Output)
+    if ($Output -notmatch 'LNK1117' -and $Output -notmatch '(?i)/Brepro') {
+        return
+    }
+    Write-Host ''
+    Write-Host '!! 連結失敗訊息含有 LNK1117 或 /Brepro。'
+    Write-Host '!! /Brepro 是微軟未公開的旗標，不是每一版 link.exe 都收；若錯誤是'
+    Write-Host '!! 「未知選項」（LNK1117／unknown option／unrecognized option），表示'
+    Write-Host '!! 這台機器的 link.exe 不吃它。處理步驟見 docs/release.md 的'
+    Write-Host '!! 「可重現建置」：移除 .cargo/config.toml 兩個 windows-msvc target 的'
+    Write-Host '!! -C link-arg=/Brepro，保留 /DEBUG:NONE；代價是 PE 的 TimeDateStamp'
+    Write-Host '!! 回到連結當下時間，同一個 commit 重跑會有幾 bytes 的差異。'
+    Write-Host '!! 其他連結錯誤（找不到 lib、符號未定義）與 /Brepro 無關，照一般方式修。'
+    Write-Host ''
+}
+
 function Invoke-Checked {
     param(
         [Parameter(Mandatory)][string]$Label,
-        [Parameter(Mandatory)][scriptblock]$Action
+        [Parameter(Mandatory)][scriptblock]$Action,
+        # cargo／link.exe 的 stderr 要留下來判斷（例如 link.exe 的 LNK1117）。
+        # 只有原生工具帶這個開關：PowerShell cmdlet 的錯誤仍要在
+        # $ErrorActionPreference = 'Stop' 下直接中止。
+        [switch]$CaptureStderr
     )
     Write-Host "==> $Label"
-    & $Action
+    $output = @()
+    if ($CaptureStderr) {
+        $previous = $ErrorActionPreference
+        # 'Stop' 會把原生指令的 stderr 當成終止錯誤，暫時放寬才拿得到
+        # link.exe 的訊息；輸出仍逐行印回 log。
+        $ErrorActionPreference = 'Continue'
+        try {
+            & $Action 2>&1 | Tee-Object -Variable output | ForEach-Object { Write-Host $_ }
+        } finally {
+            $ErrorActionPreference = $previous
+        }
+    } else {
+        & $Action
+    }
     $exitCode = Get-Variable LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue
     if ($null -ne $exitCode -and $exitCode -ne 0) {
+        if ($CaptureStderr) { Write-BreproHint ($output | Out-String) }
         throw "$Label 失敗（結束碼 $exitCode）"
     }
 }
@@ -98,6 +150,16 @@ $OutDir = Join-Path $TargetRoot 'installer'
 $Payload = Join-Path $OutDir 'payload'
 $HelperTarget = Join-Path $TargetRoot 'tip-register'
 $HelperRelease = Join-Path $HelperTarget "$Target\$Configuration"
+$ArtifactInput = Join-Path $TargetRoot 'installer-input'
+$InputX64 = Join-Path $ArtifactInput 'x64'
+$InputX86 = Join-Path $ArtifactInput 'x86'
+
+# 三段式 CI 的開關。預設 All 與舊版完全相同；X64／X86 只編譯並把本次產物
+# 放進 target/installer-input，Package 只組 payload 與 setup.exe。
+$stageName = $Stage.ToLowerInvariant()
+$doBuildX64 = $stageName -in @('all', 'x64')
+$doBuildX86 = $stageName -in @('all', 'x86')
+$doPackage = $stageName -in @('all', 'package')
 
 $profileArgs = @()
 if ($Configuration -eq 'release') {
@@ -134,6 +196,13 @@ $shippedBins = @(
 $shippedPackages = @(
     'ht-engine', 'ht-engine-launcher', 'ht-cli', 'ht-settings-ui', 'ht-tsf-smoke'
 )
+# payload 內的程式檔名與 cargo 產物名稱；validate-linux.sh 會逐字比對這些字串。
+$programs = @(
+    'ht-engine.exe', 'ht-engine-launcher.exe', 'ht-cli.exe',
+    'ht-settings-ui.exe', 'ht-tsf-smoke.exe'
+)
+# ht-tsf-dll 是 cdylib，cargo 的產物是 ht_tsf.dll；payload 才改安裝腳本使用的名字。
+$tsfLibName = 'ht_tsf.dll'
 $cargoX64Args = @('build') + $profileArgs + @(
     '--target', $Target
 ) + @($shippedPackages | ForEach-Object { '-p'; $_ }) + @(
@@ -177,19 +246,26 @@ $buildStartedAt = (Get-Date).ToUniversalTime()
 # 先建置，再解析輸出目錄。Resolve-ReleaseDir 只驗證既有產物；若在建置前呼叫，
 # 乾淨的 runner 上必定找不到 target\<triple>\<profile>（RC1 在 build.ps1:107 失敗）。
 # 這一步同時建出 5 支出貨 exe 與 x64 的 ht_tsf.dll（--lib 挑 ht-tsf-dll 的 cdylib）。
-Invoke-Checked '建置 workspace 程式' {
-    & cargo @cargoX64Args
+if ($doBuildX64) {
+    Invoke-Checked '建置 workspace 程式' -CaptureStderr {
+        & cargo @cargoX64Args
+    }
 }
 
 # 32 位元的 TSF DLL。TSF 依宿主行程的位元數載入 TIP，沒有這一份，
 # 舊版 Office 等 32 位元程式就看不到輸入法。引擎、CLI 與設定程式只有 x64 版。
 # 兩支 DLL 與執行檔用同一組 release profile，理由見檔頭。
-Invoke-Checked '建置 x86 ht-tsf' {
-    & cargo @cargoTsfX86Args
+if ($doBuildX86) {
+    Invoke-Checked '建置 x86 ht-tsf' -CaptureStderr {
+        & cargo @cargoTsfX86Args
+    }
 }
 
-Invoke-Checked '建置 ht-tip-register' {
-    & cargo @cargoHelperArgs
+# ht-tip-register 只跟著 x64 job 走；Package job 直接收它的產物。
+if ($doBuildX64) {
+    Invoke-Checked '建置 ht-tip-register' -CaptureStderr {
+        & cargo @cargoHelperArgs
+    }
 }
 
 # 預期輸出只在 target/<triple>/<profile>。絕不退回 target/<profile>：該目錄是
@@ -207,32 +283,45 @@ function Resolve-ReleaseDir {
     throw "找不到建置輸出 $targeted。實際執行：$CargoCommand。請先 rustup target add $Triple，並確認指令有 --target $Triple。"
 }
 
-$ReleaseDir = Resolve-ReleaseDir $Target $Configuration (Format-CargoCommand $cargoX64Args)
-# x64 的 DLL 與 exe 同一次建置、同一個輸出目錄。
-$TsfDirX64 = $ReleaseDir
-$TsfDirX86 = Resolve-ReleaseDir $TargetX86 $Configuration (Format-CargoCommand $cargoTsfX86Args)
-Write-Host "==> 使用 x64 建置輸出 $ReleaseDir"
-
-# 出貨 bin 一定要在不帶 dev feature 的建置裡出現：dev 工具靠
-# `required-features = ["dev"]` 擋住，若有人把出貨 bin 誤標上去，上面的
-# cargo build 會直接報「requires the features: `dev`」；cargo 若改成靜默
-# 跳過，就在這裡用檔案存在與否擋下，不要把缺檔拖到 payload 的
-# Copy-FreshArtifact 才失敗。
-$missingBins = @($shippedBins | Where-Object { -not (Test-Path (Join-Path $ReleaseDir "$_.exe")) })
-if ($missingBins.Count -gt 0) {
-    throw "出貨 bin 沒有建出來：$($missingBins -join '、')。$ReleaseDir 實際存在的檔案：$(Get-ArtifactNames $ReleaseDir)。dev-only bin 的 required-features 不能加到出貨 bin 上；cargo build 的實際指令：$(Format-CargoCommand $cargoX64Args)。"
+$ReleaseDir = $null
+$TsfDirX64 = $null
+$TsfDirX86 = $null
+if ($doBuildX64) {
+    $ReleaseDir = Resolve-ReleaseDir $Target $Configuration (Format-CargoCommand $cargoX64Args)
+    # x64 的 DLL 與 exe 同一次建置、同一個輸出目錄。
+    $TsfDirX64 = $ReleaseDir
+    Write-Host "==> 使用 x64 建置輸出 $ReleaseDir"
 }
-Write-Host "==> 使用 x64 TSF 輸出 $TsfDirX64"
-Write-Host "==> 使用 x86 TSF 輸出 $TsfDirX86"
+if ($doBuildX86) {
+    $TsfDirX86 = Resolve-ReleaseDir $TargetX86 $Configuration (Format-CargoCommand $cargoTsfX86Args)
+}
 
-# 從建置輸出複製檔案到 payload，並確認它是本次 cargo build 產生的：
-# 1) mtime 必須晚於 $buildStartedAt（容忍 2 秒時鐘誤差），擋掉 rust-cache 還原但
-#    本次沒重編到的舊檔；2) 複製後比對 SHA-256，確保 payload 內就是剛驗證過的那份。
+if ($doBuildX64) {
+    # 出貨 bin 一定要在不帶 dev feature 的建置裡出現：dev 工具靠
+    # `required-features = ["dev"]` 擋住，若有人把出貨 bin 誤標上去，上面的
+    # cargo build 會直接報「requires the features: `dev`」；cargo 若改成靜默
+    # 跳過，就在這裡用檔案存在與否擋下，不要把缺檔拖到 payload 的
+    # Copy-FreshArtifact 才失敗。
+    $missingBins = @($shippedBins | Where-Object { -not (Test-Path (Join-Path $ReleaseDir "$_.exe")) })
+    if ($missingBins.Count -gt 0) {
+        throw "出貨 bin 沒有建出來：$($missingBins -join '、')。$ReleaseDir 實際存在的檔案：$(Get-ArtifactNames $ReleaseDir)。dev-only bin 的 required-features 不能加到出貨 bin 上；cargo build 的實際指令：$(Format-CargoCommand $cargoX64Args)。"
+    }
+    Write-Host "==> 使用 x64 TSF 輸出 $TsfDirX64"
+}
+if ($doBuildX86) {
+    Write-Host "==> 使用 x86 TSF 輸出 $TsfDirX86"
+}
+
+# 從建置輸出複製檔案到目的目錄，並確認它是本次 cargo build 產生的：
+# 1) 有給 $BuiltAfter 時，mtime 必須晚於它（容忍 2 秒時鐘誤差），擋掉
+#    rust-cache 還原但本次沒重編到的舊檔；Package 階段的來源是上一個 job
+#    上傳的 artifact，跨 job 的檔案時間不可靠，改由 sha256sums.txt 驗證；
+# 2) 複製後比對 SHA-256，確保目的目錄內就是剛驗證過的那份。
 function Copy-FreshArtifact {
     param(
         [Parameter(Mandatory)][string]$Source,
         [Parameter(Mandatory)][string]$Destination,
-        [Parameter(Mandatory)][datetime]$BuiltAfter,
+        [Nullable[datetime]]$BuiltAfter = $null,
         [Parameter(Mandatory)][string]$Label
     )
     if (-not (Test-Path $Source)) {
@@ -240,16 +329,100 @@ function Copy-FreshArtifact {
         throw "$Label 不存在：$Source。目錄中實際存在的檔案：$(Get-ArtifactNames $directory)"
     }
     $item = Get-Item $Source
-    if ($item.LastWriteTimeUtc -lt $BuiltAfter.AddSeconds(-2)) {
+    if ($null -ne $BuiltAfter -and $item.LastWriteTimeUtc -lt $BuiltAfter.AddSeconds(-2)) {
         throw "$Label 的 mtime（$($item.LastWriteTimeUtc.ToString('o'))）早於本次建置起點（$($BuiltAfter.ToString('o'))），可能是 rust-cache 還原的舊檔，拒絕打包。"
     }
     $hash = (Get-FileHash -Algorithm SHA256 $Source).Hash
     Copy-Item $Source $Destination
     $copiedHash = (Get-FileHash -Algorithm SHA256 $Destination).Hash
     if ($hash -ne $copiedHash) {
-        throw "$Label 複製到 payload 後 SHA-256 不符（來源 $hash，payload $copiedHash）。"
+        throw "$Label 複製到 $Destination 後 SHA-256 不符（來源 $hash，目的 $copiedHash）。"
     }
     Write-Host "    驗證 $Label：mtime $($item.LastWriteTimeUtc.ToString('o'))，SHA-256 $hash"
+}
+
+# X64／X86 階段把產物集中到 target/installer-input/<arch>/，連同 SHA-256
+# 清單一起由上傳 artifact 帶到 Package job。Package 先驗清單再組 payload，
+# 不靠跨 job 的 mtime。
+function Write-ArtifactHashes {
+    param([Parameter(Mandatory)][string]$Directory)
+    $manifest = Join-Path $Directory 'sha256sums.txt'
+    $lines = @(Get-ChildItem -Path $Directory -File |
+        Where-Object { $_.Name -ne 'sha256sums.txt' } |
+        Sort-Object Name |
+        ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+        })
+    Set-Content -Path $manifest -Value $lines -Encoding ascii
+    Write-Host "    寫入 $manifest（$($lines.Count) 個檔案）"
+}
+
+function Test-ArtifactHashes {
+    param([Parameter(Mandatory)][string]$Directory)
+    $manifest = Join-Path $Directory 'sha256sums.txt'
+    if (-not (Test-Path $manifest)) {
+        throw "找不到 artifact 清單 $manifest；X64／X86 job 的上傳或下載不完整。"
+    }
+    $count = 0
+    foreach ($line in Get-Content $manifest -Encoding ascii) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        $parts = $line -split '\s+', 2
+        if ($parts.Count -ne 2) { throw "artifact 清單格式錯誤：$line" }
+        $expected = $parts[0].ToLowerInvariant()
+        $name = $parts[1]
+        $path = Join-Path $Directory $name
+        if (-not (Test-Path $path)) { throw "artifact 缺少 $name（清單在 $manifest）" }
+        $actual = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant()
+        if ($actual -ne $expected) {
+            throw "artifact $name 的 SHA-256 不符：清單 $expected，實際 $actual"
+        }
+        $count++
+    }
+    if ($count -eq 0) { throw "artifact 清單 $manifest 是空的。" }
+    Write-Host "    驗證 $Directory 的 sha256sums.txt 通過（$count 個檔案）"
+}
+
+# X64／X86 只編譯：把本次產物放進 target/installer-input，供 Package job 收。
+# 這裡一定要驗 mtime，因為來源是 rust-cache 可能還原的 target 目錄；驗過的
+# 檔案再寫 sha256sums.txt，Package 只信這份清單。
+if (-not $doPackage) {
+    if ($doBuildX64) {
+        if (Test-Path $InputX64) { Remove-Item $InputX64 -Recurse -Force }
+        New-Item -ItemType Directory -Path $InputX64 -Force | Out-Null
+        foreach ($name in $programs) {
+            Copy-FreshArtifact -Source (Join-Path $ReleaseDir $name) `
+                -Destination (Join-Path $InputX64 $name) `
+                -BuiltAfter $buildStartedAt -Label "x64 $name"
+        }
+        Copy-FreshArtifact -Source (Join-Path $TsfDirX64 $tsfLibName) `
+            -Destination (Join-Path $InputX64 'ht-tsf.dll') `
+            -BuiltAfter $buildStartedAt -Label "x64 $tsfLibName"
+        Copy-FreshArtifact -Source (Join-Path $HelperRelease 'ht-tip-register.exe') `
+            -Destination (Join-Path $InputX64 'ht-tip-register.exe') `
+            -BuiltAfter $buildStartedAt -Label 'ht-tip-register.exe'
+        Write-ArtifactHashes $InputX64
+    }
+    if ($doBuildX86) {
+        if (Test-Path $InputX86) { Remove-Item $InputX86 -Recurse -Force }
+        New-Item -ItemType Directory -Path $InputX86 -Force | Out-Null
+        Copy-FreshArtifact -Source (Join-Path $TsfDirX86 $tsfLibName) `
+            -Destination (Join-Path $InputX86 'ht-tsf-x86.dll') `
+            -BuiltAfter $buildStartedAt -Label "x86 $tsfLibName"
+        Write-ArtifactHashes $InputX86
+    }
+    Write-Host "==> $Stage 階段完成；產物在 $ArtifactInput"
+    return
+}
+
+# Package 階段：不編譯，來源是上一個 job 的 artifact。先驗 SHA-256 清單。
+# All 階段沒有這兩個目錄，不能驗；它直接用 target/<triple>/release。
+if ($stageName -eq 'package') {
+    if (-not (Test-Path $InputX64) -or -not (Test-Path $InputX86)) {
+        throw "Package 階段需要 $InputX64 與 $InputX86；請確認 build-windows-x64／x86 的 artifact 已下載。"
+    }
+    Test-ArtifactHashes $InputX64
+    Test-ArtifactHashes $InputX86
 }
 
 if (-not $DataRoot) {
@@ -298,30 +471,40 @@ New-Item -ItemType Directory -Path $Payload | Out-Null
 # payload 內才改成安裝腳本使用的 ht-tsf.dll／ht-tsf-x86.dll。
 # 其餘 bin target 保留連字號：ht-engine.exe、ht-engine-launcher.exe、
 # ht-cli.exe、ht-settings-ui.exe、ht-tsf-smoke.exe，已用 cargo metadata 確認。
-$tsfLibName = 'ht_tsf.dll'
-$programs = @(
-    'ht-engine.exe', 'ht-engine-launcher.exe', 'ht-cli.exe',
-    'ht-settings-ui.exe', 'ht-tsf-smoke.exe'
-)
+# All 階段直接從 target/<triple>/release 收；Package 階段從上一個 job 的
+# target/installer-input 收，並用 sha256sums.txt 取代 mtime 驗證。
+if ($stageName -eq 'package') {
+    $programSourceDir = $InputX64
+    $tsfX64Source = Join-Path $InputX64 'ht-tsf.dll'
+    $tsfX86Source = Join-Path $InputX86 'ht-tsf-x86.dll'
+    $helperSource = Join-Path $InputX64 'ht-tip-register.exe'
+    $artifactBuiltAfter = $null
+} else {
+    $programSourceDir = $ReleaseDir
+    $tsfX64Source = Join-Path $TsfDirX64 $tsfLibName
+    $tsfX86Source = Join-Path $TsfDirX86 $tsfLibName
+    $helperSource = Join-Path $HelperRelease 'ht-tip-register.exe'
+    $artifactBuiltAfter = $buildStartedAt
+}
 foreach ($name in $programs) {
-    Copy-FreshArtifact -Source (Join-Path $ReleaseDir $name) `
+    Copy-FreshArtifact -Source (Join-Path $programSourceDir $name) `
         -Destination (Join-Path $Payload $name) `
-        -BuiltAfter $buildStartedAt -Label $name
+        -BuiltAfter $artifactBuiltAfter -Label $name
 }
 
-Copy-FreshArtifact -Source (Join-Path $TsfDirX64 $tsfLibName) `
+Copy-FreshArtifact -Source $tsfX64Source `
     -Destination (Join-Path $Payload 'ht-tsf.dll') `
-    -BuiltAfter $buildStartedAt -Label "x64 $tsfLibName"
+    -BuiltAfter $artifactBuiltAfter -Label "x64 $tsfLibName"
 
 # x86 的 DLL 也改名進 payload；兩份放在同一個目錄，檔名必須分得出架構。
-Copy-FreshArtifact -Source (Join-Path $TsfDirX86 $tsfLibName) `
+Copy-FreshArtifact -Source $tsfX86Source `
     -Destination (Join-Path $Payload 'ht-tsf-x86.dll') `
-    -BuiltAfter $buildStartedAt -Label "x86 $tsfLibName"
+    -BuiltAfter $artifactBuiltAfter -Label "x86 $tsfLibName"
 
-# ht-tip-register 用獨立 target-dir，同樣驗證是本次建置的產物。
-Copy-FreshArtifact -Source (Join-Path $HelperRelease 'ht-tip-register.exe') `
+# ht-tip-register 用獨立 target-dir，同樣驗證是本次建置（或 x64 job）的產物。
+Copy-FreshArtifact -Source $helperSource `
     -Destination (Join-Path $Payload 'ht-tip-register.exe') `
-    -BuiltAfter $buildStartedAt -Label 'ht-tip-register.exe'
+    -BuiltAfter $artifactBuiltAfter -Label 'ht-tip-register.exe'
 
 # 安裝後診斷腳本不是 cargo 產物，直接從 installer/ 複製進 payload；
 # hachitype.iss 的 [Files] 與 check-payload.py 都靠這個檔名。
@@ -334,7 +517,7 @@ Copy-Item $doctorScript (Join-Path $Payload 'post-install-doctor.ps1') -Force
 $dataStage = Join-Path $Payload 'data'
 New-Item -ItemType Directory -Path $dataStage | Out-Null
 
-$cli = Join-Path $ReleaseDir 'ht-cli.exe'
+$cli = Join-Path $programSourceDir 'ht-cli.exe'
 $manifestPath = Join-Path $dataStage 'manifest.json'
 if ($Manifest) {
     if (-not (Test-Path $Manifest)) { throw "指定的資料 manifest 不存在：$Manifest" }

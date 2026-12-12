@@ -59,7 +59,7 @@ const CASES: &[Case] = &[
     },
 ];
 
-/// stateless 整句解碼的 top1；重現 `ht-cli bopomola` 的
+/// stateless 整句解碼的 top1；重現 `ht-cli bench` 的
 /// `ZhConverter::nbest(reading, 32)` 呼叫列（同詞典／ctx／LM／beam／評分器，
 /// `crates/ht-cli/src/converter.rs`）。
 fn stateless_top1(data: &ht_engine::loader::EngineData, reading: &str) -> Option<String> {
@@ -149,7 +149,7 @@ fn settle_redecode_matches_stateless() {
     };
     // 資料根的 `models/` 會被 `load_engine_data` 裝上 zh-select，而
     // `Decoder::nbest` 內部會呼叫 `rerank_nbest` 重排。評測路徑
-    // （`replay`／`bopomola`）為可重現都關掉模型；這裡一併關。
+    // （`replay`／`bench`）為可重現都關掉模型；這裡一併關。
     ht_engine::loader::disable_select_model();
 
     for case in CASES {

@@ -1080,14 +1080,163 @@ jobs:
       - name: 安裝器自訂動作測試（獨立 workspace）
         run: cargo test --manifest-path installer/ht-tip-register/Cargo.toml --all-targets
 
-  # 與測試同時起步。只 needs check-tag，不等 linux/windows 測試。
+  # Windows 出貨建置拆三段。x64 與 x86 只編譯、各用一個 runner 平行跑；
+  # 第三個 job（沿用 build-windows 這個名字）收兩邊 artifact 做 Inno 打包，
+  # install-smoke 與 publish 的 needs 因此不必改名。
+  #
+  # 原本一個 job 的 21m06＝rust-cache 還原 59s＋資料下載 113s＋x64 9m54＋
+  # x86 2m49＋打包約 1m＋rust-cache 存檔 183s。拆開後資料下載與 Inno 不再
+  # 排在 x64 編譯前面，x86 也與 x64 同時跑；兩個 job 各自只碰自己的 target
+  # 目錄，rust-cache key 分開。編譯 job 不碰資料包，資料只在打包 job 還原。
+  build-windows-x64:
+    name: build-windows x64（編譯）
+    needs: check-tag
+    if: >-
+      github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      RELEASE_VERSION: ${{ needs.check-tag.outputs.version }}
+      ISO_VERSION: ${{ needs.check-tag.outputs.iso_version }}
+      # Windows 的 Python 3.12 預設 cp1252；build.ps1 印中文不能爆。
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+
+      # 與 rust-toolchain.toml 同一版（action 不讀該檔案）。
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy
+
+      # 只放 x64 的 target 目錄；與 x86、測試 job 的快取分開，避免還原到
+      # 不對的 triple。只有 main 存檔，PR 只還原。
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-windows-x64
+          key: x86_64-pc-windows-msvc
+          cache-targets: "true"
+          cache-all-crates: "false"
+          cache-on-failure: "true"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # rust-cache 的 key 不含版本，會把上一版的 target 目錄還原回來；若 cargo
+      # 判定指紋未變就不重編，build.ps1 會把還原的舊 ht_tsf.dll 裝進安裝包
+      # （0.1.2 的 pipe debug log 因此消失，見 fix-msi-stale-dll）。只清自家
+      # crate 的產物，第三方依賴的 rlib 與 fingerprint 留著。
+      - name: 清除快取的 x64 建置產物
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($dir in @(
+            'target\x86_64-pc-windows-msvc\release',
+            'target\tip-register\x86_64-pc-windows-msvc\release'
+          )) {
+            if (-not (Test-Path $dir)) {
+              Write-Host "略過 $dir（不存在）"
+              continue
+            }
+            $removed = 0
+            foreach ($sub in @($dir, "$dir\deps", "$dir\.fingerprint", "$dir\build")) {
+              if (-not (Test-Path $sub)) { continue }
+              Get-ChildItem -Path $sub -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like 'ht_*' -or $_.Name -like 'ht-*' } |
+                ForEach-Object { Remove-Item $_.FullName -Recurse -Force; $removed++ }
+            }
+            Write-Host "清除 $dir 的自家 crate 產物：$removed 項"
+          }
+
+      # 只編譯並把本次產物放進 target/installer-input/x64（含 sha256sums.txt）。
+      # 資料包、Inno、簽章都在打包 job。
+      - name: 建置 x64（只編譯）
+        shell: pwsh
+        run: .\installer\build.ps1 -Stage X64
+
+      - name: 上傳 x64 建置產物
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-build-x64-${{ needs.check-tag.outputs.version }}
+          if-no-files-found: error
+          retention-days: 7
+          path: target/installer-input/x64
+
+  build-windows-x86:
+    name: build-windows x86（i686 TSF）
+    needs: check-tag
+    if: >-
+      github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      RELEASE_VERSION: ${{ needs.check-tag.outputs.version }}
+      ISO_VERSION: ${{ needs.check-tag.outputs.iso_version }}
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+
+      # 與 rust-toolchain.toml 同一版（action 不讀該檔案）。
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy
+
+      # 32 位元的 TSF DLL：舊版 Office 等 32 位元程式也要載入得到輸入法。
+      - name: 加入 i686 target（32 位元 TSF DLL）
+        shell: pwsh
+        run: rustup target add i686-pc-windows-msvc
+
+      # 與 x64 job 分開的 key：兩個 job 的 target 目錄不同，共用會讓其中一邊
+      # 還原到不對的 triple。兩邊並行存檔，不會拉長 x64 那條路徑。
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-windows-x86
+          key: i686-pc-windows-msvc
+          cache-targets: "true"
+          cache-all-crates: "false"
+          cache-on-failure: "true"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # 只清 i686 自家 crate 的產物，理由與 x64 job 相同。
+      - name: 清除快取的 i686 建置產物
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($dir in @('target\i686-pc-windows-msvc\release')) {
+            if (-not (Test-Path $dir)) {
+              Write-Host "略過 $dir（不存在）"
+              continue
+            }
+            $removed = 0
+            foreach ($sub in @($dir, "$dir\deps", "$dir\.fingerprint", "$dir\build")) {
+              if (-not (Test-Path $sub)) { continue }
+              Get-ChildItem -Path $sub -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like 'ht_*' -or $_.Name -like 'ht-*' } |
+                ForEach-Object { Remove-Item $_.FullName -Recurse -Force; $removed++ }
+            }
+            Write-Host "清除 $dir 的自家 crate 產物：$removed 項"
+          }
+
+      - name: 建置 x86（只編譯 TSF DLL）
+        shell: pwsh
+        run: .\installer\build.ps1 -Stage X86
+
+      - name: 上傳 x86 建置產物
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-build-x86-${{ needs.check-tag.outputs.version }}
+          if-no-files-found: error
+          retention-days: 7
+          path: target/installer-input/x86
+
+  # 打包 job：等兩邊編譯完成，下載 artifact 後才組 payload、簽章與 ISCC。
+  # install-smoke 等這支完成；x64／x86 的 rust-cache 存檔仍在各自 job 尾端。
   #
   # 每次 push main 都建置並安裝一次：安裝器自己就是最常壞的地方，等發版才發現
-  # 的代價遠高於每次多花六分鐘 Windows runner。有 tag 時同一個建置物直接進
+  # 的代價遠高於每次多花幾分鐘 Windows runner。有 tag 時同一個建置物直接進
   # publish；沒有 tag 時版本由 check-tag 從 Cargo.toml 補上，只做驗證。
   build-windows:
-    name: build-windows（setup.exe）
-    needs: check-tag
+    name: build-windows（setup.exe 打包）
+    needs: [check-tag, build-windows-x64, build-windows-x86]
     if: >-
       github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: windows-2022
@@ -1109,62 +1258,19 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # 與 rust-toolchain.toml 同一版（action 不讀該檔案）。
-      - uses: dtolnay/rust-toolchain@master
+      # 編譯已在 x64／x86 job 完成；這裡不裝 Rust toolchain、不碰 rust-cache，
+      # 只收兩邊上傳的 target/installer-input。
+      - name: 下載 x64 建置產物
+        uses: actions/download-artifact@v7
         with:
-          toolchain: 1.100.0
-          components: rustfmt, clippy
+          name: windows-build-x64-${{ needs.check-tag.outputs.version }}
+          path: target/installer-input/x64
 
-      # 32 位元的 TSF DLL：build.ps1 會另外建 i686-pc-windows-msvc 的 ht-tsf-dll，
-      # 讓舊版 Office 等 32 位元程式也載入得到輸入法。
-      - name: 加入 i686 target（32 位元 TSF DLL）
-        shell: pwsh
-        run: rustup target add i686-pc-windows-msvc
-
-      # 這個 job 同時建 x86_64 與 i686 兩份產物，用 key 標明主要 target，
-      # 讓同一 runner 上的其他 Windows 快取不會與這份混淆。
-      - uses: Swatinem/rust-cache@v2
+      - name: 下載 x86 建置產物
+        uses: actions/download-artifact@v7
         with:
-          shared-key: release-windows
-          key: x86_64-pc-windows-msvc
-          cache-targets: "true"
-          cache-all-crates: "false"
-          cache-on-failure: "true"
-          # PR 的快取只有同一條 PR 讀得到，卻照樣佔 repo 的 10GB 額度。
-          # 只在 main 存檔，PR 只還原；本 workflow 只在 push main 與
-          # workflow_dispatch 跑，tag 不會另外觸發。
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      # rust-cache 的 key 不含版本，會把上一版的 target 目錄還原回來；
-      # 若 cargo 判定指紋未變就不重編，build.ps1 會把還原的舊 ht_tsf.dll 裝進
-      # 安裝包（0.1.2 的 pipe debug log 因此消失，見 fix-msi-stale-dll）。
-      #
-      # 只清自家 crate 的產物，不動第三方依賴的 rlib 與 fingerprint。全量刪
-      # 建置目錄會讓每個 job 連 400 多個依賴一起重編，發版要 20 分鐘以上；
-      # 自家 crate 只有十幾個，重編不到兩分鐘。build.ps1 另有 mtime／SHA-256
-      # 驗證把關，真的拿到舊檔會直接失敗而不是靜靜打包。
-      - name: 清除快取的建置產物
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($dir in @(
-            'target\x86_64-pc-windows-msvc\release',
-            'target\i686-pc-windows-msvc\release',
-            'target\tip-register\x86_64-pc-windows-msvc\release'
-          )) {
-            if (-not (Test-Path $dir)) {
-              Write-Host "略過 $dir（不存在）"
-              continue
-            }
-            $removed = 0
-            foreach ($sub in @($dir, "$dir\deps", "$dir\.fingerprint", "$dir\build")) {
-              if (-not (Test-Path $sub)) { continue }
-              Get-ChildItem -Path $sub -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -like 'ht_*' -or $_.Name -like 'ht-*' } |
-                ForEach-Object { Remove-Item $_.FullName -Recurse -Force; $removed++ }
-            }
-            Write-Host "清除 $dir 的自家 crate 產物：$removed 項"
-          }
+          name: windows-build-x86-${{ needs.check-tag.outputs.version }}
+          path: target/installer-input/x86
 
       # build.ps1 需要資料根目錄。資料不進 git，因此由此 job 下載
       # 預先打包的資料包；URL 由公開 repo variable 提供。
@@ -1380,7 +1486,9 @@ jobs:
           # 資料包只帶 shipped 檔案，但 manifest 仍是對完整資料根目錄產生的；
           # -Manifest 讓安裝包保留 shipped: false 的下載項與 URL。
           # -IsoVersion 給 VersionInfoVersion（x.y.z）；setup.exe 檔名用完整版本。
-          .\installer\build.ps1 -DataRoot $env:HT_DATA_ROOT `
+          # -Stage Package 不編譯：程式來自上面兩個 artifact，先驗 sha256sums.txt。
+          .\installer\build.ps1 -Stage Package `
+            -DataRoot $env:HT_DATA_ROOT `
             -Manifest (Join-Path $env:HT_DATA_ROOT 'manifest.json') `
             -IsoVersion $env:ISO_VERSION
 
@@ -1400,6 +1508,50 @@ jobs:
           # 印出實際大小，方便之後比較體積變化（strip／LTO、payload 增減）。
           Get-Item $setup | Select-Object Name, Length | Format-Table -AutoSize
 
+      # 可重現性檢查：payload 內的 exe/dll 已由 /Brepro 與 /DEBUG:NONE 固定
+      # 位元組（見 .cargo/config.toml），這裡再跑一次 ISCC，確認 Inno 自己也
+      # 逐位元組穩定。ISCC 的輸出行為沒有在 CI 以外的環境驗證過，所以先以
+      # warning 記錄差異、不擋發版；確認穩定後再把 warning 改成 throw。
+      #
+      # 簽章後 setup.exe 一定不同（Authenticode 的時間戳記每次都不一樣），
+      # 所以 signed=true 時跳過，不能把簽章差異誤判成可重現性問題。
+      - name: 可重現性檢查（setup.exe 編兩次）
+        if: steps.signing.outputs.signed != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $first = Join-Path 'target\installer' "hachitype-$env:RELEASE_VERSION-x64-setup.exe"
+          $payload = Join-Path 'target\installer' 'payload'
+          $secondDir = Join-Path $env:RUNNER_TEMP 'setup-repro'
+          New-Item -ItemType Directory -Path $secondDir -Force | Out-Null
+
+          & ISCC.exe `
+            "/DMyAppVersion=$env:RELEASE_VERSION" `
+            "/DIsoVersion=$env:ISO_VERSION" `
+            "/DPayloadDir=$payload" `
+            "/O$secondDir" `
+            'installer\hachitype.iss'
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC 第二次編譯失敗（exit $LASTEXITCODE）"
+          }
+
+          $second = Join-Path $secondDir "hachitype-$env:RELEASE_VERSION-x64-setup.exe"
+          if (-not (Test-Path $second)) {
+            throw "第二次編譯找不到 setup.exe：$second"
+          }
+
+          $firstItem = Get-Item $first
+          $secondItem = Get-Item $second
+          $firstHash = (Get-FileHash -Algorithm SHA256 $first).Hash.ToLowerInvariant()
+          $secondHash = (Get-FileHash -Algorithm SHA256 $second).Hash.ToLowerInvariant()
+          if ($firstHash -eq $secondHash) {
+            Write-Host "可重現：setup.exe 兩次編譯逐位元組相同（$firstHash）"
+          } else {
+            Write-Host ("::warning::setup.exe 兩次編譯不同：$firstHash（$($firstItem.Length) bytes）" +
+              " vs $secondHash（$($secondItem.Length) bytes）")
+          }
+
       - name: 上傳 Windows artifact
         uses: actions/upload-artifact@v6
         with:
@@ -1412,13 +1564,13 @@ jobs:
             target/installer/hachitype-${{ needs.check-tag.outputs.version }}-x64-setup.exe.sha256
             target/installer/data-manifest.json
 
-  # 拿 build-windows 產出的 setup.exe 做一次真的安裝：裝、跑 ht-tsf-smoke、
-  # 斷言 TSF 註冊與語言清單、再反安裝。Inno 的 AppId 固定，但檔案清單、
-  # 自訂動作與登錄值只有真的裝一次才知道有沒有對上。
+  # 拿 build-windows（打包 job）產出的 setup.exe 做一次真的安裝：裝、跑
+  # ht-tsf-smoke、斷言 TSF 註冊與語言清單、再反安裝。Inno 的 AppId 固定，但
+  # 檔案清單、自訂動作與登錄值只有真的裝一次才知道有沒有對上。
   #
   # needs 除了 build-windows 還要 check-tag：artifact 名稱與版本都來自
   # needs.check-tag.outputs.version，只寫 build-windows 會讓這裡取到空字串。
-  # 條件與 build-windows 相同；PR 不跑（PR 的 event 是 pull_request）。
+  # 條件與打包 job 相同；PR 不跑（PR 的 event 是 pull_request）。
   install-smoke:
     name: install-smoke（安裝與反安裝）
     needs: [check-tag, build-windows]
@@ -2017,34 +2169,12 @@ jobs:
       - name: 建置 Linux 執行檔
         run: cargo build --release -p ht-engine -p ht-cli -p ht-settings-ui --bin ht-engine --bin ht-cli --bin ht-settings-ui
 
+      # 打包走 scripts/pack-release.sh：固定 mtime（SOURCE_DATE_EPOCH，預設 0）、
+      # owner/group、排序與 gzip -n，同一 commit 重跑得到同一個 SHA-256。
+      # 這裡不自己寫 tar 參數，CI 與本機才不會各有一套。
       - name: 打包 tar.gz
         shell: bash
-        run: |
-          set -euo pipefail
-
-          version="${RELEASE_VERSION}"
-          pkg="hachitype-${version}-linux-x86_64"
-          stage="target/release-package/${pkg}"
-
-          rm -rf "target/release-package/${pkg}"
-          mkdir -p "${stage}/bin" "${stage}/docs"
-
-          install -m 0755 target/release/ht-engine "${stage}/bin/ht-engine"
-          install -m 0755 target/release/ht-cli "${stage}/bin/ht-cli"
-          install -m 0755 target/release/ht-settings-ui "${stage}/bin/ht-settings-ui"
-
-          cp LICENSE NOTICE "${stage}/"
-          cp -R legal "${stage}/legal"
-          cp docs/install.md "${stage}/docs/install.md"
-
-          tar -C target/release-package -czf "target/release-package/${pkg}.tar.gz" "${pkg}"
-          (
-            cd target/release-package
-            sha256sum "${pkg}.tar.gz" > "${pkg}.tar.gz.sha256"
-          )
-
-          echo "產出：target/release-package/${pkg}.tar.gz"
-          cat "target/release-package/${pkg}.tar.gz.sha256"
+        run: scripts/pack-release.sh "${RELEASE_VERSION}" target/release-package
 
       - name: 上傳 Linux artifact
         uses: actions/upload-artifact@v6
