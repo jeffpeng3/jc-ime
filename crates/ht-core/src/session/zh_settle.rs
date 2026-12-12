@@ -15,7 +15,10 @@
 //! - **executor**：[`SettleExecutor`] 介面；production 用執行緒
 //!   （[`ThreadExecutor`]），測試用同步（[`SyncExecutor`]，`flush()` 把 queued
 //!   算完並回傳結果）。可注入 `clock`（settle 判定）。
-//! - **排程**：最多 1 running ＋ 1 queued；新輸入丟掉 queued；100ms 合併。
+//! - **排程**：最多 1 running ＋ 1 queued；新輸入丟掉 queued（只留最新請求）。
+//!   合併由「佇列覆蓋＋`apply_pending` drain 取最新相符者」自然完成；規格的
+//!   「100ms 合併」時間窗**無獨立計時實作**（`ZhSettleConfig.merge` 欄位保留，
+//!   見該欄位註解與 `docs/port/decoder.md`「合併的實作現況」）。
 //! - **背景資料**：只拿「讀音 snapshot ＋ `Arc` 唯讀資料」，不動 `&mut Session`；
 //!   結果回 service 執行緒才套用（[`Session::apply_zh_settle`]）。
 //! - **防護**：候選窗開著或 selection active、游標不在尾端、commit 進行中、
@@ -54,7 +57,9 @@ pub const SETTLE_CAP_START: usize = 64;
 pub const SETTLE_CAP_MIN: usize = 16;
 /// 音節上限最大值（固定）。
 pub const SETTLE_CAP_MAX: usize = 96;
-/// 合併間隔（固定）：100ms 內的多次請求合併成一次。
+/// 合併間隔（固定 100ms）。**注意：這個時間窗沒有獨立的計時實作**；請求合併由
+/// 「1 running＋1 queued、新輸入丟掉 queued」＋`apply_pending` drain 取最新相符者
+/// 自然完成。此常量與 `ZhSettleConfig.merge` 欄位保留給日后做真正的時間窗合併。
 pub const SETTLE_MERGE: Duration = Duration::from_millis(100);
 /// 探測上限：`cap < n ≤ cap+3` 仍送出；`n > cap+3` 不送。
 pub const SETTLE_PROBE: usize = 3;
@@ -79,7 +84,14 @@ pub struct ZhSettleConfig {
     pub cap: usize,
     /// 是否自適應調整 cap；測試／CI 關掉。
     pub adaptive: bool,
-    /// 合并間隔；固定 100ms。
+    /// 合併間隔；固定 100ms。
+    ///
+    /// **注意：這個 100ms 時間窗目前沒有獨立的計時實作。** 請求的合併實際上由
+    /// 「1 running ＋ 1 queued、新輸入丟掉 queued」自然完成：worker 忙時新請求
+    /// 覆蓋舊 queued（只留最新），配合 `zh_settle_apply_pending` 的 drain「取最新
+    /// 且 epoch 相符者套用」，同一時間窗內的多個 settle 只會有最新一個被套用。
+    /// `merge` 欄位保留給日后做真正的獨立時間窗合併（例如 worker 空閒時也抑制
+    /// 100ms 內的重複請求）；現版本未使用它做計時。見 `docs/port/decoder.md`。
     pub merge: Duration,
     /// settle 判定：距離最後一次輸入多久算停頓。
     pub idle_threshold: Duration,
@@ -396,6 +408,30 @@ impl SettleExecutor for ThreadExecutor {
         }
         out
     }
+}
+
+/// 把執行器目前所有已完成結果收完（非阻塞 `poll` 到空）：取**最新且 `epoch`
+/// 相符**的那一筆，回傳 `(Some(結果), stale 數)`；沒有相符的就 `(None, stale 數)`。
+///
+/// 結果依時序回來（FIFO），後者（較新、較完整的整句解碼）覆蓋前者；`epoch`
+/// 不符的（stale）丟棄並計數。如此「最後一筆」不會被較舊的擠掉而永遠套不上。
+/// 抽成自由函式供單元測試（用 mock 執行器）驗證，不依賴 `Session`／真實執行緒。
+fn drain_latest_matching(
+    executor: &mut dyn SettleExecutor,
+    epoch: u64,
+) -> (Option<SettleResult>, usize) {
+    let mut newest: Option<SettleResult> = None;
+    let mut stale = 0usize;
+    while let Some(result) = executor.poll() {
+        if result.epoch == epoch {
+            // 時序保序：後者（較新）覆蓋前者，最後留下的就是最新相符的。
+            newest = Some(result);
+        } else {
+            // stale：epoch 不符，丟棄並計數。
+            stale += 1;
+        }
+    }
+    (newest, stale)
 }
 
 /// 整句重解：在 owned 的讀音 snapshot 上跑整句 bigram 解碼。
@@ -762,23 +798,33 @@ impl Session {
 
     /// 下一鍵之前：收執行器已完成的結果並套用（執行緒執行緒的「下一鍵之前套用」）。
     ///
-    /// 同步執行器（測試）沒有背景結果，回 `false`；測試用
-    /// [`Session::zh_settle_flush`] 顯式套用。
+    /// 把目前所有已完成結果收完（非阻塞 poll 到空），取**最新且 epoch 相符**的
+    /// 那一筆套用；結果依時序回來，後者（較新、較完整的整句解碼）覆蓋前者。
+    /// epoch 不符的（stale）一樣丟棄並計 `stale_discards`。如此「最後一筆」
+    /// （最完整的那次整句解碼）不會被較舊的擠掉而永遠套不上。
+    ///
+    /// 同步執行器（測試）的 `poll` 恆回 `None`（結果走 [`Session::zh_settle_flush`]），
+    /// 所以這個迴圈對同步執行器是 no-op、不影響 grid 測試。
     pub fn zh_settle_apply_pending(&mut self) -> bool {
-        // 先收結果（mutable 借用只在 poll 期間）；再套用。
-        let result = {
+        let epoch = self.epoch;
+        let (newest, stale) = {
             let Some(settle) = self.zh_settle.as_mut() else {
                 return false;
             };
             if !settle.config.enabled {
                 return false;
             }
-            settle.executor.poll()
+            drain_latest_matching(&mut *settle.executor, epoch)
         };
-        let Some(result) = result else {
-            return false;
-        };
-        self.apply_settle_result(result)
+        if stale > 0 {
+            if let Some(settle) = self.zh_settle.as_mut() {
+                settle.stats.stale_discards += stale;
+            }
+        }
+        match newest {
+            Some(result) => self.apply_settle_result(result),
+            None => false,
+        }
     }
 
     /// 同步 flush（測試／CI）：把 queued 的重解算完並套用。
@@ -1111,6 +1157,94 @@ mod tests {
         let executor = SyncExecutor::new();
         // 沒有資料時 flush 回空。
         assert!(executor.flush().is_empty());
+    }
+
+    /// mock 執行器：`poll` 依序回預設結果（FIFO），回空後恆 `None`。
+    struct MockExecutor {
+        results: std::sync::Mutex<std::collections::VecDeque<SettleResult>>,
+    }
+
+    impl MockExecutor {
+        fn new(results: Vec<SettleResult>) -> Self {
+            Self {
+                results: std::sync::Mutex::new(results.into()),
+            }
+        }
+    }
+
+    impl SettleExecutor for MockExecutor {
+        fn submit(&self, _request: SettleRequest) -> bool {
+            true
+        }
+        fn poll(&self) -> Option<SettleResult> {
+            self.results
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pop_front()
+        }
+        fn flush(&self) -> Vec<SettleResult> {
+            Vec::new()
+        }
+    }
+
+    fn test_result(epoch: u64, surface: &str) -> SettleResult {
+        SettleResult {
+            epoch,
+            n: 1,
+            surface: surface.to_string(),
+            segments: Vec::new(),
+            hypotheses: Vec::new(),
+            cost: 0,
+            duration: Duration::from_millis(1),
+            cap: 0,
+            timed_out: false,
+        }
+    }
+
+    /// `drain_latest_matching`：收完所有結果、取**最新且 epoch 相符**者；stale
+    /// （epoch 不符）丟棄並計數。這正是「最後一筆（最完整整句解碼）不會被較舊
+    /// 的擠掉」的修正（checker 項 1）。
+    #[test]
+    fn drain_picks_newest_matching_epoch() {
+        // 時序（FIFO）：stale(3)、相符(5)、stale(4)、相符(5)。目前 epoch=5。
+        let results = vec![
+            test_result(3, "stale-old"),
+            test_result(5, "match-old"),
+            test_result(4, "stale-mid"),
+            test_result(5, "match-new"),
+        ];
+        let mut executor = MockExecutor::new(results);
+        let (newest, stale) = drain_latest_matching(&mut executor, 5);
+        assert_eq!(stale, 2, "兩筆 epoch 不符應計 stale");
+        assert_eq!(
+            newest.map(|r| r.surface),
+            Some("match-new".to_string()),
+            "應取最後（最新）的相符結果，不是最舊的"
+        );
+        // 已收完：再 drain 回 None、0 stale。
+        let (none, stale2) = drain_latest_matching(&mut executor, 5);
+        assert!(none.is_none());
+        assert_eq!(stale2, 0);
+    }
+
+    /// `drain_latest_matching`：全部 epoch 不符 → 回 `None`、全計 stale。
+    #[test]
+    fn drain_all_stale_returns_none() {
+        let results = vec![test_result(1, "a"), test_result(2, "b")];
+        let mut executor = MockExecutor::new(results);
+        let (newest, stale) = drain_latest_matching(&mut executor, 99);
+        assert!(newest.is_none(), "全不符應回 None");
+        assert_eq!(stale, 2);
+    }
+
+    /// `drain_latest_matching`：只有一筆相符 → 取它、0 stale（最後一筆被套用的
+    /// 情境：打完停頓只送一個請求）。
+    #[test]
+    fn drain_single_matching() {
+        let mut executor = MockExecutor::new(vec![test_result(7, "only")]);
+        let (newest, stale) = drain_latest_matching(&mut executor, 7);
+        assert_eq!(stale, 0);
+        assert_eq!(newest.map(|r| r.surface), Some("only".to_string()));
     }
 
     /// `candidates_from_hypotheses`：顯示字排第一、截斷。

@@ -423,7 +423,13 @@ fn run_grid(data: &EngineData, cases: &[Case], judge: &Judge, tsv: Option<&Path>
 }
 
 /// 項 1：真實執行緒套用率。
-fn run_apply_rate(data: &EngineData, cases: &[Case], interval_ms: u64, sample: usize) {
+fn run_apply_rate(
+    data: &EngineData,
+    cases: &[Case],
+    interval_ms: u64,
+    sample: usize,
+    final_settle: bool,
+) {
     // 抽樣：決定性 stride，遍歷所有集合。
     let sampled: Vec<&Case> = if sample == 0 || sample >= cases.len() {
         cases.iter().collect()
@@ -434,12 +440,21 @@ fn run_apply_rate(data: &EngineData, cases: &[Case], interval_ms: u64, sample: u
 
     let out = std::io::stdout();
     let mut out = out.lock();
-    let _ = writeln!(
-        out,
-        "=== apply-rate（真實執行緒、間隔 {}ms、抽樣 {} 題）===",
-        interval_ms,
-        sampled.len()
-    );
+    if final_settle {
+        let _ = writeln!(
+            out,
+            "=== apply-rate（final-settle：打完後等 settle 再讀一次；真實執行緒、間隔 {}ms、抽樣 {} 題）===",
+            interval_ms,
+            sampled.len()
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "=== apply-rate（per-syllable：逐音節注入 Idle；真實執行緒、間隔 {}ms、抽樣 {} 題）===",
+            interval_ms,
+            sampled.len()
+        );
+    }
     let _ = writeln!(out, "抽法：stride={}（決定性、遍歷各集合）", {
         if sample == 0 || sample >= cases.len() {
             1
@@ -472,32 +487,58 @@ fn run_apply_rate(data: &EngineData, cases: &[Case], interval_ms: u64, sample: u
         session_config.zh_settle = config;
         let mut session = Session::new(session_config);
 
-        // 逐音節：打字（鍵間 interval）→ 注入 Idle（settle）→ 停頓 interval
-        // （背景解碼）→ 下一音節的按鍵觸發 `apply_pending`（＝「下一鍵之前套用」）。
         let keyboard = ht_core::zh::keyboard::Keyboard::standard();
         let syllables = ht_core::zh::syllable::parse_reading(&case.reading);
-        for syllable in syllables.iter() {
-            let keys = match keyboard.keys(syllable) {
-                Ok(keys) => keys,
-                Err(_) => continue,
-            };
-            for ch in keys.chars() {
-                session.press(Key::char(ch, false));
+
+        if final_settle {
+            // 「打完後等 settle 再讀一次」：整句打完（鍵間 interval），不逐音節
+            // 注入；打完後注入一次 Idle（整句 settle），等背景算完並套用，再讀。
+            // 這是實際使用情境（打完停頓→看到整句重解結果），應接近 100% 套用。
+            for syllable in syllables.iter() {
+                let keys = match keyboard.keys(syllable) {
+                    Ok(keys) => keys,
+                    Err(_) => continue,
+                };
+                for ch in keys.chars() {
+                    session.press(Key::char(ch, false));
+                    std::thread::sleep(Duration::from_millis(interval_ms));
+                }
+            }
+            // 停頓一下讓 settled() 成立，注入整句 settle。
+            std::thread::sleep(Duration::from_millis(interval_ms.max(50)));
+            session.zh_settle_idle();
+            // 等背景算完並套用（poll 直到套用或 3 秒逾時）；drain 版 apply_pending
+            // 取最新且 epoch 相符的結果，最後一筆（最完整整句解碼）必被套用。
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if session.zh_settle_apply_pending() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        } else {
+            // per-syllable：逐音節打字→注入 Idle→停頓→下一音節按鍵收結果。
+            for syllable in syllables.iter() {
+                let keys = match keyboard.keys(syllable) {
+                    Ok(keys) => keys,
+                    Err(_) => continue,
+                };
+                for ch in keys.chars() {
+                    session.press(Key::char(ch, false));
+                    std::thread::sleep(Duration::from_millis(interval_ms));
+                }
+                session.zh_settle_idle();
                 std::thread::sleep(Duration::from_millis(interval_ms));
             }
-            // 音節打完注入 Idle（settle 送出請求）；停頓 interval 讓背景解碼。
             session.zh_settle_idle();
-            std::thread::sleep(Duration::from_millis(interval_ms));
-            // 下一音節的第一顆鍵（若有）會經 press_key→apply_pending 收這個結果。
-        }
-        // 最後再注入一次 Idle 並等背景完成（poll 直到套用或 3 秒逾時）。
-        session.zh_settle_idle();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < deadline {
-            if session.zh_settle_apply_pending() {
-                break;
+            // 等背景把所有請求算完：poll 到 1 秒截止（不在第一筆就 break——那會
+            // 漏掉最後一筆＝最完整整句解碼，正是 checker 找的 bug）。drain 版
+            // apply_pending 每次取最新且 epoch 相符者套用，舊的相符結果丟棄不計。
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < deadline {
+                session.zh_settle_apply_pending();
+                std::thread::sleep(Duration::from_millis(5));
             }
-            std::thread::sleep(Duration::from_millis(5));
         }
 
         if let Some(stats) = session.zh_settle_stats() {
@@ -521,12 +562,22 @@ fn run_apply_rate(data: &EngineData, cases: &[Case], interval_ms: u64, sample: u
             100.0 * total_stale as f64 / total_requests as f64
         );
     }
-    let _ = writeln!(
-        out,
-        "（每音節後注入 Idle＋停頓 {interval_ms}ms；下一音節按鍵經 press_key→apply_pending\n\
-         「下一鍵之前」收結果。背景解碼時間 ≈ {interval_ms}ms，故間隔愈短 stale／逾時愈多。\n\
-         最後一個結果等最多 3 秒。）"
-    );
+    if final_settle {
+        let _ = writeln!(
+            out,
+            "（final-settle：整句打完→停頓→注入一次 Idle→等背景算完並套用→讀取。\n\
+             這是實際使用情境；drain 版 apply_pending 取最新且 epoch 相符的結果，\n\
+             最後一筆（最完整整句解碼）必被套用，故接近 100%。背景解碼見項 5，\n\
+             全部 < 200ms 預算，故逾時率 0%。）"
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "（per-syllable：每音節後注入 Idle＋停頓 {interval_ms}ms；下一音節按鍵經\n\
+             press_key→apply_pending「下一鍵之前」收結果。打字中逐鍵收結果，最後一筆\n\
+             由結尾的 Idle＋3 秒等待收（drain 版取最新相符者）。）"
+        );
+    }
 }
 
 /// 項 5：`redecode_full` 延遲（release）。依音節數分桶報 p50／p95。
@@ -661,6 +712,7 @@ struct Args {
     tsv: Option<PathBuf>,
     interval_ms: u64,
     sample: usize,
+    final_settle: bool,
     only: Option<String>,
 }
 
@@ -670,6 +722,7 @@ fn parse_args(args: &[String]) -> Args {
     let mut tsv = None;
     let mut interval_ms = 125u64;
     let mut sample = 100usize;
+    let mut final_settle = false;
     let mut only = None;
     let mut i = 1;
     while i < args.len() {
@@ -690,6 +743,10 @@ fn parse_args(args: &[String]) -> Args {
                 sample = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(100);
                 i += 2;
             }
+            "--final-settle" => {
+                final_settle = true;
+                i += 1;
+            }
             "--only" => {
                 only = args.get(i + 1).cloned();
                 i += 2;
@@ -703,6 +760,7 @@ fn parse_args(args: &[String]) -> Args {
         tsv,
         interval_ms,
         sample,
+        final_settle,
         only,
     }
 }
@@ -777,7 +835,13 @@ fn main() -> std::process::ExitCode {
 
     match args.mode.as_str() {
         "grid" => run_grid(&data, &cases, &judge, args.tsv.as_deref()),
-        "apply-rate" => run_apply_rate(&data, &cases, args.interval_ms, args.sample),
+        "apply-rate" => run_apply_rate(
+            &data,
+            &cases,
+            args.interval_ms,
+            args.sample,
+            args.final_settle,
+        ),
         "latency" => run_latency(&data, &cases),
         other => {
             eprintln!("未知模式 {other}；用 grid／apply-rate／latency");

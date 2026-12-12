@@ -62,10 +62,23 @@
 | 降 cap | 逾時連續 2 次 | `cap = max(16, floor(n × 0.8))` |
 | 升 cap | `n == cap` 且 <100ms 連續 3 次 | `cap = min(96, cap + 4)` |
 | 探測 | `cap < n ≤ cap + 3` 仍送；`n > cap + 3` 跳過（計 `skipped_long`） | `should_send` |
-| merge | 100ms | 100ms 內的多次 settle 請求合併成一個 |
-| queue | 1 running ＋ 1 queued | 新輸入直接覆蓋 queued |
+| merge | 100ms | **見下「合併的實作現況」**——100ms 時間窗目前無獨立計時實作 |
+| queue | 1 running ＋ 1 queued | 新輸入直接覆蓋 queued（只留最新） |
 
 兩個方向都要**連續**門檻次才動（hysteresis），單一事件不抖。
+
+### 合併的實作現況（100ms merge）
+
+規格列了「合併間隔 100ms」。**現版本沒有獨立的 100ms 計時合併**；請求的合併由
+**「1 running ＋ 1 queued、新輸入丟掉 queued」＋ `apply_pending` 的 drain** 自然完成：
+
+- worker 忙時，新請求**覆蓋**舊 queued → 同一時間只留最新請求。
+- `zh_settle_apply_pending` 把已完成結果收完、**取最新且 epoch 相符者套用**，
+  epoch 不符的丟棄計 `stale_discards`；較舊但相符的結果被最新者取代（不套用）。
+
+因此「同一時間窗內只保留最新請求」這個**效果**已達成（靠佇列覆蓋＋drain，不靠
+100ms 計時器）。`ZhSettleConfig.merge` 欄位保留給日后做真正的獨立時間窗合併
+（例如 worker 空閒時也抑制 100ms 內的重複請求），現版本未用它計時。
 
 ### 防護（任一成立 → 不送／不套用）
 
