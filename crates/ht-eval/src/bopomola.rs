@@ -36,6 +36,8 @@ pub struct BopomolaRow {
     pub sentence: String,
     /// 注音讀音（音節以空白分隔）；`None` 表示這個來源檔沒有讀音欄。
     pub reading: Option<String>,
+    /// 逐列可接受答案（判準 L3）；預設空，由 `ht-cli bench --accept` 填入。
+    pub accept: Vec<String>,
 }
 
 impl BopomolaRow {
@@ -48,6 +50,7 @@ impl BopomolaRow {
             context,
             sentence,
             reading,
+            accept: Vec::new(),
         })
     }
 
@@ -62,6 +65,7 @@ impl BopomolaRow {
             context: String::new(),
             sentence: trimmed.to_string(),
             reading: None,
+            accept: Vec::new(),
         })
     }
 
@@ -92,6 +96,7 @@ impl BopomolaRow {
             context: String::new(),
             sentence: sentence.to_string(),
             reading: Some(reading.to_string()),
+            accept: Vec::new(),
         })
     }
 
@@ -125,11 +130,10 @@ impl BopomolaRow {
     /// 轉成通用評測題目。讀音 `None` 的列無法評分，由呼叫端補讀音或跳過。
     pub fn to_eval_case(&self) -> Option<EvalCase> {
         let reading = self.reading.as_deref()?;
-        Some(EvalCase::new(
-            self.id.clone(),
-            reading,
-            self.sentence.clone(),
-        ))
+        Some(
+            EvalCase::new(self.id.clone(), reading, self.sentence.clone())
+                .with_accept(self.accept.clone()),
+        )
     }
 }
 
@@ -137,6 +141,17 @@ impl BopomolaRow {
 ///
 /// `set` 是識別碼前綴（例如 `dev/user-reported`）。
 pub fn load_pipe(path: &Path, set: &str) -> Result<Vec<BopomolaRow>> {
+    Ok(load_pipe_with_lines(path, set)?
+        .into_iter()
+        .map(|(row, _)| row)
+        .collect())
+}
+
+/// 讀取管線格式題庫，同時回傳每一列的原文（不含換行）。
+///
+/// 回傳的 `(row, line)` 順序與 [`load_pipe`] 完全相同；`line` 是列在檔案裡的
+/// 原文，用來核對可接受答案檔記的列 SHA-256。
+pub fn load_pipe_with_lines(path: &Path, set: &str) -> Result<Vec<(BopomolaRow, String)>> {
     let raw = crate::error::read_bytes(path)?;
     let text = std::str::from_utf8(&raw)
         .map_err(|source| EvalError::invalid(path, format!("UTF-8 解碼失敗：{source}")))?;
@@ -144,7 +159,7 @@ pub fn load_pipe(path: &Path, set: &str) -> Result<Vec<BopomolaRow>> {
     for line in text.lines() {
         if let Some(mut row) = BopomolaRow::parse_pipe(line) {
             row = row.with_id(set, rows.len());
-            rows.push(row);
+            rows.push((row, line.to_string()));
         }
     }
     Ok(rows)

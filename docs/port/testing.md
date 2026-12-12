@@ -171,6 +171,29 @@ CI 的 `linux` nextest 與 `test-compat` 都設 `HT_REQUIRE_DATA=1`，所以缺�
 修改，要跟 `testdata/golden/` 的 `cases.json` 與 `expected/*.jsonl` 一起
 commit；只重新上傳資料包不算完成。
 
+### `candidate_golden` 的 oracle
+
+`crates/ht-core/tests/candidate_golden.rs` 凍結 zh 候選組裝的行為（31 案：11 個
+固定語料＋bopomola `daily.readings` 前 20 題）。fixture 從第 2 版起多一個
+`oracle` 欄位，記「該案例的目標句在候選前 10 名／前 32 名」與名次：
+
+```json
+"oracle": { "rank": 3, "in_top10": true, "in_top32": true }
+```
+
+- 只有 bopomola 那 20 題有目標句；固定語料沒有，`oracle` 是 `null`（fixture 裡
+  省略）。
+- 比對是候選 `surface` 與目標句**逐位元組相等**，不受寬鬆對照影響：fixture 是
+  行為快照，不依賴 BY-ND 的異體字表。準確率的 oracle 看 `ht-cli bench`，兩者
+  不要混用。
+- 排名用另一個 `max_candidates = 32` 的 session 重播同一串按鍵算出來，**不改變**
+  快照記錄的 10 個候選與選字結果；改動只影響 `oracle` 欄位。
+- 重新產生：`HT_BLESS=1 cargo nextest run -p ht-core --test candidate_golden`。
+  `GOLDEN_VERSION` 是 2；格式再改就再 +1，舊 fixture 直接重 bless、不向後相容。
+- 測試 `renaming_the_goal_candidate_flips_only_oracle` 把目標句的那個候選改名，
+  驗 `oracle` 變 `false` 而其餘快照不變；`fixture_oracle_rank_and_thresholds_agree`
+  核對 fixture 的 rank 與兩個門檻一致。
+
 ## 視窗解碼與 stateless n-best 的既知分歧（已由 settle 重解修正）
 
 `ht-cli bench`（stateless）與 `ht-cli replay`（引擎實際路徑）在 1151 題

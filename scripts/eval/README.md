@@ -253,11 +253,63 @@ scripts/eval/holdout.sh --root <root> --out /tmp/after --before /tmp/before --la
    重跑基準，不要拿舊 rowstats 直接比。
 
 
+## 判準：v1／v2 與逐列可接受答案
+
+`bench` 的對錯判準分三層，對齊 BopoMola `docs/spec/evaluation.md`
+§1.3／§3.5／§3.7；候選只要通過任何一層就算對：
+
+1. **L1 寬鬆對照**（判準 v1，預設）：單字對照＋`variants.tsv` 最長匹配。
+2. **L2 合法寫法表**（判準 v2）：L1 之後再套 `forms.tsv`：詞對（`word` 行）由左
+   至右最長匹配、單趟；單字對（`char` 行）看該位置的讀音，音節數與字數不同時
+   （例如含英數）只套詞對。
+3. **L3 逐列可接受答案**：`accept/<集合>.tsv`，一列多個正解，命中任一即算對。
+
+```sh
+ht-cli bench --judge v2                    # L1＋L2
+ht-cli bench --accept <dir>                # L1＋L3（可與 --judge v2 併用＝L1＋L2＋L3）
+ht-cli bench --judge v2 --accept <dir>     # 三層全開
+```
+
+- 不給 `--judge`／`--accept` 時判準是 v1，輸出（表格與 `--json`）與加旗標前
+  逐位元組相同；`--judge v1` 與預設相同。
+- 路徑：`HT_VARIANTS`／`HT_FORMS`（空字串等於沒設），預設由共用資料根推到
+  `ref/bopomola/eval/variants.tsv`、`ref/bopomola/eval/forms.tsv`。缺檔、不是
+  UTF-8、壞行或重複鍵都是錯誤（不靜默退回 v1）。
+- `--accept <dir>` 讀目錄下所有 `*.tsv`，`*.doubt.tsv` 略過。檔名（去 `.tsv`）
+  對應集合名稱的最後一段（`user-typing.tsv` → `dev/user-typing`）；對不上任何
+  集合的檔（例如 `dev302.tsv`，本 baseline 沒有 dev302 這個集合）略過並在
+  stderr 提示。
+- accept 檔每行 `列號<TAB>列 SHA-256<TAB>可接受整句<TAB>依據`。列號是題庫檔
+  的列序（與 `ht_eval::load_pipe` 相同），SHA-256 是該列原文（不含換行）的雜湊；列號
+  不存在或 SHA-256 對不上（題庫改過）就報錯。可接受句子照目前判準正規化
+  （v2 時同樣套 L1＋L2）。
+- JSON 在 `--accept` 時多 `"accept"`（句數、列數、只靠 accept 才算對的 top-1）
+  與每個集合的 `"accepted"`；`--judge v2` 時多 `"judge_version": "v2"`。判準行
+  （表格第一段）也會換成 v2 的說明。
+- 兩個表與 accept 檔都是 CC BY-ND／只在本機，不進版控；`git status` 不該出現
+  它們。
+
+### 目前數字（1151 題，`build-zh`＋bigram，2026-12-12）
+
+| 判準 | top1 | top5 | top10 | oracle@32 | OOV | CER |
+|---|---:|---:|---:|---:|---:|---:|
+| v1 | 79.4% | 95.7% | 96.9% | 98.3% | 1.7% | 3.47% |
+| v2 | 79.6% | 95.7% | 96.9% | 98.3% | 1.7% | 3.45% |
+| v1＋accept | 79.4% | 95.7% | 96.9% | 98.3% | 1.7% | 3.47% |
+| v2＋accept | 79.6% | 95.7% | 96.9% | 98.3% | 1.7% | 3.45% |
+
+v2 比 v1 多對 2 題（`learn/cases/28` 祕→秘、`moedict/169` 晒→曬，都是 forms 的
+單字對）。目前 repo 的 accept 檔只有 `dev302`（本 baseline 沒有這個集合）、
+`user-typing`（0 句）與 `user-reported`（2 句）能對上已載入的集合，那 2 列在
+v1 就已經 top-1 正確，所以 accept 四組的差是 0。
+
 ## 怎麼跑 baseline
 
 ```sh
-cargo run -p ht-cli -- bench            # 表格輸出（預設寬鬆對照）
+cargo run -p ht-cli -- bench            # 表格輸出（預設寬鬆對照，判準 v1）
 cargo run -p ht-cli -- bench --exact    # 改動前的精確比對
+cargo run -p ht-cli -- bench --judge v2 # 寬鬆對照＋合法寫法表（forms.tsv）
+cargo run -p ht-cli -- bench --accept /mnt/work/jc/ref/bopomola/eval/accept
 cargo run -p ht-cli -- bench --json     # JSON 輸出
 cargo run -p ht-cli -- bench --top 32   # oracle@N 的深度（預設 32）
 cargo run -p ht-cli -- bench --split tune      # 調參：只看 tune 切分

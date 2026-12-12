@@ -11,6 +11,11 @@
 //!
 //! 這支測試只讀 `surface`／`cost`，不碰 `span`／`start`／`language`。
 //!
+//! 第 2 版（[`GOLDEN_VERSION`]）每個案例多了 `oracle`：有目標句的案例（bopomola
+//! 前 20 題）記「目標句在候選前 10 名／前 32 名」與名次；沒有目標句的案例是
+//! `null`。oracle 另外用深度 32 的 session 算，不影響快照記錄的候選（10 個）與
+//! 選字。舊版 fixture 沒有這個欄位，直接重 bless、不向後相容。
+//!
 //! 產生與比對：
 //!
 //! ```text
@@ -43,8 +48,14 @@ use serde_json::Value;
 
 mod support;
 
-/// fixture 格式版號；欄位形狀改變時遞增。
-const GOLDEN_VERSION: u32 = 1;
+/// fixture 格式版號；欄位形狀改變時遞增（第 2 版加 `oracle`）。
+const GOLDEN_VERSION: u32 = 2;
+
+/// oracle 的候選深度：目標句是否在前 32 名。
+const ORACLE_DEPTH: usize = 32;
+
+/// oracle 的前 10 名門檻（TSF 候選窗一頁）。
+const ORACLE_TOP10: usize = 10;
 
 /// 候選數上限；等於一個直欄的選字量，讓每個索引都能重播比對。
 const MAX_CANDIDATES: usize = 10;
@@ -84,7 +95,7 @@ struct FixtureConfig {
     zh_select_model: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Case {
     id: String,
     /// 逐鍵輸入；特殊鍵寫成 `<space>`、`<left>`、`<enter>`。
@@ -97,9 +108,23 @@ struct Case {
     candidates: Vec<CandidateRec>,
     /// 每個候選索引選了之後的結果。
     picks: Vec<Pick>,
+    /// 目標句在候選前 N 名的資訊；沒有目標句的案例是 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    oracle: Option<Oracle>,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+/// 目標句在候選清單的前 N 名資訊。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct Oracle {
+    /// 目標句的排名（1 起算）；`None`＝不在前 32 名。
+    rank: Option<usize>,
+    /// 目標句是否在前 10 名。
+    in_top10: bool,
+    /// 目標句是否在前 32 名。
+    in_top32: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Step {
     preedit: String,
     cursor_utf16: usize,
@@ -108,13 +133,13 @@ struct Step {
     committed: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct CandidateRec {
     surface: String,
     cost: i32,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Pick {
     index: usize,
     /// 選字後的 preedit。
@@ -167,6 +192,24 @@ fn chars(text: &str) -> Vec<Tok> {
     text.chars().map(Tok::Ch).collect()
 }
 
+/// 一個要凍結的案例：識別碼、按鍵，以及（有的話）目標句。
+struct CaseSpec {
+    id: String,
+    tokens: Vec<Tok>,
+    /// bopomola 題目的正解；oracle 用它算目標句在不在候選前 N 名。
+    goal: Option<String>,
+}
+
+impl CaseSpec {
+    fn new(id: String, tokens: Vec<Tok>) -> Self {
+        Self {
+            id,
+            tokens,
+            goal: None,
+        }
+    }
+}
+
 /// 11 個固定語料案例。
 fn core_cases() -> Vec<(String, Vec<Tok>)> {
     let mut semicolon = chars(";528");
@@ -194,8 +237,18 @@ fn core_cases() -> Vec<(String, Vec<Tok>)> {
     ]
 }
 
+/// 全部案例：11 個固定語料（沒有目標句）＋bopomola 前 20 題（有目標句）。
+fn all_cases() -> Vec<CaseSpec> {
+    let mut cases: Vec<CaseSpec> = core_cases()
+        .into_iter()
+        .map(|(id, tokens)| CaseSpec::new(id, tokens))
+        .collect();
+    cases.extend(bopomola_cases());
+    cases
+}
+
 /// 讀 bopomola 前 20 題的讀音，轉成鍵盤按鍵；檔案缺席時回空清單。
-fn bopomola_cases() -> Vec<(String, Vec<Tok>)> {
+fn bopomola_cases() -> Vec<CaseSpec> {
     let Some(readings) = bopomola_readings() else {
         ht_testdata::report_optional_missing(&format!(
             "找不到 git 工作區，無法定位 bopomola 讀音，跳過前 {BOPOMOLA_LIMIT} 題"
@@ -234,7 +287,11 @@ fn bopomola_cases() -> Vec<(String, Vec<Tok>)> {
             }
         }
         if mapped {
-            out.push((format!("bopomola-{index:02}"), tokens));
+            out.push(CaseSpec {
+                id: format!("bopomola-{index:02}"),
+                tokens,
+                goal: Some(surface.to_string()),
+            });
         }
     }
     out
@@ -283,8 +340,13 @@ fn english(dir: &Path) -> Arc<English> {
 }
 
 fn new_session(ctx: &Context) -> Session {
+    new_session_with(ctx, MAX_CANDIDATES)
+}
+
+/// 建 session；`max_candidates` 決定候選深度（oracle 用 32，快照用 10）。
+fn new_session_with(ctx: &Context, max_candidates: usize) -> Session {
     let mut config = SessionConfig::new(Mode::Mixed);
-    config.max_candidates = MAX_CANDIDATES;
+    config.max_candidates = max_candidates;
     config.zh_lexicon = Some(Arc::clone(&ctx.zh.lexicon));
     config.zh_ctx = Some(ScoreContext {
         unknown_cost: 30_000,
@@ -348,7 +410,9 @@ fn replay(session: &mut Session, tokens: &[Tok]) -> Vec<Step> {
     steps
 }
 
-fn generate_case(ctx: &Context, id: &str, tokens: &[Tok]) -> Case {
+fn generate_case(ctx: &Context, spec: &CaseSpec) -> Case {
+    let id = spec.id.as_str();
+    let tokens = spec.tokens.as_slice();
     let keys = tokens.iter().map(|token| token.label()).collect::<Vec<_>>();
     let mut session = new_session(ctx);
     let steps = replay(&mut session, tokens);
@@ -391,6 +455,18 @@ fn generate_case(ctx: &Context, id: &str, tokens: &[Tok]) -> Case {
         })
         .collect();
 
+    let oracle = spec.goal.as_deref().map(|goal| {
+        let mut session = new_session_with(ctx, ORACLE_DEPTH);
+        let _ = replay(&mut session, tokens);
+        oracle_from_candidates(
+            session
+                .candidates()
+                .iter()
+                .map(|candidate| candidate.surface.as_str()),
+            goal,
+        )
+    });
+
     Case {
         id: id.to_string(),
         keys,
@@ -398,17 +474,29 @@ fn generate_case(ctx: &Context, id: &str, tokens: &[Tok]) -> Case {
         left,
         candidates,
         picks,
+        oracle,
     }
 }
 
-fn generate(ctx: &Context, cases: &[(String, Vec<Tok>)]) -> Golden {
+/// 目標句在候選前 N 名的資訊；純函式，方便測「改名後 oracle 變 false」。
+fn oracle_from_candidates<'a>(candidates: impl Iterator<Item = &'a str>, goal: &str) -> Oracle {
+    let rank = candidates
+        .enumerate()
+        .find(|(_, surface)| *surface == goal)
+        .map(|(index, _)| index + 1)
+        .filter(|rank| *rank <= ORACLE_DEPTH);
+    Oracle {
+        rank,
+        in_top10: rank.is_some_and(|rank| rank <= ORACLE_TOP10),
+        in_top32: rank.is_some(),
+    }
+}
+
+fn generate(ctx: &Context, cases: &[CaseSpec]) -> Golden {
     Golden {
         version: GOLDEN_VERSION,
         config: fixture_config(),
-        cases: cases
-            .iter()
-            .map(|(id, tokens)| generate_case(ctx, id, tokens))
-            .collect(),
+        cases: cases.iter().map(|spec| generate_case(ctx, spec)).collect(),
     }
 }
 
@@ -438,10 +526,22 @@ fn write_fixture(golden: &Golden) {
     let keys: usize = golden.cases.iter().map(|case| case.keys.len()).sum();
     let candidates: usize = golden.cases.iter().map(|case| case.candidates.len()).sum();
     let picks: usize = golden.cases.iter().map(|case| case.picks.len()).sum();
+    let top10 = golden
+        .cases
+        .iter()
+        .filter(|case| case.oracle.as_ref().is_some_and(|oracle| oracle.in_top10))
+        .count();
+    let top32 = golden
+        .cases
+        .iter()
+        .filter(|case| case.oracle.as_ref().is_some_and(|oracle| oracle.in_top32))
+        .count();
     eprintln!(
-        "已更新 candidate golden：{}（{} 個案例、{keys} 個按鍵、{candidates} 個候選、{picks} 次選字）",
+        "已更新 candidate golden：{}（{} 個案例、{keys} 個按鍵、{candidates} 個候選、{picks} 次選字；目標句在 top10 {} 案、top32 {} 案）",
         path.display(),
-        golden.cases.len()
+        golden.cases.len(),
+        top10,
+        top32
     );
 }
 
@@ -534,12 +634,12 @@ fn run_compare() {
         "session 設定與 fixture 不同；確認刻意的話用 HT_BLESS=1 重新產生"
     );
 
-    let mut cases = core_cases();
-    cases.extend(bopomola_cases());
+    let cases = all_cases();
     let actual_ids: std::collections::HashSet<&str> =
-        cases.iter().map(|(id, _)| id.as_str()).collect();
+        cases.iter().map(|spec| spec.id.as_str()).collect();
     let mut want_iter = golden.cases.iter();
-    for (id, tokens) in &cases {
+    for spec in &cases {
+        let id = spec.id.as_str();
         let want = loop {
             let Some(want) = want_iter.next() else {
                 panic!("fixture 缺少案例 {id}；用 HT_BLESS=1 重新產生");
@@ -556,7 +656,7 @@ fn run_compare() {
                 want.id
             );
         };
-        compare_case(want, &generate_case(&ctx, id, tokens));
+        compare_case(want, &generate_case(&ctx, spec));
     }
     for want in want_iter {
         if want.id.starts_with("bopomola-") && !actual_ids.contains(want.id.as_str()) {
@@ -580,10 +680,101 @@ fn test_bless_writes_fixture() {
     let Some(ctx) = context() else {
         return;
     };
-    let mut cases = core_cases();
-    cases.extend(bopomola_cases());
+    let cases = all_cases();
     let golden = generate(&ctx, &cases);
     write_fixture(&golden);
+}
+
+/// 把目標句的那個候選改名：oracle 變 false，快照其餘欄位不動。
+#[test]
+fn renaming_the_goal_candidate_flips_only_oracle() {
+    let candidates = ["別的", "目標句", "第三"]
+        .iter()
+        .map(|surface| CandidateRec {
+            surface: (*surface).to_string(),
+            cost: 0,
+        })
+        .collect::<Vec<_>>();
+    let oracle = oracle_from_candidates(
+        candidates
+            .iter()
+            .map(|candidate| candidate.surface.as_str()),
+        "目標句",
+    );
+    assert_eq!(oracle.rank, Some(2));
+    assert!(oracle.in_top10 && oracle.in_top32);
+    let case = Case {
+        id: "oracle-test".to_string(),
+        keys: Vec::new(),
+        steps: Vec::new(),
+        left: String::new(),
+        candidates,
+        picks: Vec::new(),
+        oracle: Some(oracle),
+    };
+    let before = serde_json::to_value(&case).unwrap();
+
+    let mut renamed = case.clone();
+    renamed.candidates[1].surface = "被改名".to_string();
+    renamed.oracle = Some(oracle_from_candidates(
+        renamed
+            .candidates
+            .iter()
+            .map(|candidate| candidate.surface.as_str()),
+        "目標句",
+    ));
+    let after = serde_json::to_value(&renamed).unwrap();
+    let flipped = renamed.oracle.as_ref().unwrap();
+    assert_eq!(flipped.rank, None, "改名後目標句不再出現");
+    assert!(!flipped.in_top10 && !flipped.in_top32);
+
+    // 除了被改名的候選與 oracle，其餘快照完全相同。
+    let mut before_map = before.as_object().unwrap().clone();
+    let mut after_map = after.as_object().unwrap().clone();
+    before_map.remove("oracle");
+    after_map.remove("oracle");
+    let mut before_candidates = before_map["candidates"].as_array().unwrap().clone();
+    let mut after_candidates = after_map["candidates"].as_array().unwrap().clone();
+    before_candidates[1] = serde_json::json!({"surface": "<renamed>", "cost": 0});
+    after_candidates[1] = serde_json::json!({"surface": "<renamed>", "cost": 0});
+    before_map["candidates"] = serde_json::Value::Array(before_candidates);
+    after_map["candidates"] = serde_json::Value::Array(after_candidates);
+    assert_eq!(
+        serde_json::Value::Object(before_map),
+        serde_json::Value::Object(after_map),
+        "改名只應動 oracle 與那個候選字串"
+    );
+}
+
+/// fixture 裡記的 oracle 要跟候選清單一致（排名、兩個門檻）。
+#[test]
+fn fixture_oracle_rank_and_thresholds_agree() {
+    let golden = load_fixture();
+    let mut with_goal = 0;
+    for case in &golden.cases {
+        let Some(oracle) = &case.oracle else {
+            continue;
+        };
+        with_goal += 1;
+        assert!(
+            oracle.in_top32 == oracle.rank.is_some(),
+            "{}：in_top32 應由 rank 決定",
+            case.id
+        );
+        match oracle.rank {
+            Some(rank) => {
+                assert!((1..=ORACLE_DEPTH).contains(&rank), "{}：{rank}", case.id);
+                assert_eq!(
+                    oracle.in_top10,
+                    rank <= ORACLE_TOP10,
+                    "{}：top10 應由 rank 決定",
+                    case.id
+                );
+            }
+            None => assert!(!oracle.in_top10, "{}：不在前 32 就不會在前 10", case.id),
+        }
+    }
+    assert_eq!(with_goal, 20, "bopomola 前 20 題應帶目標句");
 }
 
 /// 固定語料與 bopomola 前 20 題的完整比對。
