@@ -271,11 +271,19 @@ pub fn session_config(mut base: SessionConfig, effective: &EffectiveSettings) ->
     base.style.shift_symbol_halfwidth = effective.shift_symbol_halfwidth;
     base.style.rules = effective.rules.clone();
     // 逃生口：`HT_SETTLE_REDECODE=off` 關閉注音 settle 整句重解；關閉時行為
-    // 與沒有這套機制逐位元相同。
-    if std::env::var("HT_SETTLE_REDECODE")
-        .map(|value| value == "off")
-        .unwrap_or(false)
-    {
+    // 與沒有這套機制逐位元相同。預設啟用（`ZhSettleConfig::default()` 的
+    // `enabled=true`），只有環境變數明確設 `off` 才關。
+    //
+    // 名字以 `HT_SETTLE_REDECODE` 為主；`HT_SETTLE_RECODE`（少一個 E）是
+    // 早期文件筆誤、可能有人照著設過，一併接受但新名優先：新名有設就只看
+    // 新名，沒設才看舊名。
+    let settle_off = match std::env::var("HT_SETTLE_REDECODE") {
+        Ok(value) => value == "off",
+        Err(_) => std::env::var("HT_SETTLE_RECODE")
+            .map(|value| value == "off")
+            .unwrap_or(false),
+    };
+    if settle_off {
         base.zh_settle.enabled = false;
     }
     base

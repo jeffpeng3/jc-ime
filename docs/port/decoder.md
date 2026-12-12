@@ -82,9 +82,14 @@
 
 ### 逃生口
 
-`HT_SETTLE_REDECODE=off`（`crates/ht-engine/src/config.rs`）→
-`zh_settle.enabled = false`，整條路徑關閉，行為回到 main（視窗解碼）。
-關閉時 `zh_settle_stats()` 回 `None`。
+**預設啟用**（`ZhSettleConfig::default()` 的 `enabled=true`）；只有環境變數
+明確設 `off` 才關。
+
+- 主名：`HT_SETTLE_REDECODE=off` → `zh_settle.enabled=false`，整條路徑關閉，
+  行為回到 main（視窗解碼）。關閉時 `zh_settle_stats()` 回 `None`。
+- 舊名（早期文件筆誤，少一個 E）：`HT_SETTLE_RECODE=off` 也接受，但**新名
+  優先**：`HT_SETTLE_REDECODE` 有設就只看它，沒設才看 `HT_SETTLE_RECODE`。
+  程式碼位置：`crates/ht-engine/src/config.rs`。
 
 ### 測試／CI 參數
 
