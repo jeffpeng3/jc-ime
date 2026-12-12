@@ -534,7 +534,7 @@ impl Session {
         }
         match key.code {
             KeyCode::Char(ch) => {
-                if ch == '\'' && !self.zh.pending().is_empty() && self.config.toneless {
+                if ch == '\'' && self.zh.awaiting_tone() && self.config.toneless {
                     // 對照 `untonedSeparator`：組字中按 ' 只切音節，不送出頓號。
                     self.complete_pending();
                     self.pending_tone = None;
@@ -571,7 +571,7 @@ impl Session {
 
     /// 沒在組字時按下聲調鍵：先照字面留下數字，等下一鍵決定。
     fn tone_key(&mut self, key: Key) -> bool {
-        if !self.zh.pending().is_empty() || self.candidate_window || self.menu.is_some() {
+        if self.zh.awaiting_tone() || self.candidate_window || self.menu.is_some() {
             return false;
         }
         let KeyCode::Char(ch) = key.code else {
@@ -607,7 +607,7 @@ impl Session {
             return false;
         };
         self.pending_tone = None;
-        if !self.zh.pending().is_empty()
+        if self.zh.awaiting_tone()
             || self.literal.len() != pending.at.saturating_add(1)
             || !self.literal.ends_with(pending.key)
         {
@@ -626,7 +626,7 @@ impl Session {
 
     /// 沒有注音組字、只有字面內容時，空白照字面留下。
     fn literal_space(&mut self) -> bool {
-        if !self.zh.pending().is_empty()
+        if self.zh.awaiting_tone()
             || !self.syllables.is_empty()
             || self.literal.is_empty()
             || self.candidate_window
@@ -644,7 +644,7 @@ impl Session {
     /// 模型把一聲音節當成可展開聲調的音節，因此這裡用一聲完成，效果與上游的
     /// `UntonedMark` 相同。
     fn untoned_break(&mut self, ch: char) -> bool {
-        if !self.config.toneless || self.zh.pending().is_empty() {
+        if !self.config.toneless || !self.zh.awaiting_tone() {
             return false;
         }
         let Some(symbol) = self.zh.keyboard().symbol(ch) else {
@@ -671,7 +671,7 @@ impl Session {
 
     /// 聲調選填時，在會用到整段組字的按鍵前完成未打完的音節。
     fn finish_untoned(&mut self) -> bool {
-        if !self.config.toneless || self.zh.pending().is_empty() {
+        if !self.config.toneless || !self.zh.awaiting_tone() {
             return false;
         }
         if !Syllable::from_raw(self.zh.pending()).legal() {
@@ -1197,6 +1197,35 @@ mod tests {
             s.press(Key::new(KeyCode::Enter, None, false));
             assert_eq!(s.commit(), format!("{run} "));
         }
+    }
+
+    /// 無聲調音節延伸出的按鍵不能撞到英文原型詞：`ㄕㄟ` 的按鍵是 `go`，
+    /// 長句中途要留在注音 lane，不能整段交回混打（`homophones/57` 的根因）。
+    #[test]
+    fn test_toneless_syllable_keeps_zh_lane_through_english_word() {
+        let mut s = session();
+        let reading = "ㄌㄠˇ ㄕ ㄨㄣˋ ㄉㄠˋ ㄕㄟˊ ㄓ ㄉㄠˋ ㄉㄚˊ ㄢˋ";
+        type_syllable(&mut s, reading);
+        assert_eq!(s.syllables.len(), 9, "九個音節都要留在注音 lane");
+        assert!(s.in_zh_lane(), "打完長句仍在注音 lane");
+        assert!(!s.zh_space_closed, "中途沒有留下字面空白");
+    }
+
+    /// 組字開頭仍讓 `go` 走既有的日文推斷（ご）；已經有完成音節時，
+    /// 接得上的 `ㄕㄟ` 留在注音 lane，不交回混打。
+    #[test]
+    fn test_go_keeps_zh_lane_only_after_completed_syllable() {
+        let mut s = session();
+        type_keys(&mut s, "go");
+        s.press(Key::new(KeyCode::Enter, None, false));
+        assert_eq!(s.commit(), "ご", "開頭的 go 仍走既有的日文推斷");
+
+        let mut s = session();
+        type_syllable(&mut s, "ㄨㄛˇ");
+        type_keys(&mut s, "go");
+        assert!(s.in_zh_lane(), "已有完成音節時 go 不能把注音 lane 交回混打");
+        assert_eq!(s.syllables.len(), 1, "我 仍是注音音節");
+        assert_eq!(s.preedit(), "我ㄕㄟ");
     }
 
     #[test]

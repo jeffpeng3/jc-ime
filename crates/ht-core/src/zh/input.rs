@@ -228,6 +228,15 @@ impl ZhInput {
         self.tone_gate = Arc::new(gate);
     }
 
+    /// 目前是否有音節在等待聲調。
+    ///
+    /// 無聲調的音節不是完整音節：組音器保持非空，直到聲調鍵（空白＝一聲）
+    /// 才完成。呼叫端用這個查詢表示「等待聲調」，不要用 [`ZhInput::pending`]
+    /// 是否為空當間接判斷。
+    pub fn awaiting_tone(&self) -> bool {
+        !self.composer.empty()
+    }
+
     /// 清空狀態。
     pub fn reset(&mut self) {
         self.composer.reset();
@@ -283,16 +292,19 @@ impl ZhInput {
     }
 
     fn press_space(&mut self) -> ZhInputEvent {
-        if !self.composer.empty() {
-            return match self.composer.add(TONE1) {
-                Some(syl) => {
-                    self.syllables.push(syl.clone());
-                    ZhInputEvent::SyllableComplete(syl)
-                }
-                None => ZhInputEvent::Ignored,
-            };
+        // 空白在注音只有兩種身分：等待聲調時是一聲鍵，否則就是字面空白。
+        // 注音前端沒有「送出」這個語意；composer 空的時候交回呼叫端插字面
+        // 空白，不能把整串讀音 commit 出去。
+        if self.composer.empty() {
+            return ZhInputEvent::Ignored;
         }
-        self.commit()
+        match self.composer.add(TONE1) {
+            Some(syl) => {
+                self.syllables.push(syl.clone());
+                ZhInputEvent::SyllableComplete(syl)
+            }
+            None => ZhInputEvent::Ignored,
+        }
     }
 
     fn press_enter(&mut self) -> ZhInputEvent {
@@ -441,8 +453,27 @@ mod tests {
         );
     }
 
+    /// 無聲調的音節不是完整音節：單獨的 ㄓ 等合法字母串維持等待聲調，
+    /// 不自動完成；空白（一聲）才完成。
     #[test]
-    fn space_completes_then_commits() {
+    fn toneless_base_waits_for_tone() {
+        let mut input = ZhInput::standard();
+        assert_eq!(input.press(Key::char('5', false)), ZhInputEvent::Consumed);
+        assert!(input.awaiting_tone());
+        assert!(input.syllables().is_empty());
+        assert_eq!(input.pending(), "ㄓ");
+        assert_eq!(
+            input.press(Key::new(KeyCode::Space, None, false)),
+            ZhInputEvent::SyllableComplete(Syllable::from_raw("ㄓ"))
+        );
+        assert!(!input.awaiting_tone());
+        assert_eq!(input.reading(), "ㄓ");
+    }
+
+    /// 空白只有兩種身分：等待聲調時是一聲鍵，其餘是字面空白（交回呼叫端）。
+    /// 注音前端不能因為組字已完成就把整串讀音送出。
+    #[test]
+    fn space_completes_syllable_then_is_literal() {
         let mut input = ZhInput::standard();
         press_all(&mut input, "5j");
         assert_eq!(
@@ -451,8 +482,10 @@ mod tests {
         );
         assert_eq!(
             input.press(Key::new(KeyCode::Space, None, false)),
-            ZhInputEvent::Commit("ㄓㄨ".to_string())
+            ZhInputEvent::Ignored,
+            "沒有等待聲調的音節時，空白是字面空白，不是送出"
         );
+        assert_eq!(input.reading(), "ㄓㄨ", "空白不應清掉已完成音節");
         assert_eq!(
             input.press(Key::new(KeyCode::Space, None, false)),
             ZhInputEvent::Ignored

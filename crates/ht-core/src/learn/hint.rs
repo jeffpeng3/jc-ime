@@ -125,7 +125,8 @@ fn zh_buffer_reading(keys: &str) -> Option<String> {
     for ch in keys.chars() {
         match input.press(Key::char(ch, false)) {
             ZhInputEvent::Consumed | ZhInputEvent::SyllableComplete(_) => {}
-            // 空白會把整串讀音送出、其他鍵不是注音：都不再是單一讀音區段。
+            // 空白在等待聲調時是一聲鍵、其餘是字面空白；其他鍵不是注音：
+            // 都不再是單一讀音區段。
             _ => return None,
         }
     }

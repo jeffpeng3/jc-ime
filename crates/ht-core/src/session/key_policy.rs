@@ -238,7 +238,7 @@ impl Session {
     /// 注音路徑（純注音或 Mixed 的純注音組字）：未完成的注音先補完；
     /// 已完成音節時空白就是字面空格，不再開候選窗或選第一個。
     fn space_zh(&mut self) {
-        if !self.zh.pending().is_empty() {
+        if self.zh.awaiting_tone() {
             self.complete_pending();
             return;
         }

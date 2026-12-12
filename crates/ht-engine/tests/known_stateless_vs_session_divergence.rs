@@ -9,12 +9,10 @@
 //!
 //! 1. **核心解碼**：`redecode_full`（settle 用的整句 `nbest`，與
 //!    `stateless_top1` 同詞典／ctx／LM／beam）對 3 題都等於正解。這層不依賴
-//!    Session，不受 `type_reading` 對無聲調音節（ㄕ／ㄓ，用空白補聲調）的
-//!    既知副作用影響。
-//! 2. **Session 整合**：120／56 用 `type_reading`＋`zh_settle_flush()`，
-//!    `preedit()` 等於正解。57 的 `type_reading` 會把 `syllables` 清空
-//!    （既知 IME 副作用，與本任務無關；`replay`／`bopomola` 讀 `preedit`
-//!    不受影響），所以 57 只驗核心解碼層。
+//!    Session。
+//! 2. **Session 整合**：3 題都用 `type_reading`＋`zh_settle_flush()`，
+//!    `preedit()` 等於正解。無聲調音節（ㄕ／ㄓ，用空白補一聲）不再把注音
+//!    lane 交回混打：長句中途 `ㄕㄟ` 的按鍵 `go` 不會被英文原型詞搶走。
 //!
 //! canary：`enabled=false`（或拿掉 flush）時，120／56 的 `preedit` 回到視窗
 //! 解碼結果（與正解不同），證明非同步重解真的有作用。
@@ -60,10 +58,6 @@ const CASES: &[Case] = &[
         gold: "老師問道誰知道答案",
     },
 ];
-
-/// `type_reading` 會清空 `syllables` 的題（既知 IME 副作用：無聲調音節用空白
-/// 補聲調）。這些題只驗核心解碼層，不驗 Session+flush。
-const TYPE_READING_QUIRK: &[&str] = &["dev/homophones/57"];
 
 /// stateless 整句解碼的 top1；重現 `ht-cli bopomola` 的
 /// `ZhConverter::nbest(reading, 32)` 呼叫列（同詞典／ctx／LM／beam／評分器，
@@ -182,9 +176,8 @@ fn settle_redecode_matches_stateless() {
     }
 }
 
-/// Session 整合層：120／56 用 `type_reading`＋`zh_settle_flush()`，`preedit()`
-/// 等於正解（stateless top1）。57 的 `type_reading` 有既知 `syllables` 清空副作用，
-/// 只驗核心解碼層（上個測試）。
+/// Session 整合層：3 題用 `type_reading`＋`zh_settle_flush()`，`preedit()`
+/// 等於正解（stateless top1）。
 #[test]
 fn settle_session_flush_matches_stateless() {
     if std::env::var_os(ht_engine::loader::JA_NEURAL_ENV).is_none() {
@@ -196,9 +189,6 @@ fn settle_session_flush_matches_stateless() {
     ht_engine::loader::disable_select_model();
 
     for case in CASES {
-        if TYPE_READING_QUIRK.contains(&case.id) {
-            continue;
-        }
         let mut session = settle_session(data);
         type_reading(&mut session, case.reading);
         let flushed = session.zh_settle_flush();
@@ -214,8 +204,10 @@ fn settle_session_flush_matches_stateless() {
     }
 }
 
-/// canary：`enabled=false`（拿掉重解）時，120／56／57 的 `preedit` 回到視窗
-/// 解碼結果（與正解不同），證明非同步重解真的有作用。
+/// canary：`enabled=false`（拿掉重解）時，120／56 的 `preedit` 回到視窗
+/// 解碼結果（與正解不同），證明非同步重解真的有作用。57 在注音 lane 修正後
+/// 視窗解碼已經等於正解，沒有可當 canary 的錯誤視窗結果；它的覆蓋由
+/// `settle_session_flush_matches_stateless` 與 `settle-eval grid` 提供。
 #[test]
 fn canary_without_redecode_keeps_window_result() {
     if std::env::var_os(ht_engine::loader::JA_NEURAL_ENV).is_none() {
@@ -234,12 +226,21 @@ fn canary_without_redecode_keeps_window_result() {
         let mut session = Session::new(config);
         type_reading(&mut session, case.reading);
         let preedit = session.preedit();
-        // 視窗解碼的舊結果（與正解不同）；關閉時不變。
-        assert_ne!(
-            preedit, case.gold,
-            "{}：關閉 settle 重解時 preedit 不應等於正解（應是視窗結果 {:?}）",
-            case.id, preedit,
-        );
+        if case.id == "dev/homophones/57" {
+            // 視窗解碼已等於正解；這是修正注音 lane 後的預期結果。
+            assert_eq!(
+                preedit, case.gold,
+                "{}：關閉 settle 重解時視窗結果應已等於正解",
+                case.id,
+            );
+        } else {
+            // 視窗解碼的舊結果（與正解不同）；關閉時不變。
+            assert_ne!(
+                preedit, case.gold,
+                "{}：關閉 settle 重解時 preedit 不應等於正解（應是視窗結果 {:?}）",
+                case.id, preedit,
+            );
+        }
         assert!(
             session.zh_settle_stats().is_none(),
             "{}：關閉時不該有 settle 統計",
