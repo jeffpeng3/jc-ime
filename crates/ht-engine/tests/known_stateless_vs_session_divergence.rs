@@ -40,7 +40,8 @@ struct Case {
 }
 
 /// 2026-12-12 診斷的 3 題（`/mnt/work/jc/eval/bopomola`，lm `ed41faf9`）。
-/// 視窗解碼時這 3 題的 Session 顯示與正解不同（前綴釘住）；settle 重解後一致。
+/// 視窗解碼時 120／56 兩題的 Session 顯示與正解不同（前綴釘住）；settle 重解後
+/// 一致。57 在無聲調修正後於視窗即正確。
 const CASES: &[Case] = &[
     Case {
         id: "dev/user-reported/120",
@@ -90,7 +91,8 @@ fn stateless_top1(data: &ht_engine::loader::EngineData, reading: &str) -> Option
 }
 
 /// settle 整句重解的 top1：用 `redecode_full`（settle 實際送進執行緒的解碼），
-/// 讀音直接由 `parse_reading` 給（不經 Session，不受 `type_reading` 副作用影響）。
+/// 讀音直接由 `parse_reading` 給（不經 Session；`type_reading` 的無聲調副作用
+/// 已於無聲調修正中移除）。
 /// 無 user 選字 → `locks` 空；測試預算設成不計算時間。
 fn settle_top1(data: &ht_engine::loader::EngineData, reading: &str) -> Option<String> {
     let syllables = ht_core::zh::syllable::parse_reading(reading);
